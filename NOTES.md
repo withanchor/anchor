@@ -2557,3 +2557,147 @@ on mainnet, and no mainnet key exists.
   `POLICY_FILE` and `POLICY_PUBLIC_KEY_FILE` in `.env.mainnet`.
 - The key in `.env.mainnet` is a plain line in a file on one disk. That is
   acceptable for a wallet holding two dollars and for nothing larger.
+
+
+---
+
+## 2026-12-05 — Step 3.5: three mainnet quotes, nothing signed
+
+Last task of step 3. Three real x402 services on Base mainnet were asked
+their price. Nothing was signed, nothing was sent, and no mainnet wallet
+exists.
+
+**Tried**
+
+`examples/live/find.ts` gained `--network`, and now asks its quotes through
+the same adapter that pays, built with a signer that only counts its calls
+and throws, and a chain reader that throws if read. It stops at once if
+either wallet variable is set in its environment.
+
+```
+npm run find -- --network base-mainnet --max 0.05 --limit 20 --quote
+```
+
+The directory is the Coinbase Developer Platform discovery search, the same
+one step 2 used on the test network. It was asked for services on
+`eip155:8453` in the listed USDC contract, and the price filter was applied
+here. It sent 20 entries and said it has more. Each of the 20 was then sent
+one unpaid GET.
+
+| Of the 20 listed | Count |
+|---|---|
+| Listed as paid by GET, and priced now | 12 |
+| Listed as paid by GET, did not answer | 1 |
+| Listed as paid with POST, answered our GET with a price | 2 |
+| Listed as paid with POST, answered our GET without asking for payment (HTTP 404 or 405) | 4 |
+| Listed as paid with POST, did not answer | 1 |
+
+This adapter pays with GET only, so the seven POST listings are not for it.
+
+No seller asked a different price or recipient from its listing.
+
+**The three**
+
+Chosen from three different sellers, each paid by GET, each far under 0.05
+USDC. Quoted again one by one at 12:14 UTC, with the same answers:
+
+| | Service | Price | Recipient | Protocol |
+|---|---|---|---|---|
+| 1 | `https://x402.tbs-digital.com/weather/current` | 0.002 USDC | `0xd6fCE15298Fc9D60f867d9455D497177Da9BFB0a` | x402 version 2, `exact`, `eip155:8453` |
+| 2 | `https://www.api-xpay.com/x402/time` | 0.005 USDC | `0x589a2314a2E05F45e40C4823Da3Ba58D421dB3d8` | x402 version 2, `exact`, `eip155:8453` |
+| 3 | `https://pro-api.coingecko.com/api/v3/x402/onchain/search/pools` | 0.005 USDC | `0x110cdBba7FE6434Ec4CE3464CC523942ad6Fb784` | x402 version 2, `exact`, `eip155:8453` |
+
+What each says it sells, in the seller's own words, cut short and not
+checked: 1 a current weather report by city or coordinates; 2 the server's
+time in UTC; 3 a search of onchain DEX pools and tokens.
+
+For all three:
+
+- The token asked for is `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`, the
+  USDC contract from Circle's page (step 3.1).
+- The signing domain the seller states is `USD Coin`, version `2`, the
+  contract's own. The adapter would not decline them for that.
+- The unpaid request was answered with HTTP 402.
+- None declares the payment-identifier extension.
+- The time a payment may take, as stated: 300 s for the first, 60 s for the
+  other two.
+- All three prices are under the hard cap of 0.10 per payment. The three
+  together come to 0.012 USDC.
+
+A fourth was quoted as a spare: `https://api.agents-trust.com/recommend`,
+0.01 USDC to `0x96368628b679a459FE69815bacCa5CB0232AC397`, version 2, same
+token and signing domain, 300 s.
+
+**The signer was not called, and no transaction exists**
+
+- The script printed: "signed: nothing. The signer was called 0 time(s) and
+  the chain was read 0 time(s)". Had either count been above zero it would
+  have exited with an error; it exited 0, both for the run of 20 and for the
+  three quoted again.
+- No key was loaded. The script reads no env file, and it does not start
+  with `EVM_PRIVATE_KEY` or `EVM_PRIVATE_KEY_MAINNET` set. It was run with
+  neither.
+- No mainnet wallet exists to have sent anything. `.env.mainnet` has not
+  been created, and neither has `mainnet.ledger.jsonl`; both were checked
+  absent after the quotes.
+- The address the adapter was built around is the zero address, which no
+  key signs for.
+- A quote is one HTTP GET with no payment header. The requests carried
+  nothing beyond the URL.
+
+**Surprised us**
+
+- **Mainnet has real services at a fraction of a cent.** On the test
+  network the directory mostly listed demos. Here 20 services at 0.05 USDC
+  or less came back from one question, most at half a cent or less, and
+  the directory has more.
+- **Every seller that answered stated the right signing domain.** After
+  3.1 the worry was that sellers might state the test network's name for the
+  token. All four quoted in detail state `USD Coin`, version `2`.
+- **A third of the listings want POST.** Seven of 20 are listed as paid
+  with POST, which this adapter cannot do. Two of them answer a GET with a
+  price anyway; paying that way would buy whatever their GET returns, which
+  may be nothing. They were left out of the three.
+- **Some listed services execute things.** Two listings sell the sending
+  of coins or tokens on the buyer's behalf. A price under the cap says
+  nothing about what a service does once paid. The three chosen only
+  return information.
+- **The directory failed once.** The first run ended with "discovery
+  unavailable: could not reach the discovery service". A minute later it
+  answered. As designed, that was a message and an exit, and nothing else
+  depends on the directory.
+- **Two of the three will need a question.** The weather service and the
+  pool search take query parameters. The unpaid request does not need
+  them, but a paid request without them may pay for an error page. The time
+  service takes none, which makes it the simplest first payment.
+
+**Changed, and why**
+
+- `examples/live/find.ts`: `--network`, the refusal to run with a key, and
+  the counting signer. README: one sentence on it.
+
+**Not changed**
+
+No payment code changed in this task. I1 to I6 hold as before and the nonce
+derivation is untouched.
+
+**Where step 3 stops**
+
+Everything a first real payment needs is in place and none of it has been
+used: the network is a setting and a ledger is bound to it; the caps are
+0.10 per payment and 2.00 in total; recovery on mainnet reads finalised
+blocks; mainnet has its own env file, wallet variable and ledger; and three
+services are quoted. Still to be done by a person before step 4:
+
+1. Make the wallet: `npm run wallet:mainnet`. It prints the address.
+2. Compare the USDC contract address by hand with Circle's page (step 3.1
+   says which page and which row), then send the wallet a small amount of
+   USDC on Base. No ETH is needed: the seller's facilitator pays the gas.
+3. Choose one of the three services.
+4. Sign a mainnet rule for that service's recipient and put its path in
+   `.env.mainnet`.
+
+One thing the project's own rules still say is "test networks and test
+wallets only". That is true of everything up to here and will not be true
+of step 4. It has to be changed on purpose, by the developer, before that
+step starts.

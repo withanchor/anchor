@@ -374,7 +374,11 @@ Other behaviour to know:
   which paid HTTP services exist and keeps those this adapter could pay: the
   `exact` scheme, on that network, in that asset, listed at or below the
   maximum. `npm run find` prints them for Base Sepolia; add `--quote` to ask
-  each seller its price now. A listing is a lead, not a price: it is what a
+  each seller its price now, and `--network base-mainnet` to look on
+  mainnet. The script holds no key and will not run with a wallet variable
+  set; it quotes through an adapter whose signer only counts its calls and
+  throws, and prints the count, which is zero. A listing is a lead, not a
+  price: it is what a
   directory says a seller said earlier, so the filters are applied here
   whatever the directory does with the query, entries that cannot be read
   are skipped, and seller text is cut to one short printable line. Each
