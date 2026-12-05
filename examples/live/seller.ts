@@ -18,6 +18,33 @@ const payTo = process.env.PAY_TO;
 if (!payTo) throw new Error('Set PAY_TO in .env to the address that should receive the test USDC');
 const port = Number(process.env.SELLER_PORT ?? 4021);
 
+// Print what the facilitator answers to every verify and settle call: when the
+// call started, the HTTP status, how long it took, and the whole body. An HTTP
+// 200 from /settle is not a settlement; only the body says whether one was
+// made, so an outcome nobody expected can be read back from this log. What we
+// SEND is never printed: it carries the buyer's signed authorisation.
+const realFetch = globalThis.fetch;
+globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  const call = /\/(verify|settle)$/.exec(url)?.[1];
+  if (!call) return realFetch(input, init);
+  const started = Date.now();
+  console.log(`facilitator: ${new Date(started).toISOString()} ${call} start`);
+  try {
+    const response = await realFetch(input, init);
+    const body = await response
+      .clone()
+      .text()
+      .then((text) => text.replace(/\s+/g, ' ').slice(0, 4000))
+      .catch(() => '<body could not be read>');
+    console.log(`facilitator: ${new Date().toISOString()} ${call} -> ${response.status} in ${Date.now() - started} ms ${body}`);
+    return response;
+  } catch (error) {
+    console.log(`facilitator: ${new Date().toISOString()} ${call} error after ${Date.now() - started} ms: ${(error as Error).message}`);
+    throw error;
+  }
+}) as typeof fetch;
+
 const facilitator = new HTTPFacilitatorClient({ url: process.env.FACILITATOR_URL ?? 'https://x402.org/facilitator' });
 const resourceServer = new x402ResourceServer(facilitator).register(NETWORK, new ExactEvmScheme());
 
