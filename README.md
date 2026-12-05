@@ -93,11 +93,17 @@ the paid URL, and the adapter asks the **chain** what happened, not the seller.
 | Nonce unused, and chain time is past the expiry plus a margin | `failed` (verified): it can never execute |
 | Nonce unused, expiry not reached | stays `unknown`; ask again later |
 
-Three choices make that work after a crash:
+Four choices make that work after a crash:
 
 - **The nonce is derived from the payment reference** (`nonceFor`). Recovery
   recomputes it; nothing has to be saved between signing and sending.
 - **Timestamps are derived from the ledger's intent time**, not the clock.
+- **The validity is recorded with the intent.** An authorisation is valid for
+  `maxValiditySeconds` (default 60). The value in force is written to the
+  ledger's `submitting` line, before anything is signed, and recovery judges
+  the payment by that recorded value. Changing the setting never changes how
+  an open payment is judged. A payment recorded before this was stored is
+  given the old 300 seconds.
 - **Failure is declared on chain time**, read before the final nonce check, so
   a settlement landing just before expiry is not missed.
 
@@ -108,8 +114,8 @@ Other behaviour to know:
 - Any failure before signing is a certain `failed`. Anything after sending that
   lacks a transaction hash is `unknown`, including a plain rejection by the
   seller. That payment resolves to `failed` only once the authorisation
-  expires, up to about five and a half minutes later. This is deliberately
-  conservative and slow.
+  expires: with the default 60-second validity and the 30-second margin,
+  about a minute and a half later. This is deliberately conservative.
 - When the seller says why it refused, that reason is kept as a `reported`
   note on the `unknown` event, cut to one short printable line. It is a record
   of what we were told. It is never used to decide that a payment failed.

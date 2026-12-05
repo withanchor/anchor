@@ -27,6 +27,7 @@ const ledger = new Ledger(process.env.LEDGER_PATH ?? 'live.ledger.jsonl');
 const adapter = new X402Adapter({
   signer: buyer,
   chain: rpcChainReader(process.env.RPC_URL ?? 'https://sepolia.base.org'),
+  ...(process.env.MAX_VALIDITY_SECONDS ? { maxValiditySeconds: Number(process.env.MAX_VALIDITY_SECONDS) } : {}),
   network: NETWORK,
   asset: USDC,
   onDelivered: async (_ref, response) => console.log('delivered:', await response.text()),

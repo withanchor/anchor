@@ -257,6 +257,38 @@ test('ledger: refuses a log in which a payment was submitted twice', () => {
   assert.throws(() => new Ledger(path));
 });
 
+test("the adapter's recovery context is on disk with the intent, and comes back unchanged after a restart", async () => {
+  const first = setup();
+  first.provider.context = { validForSeconds: 60 };
+  first.provider.fault = 'timeout_after_execute';
+
+  // What is on disk at the moment the provider is first called?
+  let onDiskAtSubmit = '';
+  const realSubmit = first.provider.submit.bind(first.provider);
+  first.provider.submit = (req) => {
+    onDiskAtSubmit = readFileSync(first.path, 'utf8');
+    return realSubmit(req);
+  };
+  const { payment } = await first.engine.pay(request(), signed());
+  const intentLine = onDiskAtSubmit.trim().split('\n').map((l) => JSON.parse(l)).find((e) => e.to === 'submitting');
+  assert.deepEqual(intentLine.providerContext, { validForSeconds: 60 }, 'I4: recorded before the provider hears anything');
+  assert.deepEqual(first.provider.contextsSeen, [['submit', { validForSeconds: 60 }]]);
+  first.ledger.close();
+
+  // New process. The adapter's own setting has changed; the recorded one has not.
+  first.provider.context = { validForSeconds: 5 };
+  first.provider.fault = 'none';
+  first.provider.contextsSeen.length = 0;
+  const ledger = new Ledger(first.path);
+  const engine = new Engine({ ledger, provider: first.provider, developerPublicKey: developer.publicKey });
+  await engine.recover();
+  assert.equal(ledger.get(payment.id)!.state, 'completed');
+  assert.deepEqual(first.provider.contextsSeen, [
+    ['getStatus', { validForSeconds: 60 }],
+    ['findSettlement', { validForSeconds: 60 }],
+  ]);
+});
+
 test('a reference is recorded as a verified fact on a final payment, without moving it', async () => {
   const { engine, ledger, provider, path } = setup();
   provider.fault = 'timeout_after_execute';

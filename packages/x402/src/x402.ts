@@ -23,7 +23,7 @@
  * between signing and sending.
  */
 import { createHash } from 'node:crypto';
-import type { ProviderAdapter, ProviderCapabilities, StatusResult, SubmitRequest, SubmitResult } from '@withanchor/core';
+import type { ProviderAdapter, ProviderCapabilities, RecoveryContext, StatusResult, SubmitRequest, SubmitResult } from '@withanchor/core';
 
 type Hex = `0x${string}`;
 
@@ -88,7 +88,13 @@ export interface X402Options {
   /** Token contract the policy's asset refers to on that network. */
   asset: Hex;
   fetch?: typeof fetch;
-  /** Longest an authorisation may stay valid. Also the bound recovery waits for. */
+  /**
+   * Longest an authorisation may stay valid, in seconds. Default 60. A shorter
+   * value means an unpaid payment is confirmed `failed` sooner; it must leave
+   * the seller's facilitator time to broadcast. The value in force is written
+   * to the ledger with each payment's intent, and recovery uses that recorded
+   * value, so changing this setting never changes how an open payment is judged.
+   */
   maxValiditySeconds?: number;
   /** Extra chain time to wait past expiry before declaring failure. */
   expiryMarginSeconds?: number;
@@ -144,6 +150,15 @@ const CLOCK_SKEW_SECONDS = 600;
 /** The settlement is first looked for from this long before the intent time. */
 const LIKELY_SKEW_SECONDS = 5;
 
+export const DEFAULT_MAX_VALIDITY_SECONDS = 60;
+/**
+ * The validity assumed for a payment whose ledger entry records none. Every
+ * payment written before the validity was recorded was signed under the old
+ * default of 300 seconds. Permanent, like the nonce prefix: lowering it could
+ * declare an old payment failed while it can still settle.
+ */
+export const LEGACY_MAX_VALIDITY_SECONDS = 300;
+
 export class X402Adapter implements ProviderAdapter {
   readonly name = 'x402';
   readonly capabilities: ProviderCapabilities = {
@@ -173,10 +188,33 @@ export class X402Adapter implements ProviderAdapter {
     this.chainId = Number(match[1]);
     this.asset = options.asset;
     this.fetch = options.fetch ?? fetch;
-    this.maxValiditySeconds = options.maxValiditySeconds ?? 300;
+    this.maxValiditySeconds = options.maxValiditySeconds ?? DEFAULT_MAX_VALIDITY_SECONDS;
+    if (!Number.isInteger(this.maxValiditySeconds) || this.maxValiditySeconds <= 0) {
+      throw new Error(`maxValiditySeconds must be a whole number of seconds above zero, got ${options.maxValiditySeconds}`);
+    }
     this.expiryMarginSeconds = options.expiryMarginSeconds ?? 30;
     this.httpTimeoutMs = options.httpTimeoutMs ?? 30_000;
     this.onDelivered = options.onDelivered;
+  }
+
+  /** Stored in the ledger with the intent, before anything is signed or sent. */
+  recoveryContext(): RecoveryContext {
+    return { maxValiditySeconds: this.maxValiditySeconds };
+  }
+
+  /** The validity recorded for a payment, or undefined if its ledger entry has none. */
+  private static recordedValidity(context?: RecoveryContext): number | undefined {
+    const value = context?.maxValiditySeconds;
+    return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : undefined;
+  }
+
+  /**
+   * The longest a payment's authorisation can have been valid for: what the
+   * ledger recorded, or for an entry with no record, the larger of the old
+   * default and today's setting.
+   */
+  private validityBound(context?: RecoveryContext): number {
+    return X402Adapter.recordedValidity(context) ?? Math.max(LEGACY_MAX_VALIDITY_SECONDS, this.maxValiditySeconds);
   }
 
   async submit(request: SubmitRequest): Promise<SubmitResult> {
@@ -216,7 +254,8 @@ export class X402Adapter implements ProviderAdapter {
 
     // ---- Phase 2: sign. Every value is derived from the reference and the intent time.
     const intent = seconds(request.intentAt);
-    const validity = Math.min(choice.maxTimeoutSeconds, this.maxValiditySeconds);
+    // Never sign for longer than the ledger says, or recovery could give up too early.
+    const validity = Math.min(choice.maxTimeoutSeconds, X402Adapter.recordedValidity(request.context) ?? this.maxValiditySeconds);
     const authorization = {
       from: this.signer.address,
       to: choice.payTo as Hex,
@@ -278,7 +317,7 @@ export class X402Adapter implements ProviderAdapter {
     );
   }
 
-  async getStatus(reference: string, intentAt: string): Promise<StatusResult> {
+  async getStatus(reference: string, intentAt: string, context?: RecoveryContext): Promise<StatusResult> {
     const nonce = nonceFor(reference);
     const used = () => this.chain.authorizationUsed(this.asset, this.signer.address, nonce);
     const completed: StatusResult = { status: 'completed', providerRef: `eip3009:${nonce}` };
@@ -286,8 +325,8 @@ export class X402Adapter implements ProviderAdapter {
     if (await used()) return completed;
 
     // Could it still execute? Only chain time counts, and only past the widest
-    // expiry this adapter could have signed, plus a margin.
-    const deadline = seconds(intentAt) + this.maxValiditySeconds + this.expiryMarginSeconds;
+    // expiry this payment could have been signed with, plus a margin.
+    const deadline = seconds(intentAt) + this.validityBound(context) + this.expiryMarginSeconds;
     if ((await this.chain.latestBlockTime()) <= deadline) return { status: 'not_found' };
 
     // Expired. Look once more AFTER reading the time, so a settlement that
@@ -302,12 +341,12 @@ export class X402Adapter implements ProviderAdapter {
    * The transaction can only sit between the signing and the expiry, so the
    * likely range is searched first and the clock-skew allowance second.
    */
-  async findSettlement(reference: string, intentAt: string): Promise<string | undefined> {
+  async findSettlement(reference: string, intentAt: string, context?: RecoveryContext): Promise<string | undefined> {
     const nonce = nonceFor(reference);
     const intent = seconds(intentAt);
     const find = (from: number, to: number) => this.chain.findAuthorizationUse(this.asset, this.signer.address, nonce, from, to);
     return (
-      (await find(intent - LIKELY_SKEW_SECONDS, intent + this.maxValiditySeconds)) ??
+      (await find(intent - LIKELY_SKEW_SECONDS, intent + this.validityBound(context))) ??
       (await find(intent - CLOCK_SKEW_SECONDS, intent - LIKELY_SKEW_SECONDS - 1))
     );
   }

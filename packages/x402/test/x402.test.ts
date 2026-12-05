@@ -23,8 +23,8 @@ import { paymentMiddleware } from '@x402/express';
 import express from 'express';
 import { verifyTypedData } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { AUTHORIZATION_TYPES, nonceFor, X402Adapter, type ChainReader } from '../src/index.ts';
-import { Engine, Ledger, signPolicy, type PaymentRequest } from '@withanchor/core';
+import { AUTHORIZATION_TYPES, nonceFor, X402Adapter, type ChainReader, type X402Options } from '../src/index.ts';
+import { Engine, Ledger, signPolicy, type Payment, type PaymentRequest } from '@withanchor/core';
 
 const NETWORK = 'eip155:84532';
 const USDC = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
@@ -199,7 +199,11 @@ const request = (over: Partial<PaymentRequest> = {}): PaymentRequest => ({
   ...over,
 });
 
-function setup(path = join(mkdtempSync(join(tmpdir(), 'x402-')), 'x402.ledger.jsonl')) {
+/** Chain time, in seconds, at which the ledger recorded the intent to pay. */
+const intentOf = (payment: Payment) => Math.floor(Date.parse(payment.history.find((e) => e.to === 'submitting')!.at) / 1000);
+const MARGIN = 30; // the adapter's default expiry margin
+
+function setup(path = join(mkdtempSync(join(tmpdir(), 'x402-')), 'x402.ledger.jsonl'), adapterOptions: Partial<X402Options> = {}) {
   const delivered: string[] = [];
   const adapter = new X402Adapter({
     signer: buyer,
@@ -209,6 +213,7 @@ function setup(path = join(mkdtempSync(join(tmpdir(), 'x402-')), 'x402.ledger.js
     fetch: countingFetch,
     httpTimeoutMs: 250,
     onDelivered: async (_ref, response) => void delivered.push(await response.text()),
+    ...adapterOptions,
   });
   const ledger = new Ledger(path);
   const engine = new Engine({ ledger, provider: adapter, developerPublicKey: developer.publicKey, submitTimeoutMs: 1000 });
@@ -312,7 +317,11 @@ test('facilitator times out BEFORE broadcasting: stays unknown until expiry, the
   await engine.recover();
   assert.equal(payment.state, 'unknown', 'a timeout with no transaction is not a failure while it could still settle');
 
-  chain.now += 300 + 30 + 1; // past the widest expiry plus the margin, in chain time
+  chain.now = intentOf(payment) + 60 + MARGIN; // the last moment it is still an open question, in chain time
+  await engine.recover();
+  assert.equal(payment.state, 'unknown');
+
+  chain.now += 1; // past the default 60-second validity plus the margin
   await engine.recover();
   assert.equal(payment.state, 'failed');
   assert.equal(payment.history.at(-1)!.source, 'verified');
@@ -333,7 +342,7 @@ test("the seller's refusal reason is recorded as a reported note, and does not d
   await engine.recover();
   assert.equal(payment.state, 'unknown', 'the reason must not be used to declare failure');
 
-  chain.now += 300 + 30 + 1;
+  chain.now = intentOf(payment) + 60 + MARGIN + 1;
   await engine.recover();
   assert.equal(payment.state, 'failed');
   assert.equal(payment.history.at(-1)!.source, 'verified');
@@ -373,6 +382,67 @@ test("the seller's reason is untrusted text: it is kept printable, on one line a
   assert.match(note, /seller's reason: line one\?line two\?x+$/);
   assert.ok(!/[^\x20-\x7E]/.test(note));
   assert.ok(note.length < 300);
+});
+
+test('the authorisation is signed for the configured validity, 60 seconds unless told otherwise', async () => {
+  const signedFor = async (adapterOptions: Partial<X402Options>) => {
+    const { engine } = setup(undefined, adapterOptions);
+    const { payment } = await engine.pay(request(), policy());
+    const { validAfter, validBefore } = facilitator.lastPayload!.payload.authorization;
+    assert.equal(Number(validAfter), intentOf(payment) - 600);
+    return { seconds: Number(validBefore) - intentOf(payment), recorded: payment.providerContext };
+  };
+  assert.deepEqual(await signedFor({}), { seconds: 60, recorded: { maxValiditySeconds: 60 } });
+  assert.deepEqual(await signedFor({ maxValiditySeconds: 120 }), { seconds: 120, recorded: { maxValiditySeconds: 120 } });
+  // The seller's own limit (300 seconds in the official SDK) still caps it.
+  assert.deepEqual(await signedFor({ maxValiditySeconds: 900 }), { seconds: 300, recorded: { maxValiditySeconds: 900 } });
+  assert.throws(() => setup(undefined, { maxValiditySeconds: 0 }), /maxValiditySeconds/);
+  assert.throws(() => setup(undefined, { maxValiditySeconds: 1.5 }), /maxValiditySeconds/);
+});
+
+test('recovery judges a payment by the validity recorded with its intent, not by the current setting', async () => {
+  const first = setup(undefined, { maxValiditySeconds: 300 });
+  facilitator.mode = 'hang_before_execute';
+  const { payment } = await first.engine.pay(request(), policy());
+  assert.equal(payment.state, 'unknown');
+  first.ledger.close();
+
+  // Restart with a much shorter setting while that payment is still open.
+  const second = setup(first.path, { maxValiditySeconds: 60 });
+  const reloaded = second.ledger.get(payment.id)!;
+  assert.deepEqual(reloaded.providerContext, { maxValiditySeconds: 300 });
+
+  chain.now = intentOf(reloaded) + 60 + MARGIN + 1; // the new setting would call this expired
+  await second.engine.recover();
+  assert.equal(reloaded.state, 'unknown', 'it was signed for 300 seconds and can still settle');
+
+  chain.execute(facilitator.lastPayload!.payload.authorization); // and it does settle, late
+  chain.now = intentOf(reloaded) + 300 + MARGIN + 1;
+  await second.engine.recover();
+  assert.equal(reloaded.state, 'completed');
+  assert.equal(chain.transfers, 1);
+});
+
+test('a payment recorded before the validity was stored is given the old 300 seconds', async () => {
+  const first = setup();
+  const id = randomUUID();
+  first.ledger.create(id, request());
+  first.ledger.transition(id, 'authorized', 'reported', { policyId: 'pol_x402', policyVersion: 1 });
+  first.ledger.transition(id, 'submitting', 'reported', { provider: 'x402' }); // as older versions wrote it
+  first.ledger.close();
+
+  const second = setup(first.path); // today's default is 60
+  const payment = second.ledger.get(id)!;
+  assert.equal(payment.providerContext, undefined);
+
+  chain.now = intentOf(payment) + 300 + MARGIN;
+  await second.engine.recover();
+  assert.equal(payment.state, 'unknown');
+
+  chain.now += 1;
+  await second.engine.recover();
+  assert.equal(payment.state, 'failed');
+  assert.equal(httpCalls, 0);
 });
 
 test('a late settlement just before expiry is still found', async () => {

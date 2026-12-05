@@ -5,6 +5,7 @@
  * and a status query is authoritative. Real providers may be neither. The
  * first job of a real adapter is to find out, and set `capabilities` honestly.
  */
+import type { RecoveryContext } from '../ledger.ts';
 import type { ProviderAdapter, ProviderCapabilities, StatusResult, SubmitRequest, SubmitResult } from '../provider.ts';
 
 export type Fault =
@@ -30,6 +31,7 @@ export class MockProvider implements ProviderAdapter {
 
   async submit(request: SubmitRequest): Promise<SubmitResult> {
     this.submitCalls += 1;
+    this.contextsSeen.push(['submit', request.context]);
     switch (this.fault) {
       case 'decline':
         return { outcome: 'declined', reason: 'insufficient test funds' };
@@ -43,7 +45,17 @@ export class MockProvider implements ProviderAdapter {
     }
   }
 
-  async getStatus(reference: string, _intentAt?: string): Promise<StatusResult> {
+  /** Set to have the engine store a recovery context with each intent. */
+  context?: RecoveryContext;
+  /** Every context the engine handed back, in order, tagged by the call it came with. */
+  readonly contextsSeen: Array<[call: 'submit' | 'getStatus' | 'findSettlement', context: RecoveryContext | undefined]> = [];
+
+  recoveryContext(): RecoveryContext | undefined {
+    return this.context;
+  }
+
+  async getStatus(reference: string, _intentAt?: string, context?: RecoveryContext): Promise<StatusResult> {
+    this.contextsSeen.push(['getStatus', context]);
     return this.executions.has(reference)
       ? { status: 'completed', providerRef: `mock_${reference.slice(0, 8)}` }
       : { status: 'not_found' };
@@ -52,7 +64,8 @@ export class MockProvider implements ProviderAdapter {
   /** Set to make the reference lookup fail, as a flaky provider would. */
   settlementLookupFails = false;
 
-  async findSettlement(reference: string, _intentAt?: string): Promise<string | undefined> {
+  async findSettlement(reference: string, _intentAt?: string, context?: RecoveryContext): Promise<string | undefined> {
+    this.contextsSeen.push(['findSettlement', context]);
     if (this.settlementLookupFails) throw new Error('mock: reference lookup unavailable');
     return this.executions.has(reference) ? `mocktx_${reference.slice(0, 8)}` : undefined;
   }

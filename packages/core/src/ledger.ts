@@ -36,6 +36,14 @@ export interface PaymentRequest {
  */
 export type FactKind = 'reference';
 
+/**
+ * Small, flat values an adapter will need again to recover a payment after a
+ * crash, such as how long its authorisation was valid for. The engine stores
+ * them in the `submitting` event, on disk before the provider is called, and
+ * hands them back on recovery. Never put a secret in here.
+ */
+export type RecoveryContext = Readonly<Record<string, string | number | boolean>>;
+
 export interface LedgerEvent {
   seq: number;
   at: string;
@@ -50,6 +58,8 @@ export interface LedgerEvent {
   policyId?: string;
   policyVersion?: number;
   provider?: string;
+  /** Present on the `submitting` event when the adapter supplied one. */
+  providerContext?: RecoveryContext;
   providerRef?: string;
   note?: string;
 }
@@ -61,6 +71,8 @@ export interface Payment {
   policyId?: string;
   policyVersion?: number;
   provider?: string;
+  /** What the adapter asked to have back on recovery, as recorded with the intent. */
+  providerContext?: RecoveryContext;
   /** The most recent reference, reported or verified. */
   providerRef?: string;
   /** The provider's reference for the settled payment, confirmed by the provider or chain. */
@@ -147,6 +159,7 @@ export class Ledger {
     payment.policyId = event.policyId ?? payment.policyId;
     payment.policyVersion = event.policyVersion ?? payment.policyVersion;
     payment.provider = event.provider ?? payment.provider;
+    payment.providerContext = event.providerContext ?? payment.providerContext;
     payment.providerRef = event.providerRef ?? payment.providerRef;
     payment.history.push(event);
   }
@@ -183,7 +196,7 @@ export class Ledger {
     paymentId: string,
     to: State,
     source: Source,
-    extra: Partial<Pick<LedgerEvent, 'policyId' | 'policyVersion' | 'provider' | 'providerRef' | 'note'>> = {},
+    extra: Partial<Pick<LedgerEvent, 'policyId' | 'policyVersion' | 'provider' | 'providerContext' | 'providerRef' | 'note'>> = {},
   ): Payment {
     const payment = this.payments.get(paymentId);
     if (!payment) throw new Error(`ledger: no payment ${paymentId}`);

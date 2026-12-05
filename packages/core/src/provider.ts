@@ -4,7 +4,7 @@
  * x402, a wallet API, a mobile-money ramp: each is one adapter implementing
  * this interface. Nothing protocol-specific may leak into the engine.
  */
-import type { PaymentRequest } from './ledger.ts';
+import type { PaymentRequest, RecoveryContext } from './ledger.ts';
 
 export interface SubmitRequest extends PaymentRequest {
   /**
@@ -18,6 +18,12 @@ export interface SubmitRequest extends PaymentRequest {
    * this value, never from the clock, so recovery can recompute it.
    */
   intentAt: string;
+  /**
+   * What `recoveryContext()` returned for this payment, exactly as it was
+   * written to the ledger. An adapter must act on these values, not on its
+   * current settings, so that recovery sees what submit saw.
+   */
+  context?: RecoveryContext;
 }
 
 export type SubmitResult =
@@ -50,7 +56,16 @@ export interface ProviderAdapter {
    * the adapter must return `declined` only when it is certain nothing moved.
    */
   submit(request: SubmitRequest): Promise<SubmitResult>;
-  getStatus(reference: string, intentAt: string): Promise<StatusResult>;
+  /**
+   * Optional. Settings this adapter must see again, unchanged, when it
+   * recovers a payment: anything that decides when the payment can no longer
+   * execute. Called once per payment, before the intent is recorded. The
+   * engine stores the result with the intent and passes it back to `submit`,
+   * `getStatus` and `findSettlement`. A payment recorded before an adapter
+   * supplied a context comes back with none.
+   */
+  recoveryContext?(): RecoveryContext | undefined;
+  getStatus(reference: string, intentAt: string, context?: RecoveryContext): Promise<StatusResult>;
   /**
    * Optional. Once a payment is known to be completed, look up the provider's
    * own reference for it (for x402: the transaction hash). Read-only: it sends
@@ -58,5 +73,5 @@ export interface ProviderAdapter {
    * the SDK was told earlier, because the engine records it as `verified`.
    * Return undefined when it cannot be found; the payment is complete either way.
    */
-  findSettlement?(reference: string, intentAt: string): Promise<string | undefined>;
+  findSettlement?(reference: string, intentAt: string, context?: RecoveryContext): Promise<string | undefined>;
 }

@@ -74,13 +74,18 @@ export class Engine {
     }
     this.ledger.transition(id, 'authorized', 'reported', { policyId: policy.id, policyVersion: policy.version });
 
-    // I4: this line is on disk before the provider hears anything.
-    const intent = this.ledger.transition(id, 'submitting', 'reported', { provider: this.provider.name });
+    // I4: this line is on disk before the provider hears anything. It carries
+    // whatever the adapter will need to see again if this process dies.
+    const context = this.provider.recoveryContext?.();
+    const intent = this.ledger.transition(id, 'submitting', 'reported', {
+      provider: this.provider.name,
+      ...(context ? { providerContext: context } : {}),
+    });
     const intentAt = intent.history.at(-1)!.at;
 
     try {
       const result = await withTimeout(
-        this.provider.submit({ ...request, reference: id, intentAt }),
+        this.provider.submit({ ...request, reference: id, intentAt, context }),
         this.submitTimeoutMs,
       );
       if (result.outcome === 'declined') {
@@ -118,7 +123,10 @@ export class Engine {
     this.settlementTried.add(payment.id);
     const intentAt = payment.history.find((e) => e.to === 'submitting')!.at;
     try {
-      const reference = await withTimeout(this.provider.findSettlement(payment.id, intentAt), this.submitTimeoutMs);
+      const reference = await withTimeout(
+        this.provider.findSettlement(payment.id, intentAt, payment.providerContext),
+        this.submitTimeoutMs,
+      );
       if (reference) this.ledger.recordReference(payment.id, reference);
     } catch {
       // The payment is complete with or without its reference.
@@ -145,7 +153,7 @@ export class Engine {
       const intentAt = payment.history.find((e) => e.to === 'submitting')!.at;
       let status;
       try {
-        status = await withTimeout(this.provider.getStatus(payment.id, intentAt), this.submitTimeoutMs);
+        status = await withTimeout(this.provider.getStatus(payment.id, intentAt, payment.providerContext), this.submitTimeoutMs);
       } catch {
         continue; // still unknown; try again on the next run
       }
