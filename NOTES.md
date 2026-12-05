@@ -460,3 +460,140 @@ too, and no file search finds it.
 **Changed, and why**
 
 No code. Repository-local git identity, and the commit rewritten once more.
+
+
+---
+
+## 2026-12-05 — Five changes that came out of the first live runs
+
+Each is one commit. Tests went from 33 to 55, all offline; typecheck clean.
+
+**Tried, and what changed**
+
+1. **Verified transaction hash** (`55f51a1`). After recovery marks a payment
+   `completed`, the engine asks the adapter for the provider's own reference
+   and stores it as a `verified` fact. For x402 that is the transaction in
+   which the token contract logged `AuthorizationUsed` for the payment's
+   nonce, read from the chain. The seller's word is not used. A failed lookup
+   never holds up completion; it is tried again after a restart.
+2. **Seller's refusal reason** (`3d00c3b`). When the seller answers without a
+   settlement transaction, its stated reason goes into the note of the
+   `unknown` event, as `reported`. It never decides the outcome. Seller text
+   is cut to one short printable line before it reaches the ledger.
+3. **Validity configurable, default 60 s** (`3a57926`). It was 300. An unpaid
+   payment is now confirmed `failed` about 90 s after intent.
+4. **Test-only crash switch** (`586159d`). `EngineOptions.testCrashAfterIntent`
+   is called once the intent is on disk and before the provider is called.
+   `npm run pay -- --crash-after-intent` exits there with code 86.
+5. **Delivery tracked apart from payment** (`0f527c7`). A `delivery` fact,
+   reported by the SDK when the goods arrive. `paidNotDelivered(payment)`
+   names the case found live. No redelivery.
+
+**Surprised us**
+
+- A final payment could not learn anything new. `completed` is terminal (I2),
+  so a transaction hash found afterwards had nowhere to go. The ledger now
+  has *facts*: lines with a `kind` that name the payment's current state on
+  both sides and never pass through the state machine. A fact cannot move a
+  payment, a reference must be `verified`, and a delivery must be `reported`,
+  so a delivery can never be read as proof of payment.
+- Change 3 had a trap. Recovery declares `failed` once "validity + margin" of
+  chain time has passed. If that setting were lowered while a payment signed
+  for 300 s was open, recovery would call it failed while it could still
+  settle. So the validity in force is written into the `submitting` line,
+  before anything is signed, and recovery judges the payment by the recorded
+  value. An entry with no record, from before this change, gets the old 300 s.
+  This needed a small addition to the adapter interface (`recoveryContext`).
+- The transaction-hash search is constrained by the public RPC: `eth_getLogs`
+  spans at most 200 blocks, and Base Sepolia makes about five blocks a
+  second, so one call covers 40 seconds. The search finds its starting block
+  by timestamp and walks forward in 200-block steps.
+- A delivery handler that threw used to turn a settled payment into
+  `unknown` and lose the transaction hash from the same response. It now
+  means "not delivered" and nothing else.
+- Two tests compared chain time against the wall clock and could fail when a
+  test straddled a second. They now pin the exact second from the ledger.
+
+**Not changed**
+
+No transition was added or removed, and I1 to I6 hold as before. The nonce
+derivation is untouched.
+
+**Found, not fixed**
+
+The ledger does not record which wallet signed a payment. Recovery asks the
+chain about the wallet the adapter holds *now*. Started with a different key
+while a payment is open, it would look at the wrong wallet and, after the
+expiry, could call a settled payment `failed`. The same remedy as change 3
+would work: record the payer with the intent and refuse to judge a payment
+signed by another wallet.
+
+---
+
+## 2026-12-05 — Live reruns on Base Sepolia, part 1: the three that need no funds
+
+Fresh wallets, so everything here can be published:
+
+- Buyer (test wallet): `0x9F94B7aED9c5AB560751083b1dD974a037d57d09`
+- Recipient (throwaway, key discarded): `0x5085249D9cf732f9B54cCd7991A5799Ef86F509e`
+- New ledger file: `public.ledger.jsonl`
+
+The buyer was still empty, so these ran first. Times are UTC.
+
+**Tried**
+
+```
+node examples/live/new-wallet.ts                     # after setting the old .env aside
+node --env-file=.env examples/live/seller.ts         # left running
+PAY_TO=0x000000000000000000000000000000000000dEaD node --env-file=.env examples/live/pay.ts
+node --env-file=.env examples/live/pay.ts            # empty wallet
+node --env-file=.env examples/live/pay.ts --crash-after-intent
+node --env-file=.env examples/live/pay.ts --recover
+```
+
+**Happened**
+
+Wrong recipient (the buyer's policy authorises a different address from the
+one the seller asks for). Failed before anything was signed, 0.24 s after intent:
+
+```
+08:06:57.192  authorized -> submitting  reported
+08:06:57.430  submitting -> failed      reported  seller asks to pay 0x5085…509e, but 0x0000…dEaD was authorised
+```
+
+Empty wallet. The seller's reason is now on record, and the payment was
+confirmed failed 91 s after intent (5 min 35 s in the first run):
+
+```
+08:07:07.862  authorized -> submitting  reported
+08:07:13.135  submitting -> unknown     reported  seller answered HTTP 402 without a settlement transaction; seller's reason: invalid_exact_evm_insufficient_balance
+08:08:39.047  unknown    -> failed      verified  authorisation expired without being used
+```
+
+Crash switch. The process exited with code 86 and the ledger's last line was
+the intent, carrying `"providerContext":{"maxValiditySeconds":60}`. Nothing
+had been signed or sent. Recovery could not know that, so it waited:
+
+```
+08:08:47.823  authorized -> submitting  reported
+              (process exits, code 86)
+08:08:49.563  submitting -> unknown     reported  interrupted before the provider answered   (by --recover)
+08:10:20.522  unknown    -> failed      verified  authorisation expired without being used
+```
+
+No USDC moved in any of the three. All three show `delivered: no`.
+
+**Surprised us**
+
+- The real facilitator's reason for an empty wallet is
+  `invalid_exact_evm_insufficient_balance`. The first run could only guess.
+- That refusal took 5.3 s to come back, slower than a successful settlement.
+- A crash with nothing sent costs the same 90 s wait as a refused payment.
+  From the ledger alone the two are indistinguishable until the expiry, which
+  is the point of recording intent first.
+
+**Next**
+
+The funded experiments: a normal payment, a buyer killed after the request
+has left, and a seller killed mid-settlement. They wait for test USDC in the
+new buyer wallet.
