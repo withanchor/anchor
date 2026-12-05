@@ -57,9 +57,19 @@ app.use(
         description: 'A paid test report',
         mimeType: 'application/json',
       },
+      // Five times the price, for showing a spending rule refuse something.
+      'GET /premium': {
+        accepts: [{ scheme: 'exact', price: '$0.05', network: NETWORK, payTo }],
+        description: 'A dearer paid test report',
+        mimeType: 'application/json',
+      },
     },
     resourceServer,
   ),
 );
 app.get('/report', (_req, res) => res.json({ report: 'paid content', at: new Date().toISOString() }));
-app.listen(port, () => console.log(`seller: http://localhost:${port}/report costs 0.01 test USDC, paid to ${payTo}`));
+app.get('/premium', (_req, res) => res.json({ report: 'premium paid content', at: new Date().toISOString() }));
+app.listen(port, () => {
+  console.log(`seller: http://localhost:${port}/report costs 0.01 test USDC, paid to ${payTo}`);
+  console.log(`seller: http://localhost:${port}/premium costs 0.05 test USDC, paid to ${payTo}`);
+});

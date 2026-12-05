@@ -12,8 +12,11 @@ live experiment listed below has been run by hand through x402.org on Base
 Sepolia with test USDC, once or twice each, including a buyer and a seller
 killed mid-settlement. A chaos run then made 30 payments and killed the buyer
 or the seller at a random moment in each: 22 completed, 8 failed, and the
-chain showed exactly 22 transfers, with no duplicate and none lost (see
-`NOTES.md`). No real funds have been touched.**
+chain showed exactly 22 transfers, with no duplicate and none lost. An agent
+connected to the payment server has since paid for a URL and received it,
+been refused one priced over its rule, and had the server killed under it
+mid-payment and the payment resolved from the chain on restart: one
+transfer, none, one (see `NOTES.md`). No real funds have been touched.**
 
 ## Run it
 
@@ -165,6 +168,12 @@ npm run policy -- create --asset USDC --max-per-payment 10000 --max-total 50000 
                          --destination 0xRecipient --expires-in 1h
 node --env-file=.env packages/mcp/src/main.ts
 ```
+
+To try it against something, the local seller (`npm run seller`) has two
+paid pages: `http://localhost:4021/report` at 0.01 test USDC and
+`http://localhost:4021/premium` at 0.05. With the rule above the agent can
+buy the first and is refused the second. Register the server with your MCP
+client the way that client documents; it starts the command above itself.
 
 Settings, from the environment (`.env.example` lists them):
 
@@ -339,6 +348,11 @@ show up as `unknown` then `failed` in the first experiment.
   calls it again after an answer it did not like, or after its own timeout,
   pays again, within the rule's budget. The engine's promise is that one
   payment is never sent twice, not that an agent never asks twice.
+- **An agent whose `pay` call dies learns nothing.** If the server is killed
+  while a payment is open, the agent sees a closed connection: no state, no
+  reference, no warning. The restarted server resolves the payment from the
+  chain, but there is no tool for asking what became of it, so the agent
+  cannot tell a payment that went through from one that did not.
 - **The payment server is a prototype.** Standard input and output only, one
   network (Base Sepolia), one asset (test USDC), a wallet key in an
   environment file, and no authentication of whoever is on the other end of

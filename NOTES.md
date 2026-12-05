@@ -1412,3 +1412,179 @@ Every package is still `private`.
   official SDK's. A real agent connects in task 1.5.
 - The network, the asset and the RPC default are constants in
   `config.ts`. Step 3.1 of the plan makes the network a setting.
+
+
+---
+
+## 2026-12-05 — Step 1.5: first agent-initiated payments on Base Sepolia
+
+An agent, connected to the payment server as an MCP client, quoted a paid
+URL, paid for it and got the content; was refused a dearer one; and had the
+server killed under it in the middle of a third payment, which the restarted
+server then resolved from the chain. Two transfers on chain for three
+requests: one, none, one.
+
+**Tried**
+
+```
+npm run policy -- create --asset USDC --max-per-payment 10000 --max-total 50000 \
+                         --destination 0x5085249D9cf732f9B54cCd7991A5799Ef86F509e \
+                         --agent coding-agent --expires-in 12h
+node --env-file=.env examples/live/seller.ts     # now with a second paid page
+node --env-file=.env packages/mcp/src/main.ts    # started by the agent's app, not by hand
+```
+
+- The seller got a second page, `GET /premium` at 0.05 test USDC, five times
+  the rule's limit per payment, so that "priced over the limit" is a real,
+  dearer product and not a made-up number.
+- The rule: 0.01 USDC per payment, 0.05 in total, one recipient, 12 hours.
+- A rehearsal first: the real server process over standard input and output,
+  driven by the official MCP client SDK from a scratch script.
+- Then the agent: a coding agent in a session of its own, with the server
+  registered under the name `anchor`, given the requests in plain words. It
+  was told to call `pay` once per request and never again.
+- For the third request a scratch script watched the seller's log and killed
+  every payment server process as soon as the seller's settle call had
+  started. The scratch scripts are not kept.
+- The chain was read from the token contract, not from the ledger: every
+  transfer of test USDC out of the buyer from the block before the run to
+  the head, 200 blocks per call.
+
+**Happened**
+
+The agent's three requests, with a fresh ledger:
+
+| # | Asked for | The agent was told | Ledger | On chain |
+|---|---|---|---|---|
+| 1 | `/report`, at most 0.01 | `submitted`, delivered, the content | `completed`, verified | one transfer, [0x648aa5f1…](https://sepolia.basescan.org/tx/0x648aa5f1cdb0ba1799b11d7a03cb19d6fb277c8532b58b0705b56881d27f181a) |
+| 2 | `/premium` (0.05), at most 0.05 | `rejected`, "amount is above the per-payment limit", "Refused before anything was signed. Nothing was paid." | `created -> rejected` | none |
+| 3 | `/report` again, server killed mid-payment | "Connection closed" and nothing else | `submitting`, then after the restart `unknown -> completed`, verified | one transfer, [0xa445c15f…](https://sepolia.basescan.org/tx/0xa445c15f0ca95326ee1b744f71ed077d1700943bfc5ece3e32ae8761d97d9c96) |
+
+1. Paid and delivered, `abad3d73`. The agent called `quote`, read 0.01 USDC,
+   then `pay` with a maximum of `"0.01"`.
+
+   ```
+   10:06:18.276  created                    reported  (price 10000, maximum 10000)
+   10:06:18.291  created    -> authorized   reported
+   10:06:18.295  authorized -> submitting   reported
+   10:06:20.120  (delivery)                 reported
+   10:06:20.123  submitting -> submitted    reported  0x648aa5f1…
+   10:06:20.782  submitted  -> completed    verified  eip3009:0x3b9233eb…
+   10:06:23.966  (reference)                verified  0x648aa5f1…
+   ```
+
+   The answer the agent got had `"delivered": true` and the seller's JSON as
+   `content`. The chain's confirmation was in the ledger 0.66 s after the
+   answer, with no further tool call.
+
+2. Refused, `cd52717f`. `quote` said 0.05 USDC; the agent asked to pay at
+   most `"0.05"`, so its own maximum did not stop it. The rule did.
+
+   ```
+   10:06:28.079  created                    reported  (price 50000, maximum 50000)
+   10:06:28.084  created    -> rejected     reported  amount is above the per-payment limit
+   ```
+
+   The seller's log has no verify and no settle call between 10:06:20 and
+   10:10:46. Nothing was signed and the facilitator was never asked.
+
+3. Killed and recovered, `35a23729`.
+
+   ```
+   10:10:46.950  created                    reported
+   10:10:46.954  created    -> authorized   reported
+   10:10:46.958  authorized -> submitting   reported
+   10:10:46.978  seller: verify start
+   10:10:47.711  seller: verify -> valid
+   10:10:47.712  seller: settle start
+   10:10:47.980  PAYMENT SERVER KILLED
+   10:10:48.370  seller: settle -> success, 0xa445c15f…   (transfer in the block of 10:10:48)
+                 the agent's pay call ends: "Connection closed"
+   10:11:25      the agent's app starts the server again, for the agent's next call (a quote)
+   10:11:26.553  submitting -> unknown      reported  interrupted before the provider answered
+   10:11:27.157  unknown    -> completed    verified  eip3009:0x1a43cdd1…
+   10:11:30.793  (reference)                verified  0xa445c15f…
+   ```
+
+   `delivered: no`. Paid, not delivered. The recovery was finished before
+   the restarted server answered its first call. The hash the engine found
+   on chain by itself is the one in the seller's log.
+
+**Checked on chain**
+
+| | |
+|---|---|
+| Blocks read | 67711859 to 67718232 (from before request 1 to after the recovery) |
+| Transfers out of the buyer | 2, both of 10000 units to the rule's recipient |
+| Their hashes | the two in the table above, and no other |
+| Completed payments in the ledger | 2 |
+| Rejected | 1 |
+| Buyer balance | 19,680,000 to 19,660,000 units |
+| Recipient balance | 320,000 to 340,000 units |
+
+The rehearsal before it, with the official client in place of the agent and
+ledgers of its own, gave the same three results: paid and delivered
+([0x6155a881…](https://sepolia.basescan.org/tx/0x6155a8814d9ed123d45a9c3e629a0cfb122bb8002816cbc4025be158872d46e7)),
+refused, and killed about 120 ms into the settle call then recovered on restart
+([0x4dbf2d45…](https://sepolia.basescan.org/tx/0x4dbf2d45b0f24dbd7a609b5a7a7d85aba0125145e9d9cf9fea42fbcc8b409252)).
+Two transfers in blocks 67709800 to 67711859, buyer 19,700,000 to 19,680,000.
+Step 1 spent 0.04 test USDC in all.
+
+No live result disagreed with the offline tests, so no test was added.
+
+**Surprised us**
+
+- **Connecting the server was the hard part.** Registered through a
+  project-level MCP configuration file, the server made the agent's app
+  refuse to start any session in the folder: it wanted the folder approved
+  as trusted, and never showed anything to approve. Registered instead in
+  the user's own configuration for this one project, it loaded at once. More
+  time went on this than on the payments.
+- **The agent's own permission layer refused the third payment** when the
+  request reached it as a message from another session and not from its
+  user. The same request typed by the user went through. That is a second
+  guard, outside Anchor, that we had not counted on. It also means a payment
+  an agent is asked to make by another program may not be made at all.
+- **Two payment server processes were running on the one ledger** when the
+  kill landed. The script found and killed both. Only one of them had
+  written anything; what started the other was not established. The README
+  says one process per ledger file and nothing enforces it. Who starts the
+  server, and how many times, is the agent's app's decision, not ours.
+- **Nobody restarted the server.** The agent's app started it again by
+  itself, 37 s after the kill, when the agent next called a tool. The
+  payment was resolved before that call was answered. "Restart" here was not
+  a step anyone took.
+- **A killed payment looks like nothing to the agent.** It got the words
+  "Connection closed": no state, no reference, no "do not pay again". Its
+  0.01 USDC had moved and the content had not arrived. It did not pay a
+  second time only because it had been told not to. Every warning the `pay`
+  tool gives is in an answer, and a dead server gives no answer. After the
+  restart the agent still could not find out: there is no tool that says
+  what became of a payment.
+- **The kill landed 268 ms into the settle call**, not the 100 ms asked for.
+  Watching a log file from another process is that coarse. It was still
+  well inside the settle call (658 ms), and the outcome is the one the chaos
+  run found for a buyer killed there: the seller settles anyway.
+
+**Changed, and why**
+
+- `examples/live/seller.ts`: the second paid page, `/premium` at 0.05.
+- README: the status paragraph, and the limit about an agent whose `pay`
+  call dies.
+
+**Not changed**
+
+Nothing under `packages/`. The x402 adapter, the engine, the ledger format,
+I1 to I6 and the nonce derivation are as they were. Every package is still
+`private`.
+
+**Still open**
+
+- The agent cannot ask what happened to a payment. A killed `pay` call
+  leaves it knowing nothing, while the ledger knows everything.
+- No idempotency input on `pay`: an agent that asks again pays again, within
+  the budget. With the item above, this is the gap that matters most.
+- Paid, not delivered, again: nothing fetches the content for payment 3.
+- Nothing stops two server processes sharing a ledger file.
+- One agent, one app, one run of each case. The protocol layer has now met
+  two clients: the official SDK's and this agent's app.
