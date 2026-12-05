@@ -1,6 +1,7 @@
 /**
  * The payment server's entry point: an MCP server on stdio with two tools,
- * `quote` and `pay`. Base Sepolia and test USDC only.
+ * `quote` and `pay`, on the network named by ANCHOR_NETWORK (Base Sepolia
+ * and test USDC unless told otherwise).
  *
  *   node --env-file=.env packages/mcp/src/main.ts
  *
@@ -12,9 +13,9 @@
  * and only then begins to serve. It keeps asking on a timer. It ends when its
  * input ends.
  */
-import { decimalFromUnits, Ledger, loadPolicyForStart, PolicyNotUsable } from '@withanchor/core';
-import { rpcChainReader } from '@withanchor/x402';
-import { BASE_SEPOLIA, ConfigError, loadConfig, walletFromEnv } from './config.ts';
+import { decimalFromUnits, Ledger, LedgerNetworkMismatch, loadPolicyForStart, PolicyNotUsable } from '@withanchor/core';
+import { chainReaderFor } from '@withanchor/x402';
+import { ConfigError, loadConfig, walletFromEnv } from './config.ts';
 import { PaymentService } from './service.ts';
 import { runServer } from './stdio.ts';
 
@@ -25,30 +26,35 @@ try {
   const wallet = walletFromEnv(process.env);
   delete process.env.EVM_PRIVATE_KEY; // the signer has it now; nothing else in this process should find it
 
-  const ledger = new Ledger(config.ledgerPath);
+  const { network } = config;
+  const { token } = network;
+
+  // The ledger is bound to the network. One that belongs to another network
+  // is refused here, before anything is served.
+  const ledger = new Ledger(config.ledgerPath, network);
   const { signedPolicy, publicKey } = loadPolicyForStart({ policyPath: config.policyFile, publicKeyPath: config.publicKeyFile, ledger });
   const { policy } = signedPolicy;
-  if (policy.asset !== BASE_SEPOLIA.assetLabel) {
-    throw new ConfigError(`the rule is for the asset ${policy.asset}, but this server pays in ${BASE_SEPOLIA.assetLabel}`);
+  if (policy.asset !== token.label) {
+    throw new ConfigError(`the rule is for the asset ${policy.asset}, but this server pays in ${token.label}`);
   }
 
   const service = new PaymentService({
     signer: wallet,
-    chain: rpcChainReader(config.rpcUrl),
+    chain: chainReaderFor(network, config.rpcUrl),
     ledger,
     developerPublicKey: publicKey,
     signedPolicy,
-    network: BASE_SEPOLIA.network,
-    asset: BASE_SEPOLIA.asset,
-    assetLabel: BASE_SEPOLIA.assetLabel,
-    decimals: BASE_SEPOLIA.decimals,
+    network: network.id,
+    asset: token.address,
+    assetLabel: token.label,
+    decimals: token.decimals,
     recoverEveryMs: config.recoverEveryMs,
     maxContentBytes: config.maxContentBytes,
     log,
   });
 
-  const amount = (units: string) => `${decimalFromUnits(units, BASE_SEPOLIA.decimals)} ${BASE_SEPOLIA.assetLabel}`;
-  log(`wallet ${wallet.address} on ${BASE_SEPOLIA.network}, ledger ${config.ledgerPath}`);
+  const amount = (units: string) => `${decimalFromUnits(units, token.decimals)} ${token.label}`;
+  log(`wallet ${wallet.address} on ${network.name} (${network.id})${network.realFunds ? ', REAL FUNDS' : ''}, ledger ${config.ledgerPath}`);
   log(
     `rule ${policy.id}, version ${policy.version}: up to ${amount(policy.maxPerPayment)} per payment, ${amount(policy.maxTotal)} in total, ` +
       `to ${policy.allowedDestinations.join(', ')}, until ${policy.expiresAt}`,
@@ -64,7 +70,7 @@ try {
   process.exit(0);
 } catch (error) {
   // Only the message: a stack trace has no place in a log someone may paste elsewhere.
-  const known = error instanceof ConfigError || error instanceof PolicyNotUsable;
+  const known = error instanceof ConfigError || error instanceof PolicyNotUsable || error instanceof LedgerNetworkMismatch;
   log(`not started: ${known ? error.message : `unexpected error: ${(error as Error).message}`}`);
   process.exit(1);
 }

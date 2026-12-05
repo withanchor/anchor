@@ -11,10 +11,24 @@
  * payment's current state, and it never passes through the state machine. That
  * is how something can be learned about a payment after it is final (I2).
  *
+ * One more kind of line is not about a payment at all: the binding, which says
+ * which network this ledger belongs to. A ledger opened with a network is
+ * bound to it, once and for ever:
+ *
+ *   a new or empty file          is bound to the network it is opened with
+ *   a bound file                 opens only with the network it is bound to,
+ *                                and never without one
+ *   a file with payments and no  comes from before bindings existed, when
+ *   binding                      every payment was a test payment. It opens
+ *                                on a network without real funds and is bound
+ *                                to it then. It never opens on a network with
+ *                                real funds.
+ *
  * Storage is one JSON object per line. Every append is flushed to disk before
  * it returns (I4), so the log survives a crash at any point.
  */
 import { closeSync, existsSync, fsyncSync, openSync, readFileSync, writeSync } from 'node:fs';
+import { assertNetwork, LedgerNetworkMismatch, type Network } from './network.ts';
 import { assertTransition, type Source, type State } from './state.ts';
 
 export interface PaymentRequest {
@@ -87,6 +101,13 @@ export interface LedgerEvent {
   note?: string;
 }
 
+/** The line that binds a ledger file to a network. It names no payment and moves none. */
+export interface LedgerBinding {
+  seq: number;
+  at: string;
+  ledger: { network: string };
+}
+
 export interface Payment {
   id: string;
   request: PaymentRequest;
@@ -122,26 +143,69 @@ export class Ledger {
   private readonly payments = new Map<string, Payment>();
   private readonly byKey = new Map<string, string>();
   readonly path: string;
+  /** The network this ledger is bound to. Undefined for a ledger opened without one. */
+  readonly network?: Network;
+  /** The network id found in the file, if the file has a binding. */
+  private boundTo?: string;
 
-  constructor(path: string) {
+  /**
+   * Open the ledger at `path`, creating it if need be. Give the `network` the
+   * payments are made on and the file is bound to it; the rules are at the top
+   * of this file. Throws `LedgerNetworkMismatch`, before anything is written,
+   * if the file belongs to another network.
+   */
+  constructor(path: string, network?: Network) {
     this.path = path;
+    if (network) assertNetwork(network);
     if (existsSync(path)) this.replay(readFileSync(path, 'utf8'));
+
+    if (network) {
+      if (this.boundTo === undefined && this.payments.size > 0 && network.realFunds) {
+        throw new LedgerNetworkMismatch(
+          `ledger ${path} holds payments and does not say which network they were made on. ` +
+            `It cannot be opened on ${network.id}, where funds are real. Use a new ledger file.`,
+        );
+      }
+      if (this.boundTo !== undefined && this.boundTo !== network.id) {
+        throw new LedgerNetworkMismatch(`ledger ${path} belongs to the network ${this.boundTo} and cannot be opened on ${network.id}`);
+      }
+    } else if (this.boundTo !== undefined) {
+      throw new LedgerNetworkMismatch(`ledger ${path} belongs to the network ${this.boundTo}; it must be opened with that network`);
+    }
+
     this.fd = openSync(path, 'a');
+    if (network && this.boundTo === undefined) {
+      const binding: LedgerBinding = { seq: this.seq + 1, at: new Date().toISOString(), ledger: { network: network.id } };
+      writeSync(this.fd, JSON.stringify(binding) + '\n');
+      fsyncSync(this.fd);
+      this.seq = binding.seq;
+      this.boundTo = network.id;
+    }
+    this.network = network;
   }
 
   /** Rebuild state from disk, re-checking every transition as it goes. */
   private replay(text: string): void {
     for (const line of text.split('\n')) {
       if (!line.trim()) continue;
-      let event: LedgerEvent;
+      let event: LedgerEvent | LedgerBinding;
       try {
-        event = JSON.parse(line) as LedgerEvent;
+        event = JSON.parse(line) as LedgerEvent | LedgerBinding;
       } catch {
         // A torn final line means the process died mid-write. That event never
         // returned to the caller, so the action it guards never started.
         continue;
       }
-      this.apply(event);
+      if (typeof event === 'object' && event !== null && 'ledger' in event) {
+        const id = event.ledger?.network;
+        if (typeof id !== 'string' || id.length === 0) throw new Error(`ledger: line ${event.seq} is a binding that names no network`);
+        if (this.boundTo !== undefined && this.boundTo !== id) {
+          throw new LedgerNetworkMismatch(`ledger: the file is bound to two networks, ${this.boundTo} and ${id}`);
+        }
+        this.boundTo = id;
+      } else {
+        this.apply(event);
+      }
       this.seq = Math.max(this.seq, event.seq);
     }
   }

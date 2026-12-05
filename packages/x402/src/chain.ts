@@ -10,6 +10,7 @@
  * reorganised, so production use should read at a finalised block instead.
  */
 import { createPublicClient, http, parseAbiItem } from 'viem';
+import type { X402Network } from './networks.ts';
 import type { ChainReader } from './x402.ts';
 
 const EIP3009_ABI = [
@@ -33,12 +34,51 @@ export interface RpcChainReaderOptions {
    * the Base Sepolia one allows 200.
    */
   logRange?: number;
+  /**
+   * The chain the endpoint must be. When given, the reader asks the endpoint
+   * for its chain ID before its first read and refuses to read anything from
+   * an endpoint that answers for another chain. Without this an endpoint for
+   * the wrong network would show every nonce unused, and after the expiry a
+   * payment that had settled would be called failed.
+   */
+  chainId?: number;
+  /** A name for that chain, for the error message only. */
+  chainName?: string;
+}
+
+/** The endpoint is for another chain. The message never names the endpoint: its URL can carry an access key. */
+export class WrongChain extends Error {}
+
+/** A reader for one of the listed networks: it checks that the endpoint is that network. */
+export function chainReaderFor(network: X402Network, rpcUrl: string = network.rpcUrl, options: Pick<RpcChainReaderOptions, 'logRange'> = {}): ChainReader {
+  return rpcChainReader(rpcUrl, { ...options, chainId: network.chainId, chainName: network.name });
 }
 
 export function rpcChainReader(rpcUrl: string, options: RpcChainReaderOptions = {}): ChainReader {
   const client = createPublicClient({ transport: http(rpcUrl) });
   const logRange = BigInt(options.logRange ?? 200);
   const timeOf = async (blockNumber: bigint) => Number((await client.getBlock({ blockNumber })).timestamp);
+
+  // Checked before the first read and remembered once it has passed. A
+  // refusal is not remembered, so a corrected endpoint is used without a restart.
+  let checked: Promise<void> | undefined;
+  const rightChain = (): Promise<void> => {
+    const expected = options.chainId;
+    if (expected === undefined) return Promise.resolve();
+    if (!checked) {
+      const attempt = client.getChainId().then((actual) => {
+        if (actual !== expected) {
+          const wanted = options.chainName ? `${options.chainName} is chain ${expected}` : `chain ${expected} was expected`;
+          throw new WrongChain(`the RPC endpoint answers for chain ${actual}, but ${wanted}`);
+        }
+      });
+      checked = attempt;
+      attempt.catch(() => {
+        if (checked === attempt) checked = undefined;
+      });
+    }
+    return checked;
+  };
 
   /** The first block stamped at or after `time`, or undefined if the chain has not reached it. */
   async function firstBlockAtOrAfter(time: number, head: bigint): Promise<bigint | undefined> {
@@ -64,15 +104,21 @@ export function rpcChainReader(rpcUrl: string, options: RpcChainReaderOptions = 
   }
 
   return {
-    authorizationUsed: (token, authorizer, nonce) =>
-      client.readContract({
+    authorizationUsed: async (token, authorizer, nonce) => {
+      await rightChain();
+      return client.readContract({
         address: token,
         abi: EIP3009_ABI,
         functionName: 'authorizationState',
         args: [authorizer, nonce],
-      }),
-    latestBlockTime: async () => Number((await client.getBlock({ blockTag: 'latest' })).timestamp),
+      });
+    },
+    latestBlockTime: async () => {
+      await rightChain();
+      return Number((await client.getBlock({ blockTag: 'latest' })).timestamp);
+    },
     findAuthorizationUse: async (token, authorizer, nonce, fromTime, toTime) => {
+      await rightChain();
       const head = await client.getBlockNumber();
       const first = await firstBlockAtOrAfter(fromTime, head);
       if (first === undefined) return undefined;

@@ -5,6 +5,7 @@
  * this interface. Nothing protocol-specific may leak into the engine.
  */
 import type { PaymentRequest, RecoveryContext } from './ledger.ts';
+import type { Network } from './network.ts';
 
 export interface SubmitRequest extends PaymentRequest {
   /**
@@ -67,6 +68,13 @@ export interface ProviderCapabilities {
 export interface ProviderAdapter {
   readonly name: string;
   readonly capabilities: ProviderCapabilities;
+  /**
+   * Optional. The network this adapter moves money on. An adapter that can
+   * reach real funds must state it: the engine then refuses to run unless its
+   * ledger is bound to the same network, so a payment can never be recorded
+   * in, or budgeted against, another network's ledger.
+   */
+  readonly network?: Network;
   /**
    * May throw or time out. Any throw means "we do not know what happened":
    * the adapter must return `declined` only when it is certain nothing moved.

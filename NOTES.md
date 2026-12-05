@@ -1930,3 +1930,208 @@ With only the first change 1 in 15 did. With both, 15 in a row passed.
 
 The nine hang tests still make one ordinary request under the short timeout
 before the hang, so a long enough stall could fail them. It has not been seen.
+
+
+---
+
+## 2026-12-05 — Step 3.1: explicit network configuration with ledger binding
+
+First task of step 3 of the plan: everything needed for one small real
+payment, with nothing signed or sent on mainnet in this step. Until now Base
+Sepolia was written into the adapter's callers, the payment server, the
+example scripts and the tests. The network is now a setting, and a ledger
+knows which network it belongs to.
+
+**The constants, and where each came from**
+
+Looked up on 2026-12-05, not taken from memory. To repeat the comparison by
+hand before funding a wallet, open the two pages and compare the strings
+character by character with `packages/x402/src/networks.ts`.
+
+| Value | In the code | Source, and what it says |
+|---|---|---|
+| Base mainnet chain ID | `8453` | Base documentation, "Connect to Base", `https://docs.base.org/get-started/connect-to-base` (the old address `docs.base.org/base-chain/quickstart/connecting-to-base` redirects there). Table "Network Details", column "Base Mainnet", row "Chain ID": `8453` |
+| Base mainnet RPC endpoint | `https://mainnet.base.org` | Same table, row "RPC endpoint". The page adds: "The public RPC endpoints are free, rate limited, and best effort. They are not suitable for production apps." |
+| Base Sepolia chain ID and endpoint | `84532`, `https://sepolia.base.org` | Same table, column "Base Sepolia (testnet)" |
+| Block explorers | `basescan.org`, `sepolia.basescan.org` | Same table, row "Block explorer" |
+| USDC on Base mainnet | `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` | Circle documentation, "USDC contract addresses", `https://developers.circle.com/stablecoins/usdc-contract-addresses`. Table under "Mainnet", row "Base" |
+| USDC on Base Sepolia | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` | Same page, table under "Testnet", row "Base Sepolia" |
+| Signing domain, mainnet | name `USD Coin`, version `2` | Neither page states it. Read from the contract at the address above, through the endpoint above: `name()` = `USD Coin`, `version()` = `2`, `symbol()` = `USDC`, `decimals()` = `6` |
+| Signing domain, Sepolia | name `USDC`, version `2` | Read the same way from the Sepolia contract: `name()` = `USDC`, `version()` = `2`, `decimals()` = `6` |
+
+Circle's page gives the address and nothing about the token's name or
+version, so the signing domain could not be cited from a document. It was
+checked instead against the contract's own word: the EIP-712 domain
+separator computed from (name, version, chain ID, contract address) equals
+what the contract returns from `DOMAIN_SEPARATOR()`, on both networks.
+
+| Network | `DOMAIN_SEPARATOR()` | Computed from the values in the code |
+|---|---|---|
+| Base mainnet | `0x02fa7265e7c5d81118673727957699e4d68f74cd74b7db77da710fe8a2c7834f` | the same |
+| Base Sepolia | `0x71f17a3b2ff373b803d70a5a07c046c1a2bc8e89c09ef722fcb047abe94c9818` | the same |
+
+By hand: on `basescan.org`, open the token contract at the mainnet address,
+"Read as Proxy", and read `name`, `version`, `decimals` and
+`DOMAIN_SEPARATOR`. All of this was reading. The mainnet endpoint was sent
+`eth_chainId`, `eth_call` and `eth_getBlockByNumber` and nothing else.
+
+The mainnet page of Circle's list carries its own warning, which applies to
+us from here on: "The blockchains listed below store and transfer tokens
+that have real financial value. When interacting with mainnet blockchains,
+you should thoroughly test your code, verify all addresses, and ensure the
+privacy of seed phrases and private keys."
+
+**Tried**
+
+Tests first, then the code, in three places.
+
+```
+node --test packages/core/test/network.test.ts     # failed: no export named 'LedgerNetworkMismatch'
+node --test packages/x402/test/networks.test.ts    # failed: no export named 'NETWORKS'
+node --test packages/mcp/test/server.test.ts       # 4 failed: no network in the configuration
+npm test          # 165 pass (was 137)
+npm run typecheck # clean
+```
+
+The core's ledger tests were written a few minutes after the code they
+cover, not before it. They were then run against a copy of the last commit,
+where they fail for want of the binding, and against the working tree, where
+they pass.
+
+- `@withanchor/core`: a `Network` is an identifier and a `realFunds` flag,
+  and the core looks no further into it. `new Ledger(path, network)` binds
+  the file. `ProviderAdapter` gained an optional `network`; the engine
+  refuses to be built if the adapter's network is not the ledger's.
+- `@withanchor/x402`: `networks.ts` is the list: `base-sepolia` and
+  `base-mainnet`, each with its chain ID, token contract, the token's label,
+  decimals and signing domain, the public endpoint and the explorer.
+  `networkNamed(name)` returns one or throws. The list is frozen.
+- `@withanchor/mcp`: `ANCHOR_NETWORK` chooses by name. Unset, it is
+  `base-sepolia`.
+
+**Happened**
+
+The plan's three tests, and what they grew into:
+
+| Case | Result |
+|---|---|
+| Testnet and mainnet settings load the right chain ID and token address | `base-sepolia`: 84532, `0x036C…CF7e`. `base-mainnet`: 8453, `0x8335…2913`. Checked on the list itself and again on what the payment server loads from `ANCHOR_NETWORK` |
+| An unknown network is rejected at start | By name: `base`, `mainnet`, `Base-Mainnet`, `polygon`, `eip155:8453`, `8453`, a name with a space, and `constructor`, `toString`, `__proto__`. The real server process exits with `not started: unknown network "dogecoin". The networks are: base-mainnet, base-sepolia`, serves nothing and does not create its ledger. An adapter built for a chain that is not on the list (`eip155:1`, `eip155:31337`) is refused when it is built |
+| A ledger created on one network refuses to open on the other | Both directions, and between two test networks. The refusal writes nothing. The real server process refuses a ledger bound to mainnet: `ledger … belongs to the network eip155:8453 and cannot be opened on eip155:84532` |
+
+Beyond the plan's three:
+
+- A bound ledger cannot be opened without naming a network. Otherwise the
+  binding could be dodged by leaving the network out.
+- The adapter refuses any token but the listed one for its network, so a
+  mainnet adapter cannot be handed the test token's address or the reverse.
+- An adapter on a network with real funds needs a ledger opened on that
+  network. With an unbound ledger the engine is not built.
+- The chain reader asks the endpoint for its chain ID before its first read.
+  Asked for mainnet and answered by a test chain, every read fails with "the
+  RPC endpoint answers for chain 84532, but base-mainnet is chain 8453". The
+  message never names the endpoint, because an endpoint's URL can carry an
+  access key. A payment recovered through a wrong endpoint stays `unknown`.
+- A seller that states a signing domain other than the token's own for the
+  network is declined before anything is signed.
+
+**The decision: a ledger that names no network**
+
+Every ledger written before today names no network. There are eight of them
+in the working folder, from the live runs and the chaos runs. What should
+opening one do?
+
+- It **opens on a network without real funds, and is bound to it then**. A
+  binding line is appended after the old lines. Every payment in it stays as
+  it was, and an open one is recovered exactly as before. Until today every
+  payment this code made was a test payment, so "no network recorded" can
+  only mean a test network.
+- It **never opens on a network with real funds**. The engine cannot know
+  what those old payments were, and a mainnet ledger has to start empty: its
+  running total is what the hard caps of the next task count.
+- Opened **without a network**, as the mock demo and most tests do, it stays
+  unbound and nothing is written.
+
+Checked on copies of the eight real files: each opened on `base-sepolia`
+with every payment in its recorded state (52 completed or failed payments
+and 2 rejected across them), and mainnet refused each, both before and after
+the binding was added. The originals were not touched.
+
+What this does not cover: an old ledger opened on the wrong *test* network
+would be bound to it. There is one test network on the list, so there is no
+wrong one to choose today.
+
+**Surprised us**
+
+- **The signing domain is not the same on the two networks.** The same token
+  is `USDC` on Base Sepolia and `USD Coin` on Base mainnet. The step 2 seller
+  showed this in its offers; it is now on record from the contracts. An
+  authorisation signed over the wrong name is simply invalid, so the mistake
+  would not lose money, but it would look like a payment that hangs and then
+  fails. The adapter signs over the listed name and declines a seller that
+  states another.
+- **Neither official page states the signing domain.** The plan asked for it
+  from Circle's or Base's documentation. The address and the chain ID are
+  there; the name and version are only in the contract. Comparing the
+  computed domain separator with the contract's own is a stronger check than
+  a sentence on a page would have been.
+- **An endpoint for the wrong chain is a quiet way to lose track of money.**
+  Recovery reads "is this nonce used?" and "what time is it?" from the chain.
+  Pointed at another network, both answers are well-formed and wrong: the
+  nonce is unused there, the clock runs on, and after the expiry a settled
+  payment would be recorded as `failed`. Nothing stopped `RPC_URL` from
+  naming such an endpoint. The chain ID check does now.
+- **Leaving the network out had to be closed on purpose.** The first version
+  let a bound ledger be opened without a network, for convenience in tests.
+  That is the same as having no binding. The test that reads the real server
+  process's ledger afterwards failed on exactly this, and was changed to name
+  the network.
+- **"Whether the money is real" cannot be the caller's to say.** The core is
+  told a flag. The adapter takes that flag from the frozen list and never
+  from an option, and the engine refuses a ledger whose flag disagrees with
+  the adapter's, so a mainnet adapter cannot be run as test money by passing
+  a different object.
+- **The fetch tool we first used could not reach either documentation
+  site.** Both pages were read in a browser instead. The Base page had moved;
+  the address in the table above is where it lives now.
+- **Block numbers on Base move five to the second**, on both networks: 100
+  blocks in 20 seconds. Our earlier note of "about 5 per second" on Sepolia
+  was right and holds for mainnet too.
+
+**Changed, and why**
+
+- `packages/core/src/network.ts` (new), `ledger.ts`, `provider.ts`,
+  `engine.ts`: the network type, the binding and the engine's check. The
+  binding is one more kind of line in the ledger, `{"seq":…,"at":…,"ledger":
+  {"network":"…"}}`. It names no payment and passes through no transition.
+- `packages/x402/src/networks.ts` (new): the list. `x402.ts`: the adapter is
+  built only for a listed network and its token, exposes its network, and
+  signs over the listed signing domain. `chain.ts`: the chain ID check, and
+  `chainReaderFor(network, rpcUrl)`.
+- `packages/mcp/src/config.ts`, `main.ts`: `ANCHOR_NETWORK`, and the ledger
+  opened on that network. The constant that named Base Sepolia is gone.
+- `examples/live/pay.ts`, `chaos.ts`: they take their constants from the
+  `base-sepolia` setting by name and bind their ledgers. They cannot be
+  pointed at mainnet by a setting.
+- `packages/x402/test/fakes.ts`: a fake JSON-RPC endpoint on localhost, so
+  the real chain reader can be tested.
+- README: a section on networks. `.env.example`: the new setting.
+
+**Not changed**
+
+No transition was added or removed. I1 to I6 hold as before, and the nonce
+derivation is untouched. Every package is still `private`. No test signs
+anything for chain 8453: where a test builds an adapter for mainnet, its
+signer fails the test if it is called.
+
+**Still open**
+
+- The default network when none is named is `base-sepolia`. The setting is
+  explicit in the sense that mainnet must be named; it is not required.
+- On mainnet nothing yet limits what a rule may allow. That is the next task.
+- The mainnet server still takes the same wallet variable and any ledger
+  path. Task 3.4 separates both.
+- The public mainnet endpoint refused every `eth_getLogs` call we made with
+  "request limit reached", after a burst of other reads. Whether that is a
+  rate limit we tripped or a standing refusal is looked at in task 3.3,
+  where the transaction-hash lookup on mainnet depends on it.

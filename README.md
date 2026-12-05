@@ -62,7 +62,8 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 | File | What it does |
 |---|---|
 | `packages/core/src/state.ts` | States, transitions, invariants. No knowledge of any provider |
-| `packages/core/src/ledger.ts` | Append-only operational ledger (JSON lines, fsync on every write, replay on start). Holds state transitions and facts that do not move a payment |
+| `packages/core/src/ledger.ts` | Append-only operational ledger (JSON lines, fsync on every write, replay on start). Holds state transitions and facts that do not move a payment. Bound to one network |
+| `packages/core/src/network.ts` | What the core knows of a network: an identifier, and whether its money is real |
 | `packages/core/src/policy.ts` | Ed25519-signed policies: signature, version, expiry, limits, allowed destinations |
 | `packages/core/src/policyfile.ts` | Loads the two files a payment server is configured with, the public key and a signed policy, and refuses to go on if the policy is not usable |
 | `packages/core/src/amount.ts` | Exact conversion between `0.01` and smallest units. Strings only, no floats |
@@ -71,7 +72,8 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 | `packages/core/src/adapters/mock.ts` | A fake provider with switchable faults |
 | `packages/x402/src/x402.ts` | x402 v2 adapter: `exact` scheme, EVM, EIP-3009. Also `quote(url)`, which reads a price and signs nothing |
 | `packages/x402/src/find.ts` | `find()`: lists payable services from a Bazaar discovery endpoint, filtered by network and maximum price. Signs nothing |
-| `packages/x402/src/chain.ts` | Reads nonce state and block time over JSON-RPC |
+| `packages/x402/src/networks.ts` | The networks the adapter pays on: chain ID, token contract and its signing domain, public endpoint. A fixed list |
+| `packages/x402/src/chain.ts` | Reads nonce state and block time over JSON-RPC, after checking the endpoint is the right chain |
 | `packages/cli/src/policy.ts` | `policy create` and `policy show`. The only code that reads the signing key |
 | `packages/mcp/src/service.ts` | The payment server's work: quote, pay under the signed rule, recover on start and on a timer |
 | `packages/mcp/src/tools.ts` | The two tools, `quote` and `pay`, and the checks on their input |
@@ -183,11 +185,12 @@ Settings, from the environment (`.env.example` lists them):
 
 | Variable | Meaning |
 |---|---|
+| `ANCHOR_NETWORK` | The network, by name: `base-sepolia` (the default) or `base-mainnet`. Anything else is refused at start |
 | `EVM_PRIVATE_KEY` | The paying wallet. A test wallet only |
 | `POLICY_FILE` | The signed rule |
 | `POLICY_PUBLIC_KEY_FILE` | The developer's public key |
 | `LEDGER_PATH` | The ledger file. Default `mcp.ledger.jsonl` |
-| `RPC_URL` | Chain RPC. Default the public Base Sepolia endpoint |
+| `RPC_URL` | Chain RPC. Default the network's public endpoint. Its chain ID is checked before anything is read from it |
 | `RECOVER_EVERY_SECONDS` | How often open payments are checked. Default 15 |
 | `MAX_CONTENT_BYTES` | The most of a paid response handed back. Default 16384 |
 
@@ -201,6 +204,41 @@ The protocol layer is written out in `packages/mcp/src/stdio.ts` and is not
 taken from an SDK, so the process that holds the wallet key depends only on
 the engine, the adapter and `viem`. The tests drive it with the official MCP
 client SDK, which is a dev dependency.
+
+## Networks
+
+The network is a setting. `packages/x402/src/networks.ts` lists the two the
+adapter pays on, and nothing in the environment can add a third or change one:
+
+| Name | Chain ID | USDC contract | Signing domain | Funds |
+|---|---|---|---|---|
+| `base-sepolia` | 84532 | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` | `USDC`, version `2` | test |
+| `base-mainnet` | 8453 | `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` | `USD Coin`, version `2` | real |
+
+Where each value was looked up, and how to check it again by hand, is in
+`NOTES.md` under step 3.1. The payment server takes the name from
+`ANCHOR_NETWORK` and pays on `base-sepolia` when none is given, so real funds
+have to be asked for by name. An unknown name stops the server at start.
+
+Three checks follow from the setting:
+
+- **A ledger belongs to one network.** A ledger opened with a network has
+  that network written into it, and from then on opens only on that network,
+  and never without naming one. A ledger made on the test network cannot be
+  continued, recovered or budgeted on mainnet, or the other way round. The
+  engine also refuses an adapter whose network is not its ledger's.
+- **A ledger from before this existed**, which holds payments and names no
+  network, is taken to be a test ledger, because until now every payment was
+  one. It opens on a network without real funds and is bound to it then. It
+  never opens on a network with real funds.
+- **The RPC endpoint must be the network.** The chain reader asks the
+  endpoint for its chain ID before its first read and reads nothing from one
+  that answers for another chain. Otherwise an endpoint for the wrong network
+  would show every nonce unused, and a settled payment would be called failed
+  once its expiry had passed.
+
+The adapter also signs over the token's own signing domain from the list, and
+declines, before signing, a seller that states a different one.
 
 ## The x402 adapter
 
@@ -334,9 +372,9 @@ run writes a new ledger file, `chaos-<time>.ledger.jsonl`. The seller prints
 the facilitator's full answer to each verify and settle call, and the harness
 repeats any answer that was not a plain success.
 
-If the token's EIP-712 version on Base Sepolia is not what the seller SDK sends
-(`USDC`, version `2`), the facilitator will reject the signature. That would
-show up as `unknown` then `failed` in the first experiment.
+The token's signing domain on Base Sepolia is `USDC`, version `2`, which is
+what the seller SDK sends. A seller that states another is declined before
+anything is signed.
 
 ## What this does not do yet
 
@@ -372,8 +410,9 @@ show up as `unknown` then `failed` in the first experiment.
   reference, no warning. The restarted server resolves the payment from the
   chain, but there is no tool for asking what became of it, so the agent
   cannot tell a payment that went through from one that did not.
-- **The payment server is a prototype.** Standard input and output only, one
-  network (Base Sepolia), one asset (test USDC), a wallet key in an
+- **The payment server is a prototype.** Standard input and output only, two
+  networks (Base Sepolia by default; nothing has been paid on mainnet), one
+  asset (USDC), a wallet key in an
   environment file, and no authentication of whoever is on the other end of
   the pipe. It fetches whatever URL it is given, and what it hands back is
   the seller's text, untrusted.

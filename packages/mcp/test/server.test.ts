@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync, randomUUID, type KeyObject } from 'node:crypto';
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -26,9 +26,9 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { Ledger, signPolicy, type Policy, type SignedPolicy } from '@withanchor/core';
-import { nonceFor, type TypedDataSigner } from '@withanchor/x402';
+import { networkNamed, nonceFor, type TypedDataSigner } from '@withanchor/x402';
 import { FakeChain, FakeFacilitator, NETWORK, startSeller, USDC, type Seller } from '@withanchor/x402/testing';
-import { loadConfig, PaymentService, runServer, type PaymentServiceOptions } from '../src/index.ts';
+import { ConfigError, loadConfig, PaymentService, runServer, type PaymentServiceOptions } from '../src/index.ts';
 
 const walletKey = generatePrivateKey();
 const buyer = privateKeyToAccount(walletKey);
@@ -597,7 +597,7 @@ const assertNoSecret = (text: string, f: ReturnType<typeof files>, what: string)
 test("the server's configuration has no path to the signing key, and the server will not take one", async () => {
   const f = files();
   const config = loadConfig(env(f, 'http://127.0.0.1:1'));
-  assert.deepEqual(Object.keys(config).sort(), ['ledgerPath', 'maxContentBytes', 'policyFile', 'publicKeyFile', 'recoverEveryMs', 'rpcUrl']);
+  assert.deepEqual(Object.keys(config).sort(), ['ledgerPath', 'maxContentBytes', 'network', 'policyFile', 'publicKeyFile', 'recoverEveryMs', 'rpcUrl']);
   assert.ok(!JSON.stringify(config).includes('signing'), 'nothing in the configuration names a signing key');
   assert.ok(!JSON.stringify(config).includes(walletKey.slice(2)), 'and the wallet key is not carried around in it');
 
@@ -660,8 +660,8 @@ test('the real process: an MCP client lists the tools, quotes and is refused ove
   assert.match(stderr, new RegExp(buyer.address, 'i'), 'the log names the wallet by its address');
   assert.match(stderr, /pol_agent, version 1/);
 
-  // What it left on disk: two refusals, no intent.
-  const ledger = new Ledger(f.ledgerPath);
+  // What it left on disk: two refusals, no intent. The server bound the ledger to its network.
+  const ledger = new Ledger(f.ledgerPath, networkNamed('base-sepolia'));
   assert.deepEqual(ledger.all().map((p) => [p.state, p.submissions]), [['rejected', 0], ['rejected', 0]]);
   ledger.close();
   assertNoSecret(readFileSync(f.ledgerPath, 'utf8'), f, 'the ledger');
@@ -706,4 +706,93 @@ test('the real process refuses to start with a rule or a key it should not use',
   const rolledBack = start(older);
   assert.equal(rolledBack.status, 1, rolledBack.stderr);
   assert.match(rolledBack.stderr, /older than version 2 already used/);
+});
+
+// ---------------------------------------------------------------------------
+// The network is a setting
+// ---------------------------------------------------------------------------
+
+test('the network setting: the test network unless mainnet is asked for by name', () => {
+  const f = files();
+  const { RPC_URL: _rpc, ...settings } = env(f, 'unused');
+
+  const testnet = loadConfig(settings);
+  assert.equal(testnet.network, networkNamed('base-sepolia'));
+  assert.equal(testnet.network.chainId, 84532);
+  assert.equal(testnet.network.token.address, '0x036CbD53842c5426634e7929541eC2318f3dCF7e');
+  assert.equal(testnet.network.realFunds, false);
+  assert.equal(testnet.rpcUrl, 'https://sepolia.base.org');
+  assert.equal(loadConfig({ ...settings, ANCHOR_NETWORK: 'base-sepolia' }).network, testnet.network);
+  assert.equal(loadConfig({ ...settings, ANCHOR_NETWORK: '' }).network, testnet.network, 'left empty is left out');
+
+  const mainnet = loadConfig({ ...settings, ANCHOR_NETWORK: 'base-mainnet' });
+  assert.equal(mainnet.network, networkNamed('base-mainnet'));
+  assert.equal(mainnet.network.chainId, 8453);
+  assert.equal(mainnet.network.token.address, '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913');
+  assert.equal(mainnet.network.realFunds, true);
+  assert.equal(mainnet.rpcUrl, 'https://mainnet.base.org');
+
+  // Another endpoint can be set. It does not change which network this is.
+  const custom = loadConfig({ ...settings, ANCHOR_NETWORK: 'base-mainnet', RPC_URL: 'https://rpc.example/key' });
+  assert.equal(custom.rpcUrl, 'https://rpc.example/key');
+  assert.equal(custom.network.chainId, 8453);
+});
+
+test('an unknown network is rejected at start', async () => {
+  const f = files();
+  const rpc = await deadRpc();
+  for (const name of ['base', 'mainnet', 'Base-Mainnet', 'polygon', 'eip155:8453', '8453', ' base-mainnet']) {
+    assert.throws(() => loadConfig(env(f, rpc, { ANCHOR_NETWORK: name })), ConfigError, name);
+    assert.throws(() => loadConfig(env(f, rpc, { ANCHOR_NETWORK: name })), /unknown network.*base-mainnet, base-sepolia/, name);
+  }
+
+  // The real process: it says so and serves nothing. It has not touched the ledger either.
+  const child = spawnSync(process.execPath, [MAIN], { env: { ...process.env, ...env(f, rpc, { ANCHOR_NETWORK: 'dogecoin' }) }, input: '', encoding: 'utf8', timeout: 20_000 });
+  assert.equal(child.status, 1, child.stderr);
+  assert.match(child.stderr, /not started: unknown network "dogecoin"/);
+  assert.equal(child.stdout, '');
+  assert.equal(existsSync(f.ledgerPath), false);
+  assertNoSecret(child.stderr, f, 'the refusal');
+});
+
+test('the real process binds its ledger to the network, and refuses a ledger that belongs to another', async () => {
+  const rpc = await deadRpc();
+  const start = (f: ReturnType<typeof files>, more: Record<string, string> = {}) =>
+    spawnSync(process.execPath, [MAIN], { env: { ...process.env, ...env(f, rpc, more) }, input: '', encoding: 'utf8', timeout: 20_000 });
+  const firstLine = (path: string) => JSON.parse(readFileSync(path, 'utf8').split('\n')[0]!) as { ledger?: { network: string } };
+
+  // A new ledger: bound to the test network before anything is served.
+  const fresh = files();
+  const started = start(fresh);
+  assert.equal(started.status, 0, started.stderr);
+  assert.match(started.stderr, /on base-sepolia \(eip155:84532\)/);
+  assert.deepEqual(firstLine(fresh.ledgerPath).ledger, { network: 'eip155:84532' });
+  assert.equal(start(fresh).status, 0, 'and it starts again on the same ledger');
+
+  // A ledger that belongs to mainnet: the server on the test network will not open it.
+  const foreign = files();
+  new Ledger(foreign.ledgerPath, networkNamed('base-mainnet')).close();
+  const before = readFileSync(foreign.ledgerPath, 'utf8');
+  const refused = start(foreign);
+  assert.equal(refused.status, 1, refused.stderr);
+  assert.match(refused.stderr, /not started: ledger .* belongs to the network eip155:8453 and cannot be opened on eip155:84532/);
+  assert.equal(refused.stdout, '');
+  assert.equal(readFileSync(foreign.ledgerPath, 'utf8'), before);
+
+  // A ledger from before bindings, holding a finished payment: it opens on the
+  // test network, as it always did, and is bound to it from then on.
+  const legacy = files();
+  const old = new Ledger(legacy.ledgerPath);
+  const id = randomUUID();
+  old.create(id, { idempotencyKey: randomUUID(), agentId: 'agent', destination: seller, amount: '10000', asset: 'USDC' });
+  old.transition(id, 'authorized', 'reported', { policyId: 'pol_agent', policyVersion: 1 });
+  old.transition(id, 'submitting', 'reported', { provider: 'x402', providerContext: { maxValiditySeconds: 60, payer: buyer.address } });
+  old.transition(id, 'failed', 'reported', { note: 'declined' });
+  old.close();
+  const adopted = start(legacy);
+  assert.equal(adopted.status, 0, adopted.stderr);
+  const reopened = new Ledger(legacy.ledgerPath, networkNamed('base-sepolia'));
+  assert.equal(reopened.get(id)!.state, 'failed');
+  reopened.close();
+  assert.throws(() => new Ledger(legacy.ledgerPath, networkNamed('base-mainnet')), /belongs to the network eip155:84532/);
 });

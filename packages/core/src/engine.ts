@@ -4,6 +4,7 @@
  */
 import { randomUUID, type KeyObject } from 'node:crypto';
 import { Ledger, type Payment, type PaymentRequest, type QuotedPaymentRequest } from './ledger.ts';
+import type { Network } from './network.ts';
 import { evaluate, verifyPolicy, type SignedPolicy } from './policy.ts';
 import type { ProviderAdapter, QuoteResult } from './provider.ts';
 import { NEEDS_RECOVERY } from './state.ts';
@@ -72,10 +73,34 @@ export class Engine {
   private readonly inFlight = new Set<string>();
   /** The recovery run in progress, if there is one. Runs never overlap. */
   private recovering?: Promise<Payment[]>;
+  /** The network the ledger is bound to, which is also the provider's if it states one. */
+  readonly network?: Network;
+
+  /**
+   * The one network this engine works on. The ledger's binding is the record;
+   * a provider that states a network must agree with it. A provider on a
+   * network with real funds is refused outright without a bound ledger.
+   */
+  private static networkOf(ledger: Ledger, provider: ProviderAdapter): Network | undefined {
+    const recorded = ledger.network;
+    const stated = provider.network;
+    if (!stated) return recorded;
+    if (!recorded) {
+      if (stated.realFunds) {
+        throw new Error(`provider ${provider.name} pays on ${stated.id}, where funds are real: its ledger must be opened with that network`);
+      }
+      return stated;
+    }
+    if (recorded.id !== stated.id || recorded.realFunds !== stated.realFunds) {
+      throw new Error(`provider ${provider.name} pays on ${stated.id}, but the ledger belongs to ${recorded.id}`);
+    }
+    return recorded;
+  }
 
   constructor(options: EngineOptions) {
     this.ledger = options.ledger;
     this.provider = options.provider;
+    this.network = Engine.networkOf(options.ledger, options.provider);
     this.developerPublicKey = options.developerPublicKey;
     this.submitTimeoutMs = options.submitTimeoutMs ?? 10_000;
     this.now = options.now ?? (() => new Date());

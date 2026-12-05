@@ -13,10 +13,10 @@
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { privateKeyToAccount } from 'viem/accounts';
 import { Engine, Ledger, paidNotDelivered, signPolicy, TERMINAL } from '@withanchor/core';
-import { rpcChainReader, X402Adapter } from '@withanchor/x402';
+import { chainReaderFor, networkNamed, X402Adapter } from '@withanchor/x402';
 
-const NETWORK = 'eip155:84532';
-const USDC = '0x036CbD53842c5426634e7929541eC2318f3dCF7e'; // test USDC on Base Sepolia, per the x402 docs
+// The live scripts run on the test network only. This is not a setting.
+const TESTNET = networkNamed('base-sepolia');
 
 const key = process.env.EVM_PRIVATE_KEY as `0x${string}` | undefined;
 const payTo = process.env.PAY_TO;
@@ -24,13 +24,13 @@ if (!key || !payTo) throw new Error('Set EVM_PRIVATE_KEY (a TEST wallet only) an
 const resource = process.env.RESOURCE_URL ?? 'http://localhost:4021/report';
 
 const buyer = privateKeyToAccount(key);
-const ledger = new Ledger(process.env.LEDGER_PATH ?? 'live.ledger.jsonl');
+const ledger = new Ledger(process.env.LEDGER_PATH ?? 'live.ledger.jsonl', TESTNET);
 const adapter = new X402Adapter({
   signer: buyer,
-  chain: rpcChainReader(process.env.RPC_URL ?? 'https://sepolia.base.org'),
+  chain: chainReaderFor(TESTNET, process.env.RPC_URL ?? TESTNET.rpcUrl),
   ...(process.env.MAX_VALIDITY_SECONDS ? { maxValiditySeconds: Number(process.env.MAX_VALIDITY_SECONDS) } : {}),
-  network: NETWORK,
-  asset: USDC,
+  network: TESTNET.id,
+  asset: TESTNET.token.address,
   onDelivered: async (_ref, response) => console.log('delivered:', await response.text()),
 });
 

@@ -36,17 +36,19 @@ import { fileURLToPath } from 'node:url';
 import { createPublicClient, http, parseAbi, parseAbiItem } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { Engine, Ledger, paidNotDelivered, signPolicy, TERMINAL } from '@withanchor/core';
-import { nonceFor, rpcChainReader, X402Adapter } from '@withanchor/x402';
+import { chainReaderFor, networkNamed, nonceFor, X402Adapter } from '@withanchor/x402';
 
-const NETWORK = 'eip155:84532';
-const CHAIN_ID = 84532; // Base Sepolia. The harness refuses any other chain.
-const USDC = '0x036CbD53842c5426634e7929541eC2318f3dCF7e'; // test USDC on Base Sepolia
+// Base Sepolia. The harness refuses any other chain, and this is not a setting.
+const TESTNET = networkNamed('base-sepolia');
+const NETWORK = TESTNET.id;
+const CHAIN_ID = TESTNET.chainId;
+const USDC = TESTNET.token.address; // test USDC
 const AMOUNT = '10000'; // 0.01 USDC
 
 const key = process.env.EVM_PRIVATE_KEY as `0x${string}` | undefined;
 const payTo = process.env.PAY_TO as `0x${string}` | undefined;
 if (!key || !payTo) throw new Error('Set EVM_PRIVATE_KEY (a TEST wallet only) and PAY_TO in .env');
-const rpcUrl = process.env.RPC_URL ?? 'https://sepolia.base.org';
+const rpcUrl = process.env.RPC_URL ?? TESTNET.rpcUrl;
 const port = Number(process.env.SELLER_PORT ?? 4021);
 const resource = `http://localhost:${port}/report`;
 const buyer = privateKeyToAccount(key);
@@ -54,7 +56,7 @@ const buyer = privateKeyToAccount(key);
 const newAdapter = () =>
   new X402Adapter({
     signer: buyer,
-    chain: rpcChainReader(rpcUrl),
+    chain: chainReaderFor(TESTNET, rpcUrl),
     network: NETWORK,
     asset: USDC,
     onDelivered: async (_reference, response) => void (await response.text()),
@@ -76,7 +78,7 @@ const onLines = (stream: NodeJS.ReadableStream, handle: (line: string) => void) 
 // The buyer process: one payment, no recovery, then exit.
 // ---------------------------------------------------------------------------
 async function onePayment(): Promise<never> {
-  const ledger = new Ledger(process.env.CHAOS_LEDGER!);
+  const ledger = new Ledger(process.env.CHAOS_LEDGER!, TESTNET);
   const developer = generateKeyPairSync('ed25519');
   const engine = new Engine({
     ledger,
@@ -318,7 +320,7 @@ async function harness() {
 
   // ---- Recover, as a restarted buyer would: from the ledger file and the chain.
   console.log(`\nall payments made by ${new Date().toISOString()}; seller stopped; recovering from ${ledgerPath}`);
-  const ledger = new Ledger(ledgerPath);
+  const ledger = new Ledger(ledgerPath, TESTNET);
   const engine = new Engine({ ledger, provider: newAdapter(), developerPublicKey: generateKeyPairSync('ed25519').publicKey });
   const open = () => ledger.all().filter((p) => !TERMINAL.has(p.state)).length;
   for (const giveUp = Date.now() + 6 * 60_000; open() > 0 && Date.now() < giveUp; ) {
@@ -331,7 +333,7 @@ async function harness() {
   ledger.close();
 
   // ---- Read the chain.
-  const chain = rpcChainReader(rpcUrl);
+  const chain = chainReaderFor(TESTNET, rpcUrl);
   const head = await rpc(() => client.getBlockNumber());
   const transfers: { tx: string; to: string; value: bigint }[] = [];
   const usedIn = new Map<string, string[]>(); // nonce -> transactions that used it

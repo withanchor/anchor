@@ -27,6 +27,7 @@
 import { createHash } from 'node:crypto';
 import { getAddress } from 'viem';
 import type { ProviderAdapter, ProviderCapabilities, RecoveryContext, StatusResult, SubmitRequest, SubmitResult } from '@withanchor/core';
+import { networkWithId, UnknownNetwork, type X402Network } from './networks.ts';
 import { isObject, quoted, same } from './text.ts';
 
 type Hex = `0x${string}`;
@@ -145,9 +146,12 @@ export interface QuoteOptions {
 export interface X402Options {
   signer: TypedDataSigner;
   chain: ChainReader;
-  /** CAIP-2 network, e.g. `eip155:84532` for Base Sepolia. */
+  /**
+   * CAIP-2 id of a network listed in `networks.ts`, e.g. `eip155:84532` for
+   * Base Sepolia. Any other is refused when the adapter is built.
+   */
   network: string;
-  /** Token contract the policy's asset refers to on that network. */
+  /** That network's token contract, as listed. Any other is refused too. */
   asset: Hex;
   fetch?: typeof fetch;
   /**
@@ -333,9 +337,13 @@ export class X402Adapter implements ProviderAdapter {
     authoritativeStatus: false,
   };
 
+  /**
+   * The network this adapter pays on, from the fixed list in `networks.ts`.
+   * The engine checks it against the network its ledger is bound to.
+   */
+  readonly network: X402Network;
   private readonly signer: TypedDataSigner;
   private readonly chain: ChainReader;
-  private readonly network: string;
   private readonly chainId: number;
   private readonly asset: Hex;
   private readonly fetch: typeof fetch;
@@ -345,13 +353,20 @@ export class X402Adapter implements ProviderAdapter {
   private readonly onDelivered?: X402Options['onDelivered'];
 
   constructor(options: X402Options) {
-    const match = /^eip155:(\d+)$/.exec(options.network);
-    if (!match) throw new Error(`x402 adapter supports eip155 networks only, got ${options.network}`);
+    if (!/^eip155:\d+$/.test(options.network)) throw new Error(`x402 adapter supports eip155 networks only, got ${quoted(options.network)}`);
+    // An adapter exists only for a network on the list, paying in that
+    // network's own token. Whether its money is real is the list's to say,
+    // never the caller's.
+    const network = networkWithId(options.network);
+    if (!network) throw new UnknownNetwork(`unknown network "${quoted(options.network).slice(0, 60)}": it is not one this adapter pays on`);
+    if (typeof options.asset !== 'string' || !same(options.asset, network.token.address)) {
+      throw new Error(`${quoted(options.asset)} is not the ${network.token.label} contract on ${network.name}, which is ${network.token.address}`);
+    }
     this.signer = options.signer;
     this.chain = options.chain;
-    this.network = options.network;
-    this.chainId = Number(match[1]);
-    this.asset = options.asset;
+    this.network = network;
+    this.chainId = network.chainId;
+    this.asset = network.token.address;
     this.fetch = options.fetch ?? fetch;
     this.maxValiditySeconds = options.maxValiditySeconds ?? DEFAULT_MAX_VALIDITY_SECONDS;
     if (!Number.isInteger(this.maxValiditySeconds) || this.maxValiditySeconds <= 0) {
@@ -371,7 +386,7 @@ export class X402Adapter implements ProviderAdapter {
   }
 
   private reading(): Required<QuoteOptions> {
-    return { network: this.network, asset: this.asset, fetch: this.fetch, httpTimeoutMs: this.httpTimeoutMs };
+    return { network: this.network.id, asset: this.asset, fetch: this.fetch, httpTimeoutMs: this.httpTimeoutMs };
   }
 
   /** Stored in the ledger with the intent, before anything is signed or sent. */
@@ -432,6 +447,16 @@ export class X402Adapter implements ProviderAdapter {
     if (method !== undefined && method !== 'eip3009') return declined(`unsupported transfer method ${method}`);
     const { name, version } = choice.extra ?? {};
     if (!name || !version) return declined('seller did not supply the token EIP-712 name and version');
+    // The authorisation is signed over the token's own domain, which is known
+    // for this network. A seller that states another would have its
+    // facilitator check the signature against the wrong one.
+    const { eip712Name, eip712Version } = this.network.token;
+    if (name !== eip712Name || version !== eip712Version) {
+      return declined(
+        `seller states the token's signing domain as "${quoted(name).slice(0, 40)}" version "${quoted(version).slice(0, 20)}", ` +
+          `but on ${this.network.name} it is "${eip712Name}" version "${eip712Version}"`,
+      );
+    }
 
     // ---- Phase 2: sign. Every value is derived from the reference and the intent time.
     const intent = seconds(request.intentAt);
@@ -450,7 +475,7 @@ export class X402Adapter implements ProviderAdapter {
     let signature: Hex;
     try {
       signature = await this.signer.signTypedData({
-        domain: { name, version, chainId: this.chainId, verifyingContract: this.asset },
+        domain: { name: eip712Name, version: eip712Version, chainId: this.chainId, verifyingContract: this.asset },
         types: AUTHORIZATION_TYPES,
         primaryType: 'TransferWithAuthorization',
         message: authorization,

@@ -11,7 +11,7 @@
  * Other packages import this as `@withanchor/x402/testing`. It needs the
  * repository's dev dependencies and is not part of the adapter.
  */
-import type { Server } from 'node:http';
+import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { x402ResourceServer } from '@x402/core/server';
 import { ExactEvmScheme } from '@x402/evm/exact/server';
@@ -67,6 +67,137 @@ export class FakeChain implements ChainReader {
   }
   async latestBlockTime() {
     return this.now;
+  }
+}
+
+const AUTHORIZATION_STATE_SELECTOR = '0xe94a0102'; // authorizationState(address,bytes32)
+const hex = (value: number) => `0x${value.toString(16)}`;
+
+/**
+ * Stands in for a chain's JSON-RPC endpoint, on localhost, so the real
+ * `rpcChainReader` can be tested: which chain it believes it is talking to,
+ * and which block it asks about. It answers `eth_chainId`, `eth_blockNumber`,
+ * `eth_getBlockByNumber`, `eth_call` for `authorizationState` and
+ * `eth_getLogs` for `AuthorizationUsed`, and remembers every request.
+ *
+ * Block `n` is stamped `genesis + n` seconds. The chain has a `latest` block
+ * and a `finalized` one behind it; a nonce used in a block counts as used
+ * only for a question asked at that block or a later one.
+ */
+export class FakeRpc {
+  chainId = 84532;
+  genesis = 1_700_000_000;
+  latest = 1000;
+  finalized = 900;
+  /** Set to refuse the `finalized` tag, as an endpoint without it would. */
+  noFinalizedTag = false;
+  readonly requests: Array<{ method: string; params: unknown[] }> = [];
+  private readonly uses = new Map<string, { block: number; hash: string }>();
+  private server?: Server;
+  url = '';
+
+  timeOf(block: number): number {
+    return this.genesis + block;
+  }
+  private key = (authorizer: string, nonce: string) => `${authorizer.toLowerCase()}:${nonce.toLowerCase()}`;
+
+  /** Record that `authorizer` used `nonce` in `block`. Returns the transaction hash. */
+  use(authorizer: string, nonce: string, block: number): string {
+    const hash = `0x${(this.uses.size + 1).toString(16).padStart(64, 'd')}`;
+    this.uses.set(this.key(authorizer, nonce), { block, hash });
+    return hash;
+  }
+
+  /** The block tags asked for, across every request that names a block. */
+  tagsAsked(): string[] {
+    const tags: string[] = [];
+    for (const { method, params } of this.requests) {
+      if (method === 'eth_getBlockByNumber') tags.push(String(params[0]));
+      if (method === 'eth_call') tags.push(String(params[1]));
+    }
+    return tags;
+  }
+
+  private blockOf(tag: unknown): number {
+    if (tag === 'latest' || tag === undefined) return this.latest;
+    if (tag === 'finalized') {
+      if (this.noFinalizedTag) throw new Error('the method does not support the finalized block tag');
+      return this.finalized;
+    }
+    if (typeof tag === 'string' && /^0x[0-9a-f]+$/i.test(tag)) return Number(BigInt(tag));
+    throw new Error(`fake rpc: unknown block tag ${String(tag)}`);
+  }
+
+  private answer(method: string, params: unknown[]): unknown {
+    switch (method) {
+      case 'eth_chainId':
+        return hex(this.chainId);
+      case 'eth_blockNumber':
+        return hex(this.latest);
+      case 'eth_getBlockByNumber': {
+        const number = this.blockOf(params[0]);
+        if (number > this.latest) return null;
+        return { number: hex(number), timestamp: hex(this.timeOf(number)), hash: `0x${number.toString(16).padStart(64, '0')}`, transactions: [] };
+      }
+      case 'eth_call': {
+        const { data } = params[0] as { data: string };
+        if (!data.startsWith(AUTHORIZATION_STATE_SELECTOR)) throw new Error('fake rpc: only authorizationState is implemented');
+        const authorizer = `0x${data.slice(10 + 24, 10 + 64)}`;
+        const nonce = `0x${data.slice(10 + 64, 10 + 128)}`;
+        const used = this.uses.get(this.key(authorizer, nonce));
+        const yes = used !== undefined && used.block <= this.blockOf(params[1]);
+        return `0x${(yes ? 1 : 0).toString(16).padStart(64, '0')}`;
+      }
+      case 'eth_getLogs': {
+        const filter = params[0] as { address: string; topics: string[]; fromBlock: string; toBlock: string };
+        const [from, to] = [this.blockOf(filter.fromBlock), this.blockOf(filter.toBlock)];
+        const logs = [];
+        for (const [key, used] of this.uses) {
+          const [authorizer, nonce] = key.split(':');
+          const matches = filter.topics[1]?.toLowerCase().endsWith(authorizer.slice(2)) && filter.topics[2]?.toLowerCase() === nonce;
+          if (!matches || used.block < from || used.block > to) continue;
+          logs.push({
+            address: filter.address,
+            topics: filter.topics,
+            data: '0x',
+            blockNumber: hex(used.block),
+            blockHash: `0x${used.block.toString(16).padStart(64, '0')}`,
+            transactionHash: used.hash,
+            transactionIndex: '0x0',
+            logIndex: '0x0',
+            removed: false,
+          });
+        }
+        return logs;
+      }
+      default:
+        throw new Error(`fake rpc: ${method} is not implemented`);
+    }
+  }
+
+  async start(): Promise<this> {
+    this.server = createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => (body += chunk));
+      req.on('end', () => {
+        const { id, method, params = [] } = JSON.parse(body) as { id: number; method: string; params?: unknown[] };
+        this.requests.push({ method, params });
+        res.writeHead(200, { 'content-type': 'application/json' });
+        try {
+          res.end(JSON.stringify({ jsonrpc: '2.0', id, result: this.answer(method, params) }));
+        } catch (error) {
+          res.end(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32602, message: (error as Error).message } }));
+        }
+      });
+    }).listen(0);
+    await new Promise((resolve) => this.server!.once('listening', resolve));
+    this.url = `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
+    return this;
+  }
+
+  close(): void {
+    this.server?.closeAllConnections();
+    this.server?.close();
   }
 }
 
