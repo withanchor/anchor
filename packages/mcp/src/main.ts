@@ -13,7 +13,7 @@
  * and only then begins to serve. It keeps asking on a timer. It ends when its
  * input ends.
  */
-import { decimalFromUnits, Ledger, LedgerNetworkMismatch, loadPolicyForStart, PolicyNotUsable } from '@withanchor/core';
+import { decimalFromUnits, hardCapFor, Ledger, LedgerNetworkMismatch, loadPolicyForStart, PolicyNotUsable } from '@withanchor/core';
 import { chainReaderFor } from '@withanchor/x402';
 import { ConfigError, loadConfig, walletFromEnv } from './config.ts';
 import { PaymentService } from './service.ts';
@@ -59,6 +59,12 @@ try {
     `rule ${policy.id}, version ${policy.version}: up to ${amount(policy.maxPerPayment)} per payment, ${amount(policy.maxTotal)} in total, ` +
       `to ${policy.allowedDestinations.join(', ')}, until ${policy.expiresAt}`,
   );
+  if (network.realFunds) {
+    // Said at start so nobody reads the rule's limits as the last word.
+    const cap = hardCapFor(network, token.label);
+    if (!cap) throw new ConfigError(`no hard cap is set for ${token.label}, so nothing can be paid on ${network.name}`);
+    log(`hard caps on ${network.name}: ${amount(cap.maxPerPayment)} per payment, ${amount(cap.maxTotal)} in total. No rule or setting raises them`);
+  }
   const open = ledger.all().filter((p) => p.state === 'submitting' || p.state === 'submitted' || p.state === 'unknown').length;
   log(open > 0 ? `${open} payment(s) left open by an earlier run; asking the chain before serving` : 'no payments left open by an earlier run');
 

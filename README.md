@@ -64,6 +64,7 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 | `packages/core/src/state.ts` | States, transitions, invariants. No knowledge of any provider |
 | `packages/core/src/ledger.ts` | Append-only operational ledger (JSON lines, fsync on every write, replay on start). Holds state transitions and facts that do not move a payment. Bound to one network |
 | `packages/core/src/network.ts` | What the core knows of a network: an identifier, and whether its money is real |
+| `packages/core/src/caps.ts` | Hard spending caps on a network with real funds. Constants, not settings |
 | `packages/core/src/policy.ts` | Ed25519-signed policies: signature, version, expiry, limits, allowed destinations |
 | `packages/core/src/policyfile.ts` | Loads the two files a payment server is configured with, the public key and a signed policy, and refuses to go on if the policy is not usable |
 | `packages/core/src/amount.ts` | Exact conversion between `0.01` and smallest units. Strings only, no floats |
@@ -239,6 +240,28 @@ Three checks follow from the setting:
 
 The adapter also signs over the token's own signing domain from the list, and
 declines, before signing, a seller that states a different one.
+
+### Hard caps where funds are real
+
+On a network with real funds the engine applies two limits that are not
+settings. They are constants in `packages/core/src/caps.ts`:
+
+| | USDC |
+|---|---|
+| One payment | at most 0.10 |
+| All payments in the ledger | at most 2.00 |
+
+They are checked before the signed rule, so a rule can allow less and never
+more. No environment variable, option, rule or tool input raises them or
+turns them off; changing one means editing that file. The total counts every
+payment in the ledger that may have moved money, whichever rule or agent made
+it, and a payment whose outcome is unknown counts until the chain says it
+failed. An asset with no cap listed cannot be paid on such a network at all.
+On a test network none of this applies and the rule alone decides.
+
+The total is counted from the ledger file, so it is only as lasting as the
+file. Keeping one ledger per network with real funds is what makes 2.00 mean
+2.00.
 
 ## The x402 adapter
 

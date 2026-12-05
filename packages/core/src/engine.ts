@@ -3,6 +3,7 @@
  * recovery by asking the provider. No retries of money movement, ever.
  */
 import { randomUUID, type KeyObject } from 'node:crypto';
+import { checkHardCaps } from './caps.ts';
 import { Ledger, type Payment, type PaymentRequest, type QuotedPaymentRequest } from './ledger.ts';
 import type { Network } from './network.ts';
 import { evaluate, verifyPolicy, type SignedPolicy } from './policy.ts';
@@ -186,6 +187,15 @@ export class Engine {
       return { payment: this.ledger.transition(id, 'rejected', 'reported', { note: refusal }), replayed: false, reason: refusal };
     }
 
+    const others = this.ledger.all().filter((p) => p.id !== id);
+
+    // The hard caps of a network with real funds come first and stand apart
+    // from the policy: whatever the policy allows, it allows within them.
+    const capped = checkHardCaps(this.network, request, others);
+    if (!capped.allowed) {
+      return { payment: this.ledger.transition(id, 'rejected', 'reported', { note: capped.reason }), replayed: false, reason: capped.reason };
+    }
+
     const policy = signedPolicy.policy;
     const valid = verifyPolicy(
       signedPolicy,
@@ -193,7 +203,6 @@ export class Engine {
       this.now(),
       this.ledger.highestPolicyVersion(policy.id),
     );
-    const others = this.ledger.all().filter((p) => p.id !== id);
     const decision = valid.allowed ? evaluate(policy, request, others) : valid;
     if (!decision.allowed) {
       const payment = this.ledger.transition(id, 'rejected', 'reported', { note: decision.reason });

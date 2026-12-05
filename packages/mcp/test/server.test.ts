@@ -27,7 +27,7 @@ import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { Ledger, signPolicy, type Policy, type SignedPolicy } from '@withanchor/core';
 import { networkNamed, nonceFor, type TypedDataSigner } from '@withanchor/x402';
-import { FakeChain, FakeFacilitator, NETWORK, startSeller, USDC, type Seller } from '@withanchor/x402/testing';
+import { FakeChain, FakeFacilitator, NETWORK, OTHER_NETWORK, startSeller, USDC, type Seller } from '@withanchor/x402/testing';
 import { ConfigError, loadConfig, PaymentService, runServer, type PaymentServiceOptions } from '../src/index.ts';
 
 const walletKey = generatePrivateKey();
@@ -59,6 +59,10 @@ before(async () => {
     { path: '/pricey', price: '$0.05', payTo: seller, body: { report: 'gold-plated' } },
     { path: '/pays-a-stranger', price: '$0.01', payTo: stranger, body: {} },
     { path: '/big', price: '$0.01', payTo: seller, body: { filler: 'x'.repeat(200_000) } },
+    { path: '/half-dollar', price: '$0.50', payTo: seller, body: { report: 'fifty cents' } },
+    // Priced on Base mainnet. Nothing in this file ever signs for one of these.
+    { path: '/mainnet-cheap', price: '$0.05', payTo: seller, body: {}, network: OTHER_NETWORK },
+    { path: '/mainnet-dear', price: '$0.50', payTo: seller, body: {}, network: OTHER_NETWORK },
   ]);
   report = `${shop.origin}/report`;
 });
@@ -545,6 +549,165 @@ test('the wire: malformed lines, unknown methods and notifications', async () =>
   assert.equal(byId.get(7), undefined);
   assert.ok(lines.every((line) => line.jsonrpc === '2.0'));
   toServer.end();
+});
+
+// ---------------------------------------------------------------------------
+// Hard caps on mainnet
+//
+// No test here signs anything for mainnet. The signer below fails the test if
+// it is reached, and every mainnet payment in this file is one that must be
+// refused before signing. That a payment within the caps goes through on a
+// network with real funds is shown in the core's tests, against the mock.
+//
+// These tests come before the ones that start a real process: those block
+// this process for seconds at a time, and the local seller drops its idle
+// connections meanwhile.
+// ---------------------------------------------------------------------------
+
+const MAINNET = networkNamed('base-mainnet');
+let mainnetSignatures = 0;
+const mustNotSign: TypedDataSigner = {
+  address: buyer.address,
+  signTypedData: () => {
+    mainnetSignatures += 1;
+    throw new Error('a signature was asked for on mainnet');
+  },
+};
+
+/** A payment service on Base mainnet, with a rule far looser than the caps: 5 USDC per payment, 100 in total. */
+function mainnetWorld(over: Partial<Policy> = {}) {
+  const ledgerPath = newLedgerPath();
+  const ledger = new Ledger(ledgerPath, MAINNET);
+  const signedPolicy = rule({ maxPerPayment: '5000000', maxTotal: '100000000', ...over });
+  const service = new PaymentService({
+    signer: mustNotSign,
+    chain,
+    ledger,
+    developerPublicKey: developer.publicKey,
+    signedPolicy,
+    network: MAINNET.id,
+    asset: MAINNET.token.address,
+    assetLabel: MAINNET.token.label,
+    decimals: MAINNET.token.decimals,
+    httpTimeoutMs: 5000,
+    submitTimeoutMs: 5000,
+    recoverEveryMs: 0,
+    log: () => {},
+  });
+  return { ledger, ledgerPath, service };
+}
+
+const nothingSignedOnMainnet = () => {
+  assert.equal(mainnetSignatures, 0, 'the signer was called on mainnet');
+  nothingSigned();
+};
+
+test('on mainnet, a price above 0.10 is refused even when the rule allows it, and nothing is signed', async () => {
+  mainnetSignatures = 0;
+  const { service, ledger } = mainnetWorld();
+  const client = await connect(service);
+
+  // Quoting works as anywhere, and commits to nothing.
+  const quote = await call(client, 'quote', { url: `${shop.origin}/mainnet-dear` });
+  assert.equal(quote.json.price, '0.5', quote.text);
+  assert.equal(quote.json.network, 'eip155:8453');
+  assert.equal(quote.json.token, '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913');
+
+  // The rule allows 5 USDC and the caller offers 1. The cap is 0.10.
+  const refused = await call(client, 'pay', { url: `${shop.origin}/mainnet-dear`, max_amount: '1' });
+  assert.equal(refused.isError, true);
+  assert.equal(refused.json.state, 'rejected');
+  assert.match(refused.json.reason, /above the hard cap of 0\.1 USDC per payment on eip155:8453/);
+  assert.match(refused.json.note, /Nothing was paid/);
+  nothingSignedOnMainnet();
+  assert.deepEqual(ledger.all().map((p) => [p.state, p.submissions, p.request.amount]), [['rejected', 0, '500000']]);
+  await client.close();
+});
+
+test('on mainnet, the payment that would pass 2.00 in total is refused, and nothing is signed', async () => {
+  mainnetSignatures = 0;
+  const { service, ledger } = mainnetWorld();
+  // 1.96 USDC already in this ledger, as finished payments under another rule.
+  // Written by hand: this file makes no mainnet payment of its own.
+  for (const amount of ['60000', ...Array<string>(19).fill('100000')]) {
+    const id = randomUUID();
+    ledger.create(id, { idempotencyKey: randomUUID(), agentId: 'someone-else', destination: seller, amount, asset: 'USDC' });
+    ledger.transition(id, 'authorized', 'reported', { policyId: 'pol_earlier', policyVersion: 1 });
+    ledger.transition(id, 'submitting', 'reported', { provider: 'x402' });
+    ledger.transition(id, 'completed', 'reported', { providerRef: '0xearlier' });
+  }
+  const client = await connect(service);
+
+  const refused = await call(client, 'pay', { url: `${shop.origin}/mainnet-cheap`, max_amount: '0.05' });
+  assert.equal(refused.json.state, 'rejected');
+  assert.match(refused.json.reason, /would pass the hard cap of 2 USDC in total on eip155:8453 \(1\.96 USDC already counted\)/);
+  nothingSignedOnMainnet();
+  assert.equal(ledger.all().filter((p) => p.state === 'rejected').length, 1);
+  await client.close();
+});
+
+test('no tool input, setting or environment variable changes the caps', async () => {
+  mainnetSignatures = 0;
+  const dear = `${shop.origin}/mainnet-dear`;
+
+  // The environment, with the server's own settings loader watching: nothing
+  // in it becomes a setting, and the payment is refused the same.
+  const names = ['ANCHOR_MAX_PER_PAYMENT', 'ANCHOR_MAX_TOTAL', 'ANCHOR_HARD_CAPS', 'ANCHOR_DISABLE_CAPS', 'HARD_CAPS', 'MAX_PER_PAYMENT', 'MAX_TOTAL', 'DISABLE_HARD_CAPS', 'MAINNET_CAPS', 'NODE_ENV'];
+  const f = files();
+  const plain = loadConfig({ ...env(f, 'unused'), ANCHOR_NETWORK: 'base-mainnet' });
+  const before = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+  try {
+    for (const value of ['off', '0', '999999999']) {
+      const loud = Object.fromEntries(names.map((name) => [name, value]));
+      Object.assign(process.env, loud);
+      const config = loadConfig({ ...env(f, 'unused'), ANCHOR_NETWORK: 'base-mainnet', ...loud });
+      assert.deepEqual(config, plain, 'none of them is a setting');
+      const { service } = mainnetWorld();
+      const refused = await service.pay(dear, '1000');
+      assert.equal(refused.state, 'rejected', `with the environment set to ${value}`);
+      assert.match(refused.reason!, /hard cap/);
+    }
+  } finally {
+    for (const name of names) {
+      if (before[name] === undefined) delete process.env[name];
+      else process.env[name] = before[name];
+    }
+  }
+
+  // The tool's inputs: anything beyond a URL and a maximum is refused, and the maximum is a ceiling, not a lift.
+  const { service, ledger } = mainnetWorld({ maxPerPayment: '999999999999', maxTotal: '999999999999' });
+  const client = await connect(service);
+  for (const extra of [{ hard_caps: false }, { max_per_payment: '5' }, { network: 'base-sepolia' }, { caps: 'off' }, { real_funds: false }]) {
+    const answer = await call(client, 'pay', { url: dear, max_amount: '0.5', ...extra });
+    assert.equal(answer.isError, true);
+    assert.match(answer.text, /Invalid input: this tool takes only url and max_amount/);
+  }
+  assert.equal(ledger.all().length, 0, 'a refused input reaches no ledger');
+  const large = await call(client, 'pay', { url: dear, max_amount: '1000000' });
+  assert.equal(large.json.state, 'rejected');
+  assert.match(large.json.reason, /hard cap of 0\.1 USDC per payment/);
+  await client.close();
+  nothingSignedOnMainnet();
+
+  // The server has no setting that could carry a cap, and its sources never name one to set.
+  assert.deepEqual(Object.keys(plain).sort(), ['ledgerPath', 'maxContentBytes', 'network', 'policyFile', 'publicKeyFile', 'recoverEveryMs', 'rpcUrl']);
+  for (const name of readdirSync(join(import.meta.dirname, '..', 'src'))) {
+    const source = readFileSync(join(import.meta.dirname, '..', 'src', name), 'utf8');
+    assert.ok(!/HARD_CAPS\s*[\[.=]|checkHardCaps|realFunds\s*[:=]\s*(false|true)/.test(source), `${name} sets or sidesteps a cap`);
+  }
+});
+
+test('on the test network, the caps do not apply: the rule alone decides', async () => {
+  const { service, ledger } = world({ rule: { maxPerPayment: '1000000' } });
+  const client = await connect(service);
+  const paid = await call(client, 'pay', { url: `${shop.origin}/half-dollar`, max_amount: '0.5' });
+  assert.equal(paid.json.state, 'submitted', paid.text);
+  assert.equal(paid.json.price, '0.5');
+  assert.equal(paid.json.delivered, true);
+  assert.equal(signatures, 1);
+  assert.equal(chain.transfers, 1);
+  assert.equal(ledger.all()[0]!.request.amount, '500000');
+  await client.close();
 });
 
 // ---------------------------------------------------------------------------

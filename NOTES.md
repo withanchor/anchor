@@ -2135,3 +2135,133 @@ signer fails the test if it is called.
   "request limit reached", after a burst of other reads. Whether that is a
   rate limit we tripped or a standing refusal is looked at in task 3.3,
   where the transaction-hash lookup on mainnet depends on it.
+
+
+---
+
+## 2026-12-05 — Step 3.2: hard spending caps on mainnet
+
+Second task of step 3. A signed rule already limits what an agent may spend,
+but a rule is written by a person and a person can write `1000` where `1`
+was meant. On a network with real funds there are now two limits no rule can
+loosen: 0.10 USDC for one payment and 2.00 USDC for all of them.
+
+**Tried**
+
+Tests first, then the code.
+
+```
+node --test packages/core/test/caps.test.ts    # failed: no export named 'HARD_CAPS'
+node --test packages/mcp/test/server.test.ts   # the new mainnet cases failed: the payment reached the signer
+npm test          # 181 pass (was 165)
+npm run typecheck # clean
+```
+
+- `packages/core/src/caps.ts` holds the numbers as a frozen constant, by
+  asset label, in the asset's smallest unit: `USDC`, 6 decimals, `100000`
+  per payment, `2000000` in total.
+- The engine asks `checkHardCaps` before it asks the rule. A refusal is an
+  ordinary `rejected` payment with the reason in the ledger. The caps apply
+  when the ledger's network says its funds are real, and never otherwise.
+- The payment server says the caps in its log at start on such a network.
+
+**Happened**
+
+The plan's four tests:
+
+| Case | Result |
+|---|---|
+| On mainnet a payment above 0.10 is rejected even when the rule allows it | A rule allowing 50 USDC per payment and 1000 in total: 0.100001 is `rejected` with "amount is above the hard cap of 0.1 USDC per payment", the provider is never called. Exactly 0.10 goes through |
+| On mainnet the payment that would pass 2.00 in total is rejected | Twenty payments of 0.10 complete; the twenty-first is `rejected` with "amount would pass the hard cap of 2 USDC in total", whether it is another 0.10 or one smallest unit |
+| On testnet the caps do not apply | The same rule on a network without real funds, and on a ledger that names no network: 5.00 in one payment and 30.00 in total complete |
+| No setting or environment variable changes the caps | The constant is frozen, so assigning to it throws. Seventeen likely environment variable names, each set to `off`, `false`, `0`, a large number and `test`, change nothing. Extra options handed to the engine, extra fields in a signed rule, and a `maxAmount` far above the cap in the request change nothing. A last test reads the core's source files and finds no use of the environment or the command line anywhere in them |
+
+Beyond the plan's four:
+
+- The total counts **every payment in the ledger that may have moved
+  money**, under any rule and for any agent. A payment whose outcome is
+  `unknown` counts until the chain says it failed. Two rules of 2.00 each do
+  not make 4.00.
+- The total **survives a restart**, because it is counted from the ledger
+  and held nowhere else.
+- **Two payments started at the same moment** cannot pass the total
+  together: one is rejected.
+- A **price that came from a quote** is capped like any other. A seller
+  cannot ask the engine past the cap.
+- An **asset with no cap listed is refused outright** where funds are real.
+  A limit in smallest units means nothing until the decimals are known, so
+  an unlisted asset is not "uncapped", it is unpayable.
+- The **rule still applies below the caps**. A rule that allows 0.05 refuses
+  0.06 as before.
+
+At the payment server, through the real `quote` and `pay` tools and the real
+x402 adapter, against a local seller that states prices for chain 8453:
+
+| Case | Result |
+|---|---|
+| A 0.50 USDC price on mainnet, rule allows 5.00 | `pay` answers `rejected`, reason "amount is above the hard cap of 0.1 USDC per payment on eip155:8453". The signer was not called |
+| A 0.05 USDC price on mainnet, ledger already holding 1.96 | `rejected`, "would pass the hard cap of 2 USDC in total on eip155:8453 (1.96 USDC already counted)". The signer was not called |
+| The `pay` tool given a maximum of 1000000, under a rule with no practical limit | Same refusal. A caller's maximum is a ceiling of its own, not a lift |
+| The `pay` tool given extra fields (`hard_caps`, `max_per_payment`, `network`, `caps`, `real_funds`) | "Invalid input: this tool takes only url and max_amount". Nothing reaches the ledger |
+| Ten likely environment variable names, set while the server's settings are loaded | The loaded settings are identical with and without them, and the payment is refused the same |
+| The same 0.50 price on the test network | Paid and `completed`, as before |
+
+The 1.96 in the second case was written into the ledger by hand, as
+completed payments, so that no test had to sign anything for mainnet to get
+there. In every mainnet case the wallet handed to the server is one whose
+signing function counts its calls and then throws; the count stayed at zero.
+
+**Surprised us**
+
+- **"Mainnet only" had to be said in the core without the word mainnet.**
+  The core knows a network as an identifier and one flag, `realFunds`. The
+  caps hang on that flag. The flag comes from the frozen network list in the
+  x402 package and from the ledger's own binding, never from an option, so a
+  caller cannot switch the caps off by describing mainnet as test money: the
+  engine is not built if the adapter and the ledger disagree.
+- **The caps are keyed by the asset's label, and a label is only a word.**
+  `USDC` in a request means whatever the adapter pays with. What ties the
+  label to the real token is task 3.1: the adapter refuses any contract but
+  the listed one for its network. Without that, a cap "on USDC" would be a
+  cap on a name.
+- **The total is only as lasting as the ledger file.** The caps count the
+  ledger. A second, empty ledger on the same network would start again at
+  zero. Nothing stops that yet. Task 3.4 gives mainnet one fixed ledger file
+  so that 2.00 means 2.00.
+- **The order of the checks is visible to the agent.** The cap is checked
+  before the rule, so on mainnet an agent asking for too much hears about
+  the cap and not about its rule. That seemed the more useful answer: the
+  cap is the limit nobody can change.
+- **A test problem that looked like a payment problem.** The new server
+  tests failed with "could not read payment requirements: fetch failed" only
+  in the full run. The cause was the order of the tests: three tests start a
+  real server process and block the test process while they wait, and the
+  local seller's open connections went stale meanwhile. The cap tests now
+  run before those. Nothing in the engine was involved.
+
+**Changed, and why**
+
+- `packages/core/src/caps.ts` (new): the constant, `checkHardCaps` and
+  `hardCapFor`. `engine.ts`: one check, before the rule. `index.ts`: the
+  export.
+- `packages/core/test/caps.test.ts` (new): twelve tests, on made-up
+  networks and the mock provider.
+- `packages/mcp/src/main.ts`: the caps in the start-up log on a network
+  with real funds. `packages/mcp/test/server.test.ts`: four tests through
+  the tools, and three more prices on the local seller.
+- README: "Hard caps where funds are real".
+
+**Not changed**
+
+No transition was added or removed. A cap refusal is the existing move from
+`created` to `rejected`, the same one a rule's refusal makes. I1 to I6 hold
+as before; the nonce derivation is untouched. A payment that might have
+moved money still counts against the rule's budget, and now also against the
+total. No test signs anything for chain 8453.
+
+**Still open**
+
+- One ledger per network with real funds is assumed, not enforced. Task 3.4.
+- The caps are for this prototype's first real payments. They are not a
+  feature and there is no plan to make them configurable.
+- Chain reads on mainnet still use the latest block. That is the next task.
