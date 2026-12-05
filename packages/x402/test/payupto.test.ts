@@ -15,7 +15,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { Engine, Ledger, signPolicy, type Policy, type QuotedPaymentRequest } from '@withanchor/core';
 import { X402Adapter, type TypedDataSigner, type X402Options } from '../src/index.ts';
-import { FakeChain, FakeFacilitator, NETWORK, startSeller, USDC, type Seller } from './fakes.ts';
+import { FakeChain, FakeFacilitator, IMPATIENT, NETWORK, PATIENT, startSeller, USDC, type Seller } from './fakes.ts';
 
 const PRICE = '10000'; // 0.01 USDC, what /report costs
 const buyer = privateKeyToAccount(generatePrivateKey());
@@ -99,12 +99,12 @@ function setup(adapterOptions: Partial<X402Options> = {}) {
       httpCalls += 1;
       return fetch(...args);
     },
-    httpTimeoutMs: 250,
+    ...PATIENT,
     onDelivered: async (_ref, response) => void delivered.push(await response.text()),
     ...adapterOptions,
   });
   const ledger = new Ledger(join(mkdtempSync(join(tmpdir(), 'x402-')), 'quoted.ledger.jsonl'));
-  const engine = new Engine({ ledger, provider: adapter, developerPublicKey: developer.publicKey, submitTimeoutMs: 1000 });
+  const engine = new Engine({ ledger, provider: adapter, developerPublicKey: developer.publicKey, submitTimeoutMs: 10_000 });
   return { adapter, ledger, engine, delivered };
 }
 
@@ -183,7 +183,7 @@ test('seller changes the recipient between quote and payment: declined, nothing 
 });
 
 test('the total budget still counts a payment whose outcome is unknown', async () => {
-  const { engine } = setup();
+  const { engine } = setup(IMPATIENT);
   const tight = () => rule({ maxTotal: PRICE }); // room for exactly one
   facilitator.mode = 'hang_before_execute';
   const first = await engine.payUpTo(request(), tight());

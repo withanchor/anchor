@@ -1889,3 +1889,44 @@ were. Every package is still `private`.
 - No failure was tried against a third party: no kill, no empty wallet, no
   wrong recipient. Those were all done against our own seller.
 - Protocol version 1 is still unsupported, and still unmet.
+
+
+---
+
+## 2026-12-05 — A flaky test suite: short timeouts on a busy machine
+
+**Tried**
+
+Running `npm test` to check step 2, one test failed. The next run passed.
+Repeating the suite showed it failing in about one run in five.
+
+**Happened**
+
+Two causes, both in the x402 tests and both about time, not about the engine:
+
+- The first test in a file sometimes ended in `failed` where `submitted` was
+  expected. The seller middleware sets itself up on its first request, and
+  with eight test files running side by side that first answer could take
+  longer than the tests' 250 ms HTTP timeout.
+- In one run four tests failed together with "no answer within 250 ms" or
+  `unknown`. The machine was simply slow for a moment.
+
+In every case the engine did what it should: no answer before signing was a
+certain failure, and no answer after sending was `unknown`. The tests were
+asking a local server to be faster than it always is.
+
+**Changed, and why**
+
+- `packages/x402/test/fakes.ts`: the test seller makes one unpaid request to
+  itself before any test runs, so no test pays for the cold start.
+- The x402 tests now use a 5 s HTTP timeout by default. The nine tests in
+  which the seller is made to hang, where the timeout is the thing under
+  test, keep 250 ms and say so (`IMPATIENT`).
+
+No code outside the tests changed. Before any change 2 runs in 10 failed.
+With only the first change 1 in 15 did. With both, 15 in a row passed.
+
+**Still open**
+
+The nine hang tests still make one ordinary request under the short timeout
+before the hang, so a long enough stall could fail them. It has not been seen.

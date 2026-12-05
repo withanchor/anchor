@@ -25,6 +25,15 @@ export const USDC = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
 /** Base mainnet. Only ever named here so a seller can offer a network the buyer does not use. */
 export const OTHER_NETWORK = 'eip155:8453';
 
+/**
+ * HTTP timeouts for the adapters these tests build. PATIENT is the default:
+ * long enough that a busy machine never turns an ordinary local request into
+ * a timeout. IMPATIENT is for the tests in which the seller is made to hang
+ * and the timeout is the thing under test; it keeps them quick.
+ */
+export const PATIENT = { httpTimeoutMs: 5000 } as const;
+export const IMPATIENT = { httpTimeoutMs: 250 } as const;
+
 export type Auth = { from: string; to: string; value: string; validAfter: string; validBefore: string; nonce: string };
 
 /** Stands in for the token contract: one use per nonce, nothing after expiry. */
@@ -165,9 +174,15 @@ export async function startSeller(facilitator: FakeFacilitator, routes: PaidRout
   for (const route of routes) app.get(route.path, (_req, res) => res.json(route.body));
   const server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  // The middleware sets itself up on its first request, and on a busy machine
+  // that can take longer than the short HTTP timeouts these tests use. Make
+  // that first request here, unpaid, so no test spends its timeout on the
+  // seller's cold start.
+  if (routes[0]) await fetch(origin + routes[0].path).then((response) => response.arrayBuffer());
   return {
     server,
-    origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    origin,
     close: () => {
       server.closeAllConnections();
       server.close();

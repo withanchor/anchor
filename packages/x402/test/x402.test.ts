@@ -18,7 +18,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { nonceFor, X402Adapter, type X402Options } from '../src/index.ts';
 import { Engine, Ledger, paidNotDelivered, signPolicy, type Payment, type PaymentRequest } from '@withanchor/core';
-import { FakeChain, FakeFacilitator, NETWORK, startSeller, USDC, type Seller } from './fakes.ts';
+import { FakeChain, FakeFacilitator, IMPATIENT, NETWORK, PATIENT, startSeller, USDC, type Seller } from './fakes.ts';
 
 const PRICE = '10000'; // 0.01 USDC
 
@@ -95,12 +95,12 @@ function setup(path = join(mkdtempSync(join(tmpdir(), 'x402-')), 'x402.ledger.js
     network: NETWORK,
     asset: USDC,
     fetch: countingFetch,
-    httpTimeoutMs: 250,
+    ...PATIENT,
     onDelivered: async (_ref, response) => void delivered.push(await response.text()),
     ...adapterOptions,
   });
   const ledger = new Ledger(path);
-  const engine = new Engine({ ledger, provider: adapter, developerPublicKey: developer.publicKey, submitTimeoutMs: 1000 });
+  const engine = new Engine({ ledger, provider: adapter, developerPublicKey: developer.publicKey, submitTimeoutMs: 10_000 });
   return { adapter, ledger, engine, delivered, path };
 }
 
@@ -124,7 +124,7 @@ test('the official seller SDK accepts the payment; the chain then confirms it', 
 });
 
 test('after recovery completes a payment, the transaction hash is read from the chain and stored as verified', async () => {
-  const { engine, ledger } = setup();
+  const { engine, ledger } = setup(undefined, IMPATIENT);
   facilitator.mode = 'hang_after_execute'; // the buyer is never told a transaction hash
   const { payment } = await engine.pay(request(), policy());
   assert.equal(payment.state, 'unknown');
@@ -170,7 +170,7 @@ test('a failed transaction-hash lookup does not hold up completion, and is retri
 });
 
 test('paid, not delivered: the payment settles but the paid response never reaches the buyer', async () => {
-  const { engine, delivered } = setup();
+  const { engine, delivered } = setup(undefined, IMPATIENT);
   facilitator.mode = 'hang_after_execute';
   const { payment } = await engine.pay(request(), policy());
   assert.equal(payment.delivered, false);
@@ -211,7 +211,7 @@ test('duplicate request with the same key: no second payment', async () => {
 });
 
 test('facilitator times out AFTER broadcasting: unknown, then completed from the chain, paid once', async () => {
-  const { engine } = setup();
+  const { engine } = setup(undefined, IMPATIENT);
   facilitator.mode = 'hang_after_execute';
   const { payment } = await engine.pay(request(), policy());
   assert.equal(payment.state, 'unknown');
@@ -226,7 +226,7 @@ test('facilitator times out AFTER broadcasting: unknown, then completed from the
 });
 
 test('facilitator times out BEFORE broadcasting: stays unknown until expiry, then failed', async () => {
-  const { engine } = setup();
+  const { engine } = setup(undefined, IMPATIENT);
   facilitator.mode = 'hang_before_execute';
   const { payment } = await engine.pay(request(), policy());
   assert.equal(payment.state, 'unknown');
@@ -318,7 +318,7 @@ test('the authorisation is signed for the configured validity, 60 seconds unless
 });
 
 test('recovery judges a payment by the validity recorded with its intent, not by the current setting', async () => {
-  const first = setup(undefined, { maxValiditySeconds: 300 });
+  const first = setup(undefined, { maxValiditySeconds: 300, ...IMPATIENT });
   facilitator.mode = 'hang_before_execute';
   const { payment } = await first.engine.pay(request(), policy());
   assert.equal(payment.state, 'unknown');
@@ -363,7 +363,7 @@ test('a payment recorded before the validity was stored is given the old 300 sec
 });
 
 test('recovery started with a different key still asks the chain about the wallet that paid', async () => {
-  const first = setup();
+  const first = setup(undefined, IMPATIENT);
   facilitator.mode = 'hang_after_execute'; // settled, and the buyer never heard
   const { payment } = await first.engine.pay(request(), policy());
   assert.equal(payment.state, 'unknown');
@@ -384,7 +384,7 @@ test('recovery started with a different key still asks the chain about the walle
 });
 
 test('recovery with a different key still fails a payment its recorded payer never made', async () => {
-  const first = setup();
+  const first = setup(undefined, IMPATIENT);
   facilitator.mode = 'hang_before_execute';
   const { payment } = await first.engine.pay(request(), policy());
   assert.equal(payment.state, 'unknown');
@@ -418,7 +418,7 @@ test('the adapter will not sign as a wallet other than the one the ledger record
 });
 
 test('a late settlement just before expiry is still found', async () => {
-  const { engine } = setup();
+  const { engine } = setup(undefined, IMPATIENT);
   facilitator.mode = 'hang_before_execute';
   const { payment } = await engine.pay(request(), policy());
   chain.execute(facilitator.lastPayload!.payload.authorization); // the facilitator settles late
