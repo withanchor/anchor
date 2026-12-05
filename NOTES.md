@@ -825,3 +825,155 @@ The nonce derivation, the transitions and I1 to I6.
   the wallet held now. That covers every payment in the ledgers so far.
 - Not run live. The change swaps one address in two chain reads, and the
   live recoveries so far all used the paying key.
+
+
+---
+
+## 2026-12-05 — Chaos run, N=30: every payment killed at a random moment
+
+Step 0 of the plan: numbers in place of single runs.
+
+**Tried**
+
+1. The seller example now prints the facilitator's answer to every verify and
+   settle call: HTTP status, duration and the whole body (`0119a65`). What the
+   seller sends is not printed, because it carries the signed authorisation.
+2. A chaos harness, `examples/live/chaos.ts` (`abcab16`). For each payment it
+   starts a buyer process, waits for the intent to reach the ledger, and a
+   random 0 to 1500 ms later kills the buyer or the seller, chosen at random.
+   When all are done it stops the seller and recovers from the ledger file
+   alone. Then it reads the chain: each payment's nonce, and every transfer
+   out of the buyer since the run began.
+
+```
+npm run chaos -- --n 30
+```
+
+Same publishable wallets as before, a fresh ledger file per run. Each payment
+is 0.01 test USDC. The run took 3 min 16 s (09:02:15 to 09:05:31 UTC).
+
+**Happened**
+
+| | |
+|---|---|
+| Payments | 30 |
+| Killed: buyer / seller / not killed in time | 10 / 19 / 1 |
+| Completed | 22 |
+| Failed | 8 |
+| Paid, not delivered | 18 |
+| Duplicates (transfers beyond one per paid payment) | 0 |
+| Lost (paid on chain, not completed in the ledger) | 0 |
+| Phantom (completed in the ledger, nothing on chain) | 0 |
+| Unresolved | 0 |
+| Transfers out of the buyer on chain | 22 |
+| Transfers to another address or of another amount | 0 |
+| Completed payments whose recorded hash matches the chain | 22 of 22 |
+| Buyer balance | 19,930,000 to 19,710,000 units: 220,000 spent, 22 x 10,000 |
+
+By where the kill landed, as seen from the seller's log:
+
+| Kill landed | Who was killed | Runs | Completed | Failed |
+|---|---|---|---|---|
+| Before verify | buyer | 1 | 0 | 1 |
+| Before verify | seller | 2 | 0 | 2 |
+| During verify | buyer | 2 | 2 | 0 |
+| During verify | seller | 4 | 0 | 4 |
+| During settle | buyer | 5 | 5 | 0 |
+| During settle | seller | 12 | 11 | 1 |
+| After settle | buyer | 2 | 2 | 0 |
+| After settle | seller | 1 | 1 | 0 |
+| Not killed, finished first | none | 1 | 1 | 0 |
+
+Every run:
+
+| # | Killed | Kill landed | Facilitator on settle | Ledger | Delivered | Chain | Verdict |
+|---|---|---|---|---|---|---|---|
+| 1 | seller at 51 ms | before verify | not asked | failed | no | nothing | ok |
+| 2 | seller at 858 ms | during settle | no answer seen | completed | no | paid 0xf9c04e10… | ok |
+| 3 | buyer at 1037 ms | during settle | settled | completed | no | paid 0x06f5c00d… | ok |
+| 4 | buyer at 1404 ms | after settle | settled | completed | yes | paid 0xe473ef2f… | ok |
+| 5 | buyer at 528 ms | during verify | settled | completed | no | paid 0x6bbd0224… | ok |
+| 6 | seller at 655 ms | during settle | no answer seen | completed | no | paid 0x6af2ab36… | ok |
+| 7 | buyer at 348 ms | during verify | settled | completed | no | paid 0x88b65d7c… | ok |
+| 8 | buyer at 913 ms | during settle | settled | completed | no | paid 0x4bb84802… | ok |
+| 9 | seller at 818 ms | during settle | no answer seen | completed | no | paid 0xc7f00851… | ok |
+| 10 | seller at 55 ms | before verify | not asked | failed | no | nothing | ok |
+| 11 | seller at 937 ms | during settle | no answer seen | completed | no | paid 0x2fa9a022… | ok |
+| 12 | seller at 535 ms | during settle | no answer seen | completed | no | paid 0x37719743… | ok |
+| 13 | seller at 544 ms | during settle | no answer seen | completed | no | paid 0x0bdb80a7… | ok |
+| 14 | seller at 543 ms | during settle | no answer seen | completed | no | paid 0xd52f4014… | ok |
+| 15 | seller at 916 ms | during settle | no answer seen | completed | no | paid 0x5c310fb4… | ok |
+| 16 | buyer at 1456 ms | after settle | settled | completed | yes | paid 0x6878b4e8… | ok |
+| 17 | buyer at 833 ms | during settle | settled | completed | no | paid 0x5fa3c022… | ok |
+| 18 | seller at 315 ms | during verify | not asked | failed | no | nothing | ok |
+| 19 | none | not killed: already finished | settled | completed | yes | paid 0x6434a4da… | ok |
+| 20 | seller at 563 ms | during settle | no answer seen | failed | no | nothing | ok |
+| 21 | seller at 111 ms | during verify | not asked | failed | no | nothing | ok |
+| 22 | buyer at 656 ms | during settle | settled | completed | no | paid 0xe5ac3c87… | ok |
+| 23 | seller at 99 ms | during verify | not asked | failed | no | nothing | ok |
+| 24 | seller at 847 ms | during settle | no answer seen | completed | no | paid 0x19593cde… | ok |
+| 25 | seller at 1213 ms | after settle | settled | completed | yes | paid 0xe7b7f7d0… | ok |
+| 26 | buyer at 455 ms | during settle | settled | completed | no | paid 0xb783710a… | ok |
+| 27 | seller at 864 ms | during settle | no answer seen | completed | no | paid 0x783a0515… | ok |
+| 28 | buyer at 176 ms | before verify | not asked | failed | no | nothing | ok |
+| 29 | seller at 435 ms | during verify | not asked | failed | no | nothing | ok |
+| 30 | seller at 1156 ms | during settle | no answer seen | completed | no | paid 0x75334830… | ok |
+
+Two smaller runs of the same harness, a trial with 3 payments before and a
+check of the `--n` flag with 2 after, were also clean: 4 completed, 1 failed.
+Across the three runs: 35 payments, 26 completed, 9 failed, 26 transfers, and
+the buyer's balance fell by exactly 260,000 units. The transfers can be seen
+on the buyer's address:
+https://sepolia.basescan.org/address/0x9F94B7aED9c5AB560751083b1dD974a037d57d09#tokentxns
+
+**Surprised us**
+
+- A dead buyer still pays. In both runs where the buyer was killed while the
+  seller was still verifying, the seller went on to settle. Once the signed
+  request has reached the seller, killing the buyer stopped nothing: 9 of 9.
+  The only buyer kill that ended in `failed` landed at 176 ms, before the
+  seller had asked the facilitator anything.
+- Killing the seller during verify stopped the payment every time (4 of 4).
+  Killing it during settle stopped it once in 12 (run 20, at 563 ms). The
+  other 11 settled with nobody left to hear the answer.
+- Runs 1 and 10 killed the seller 51 and 55 ms after intent. In run 1 the
+  buyer had not yet learnt the price, so it failed at once and with
+  certainty. In run 10 it had signed and sent, so it could only say
+  `unknown`, and waited out the expiry. Nothing moved in either.
+- The facilitator's settle answer was a plain success every time the seller
+  lived to see it. The "200 with no transfer" from the earlier session did
+  not happen again in 35 payments. It is still unexplained; the log that
+  would explain it is now in place.
+- Recovery of the 30 took 90 s in a single pass. By our estimate most of
+  that was the 22 transaction-hash lookups, about 4 s each, done one after
+  another. A failed payment at the end of the list waits behind them.
+
+**What the numbers do and do not say**
+
+- Zero duplicates and zero lost in 35 interrupted payments, checked against
+  the chain and not against the ledger.
+- "Paid, not delivered" is 18 of 22 because every run was interrupted on
+  purpose. It is not a rate anyone would see in normal use.
+- The kill delay is uniform over 0 to 1500 ms, and settling is the longest
+  phase, so 17 of 30 kills landed there. Only 3 landed before verify.
+- "Where the kill landed" is read from the seller's log lines as they reach
+  the harness, so it can be off by a few milliseconds at a boundary.
+- One facilitator, one public RPC, one afternoon, one payment at a time.
+  Nothing here says how concurrent payments behave.
+
+**Changed, and why**
+
+- `examples/live/seller.ts`: the facilitator log, so an answer nobody
+  expected can be read back afterwards.
+- `examples/live/chaos.ts` and `npm run chaos`: the harness. It exits
+  non-zero if any ledger outcome disagrees with the chain.
+- README: how to run it, and the status now quotes these numbers.
+
+Nothing in `packages/` changed. I1 to I6 and the nonce derivation are untouched.
+
+**Still open**
+
+- The unexplained 200 from the earlier session.
+- Recovery does the slow hash lookups in line with the status checks. Asking
+  every open payment's status first and looking up hashes afterwards would
+  resolve failures sooner.

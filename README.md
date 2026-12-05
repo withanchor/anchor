@@ -10,9 +10,10 @@ twice. No provider, protocol or network is built in; each is an adapter.
 the official x402 seller SDK with a fake facilitator and a fake chain. Every
 live experiment listed below has been run by hand through x402.org on Base
 Sepolia with test USDC, once or twice each, including a buyer and a seller
-killed mid-settlement. Each completed payment matched exactly one transfer on
-chain, and no payment was sent twice (see `NOTES.md`). No real funds have been
-touched.**
+killed mid-settlement. A chaos run then made 30 payments and killed the buyer
+or the seller at a random moment in each: 22 completed, 8 failed, and the
+chain showed exactly 22 transfers, with no duplicate and none lost (see
+`NOTES.md`). No real funds have been touched.**
 
 ## Run it
 
@@ -201,10 +202,12 @@ show up as `unknown` then `failed` in the first experiment.
 
 ## What this does not do yet
 
-- **Only a few live payments so far.** Every experiment in the table above
-  has been run once or twice (see `NOTES.md`). That shows each path works. It
-  does not show how often each outcome happens, or how the facilitator
-  behaves under load.
+- **A few dozen live payments so far.** The experiments in the table above
+  have been run once or twice by hand, and the chaos harness has interrupted
+  35 payments at random with no duplicate and none lost (see `NOTES.md`).
+  All of it was one payment at a time, through one facilitator and one public
+  RPC, on one day. Nothing here shows how concurrent payments or a loaded
+  facilitator behave.
 - **An HTTP 200 from the facilitator is not a settlement.** In one live run
   it answered the seller's settle call with 200 and no transfer followed. The
   engine waited for the authorisation to expire and marked the payment
