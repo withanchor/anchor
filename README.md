@@ -111,6 +111,10 @@ Four choices make that work after a crash:
   the payment by that recorded value. Changing the setting never changes how
   an open payment is judged. A payment recorded before this was stored is
   given the old 300 seconds.
+- **The paying wallet is recorded with the intent too.** Recovery asks the
+  chain about that wallet's nonce, which needs no key, so it reaches the
+  right answer even if the process was restarted holding a different key.
+  The adapter refuses to sign as any wallet other than the recorded one.
 - **Failure is declared on chain time**, read before the final nonce check, so
   a settlement landing just before expiry is not missed.
 
@@ -188,9 +192,10 @@ show up as `unknown` then `failed` in the first experiment.
   engine waited for the authorisation to expire and marked the payment
   `failed`, which the chain confirmed. Why the facilitator did that is not
   known.
-- **The paying wallet is not recorded with the payment.** Recovery asks the
-  chain about the wallet the adapter holds now. Run recovery with the same
-  key that made the payments.
+- **Older ledger entries name no paying wallet.** A payment recorded before
+  the payer was stored is checked against the wallet the adapter holds now,
+  so recover those with the key that made them. This has been tested offline
+  only, not in a live run.
 - **GET requests only** in the x402 adapter, and only the `exact` scheme with
   EIP-3009. No Permit2, no Solana.
 - **Chain reads use the latest block**, which can be reorganised on a real

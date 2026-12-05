@@ -425,10 +425,10 @@ test('the authorisation is signed for the configured validity, 60 seconds unless
     assert.equal(Number(validAfter), intentOf(payment) - 600);
     return { seconds: Number(validBefore) - intentOf(payment), recorded: payment.providerContext };
   };
-  assert.deepEqual(await signedFor({}), { seconds: 60, recorded: { maxValiditySeconds: 60 } });
-  assert.deepEqual(await signedFor({ maxValiditySeconds: 120 }), { seconds: 120, recorded: { maxValiditySeconds: 120 } });
+  assert.deepEqual(await signedFor({}), { seconds: 60, recorded: { maxValiditySeconds: 60, payer: buyer.address } });
+  assert.deepEqual(await signedFor({ maxValiditySeconds: 120 }), { seconds: 120, recorded: { maxValiditySeconds: 120, payer: buyer.address } });
   // The seller's own limit (300 seconds in the official SDK) still caps it.
-  assert.deepEqual(await signedFor({ maxValiditySeconds: 900 }), { seconds: 300, recorded: { maxValiditySeconds: 900 } });
+  assert.deepEqual(await signedFor({ maxValiditySeconds: 900 }), { seconds: 300, recorded: { maxValiditySeconds: 900, payer: buyer.address } });
   assert.throws(() => setup(undefined, { maxValiditySeconds: 0 }), /maxValiditySeconds/);
   assert.throws(() => setup(undefined, { maxValiditySeconds: 1.5 }), /maxValiditySeconds/);
 });
@@ -443,7 +443,7 @@ test('recovery judges a payment by the validity recorded with its intent, not by
   // Restart with a much shorter setting while that payment is still open.
   const second = setup(first.path, { maxValiditySeconds: 60 });
   const reloaded = second.ledger.get(payment.id)!;
-  assert.deepEqual(reloaded.providerContext, { maxValiditySeconds: 300 });
+  assert.deepEqual(reloaded.providerContext, { maxValiditySeconds: 300, payer: buyer.address });
 
   chain.now = intentOf(reloaded) + 60 + MARGIN + 1; // the new setting would call this expired
   await second.engine.recover();
@@ -476,6 +476,61 @@ test('a payment recorded before the validity was stored is given the old 300 sec
   await second.engine.recover();
   assert.equal(payment.state, 'failed');
   assert.equal(httpCalls, 0);
+});
+
+test('recovery started with a different key still asks the chain about the wallet that paid', async () => {
+  const first = setup();
+  facilitator.mode = 'hang_after_execute'; // settled, and the buyer never heard
+  const { payment } = await first.engine.pay(request(), policy());
+  assert.equal(payment.state, 'unknown');
+  assert.equal(chain.transfers, 1);
+  first.ledger.close();
+
+  // Restart holding another wallet's key, long after the authorisation expired.
+  const other = privateKeyToAccount(generatePrivateKey());
+  const second = setup(first.path, { signer: other });
+  const reloaded = second.ledger.get(payment.id)!;
+  chain.now = intentOf(reloaded) + 60 + MARGIN + 1;
+  const callsBefore = httpCalls;
+  await second.engine.recover();
+  assert.equal(reloaded.state, 'completed', 'the other wallet never used this nonce; the recorded payer did');
+  assert.equal(reloaded.verifiedRef, chain.settlements.get(`${buyer.address.toLowerCase()}:${nonceFor(payment.id)}`)!.hash);
+  assert.equal(httpCalls, callsBefore);
+  assert.equal(chain.transfers, 1);
+});
+
+test('recovery with a different key still fails a payment its recorded payer never made', async () => {
+  const first = setup();
+  facilitator.mode = 'hang_before_execute';
+  const { payment } = await first.engine.pay(request(), policy());
+  assert.equal(payment.state, 'unknown');
+  first.ledger.close();
+
+  const second = setup(first.path, { signer: privateKeyToAccount(generatePrivateKey()) });
+  const reloaded = second.ledger.get(payment.id)!;
+  chain.now = intentOf(reloaded) + 60 + MARGIN;
+  await second.engine.recover();
+  assert.equal(reloaded.state, 'unknown');
+  chain.now += 1;
+  await second.engine.recover();
+  assert.equal(reloaded.state, 'failed');
+  assert.equal(chain.transfers, 0);
+});
+
+test('the adapter will not sign as a wallet other than the one the ledger recorded', async () => {
+  const { adapter } = setup();
+  const recorded = privateKeyToAccount(generatePrivateKey()).address;
+  const result = await adapter.submit({
+    ...request(),
+    reference: randomUUID(),
+    intentAt: new Date().toISOString(),
+    context: { maxValiditySeconds: 60, payer: recorded },
+    markDelivered: () => assert.fail('nothing was delivered'),
+  });
+  assert.equal(result.outcome, 'declined');
+  assert.match((result as { reason: string }).reason, /records .* as the payer/);
+  assert.equal(httpCalls, 0, 'declined before the seller was even asked its price');
+  assert.equal(facilitator.verifyCalls, 0);
 });
 
 test('a late settlement just before expiry is still found', async () => {
@@ -555,7 +610,7 @@ test('crash switch (test only): intent on disk, nothing signed or sent; recovery
   const second = setup(first.path);
   const payment = second.ledger.findByKey(req.idempotencyKey)!;
   assert.equal(payment.state, 'submitting');
-  assert.deepEqual(payment.providerContext, { maxValiditySeconds: 60 });
+  assert.deepEqual(payment.providerContext, { maxValiditySeconds: 60, payer: buyer.address });
 
   // The restarted process cannot know that nothing was sent. It asks the chain and waits.
   await second.engine.recover();

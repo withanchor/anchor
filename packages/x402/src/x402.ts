@@ -20,7 +20,9 @@
  *
  * For that to survive a crash, the nonce and the expiry bound are DERIVED from
  * the payment reference and the ledger's intent time. Nothing has to be saved
- * between signing and sending.
+ * between signing and sending. The two things that cannot be derived, the
+ * validity in force and the wallet that pays, are written to the ledger with
+ * the intent, before anything is signed.
  */
 import { createHash } from 'node:crypto';
 import type { ProviderAdapter, ProviderCapabilities, RecoveryContext, StatusResult, SubmitRequest, SubmitResult } from '@withanchor/core';
@@ -199,7 +201,19 @@ export class X402Adapter implements ProviderAdapter {
 
   /** Stored in the ledger with the intent, before anything is signed or sent. */
   recoveryContext(): RecoveryContext {
-    return { maxValiditySeconds: this.maxValiditySeconds };
+    return { maxValiditySeconds: this.maxValiditySeconds, payer: this.signer.address };
+  }
+
+  /**
+   * The wallet whose nonce decides a payment's outcome: the one the ledger
+   * recorded with the intent. Recovery only reads the chain, which needs no
+   * key, so it asks about that wallet even if this adapter now holds another.
+   * An entry with no record, from before the payer was stored, can only be
+   * given the wallet held now.
+   */
+  private payerOf(context?: RecoveryContext): Hex {
+    const value = context?.payer;
+    return typeof value === 'string' && /^0x[0-9a-fA-F]{40}$/.test(value) ? (value as Hex) : this.signer.address;
   }
 
   /** The validity recorded for a payment, or undefined if its ledger entry has none. */
@@ -219,6 +233,12 @@ export class X402Adapter implements ProviderAdapter {
 
   async submit(request: SubmitRequest): Promise<SubmitResult> {
     if (!request.resource) return declined('x402 needs the URL of the paid resource');
+    // Never sign as a wallet other than the one the ledger recorded: recovery
+    // would then watch a wallet that did not pay. Nothing has been sent yet.
+    const payer = this.payerOf(request.context);
+    if (!same(payer, this.signer.address)) {
+      return declined(`the ledger records ${payer} as the payer, but this adapter signs as ${this.signer.address}`);
+    }
 
     // ---- Phase 1: ask what the seller wants. Nothing is signed yet, so every
     // ---- failure in this phase is a certain "no money moved" and is declined.
@@ -330,7 +350,8 @@ export class X402Adapter implements ProviderAdapter {
 
   async getStatus(reference: string, intentAt: string, context?: RecoveryContext): Promise<StatusResult> {
     const nonce = nonceFor(reference);
-    const used = () => this.chain.authorizationUsed(this.asset, this.signer.address, nonce);
+    const payer = this.payerOf(context);
+    const used = () => this.chain.authorizationUsed(this.asset, payer, nonce);
     const completed: StatusResult = { status: 'completed', providerRef: `eip3009:${nonce}` };
 
     if (await used()) return completed;
@@ -355,7 +376,8 @@ export class X402Adapter implements ProviderAdapter {
   async findSettlement(reference: string, intentAt: string, context?: RecoveryContext): Promise<string | undefined> {
     const nonce = nonceFor(reference);
     const intent = seconds(intentAt);
-    const find = (from: number, to: number) => this.chain.findAuthorizationUse(this.asset, this.signer.address, nonce, from, to);
+    const payer = this.payerOf(context);
+    const find = (from: number, to: number) => this.chain.findAuthorizationUse(this.asset, payer, nonce, from, to);
     return (
       (await find(intent - LIKELY_SKEW_SECONDS, intent + this.validityBound(context))) ??
       (await find(intent - CLOCK_SKEW_SECONDS, intent - LIKELY_SKEW_SECONDS - 1))
