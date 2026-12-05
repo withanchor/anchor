@@ -2,3 +2,5 @@ node_modules
 *.ledger.jsonl
 .env
 NOTES.private.md
+.env.*
+!.env.example

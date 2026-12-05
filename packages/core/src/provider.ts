@@ -51,4 +51,12 @@ export interface ProviderAdapter {
    */
   submit(request: SubmitRequest): Promise<SubmitResult>;
   getStatus(reference: string, intentAt: string): Promise<StatusResult>;
+  /**
+   * Optional. Once a payment is known to be completed, look up the provider's
+   * own reference for it (for x402: the transaction hash). Read-only: it sends
+   * nothing. The answer must come from the provider or chain, not from what
+   * the SDK was told earlier, because the engine records it as `verified`.
+   * Return undefined when it cannot be found; the payment is complete either way.
+   */
+  findSettlement?(reference: string, intentAt: string): Promise<string | undefined>;
 }

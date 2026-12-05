@@ -43,6 +43,13 @@ export interface ChainReader {
   authorizationUsed(token: Hex, authorizer: Hex, nonce: Hex): Promise<boolean>;
   /** Timestamp of the latest block, in seconds. Chain time, not local time. */
   latestBlockTime(): Promise<number>;
+  /**
+   * Hash of the transaction in which the token contract logged
+   * `AuthorizationUsed(authorizer, nonce)`, searching blocks stamped between
+   * `fromTime` and `toTime` (chain time, seconds, inclusive). Undefined if no
+   * such event is in that range.
+   */
+  findAuthorizationUse(token: Hex, authorizer: Hex, nonce: Hex, fromTime: number, toTime: number): Promise<Hex | undefined>;
 }
 
 export const AUTHORIZATION_TYPES = {
@@ -104,6 +111,15 @@ export function nonceFor(reference: string): Hex {
 }
 
 const seconds = (iso: string) => Math.floor(Date.parse(iso) / 1000);
+
+/**
+ * How far this machine's clock may run ahead of chain time. An authorisation
+ * is valid from this long before the intent time, and the search for its
+ * settlement reaches back as far.
+ */
+const CLOCK_SKEW_SECONDS = 600;
+/** The settlement is first looked for from this long before the intent time. */
+const LIKELY_SKEW_SECONDS = 5;
 
 export class X402Adapter implements ProviderAdapter {
   readonly name = 'x402';
@@ -182,7 +198,7 @@ export class X402Adapter implements ProviderAdapter {
       from: this.signer.address,
       to: choice.payTo as Hex,
       value: BigInt(choice.amount),
-      validAfter: BigInt(intent - 600),
+      validAfter: BigInt(intent - CLOCK_SKEW_SECONDS),
       validBefore: BigInt(intent + validity),
       nonce: nonceFor(request.reference),
     };
@@ -247,5 +263,21 @@ export class X402Adapter implements ProviderAdapter {
     // landed just before expiry cannot be missed between the two reads.
     if (await used()) return completed;
     return { status: 'failed', reason: 'authorisation expired without being used' };
+  }
+
+  /**
+   * The transaction that used this payment's nonce, read from the token
+   * contract's own `AuthorizationUsed` event. The seller's word is not used.
+   * The transaction can only sit between the signing and the expiry, so the
+   * likely range is searched first and the clock-skew allowance second.
+   */
+  async findSettlement(reference: string, intentAt: string): Promise<string | undefined> {
+    const nonce = nonceFor(reference);
+    const intent = seconds(intentAt);
+    const find = (from: number, to: number) => this.chain.findAuthorizationUse(this.asset, this.signer.address, nonce, from, to);
+    return (
+      (await find(intent - LIKELY_SKEW_SECONDS, intent + this.maxValiditySeconds)) ??
+      (await find(intent - CLOCK_SKEW_SECONDS, intent - LIKELY_SKEW_SECONDS - 1))
+    );
   }
 }

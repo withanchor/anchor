@@ -39,8 +39,12 @@ const engine = new Engine({ ledger, provider: adapter, developerPublicKey: devel
 
 const show = () => {
   for (const p of ledger.all()) {
-    console.log(`\npayment ${p.id}  ${p.state}  ${p.providerRef ?? ''}`);
-    for (const e of p.history) console.log(`  #${e.seq} ${e.at} ${(e.from ?? '-').padEnd(10)} -> ${e.to.padEnd(10)} ${e.source} ${e.providerRef ?? e.note ?? ''}`);
+    console.log(`\npayment ${p.id}  ${p.state}  ${p.verifiedRef ? `verified transaction ${p.verifiedRef}` : (p.providerRef ?? '')}`);
+    for (const e of p.history) {
+      // A line with a `kind` is a fact about the payment; it does not move it.
+      const what = e.kind ? `(${e.kind})`.padEnd(24) : `${(e.from ?? '-').padEnd(10)} -> ${e.to.padEnd(10)}`;
+      console.log(`  #${e.seq} ${e.at} ${what} ${e.source.padEnd(8)} ${e.providerRef ?? e.note ?? ''}`);
+    }
   }
 };
 

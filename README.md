@@ -19,7 +19,7 @@ Needs Node 22.18 or newer.
 
 ```bash
 npm install
-npm test         # 33 tests, all offline
+npm test         # all offline
 npm run demo     # the full flow against the mock provider, with a timeout and a restart
 npm run typecheck
 ```
@@ -54,7 +54,7 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 | File | What it does |
 |---|---|
 | `packages/core/src/state.ts` | States, transitions, invariants. No knowledge of any provider |
-| `packages/core/src/ledger.ts` | Append-only operational ledger (JSON lines, fsync on every write, replay on start) |
+| `packages/core/src/ledger.ts` | Append-only operational ledger (JSON lines, fsync on every write, replay on start). Holds state transitions and facts that do not move a payment |
 | `packages/core/src/policy.ts` | Ed25519-signed policies: signature, version, expiry, limits, allowed destinations |
 | `packages/core/src/provider.ts` | The adapter interface, including the two capabilities a real provider must prove |
 | `packages/core/src/engine.ts` | `pay()` and `recover()` |
@@ -112,6 +112,11 @@ Other behaviour to know:
   conservative and slow.
 - A transaction hash from the seller makes the payment `submitted`, as a
   `reported` event. Only the chain makes it `completed`.
+- Once recovery has marked a payment `completed`, the adapter finds the token
+  contract's `AuthorizationUsed` event for the payment's nonce and the engine
+  stores that transaction hash as a `verified` reference. The lookup reads the
+  chain and sends nothing. If it fails, the payment is still `completed` and
+  the lookup is tried again after a restart.
 - `settlement_pending` with a transaction hash is treated as `submitted`, never
   as failure.
 

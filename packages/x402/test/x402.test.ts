@@ -40,7 +40,11 @@ type Auth = { from: string; to: string; value: string; validAfter: string; valid
 class FakeChain implements ChainReader {
   now = Math.floor(Date.now() / 1000);
   readonly used = new Set<string>();
+  /** nonce key -> the transaction that used it, and the chain time it landed. */
+  readonly settlements = new Map<string, { hash: string; at: number }>();
   transfers = 0;
+  logLookups = 0;
+  logLookupFails = false;
   private key = (authorizer: string, nonce: string) => `${authorizer.toLowerCase()}:${nonce.toLowerCase()}`;
 
   execute(auth: Auth): string {
@@ -48,7 +52,15 @@ class FakeChain implements ChainReader {
     if (this.now >= Number(auth.validBefore)) throw new Error('authorization is expired');
     this.used.add(this.key(auth.from, auth.nonce));
     this.transfers += 1;
-    return `0x${'ab'.repeat(32)}`;
+    const hash = `0x${this.transfers.toString(16).padStart(64, 'c')}`;
+    this.settlements.set(this.key(auth.from, auth.nonce), { hash, at: this.now });
+    return hash;
+  }
+  async findAuthorizationUse(_token: string, authorizer: string, nonce: string, fromTime: number, toTime: number) {
+    this.logLookups += 1;
+    if (this.logLookupFails) throw new Error('rpc: eth_getLogs unavailable');
+    const found = this.settlements.get(this.key(authorizer, nonce));
+    return found && found.at >= fromTime && found.at <= toTime ? (found.hash as `0x${string}`) : undefined;
   }
   async authorizationUsed(_token: string, authorizer: string, nonce: string) {
     return this.used.has(this.key(authorizer, nonce));
@@ -146,6 +158,8 @@ beforeEach(() => {
   facilitator.verifyCalls = 0;
   facilitator.settleCalls = 0;
   chain.transfers = 0;
+  chain.logLookups = 0;
+  chain.logLookupFails = false;
   chain.now = Math.floor(Date.now() / 1000);
   httpCalls = 0;
 });
@@ -207,6 +221,52 @@ test('the official seller SDK accepts the payment; the chain then confirms it', 
   assert.equal(payment.state, 'completed');
   assert.equal(payment.history.at(-1)!.source, 'verified');
   assert.equal(chain.transfers, 1);
+});
+
+test('after recovery completes a payment, the transaction hash is read from the chain and stored as verified', async () => {
+  const { engine, ledger } = setup();
+  facilitator.mode = 'hang_after_execute'; // the buyer is never told a transaction hash
+  const { payment } = await engine.pay(request(), policy());
+  assert.equal(payment.state, 'unknown');
+  assert.equal(payment.verifiedRef, undefined);
+
+  const callsBefore = httpCalls;
+  await engine.recover();
+  const onChain = [...chain.settlements.values()].at(-1)!.hash;
+  assert.equal(payment.state, 'completed');
+  assert.equal(payment.verifiedRef, onChain);
+  const last = payment.history.at(-1)!;
+  assert.deepEqual([last.kind, last.source, last.from, last.to, last.providerRef], ['reference', 'verified', 'completed', 'completed', onChain]);
+  assert.equal(httpCalls, callsBefore, 'the lookup reads the chain; it must not contact the seller');
+  assert.equal(chain.transfers, 1);
+
+  // It survives a restart and is not looked up again.
+  const lookups = chain.logLookups;
+  ledger.close();
+  const again = setup(ledger.path);
+  await again.engine.recover();
+  assert.equal(again.ledger.get(payment.id)!.verifiedRef, onChain);
+  assert.equal(chain.logLookups, lookups);
+});
+
+test('a failed transaction-hash lookup does not hold up completion, and is retried after a restart', async () => {
+  const { engine, ledger } = setup();
+  const { payment } = await engine.pay(request(), policy());
+  chain.logLookupFails = true;
+  await engine.recover();
+  assert.equal(payment.state, 'completed');
+  assert.equal(payment.verifiedRef, undefined);
+
+  chain.logLookupFails = false;
+  await engine.recover();
+  assert.equal(payment.verifiedRef, undefined, 'one attempt per process');
+
+  ledger.close();
+  const restarted = setup(ledger.path);
+  await restarted.engine.recover();
+  const recovered = restarted.ledger.get(payment.id)!;
+  assert.equal(recovered.state, 'completed');
+  assert.equal(recovered.verifiedRef, [...chain.settlements.values()].at(-1)!.hash);
 });
 
 test('duplicate request with the same key: no second payment', async () => {

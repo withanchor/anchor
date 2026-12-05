@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
-import { appendFileSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -255,6 +255,57 @@ test('ledger: refuses a log in which a payment was submitted twice', () => {
   ];
   writeFileSync(path, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
   assert.throws(() => new Ledger(path));
+});
+
+test('a reference is recorded as a verified fact on a final payment, without moving it', async () => {
+  const { engine, ledger, provider, path } = setup();
+  provider.fault = 'timeout_after_execute';
+  const { payment } = await engine.pay(request(), signed());
+  provider.fault = 'none';
+  await engine.recover();
+
+  assert.equal(payment.state, 'completed');
+  assert.equal(payment.verifiedRef, `mocktx_${payment.id.slice(0, 8)}`);
+  const last = payment.history.at(-1)!;
+  assert.deepEqual([last.kind, last.source, last.from, last.to], ['reference', 'verified', 'completed', 'completed']);
+  assert.equal(payment.submissions, 1);
+  assert.equal(provider.submitCalls, 1, 'looking up a reference must not submit');
+
+  ledger.close();
+  const reopened = new Ledger(path);
+  assert.equal(reopened.get(payment.id)!.state, 'completed');
+  assert.equal(reopened.get(payment.id)!.verifiedRef, payment.verifiedRef);
+});
+
+test('a failed reference lookup leaves the payment completed', async () => {
+  const { engine, provider } = setup();
+  provider.fault = 'timeout_after_execute';
+  const { payment } = await engine.pay(request(), signed());
+  provider.fault = 'none';
+  provider.settlementLookupFails = true;
+  await engine.recover();
+  assert.equal(payment.state, 'completed');
+  assert.equal(payment.verifiedRef, undefined);
+});
+
+test('ledger: a fact cannot move a payment, and a reference must be verified', async () => {
+  const { engine, ledger, path } = setup();
+  const { payment } = await engine.pay(request(), signed());
+  assert.equal(payment.state, 'completed');
+  ledger.close();
+
+  const forged = (over: object) => {
+    const copy = join(mkdtempSync(join(tmpdir(), 'engine-')), 'forged.ledger.jsonl');
+    const line = { seq: 99, at: '2026-12-03T00:00:00Z', paymentId: payment.id, from: 'completed', to: 'completed', source: 'verified', kind: 'reference', providerRef: 'x', ...over };
+    writeFileSync(copy, readFileSync(path, 'utf8') + JSON.stringify(line) + '\n');
+    return copy;
+  };
+  assert.doesNotThrow(() => new Ledger(forged({})).close());
+  assert.throws(() => new Ledger(forged({ to: 'failed' })), /cannot move/);
+  assert.throws(() => new Ledger(forged({ from: 'submitted', to: 'submitted' })), /cannot move/);
+  assert.throws(() => new Ledger(forged({ source: 'reported' })), /must be verified/);
+  assert.throws(() => new Ledger(forged({ kind: 'surprise' })), /unknown event kind/);
+  assert.throws(() => new Ledger(forged({ paymentId: 'nobody' })), /unknown payment/);
 });
 
 test('ledger: a terminal payment cannot be moved', async () => {

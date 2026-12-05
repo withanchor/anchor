@@ -75,6 +75,8 @@ console.log(`   state: ${theft.payment.state}  (${theft.reason})`);
 
 step(7, 'Operational ledger for the report payment:');
 for (const e of recovered.history) {
-  console.log(`   #${e.seq}  ${(e.from ?? '-').padEnd(10)} -> ${e.to.padEnd(10)} ${e.source.padEnd(8)} ${e.providerRef ?? e.note ?? ''}`);
+  // A line with a `kind` is a fact about the payment; it does not move it.
+  const what = e.kind ? `(${e.kind})`.padEnd(24) : `${(e.from ?? '-').padEnd(10)} -> ${e.to.padEnd(10)}`;
+  console.log(`   #${e.seq}  ${what} ${e.source.padEnd(8)} ${e.providerRef ?? e.note ?? ''}`);
 }
 ledger.close();

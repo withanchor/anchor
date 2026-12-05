@@ -6,6 +6,11 @@
  * truth for money, only for what this SDK did (`reported`) and what a provider
  * confirmed (`verified`).
  *
+ * Most lines are state transitions. A line with a `kind` is a fact recorded
+ * about a payment that does NOT move it: its `from` and `to` are both the
+ * payment's current state, and it never passes through the state machine. That
+ * is how something can be learned about a payment after it is final (I2).
+ *
  * Storage is one JSON object per line. Every append is flushed to disk before
  * it returns (I4), so the log survives a crash at any point.
  */
@@ -23,6 +28,14 @@ export interface PaymentRequest {
   resource?: string;
 }
 
+/**
+ * Facts that can be recorded about a payment without moving it.
+ *
+ *   reference  the provider's own reference for a settled payment, confirmed
+ *              by the provider or chain (for x402: the transaction hash)
+ */
+export type FactKind = 'reference';
+
 export interface LedgerEvent {
   seq: number;
   at: string;
@@ -30,6 +43,8 @@ export interface LedgerEvent {
   from: State | null;
   to: State;
   source: Source;
+  /** Absent on a state transition. Present on a fact, which leaves the state alone. */
+  kind?: FactKind;
   /** Present on the first event of a payment only. */
   request?: PaymentRequest;
   policyId?: string;
@@ -46,7 +61,10 @@ export interface Payment {
   policyId?: string;
   policyVersion?: number;
   provider?: string;
+  /** The most recent reference, reported or verified. */
   providerRef?: string;
+  /** The provider's reference for the settled payment, confirmed by the provider or chain. */
+  verifiedRef?: string;
   /** How many times this payment entered `submitting`. Must never exceed 1 (I3). */
   submissions: number;
   history: LedgerEvent[];
@@ -82,8 +100,30 @@ export class Ledger {
     }
   }
 
+  /** A fact must name the payment's current state on both sides, or it is refused. */
+  private static assertFact(payment: Payment | undefined, event: Pick<LedgerEvent, 'paymentId' | 'from' | 'to' | 'kind' | 'source' | 'providerRef'>): void {
+    if (!payment) throw new Error(`ledger: ${event.kind} event for unknown payment ${event.paymentId}`);
+    if (event.from !== payment.state || event.to !== payment.state) {
+      throw new Error(`ledger: a ${event.kind} event cannot move payment ${payment.id} (${event.from} -> ${event.to}, state is ${payment.state})`);
+    }
+    if (event.kind === 'reference') {
+      if (event.source !== 'verified') throw new Error('ledger: a reference must be verified by the provider or chain');
+      if (!event.providerRef) throw new Error('ledger: a reference event needs a providerRef');
+    } else {
+      throw new Error(`ledger: unknown event kind ${String(event.kind)}`);
+    }
+  }
+
   private apply(event: LedgerEvent): void {
     let payment = this.payments.get(event.paymentId);
+    if (event.kind !== undefined) {
+      Ledger.assertFact(payment, event);
+      payment = payment!;
+      payment.verifiedRef = event.providerRef;
+      payment.providerRef = event.providerRef;
+      payment.history.push(event);
+      return;
+    }
     if (!payment) {
       if (event.from !== null || !event.request) {
         throw new Error(`ledger: first event for ${event.paymentId} must create it`);
@@ -116,7 +156,9 @@ export class Ledger {
     const event: LedgerEvent = { seq: this.seq + 1, at: new Date().toISOString(), ...partial };
     // Validate against current state BEFORE writing, so a bad event never reaches disk.
     const current = this.payments.get(event.paymentId);
-    if (current) {
+    if (event.kind !== undefined) {
+      Ledger.assertFact(current, event);
+    } else if (current) {
       assertTransition(current.id, current.state, event.to, event.source);
       if (event.to === 'submitting' && current.submissions >= 1) {
         throw new Error(`ledger: payment ${current.id} submitted twice (I3)`);
@@ -146,6 +188,17 @@ export class Ledger {
     const payment = this.payments.get(paymentId);
     if (!payment) throw new Error(`ledger: no payment ${paymentId}`);
     this.append({ paymentId, from: payment.state, to, source, ...extra });
+    return payment;
+  }
+
+  /**
+   * Record the provider's own reference for a payment, as confirmed by the
+   * provider or chain. The payment does not move: this works on a final one.
+   */
+  recordReference(paymentId: string, providerRef: string): Payment {
+    const payment = this.payments.get(paymentId);
+    if (!payment) throw new Error(`ledger: no payment ${paymentId}`);
+    this.append({ paymentId, from: payment.state, to: payment.state, source: 'verified', kind: 'reference', providerRef });
     return payment;
   }
 

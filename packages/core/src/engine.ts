@@ -40,6 +40,8 @@ export class Engine {
   private readonly developerPublicKey: KeyObject;
   private readonly submitTimeoutMs: number;
   private readonly now: () => Date;
+  /** Payments whose reference lookup this process has already tried once. */
+  private readonly settlementTried = new Set<string>();
 
   constructor(options: EngineOptions) {
     this.ledger = options.ledger;
@@ -105,12 +107,33 @@ export class Engine {
   }
 
   /**
+   * Once a payment is completed, ask the provider for its own reference (for
+   * x402: the transaction hash) and record it as a verified fact. This reads;
+   * it sends nothing and cannot move the payment. It is tried once per process
+   * for each payment, so a lookup that failed is tried again after a restart.
+   */
+  private async recordSettlement(payment: Payment): Promise<void> {
+    if (!this.provider.findSettlement || payment.state !== 'completed' || payment.verifiedRef) return;
+    if (payment.provider !== this.provider.name || this.settlementTried.has(payment.id)) return;
+    this.settlementTried.add(payment.id);
+    const intentAt = payment.history.find((e) => e.to === 'submitting')!.at;
+    try {
+      const reference = await withTimeout(this.provider.findSettlement(payment.id, intentAt), this.submitTimeoutMs);
+      if (reference) this.ledger.recordReference(payment.id, reference);
+    } catch {
+      // The payment is complete with or without its reference.
+    }
+  }
+
+  /**
    * Resolve every payment whose outcome is open, by asking the provider.
    * Run this on start-up and on a schedule. It never sends money.
    */
   async recover(): Promise<Payment[]> {
     const touched: Payment[] = [];
     for (const payment of this.ledger.all()) {
+      // A payment completed earlier whose reference could not be looked up then.
+      if (payment.state === 'completed') await this.recordSettlement(payment);
       if (!NEEDS_RECOVERY.has(payment.state)) continue;
 
       // A payment still in `submitting` after a restart was interrupted mid-call.
@@ -129,6 +152,7 @@ export class Engine {
 
       if (status.status === 'completed') {
         this.ledger.transition(payment.id, 'completed', 'verified', { providerRef: status.providerRef });
+        await this.recordSettlement(payment);
       } else if (status.status === 'failed') {
         this.ledger.transition(payment.id, 'failed', 'verified', { note: status.reason });
       } else if (status.status === 'pending') {
