@@ -756,7 +756,72 @@ now say what has been run.
 **Still open**
 
 - Why the facilitator answered 200 without settling in run 3.
-- The payer is still not recorded with the intent (see "Found, not fixed"
-  above).
+- The payer is not recorded with the intent (see "Found, not fixed" above).
+  Fixed in the next entry.
 - Each experiment has run once or twice. That shows the paths work, not how
   often each outcome happens.
+
+
+---
+
+## 2026-12-05 — Record the paying wallet with the intent
+
+The hazard listed under "Found, not fixed" above, now fixed.
+
+**Tried**
+
+The x402 adapter's `recoveryContext()` now returns the payer's address next
+to the validity, so both are on the ledger's `submitting` line before
+anything is signed:
+
+```
+"providerContext": { "maxValiditySeconds": 60, "payer": "0x…" }
+```
+
+`getStatus` and `findSettlement` ask the chain about that recorded wallet
+instead of the wallet the adapter holds at the time.
+
+```
+npm test          # 58 pass (was 55)
+npm run typecheck # clean
+```
+
+**Happened**
+
+Three new tests, all offline:
+
+- A payment settles and the buyer never hears. The process restarts holding
+  another wallet's key, after the expiry. Recovery marks it `completed` and
+  stores the transaction hash. Against the old adapter this test ends in
+  `failed`, which is the bug.
+- The same restart for a payment that never settled ends in `failed`, on the
+  recorded payer's nonce.
+- Handed a context that names another wallet, the adapter declines before
+  asking the seller anything.
+
+**Surprised us**
+
+- The first plan was to refuse to judge a payment signed by another wallet.
+  That is weaker than it needs to be. Reading the chain needs no key, so
+  recovery can ask about the recorded wallet and get the real answer, whoever
+  holds the key now.
+- No change to `@withanchor/core` was needed. The recovery context added for
+  the validity already carries any value an adapter wants kept.
+
+**Changed, and why**
+
+- `packages/x402/src/x402.ts`: payer in the recovery context; recovery reads
+  it back; `submit` declines if asked to sign as a wallet other than the
+  recorded one, because recovery would then watch a wallet that did not pay.
+- README: the limit is narrowed to what is left of it.
+
+**Not changed**
+
+The nonce derivation, the transitions and I1 to I6.
+
+**Still open**
+
+- An entry written before this change names no payer and is checked against
+  the wallet held now. That covers every payment in the ledgers so far.
+- Not run live. The change swaps one address in two chain reads, and the
+  live recoveries so far all used the paying key.
