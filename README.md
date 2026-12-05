@@ -76,6 +76,12 @@ created ──> authorized ──> submitting ──> submitted ──> complete
   counts as spent until a provider confirms it failed.
 - **Reported and verified are different.** Each ledger event says whether the
   SDK observed it or the provider confirmed it.
+- **Delivery is tracked apart from payment.** A payment's state is only about
+  the money. Whether what was paid for arrived is a separate fact, reported
+  by the SDK when it sees the goods arrive. So the ledger can say "paid, not
+  delivered": the money moved and the answer never came back, which is what
+  happens when the buyer or the seller dies mid-payment. A delivery is never
+  read as proof of payment.
 - **The engine holds only the developer's public key.** It can check a policy
   but cannot create or widen one. Sign policies somewhere the agent cannot reach.
 - **Amounts are integer strings in the asset's smallest unit.** No floats.
@@ -188,6 +194,10 @@ show up as `unknown` then `failed` in the first experiment.
 - **No HTTP API, MCP server, hosted service or dashboard.**
 - **`submitted` payments** are resolved only when `recover()` runs; nothing
   polls on a schedule yet.
+- **No redelivery.** The ledger shows a payment that is paid and not
+  delivered, and stops there. Nothing goes back to the seller for the goods,
+  because doing that safely needs the seller to recognise a payment it has
+  already been paid for, and that is not designed yet.
 
 ## Names and publishing
 

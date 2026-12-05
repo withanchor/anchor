@@ -12,7 +12,7 @@
  */
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { privateKeyToAccount } from 'viem/accounts';
-import { Engine, Ledger, signPolicy, TERMINAL } from '@withanchor/core';
+import { Engine, Ledger, paidNotDelivered, signPolicy, TERMINAL } from '@withanchor/core';
 import { rpcChainReader, X402Adapter } from '@withanchor/x402';
 
 const NETWORK = 'eip155:84532';
@@ -58,6 +58,7 @@ const engine = new Engine({
 const show = () => {
   for (const p of ledger.all()) {
     console.log(`\npayment ${p.id}  ${p.state}  ${p.verifiedRef ? `verified transaction ${p.verifiedRef}` : (p.providerRef ?? '')}`);
+    console.log(`  delivered: ${p.delivered ? 'yes' : 'no'}${paidNotDelivered(p) ? '   <-- PAID, NOT DELIVERED (nothing fetches it again yet)' : ''}`);
     for (const e of p.history) {
       // A line with a `kind` is a fact about the payment; it does not move it.
       const what = e.kind ? `(${e.kind})`.padEnd(24) : `${(e.from ?? '-').padEnd(10)} -> ${e.to.padEnd(10)}`;

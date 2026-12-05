@@ -33,8 +33,10 @@ export interface PaymentRequest {
  *
  *   reference  the provider's own reference for a settled payment, confirmed
  *              by the provider or chain (for x402: the transaction hash)
+ *   delivery   what was paid for arrived. Reported by this SDK, which saw it
+ *              arrive. It says nothing about whether the money moved.
  */
-export type FactKind = 'reference';
+export type FactKind = 'reference' | 'delivery';
 
 /**
  * Small, flat values an adapter will need again to recover a payment after a
@@ -77,9 +79,20 @@ export interface Payment {
   providerRef?: string;
   /** The provider's reference for the settled payment, confirmed by the provider or chain. */
   verifiedRef?: string;
+  /**
+   * Whether what was paid for arrived. Tracked apart from `state`, which is
+   * only about the money: a payment can be `completed` and not delivered.
+   * Only meaningful for adapters that deliver something as part of paying.
+   */
+  delivered: boolean;
   /** How many times this payment entered `submitting`. Must never exceed 1 (I3). */
   submissions: number;
   history: LedgerEvent[];
+}
+
+/** The money moved and the goods did not arrive. Nothing fetches them again yet. */
+export function paidNotDelivered(payment: Payment): boolean {
+  return payment.state === 'completed' && !payment.delivered;
 }
 
 export class Ledger {
@@ -121,6 +134,8 @@ export class Ledger {
     if (event.kind === 'reference') {
       if (event.source !== 'verified') throw new Error('ledger: a reference must be verified by the provider or chain');
       if (!event.providerRef) throw new Error('ledger: a reference event needs a providerRef');
+    } else if (event.kind === 'delivery') {
+      if (event.source !== 'reported') throw new Error('ledger: delivery is reported by the SDK that saw it, not verified by a provider');
     } else {
       throw new Error(`ledger: unknown event kind ${String(event.kind)}`);
     }
@@ -131,8 +146,12 @@ export class Ledger {
     if (event.kind !== undefined) {
       Ledger.assertFact(payment, event);
       payment = payment!;
-      payment.verifiedRef = event.providerRef;
-      payment.providerRef = event.providerRef;
+      if (event.kind === 'reference') {
+        payment.verifiedRef = event.providerRef;
+        payment.providerRef = event.providerRef;
+      } else {
+        payment.delivered = true;
+      }
       payment.history.push(event);
       return;
     }
@@ -140,7 +159,7 @@ export class Ledger {
       if (event.from !== null || !event.request) {
         throw new Error(`ledger: first event for ${event.paymentId} must create it`);
       }
-      payment = { id: event.paymentId, request: event.request, state: event.to, submissions: 0, history: [] };
+      payment = { id: event.paymentId, request: event.request, state: event.to, delivered: false, submissions: 0, history: [] };
       this.payments.set(payment.id, payment);
       this.byKey.set(event.request.idempotencyKey, payment.id);
     } else {
@@ -212,6 +231,19 @@ export class Ledger {
     const payment = this.payments.get(paymentId);
     if (!payment) throw new Error(`ledger: no payment ${paymentId}`);
     this.append({ paymentId, from: payment.state, to: payment.state, source: 'verified', kind: 'reference', providerRef });
+    return payment;
+  }
+
+  /**
+   * Record that what was paid for arrived. The payment does not move, and the
+   * money is not implied either way. Recording it twice changes nothing.
+   */
+  recordDelivery(paymentId: string): Payment {
+    const payment = this.payments.get(paymentId);
+    if (!payment) throw new Error(`ledger: no payment ${paymentId}`);
+    if (!payment.delivered) {
+      this.append({ paymentId, from: payment.state, to: payment.state, source: 'reported', kind: 'delivery' });
+    }
     return payment;
   }
 

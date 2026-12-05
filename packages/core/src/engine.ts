@@ -97,7 +97,15 @@ export class Engine {
 
     try {
       const result = await withTimeout(
-        this.provider.submit({ ...request, reference: id, intentAt, context }),
+        this.provider.submit({
+          ...request,
+          reference: id,
+          intentAt,
+          context,
+          // Delivery is its own fact. It is recorded when it happens, whatever
+          // state the payment is in, and never moves the payment.
+          markDelivered: () => void this.ledger.recordDelivery(id),
+        }),
         this.submitTimeoutMs,
       );
       if (result.outcome === 'declined') {

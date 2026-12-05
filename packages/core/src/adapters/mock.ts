@@ -40,8 +40,11 @@ export class MockProvider implements ProviderAdapter {
         return new Promise(() => {}); // never resolves
       case 'timeout_before_execute':
         return new Promise(() => {});
-      default:
-        return { outcome: 'completed', providerRef: this.execute(request.reference) };
+      default: {
+        const providerRef = this.execute(request.reference);
+        request.markDelivered(); // the answer came back, so the goods arrived
+        return { outcome: 'completed', providerRef };
+      }
     }
   }
 

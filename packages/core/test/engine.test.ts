@@ -12,6 +12,7 @@ import {
   InvalidTransition,
   Ledger,
   MockProvider,
+  paidNotDelivered,
   signPolicy,
   TERMINAL,
   TRANSITIONS,
@@ -99,9 +100,78 @@ test('a permitted payment completes and moves money once', async () => {
   assert.equal(payment.state, 'completed');
   assert.equal(provider.executions.get(payment.id), 1);
   assert.deepEqual(
-    payment.history.map((e) => e.to),
+    payment.history.filter((e) => !e.kind).map((e) => e.to),
     ['created', 'authorized', 'submitting', 'completed'],
   );
+  assert.equal(payment.delivered, true);
+  assert.equal(paidNotDelivered(payment), false);
+});
+
+// ---------- delivery, tracked apart from payment ----------
+
+test('delivery is a reported fact of its own, recorded when the goods arrive', async () => {
+  const { engine, ledger, path } = setup();
+  const { payment } = await engine.pay(request(), signed());
+  const fact = payment.history.find((e) => e.kind === 'delivery')!;
+  assert.deepEqual([fact.source, fact.from, fact.to], ['reported', 'submitting', 'submitting'], 'it arrived while the call was open');
+  assert.equal(payment.submissions, 1, 'a delivery fact is not a second submission (I3)');
+
+  ledger.recordDelivery(payment.id); // recording it again changes nothing
+  assert.equal(payment.history.filter((e) => e.kind === 'delivery').length, 1);
+
+  ledger.close();
+  const reopened = new Ledger(path);
+  assert.equal(reopened.get(payment.id)!.delivered, true);
+  assert.equal(reopened.get(payment.id)!.state, 'completed');
+});
+
+test('paid, not delivered: the money moved, the answer never arrived, and nothing is sent again', async () => {
+  const { engine, ledger, provider, path } = setup();
+  provider.fault = 'timeout_after_execute';
+  const { payment } = await engine.pay(request(), signed());
+  assert.equal(payment.delivered, false);
+  assert.equal(paidNotDelivered(payment), false, 'not known to be paid yet');
+
+  provider.fault = 'none';
+  await engine.recover();
+  assert.equal(payment.state, 'completed');
+  assert.equal(payment.delivered, false);
+  assert.equal(paidNotDelivered(payment), true);
+  assert.equal(provider.submitCalls, 1, 'no redelivery: recovery must not call the provider to fetch the goods');
+
+  await engine.recover();
+  assert.equal(provider.submitCalls, 1);
+  ledger.close();
+  assert.equal(paidNotDelivered(new Ledger(path).get(payment.id)!), true, 'it survives a restart');
+});
+
+test('a declined or rejected payment is neither paid nor delivered', async () => {
+  const { engine, provider } = setup();
+  provider.fault = 'decline';
+  const declined = await engine.pay(request(), signed());
+  assert.deepEqual([declined.payment.state, declined.payment.delivered, paidNotDelivered(declined.payment)], ['failed', false, false]);
+  const rejected = await engine.pay(request({ destination: '0xElsewhere' }), signed());
+  assert.deepEqual([rejected.payment.state, rejected.payment.delivered, paidNotDelivered(rejected.payment)], ['rejected', false, false]);
+});
+
+test('ledger: a delivery fact cannot move a payment and cannot claim to be verified', async () => {
+  const { engine, ledger, provider, path } = setup();
+  provider.fault = 'timeout_after_execute';
+  const { payment } = await engine.pay(request(), signed());
+  assert.equal(payment.state, 'unknown');
+  ledger.close();
+
+  const forged = (over: object) => {
+    const copy = join(mkdtempSync(join(tmpdir(), 'engine-')), 'forged.ledger.jsonl');
+    const line = { seq: 99, at: '2026-12-03T00:00:00Z', paymentId: payment.id, from: 'unknown', to: 'unknown', source: 'reported', kind: 'delivery', ...over };
+    writeFileSync(copy, readFileSync(path, 'utf8') + JSON.stringify(line) + '\n');
+    return copy;
+  };
+  const honest = new Ledger(forged({}));
+  assert.deepEqual([honest.get(payment.id)!.state, honest.get(payment.id)!.delivered], ['unknown', true], 'delivered, and still not known to be paid');
+  honest.close();
+  assert.throws(() => new Ledger(forged({ to: 'completed' })), /cannot move/, 'a delivery must never be read as proof of payment (I5)');
+  assert.throws(() => new Ledger(forged({ source: 'verified' })), /reported by the SDK/);
 });
 
 test('I6: the same idempotency key never acts twice', async () => {

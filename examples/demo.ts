@@ -11,7 +11,7 @@
  */
 import { generateKeyPairSync } from 'node:crypto';
 import { rmSync } from 'node:fs';
-import { Engine, Ledger, MockProvider, signPolicy } from '@withanchor/core';
+import { Engine, Ledger, MockProvider, paidNotDelivered, signPolicy } from '@withanchor/core';
 
 const LEDGER_PATH = 'demo.ledger.jsonl';
 rmSync(LEDGER_PATH, { force: true });
@@ -68,6 +68,7 @@ await engine.recover();
 const recovered = ledger.findByKey('task-42-report')!;
 console.log(`   state: ${recovered.state} (source: ${recovered.history.at(-1)!.source})`);
 console.log(`   provider submit calls: ${provider.submitCalls}, duplicate payments: ${provider.duplicatePayments()}`);
+console.log(`   delivered: ${recovered.delivered ? 'yes' : 'no'}${paidNotDelivered(recovered) ? '  (paid, not delivered: the answer never arrived, and nothing fetches it again yet)' : ''}`);
 
 step(6, 'A compromised agent tries to send 1.00 USDC to an address that is not on the list.');
 const theft = await engine.pay({ idempotencyKey: 'task-43', agentId: 'research-agent', destination: '0xAttacker', amount: '1000000', asset: 'USDC' }, policy);

@@ -24,6 +24,13 @@ export interface SubmitRequest extends PaymentRequest {
    * current settings, so that recovery sees what submit saw.
    */
   context?: RecoveryContext;
+  /**
+   * Call this once what was paid for has arrived (for x402: the paid response
+   * was received and handled). The engine records it at once, as a reported
+   * fact, apart from whether the money moved. An adapter that delivers nothing
+   * as part of paying never calls it.
+   */
+  markDelivered: () => void;
 }
 
 export type SubmitResult =

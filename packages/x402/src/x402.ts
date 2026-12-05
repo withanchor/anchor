@@ -302,7 +302,18 @@ export class X402Adapter implements ProviderAdapter {
     const settle = settleHeader
       ? b64decode<{ success?: boolean; transaction?: string; errorReason?: unknown; errorMessage?: unknown }>(settleHeader)
       : undefined;
-    if (response.ok && this.onDelivered) await this.onDelivered(request.reference, response);
+    // Delivery and payment are separate facts. A 2xx answer that the caller's
+    // handler accepted means the goods arrived. If the handler fails they did
+    // not arrive, but that must not cost us the settlement reference below.
+    if (response.ok) {
+      let handled = true;
+      try {
+        if (this.onDelivered) await this.onDelivered(request.reference, response);
+      } catch {
+        handled = false;
+      }
+      if (handled) request.markDelivered();
+    }
     if (settle?.transaction) {
       // Covers success and `settlement_pending` alike: a transaction was broadcast.
       // The chain confirms it during recovery; the seller's word is only `reported`.

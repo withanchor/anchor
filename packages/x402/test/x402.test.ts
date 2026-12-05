@@ -24,7 +24,7 @@ import express from 'express';
 import { verifyTypedData } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { AUTHORIZATION_TYPES, nonceFor, X402Adapter, type ChainReader, type X402Options } from '../src/index.ts';
-import { Engine, Ledger, signPolicy, type Payment, type PaymentRequest } from '@withanchor/core';
+import { Engine, Ledger, paidNotDelivered, signPolicy, type Payment, type PaymentRequest } from '@withanchor/core';
 
 const NETWORK = 'eip155:84532';
 const USDC = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
@@ -228,6 +228,8 @@ test('the official seller SDK accepts the payment; the chain then confirms it', 
   assert.equal(payment.history.at(-1)!.source, 'reported');
   assert.match(payment.providerRef!, /^0x/);
   assert.match(delivered[0], /42/);
+  assert.equal(payment.delivered, true);
+  assert.equal(payment.history.find((e) => e.kind === 'delivery')!.source, 'reported');
   assert.equal(facilitator.verifyCalls, 1);
   assert.equal(chain.transfers, 1);
 
@@ -281,6 +283,37 @@ test('a failed transaction-hash lookup does not hold up completion, and is retri
   const recovered = restarted.ledger.get(payment.id)!;
   assert.equal(recovered.state, 'completed');
   assert.equal(recovered.verifiedRef, [...chain.settlements.values()].at(-1)!.hash);
+});
+
+test('paid, not delivered: the payment settles but the paid response never reaches the buyer', async () => {
+  const { engine, delivered } = setup();
+  facilitator.mode = 'hang_after_execute';
+  const { payment } = await engine.pay(request(), policy());
+  assert.equal(payment.delivered, false);
+
+  const callsBefore = httpCalls;
+  await engine.recover();
+  assert.equal(payment.state, 'completed');
+  assert.equal(payment.delivered, false);
+  assert.equal(paidNotDelivered(payment), true);
+  assert.deepEqual(delivered, []);
+  assert.equal(httpCalls, callsBefore, 'no redelivery: recovery does not go back to the seller for the goods');
+});
+
+test('a delivery handler that fails means not delivered; it does not cost the settlement reference', async () => {
+  const { engine } = setup(undefined, {
+    onDelivered: () => {
+      throw new Error('could not store the report');
+    },
+  });
+  const { payment } = await engine.pay(request(), policy());
+  assert.equal(payment.state, 'submitted', 'the transaction hash from the seller was kept');
+  assert.match(payment.providerRef!, /^0x/);
+  assert.equal(payment.delivered, false);
+
+  await engine.recover();
+  assert.equal(paidNotDelivered(payment), true);
+  assert.equal(chain.transfers, 1);
 });
 
 test('duplicate request with the same key: no second payment', async () => {
