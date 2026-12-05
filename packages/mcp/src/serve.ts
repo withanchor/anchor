@@ -1,0 +1,119 @@
+/**
+ * The payment server: an MCP server on stdio with two tools, `quote` and
+ * `pay`, on the network named by ANCHOR_NETWORK (Base Sepolia and test USDC
+ * unless told otherwise). `main.ts` is the entry point and calls this.
+ *
+ * See config.ts for the settings. Standard output carries the protocol and
+ * nothing else; everything a person might read goes to standard error.
+ *
+ * On start it loads the signed rule and refuses to go on if the rule is not
+ * usable, then asks the chain about every payment an earlier run left open,
+ * and only then begins to serve. On a network with real funds it first makes
+ * sure the RPC endpoint is that network and can be read at a finalised block,
+ * and does not start if it cannot. It keeps asking on a timer. It ends when
+ * its input ends.
+ */
+import { decimalFromUnits, hardCapFor, Ledger, LedgerNetworkMismatch, loadPolicyForStart, PolicyNotUsable } from '@withanchor/core';
+import { BlockNotReadable, chainReaderFor, WrongChain } from '@withanchor/x402';
+import { ConfigError, forgetWalletKeys, loadConfig, walletFromEnv } from './config.ts';
+import { PaymentService } from './service.ts';
+import { runServer } from './stdio.ts';
+
+const log = (line: string) => console.error(`anchor payment server: ${line}`);
+
+/**
+ * End the process with this code by letting it run out of work. Calling
+ * process.exit moments after a chain read aborts Node on Windows while it
+ * closes that connection, and the exit code is lost. The timer is the
+ * backstop for anything that would hold the process open.
+ */
+function leave(code: number): void {
+  process.exitCode = code;
+  setTimeout(() => process.exit(code), 5000).unref();
+}
+
+export interface ServeOptions {
+  /** The settings. The wallet keys are removed from it once they have been read. */
+  env: Record<string, string | undefined>;
+  /** Where the mainnet ledger is kept. Given in code by the entry point; no setting reaches it. */
+  home: string;
+}
+
+/** Run the payment server on this process's standard input and output until the input ends. */
+export async function serve({ env, home }: ServeOptions): Promise<void> {
+  try {
+    await run(env, home);
+    leave(0);
+  } catch (error) {
+    // Only the message: a stack trace has no place in a log someone may paste elsewhere.
+    const known =
+      error instanceof ConfigError ||
+      error instanceof PolicyNotUsable ||
+      error instanceof LedgerNetworkMismatch ||
+      error instanceof WrongChain ||
+      error instanceof BlockNotReadable;
+    log(`not started: ${known ? error.message : `unexpected error: ${(error as Error).message}`}`);
+    leave(1);
+  }
+}
+
+async function run(env: ServeOptions['env'], home: string): Promise<void> {
+  // Every setting is checked before anything is opened, so a refusal leaves no file behind.
+  const config = loadConfig(env, home);
+  const wallet = walletFromEnv(env, config.network);
+  forgetWalletKeys(env); // the signer has it now; nothing else in this process should find it
+
+  const { network } = config;
+  const { token } = network;
+
+  // The ledger is bound to the network. One that belongs to another network
+  // is refused here, before anything is served.
+  const ledger = new Ledger(config.ledgerPath, network);
+  const { signedPolicy, publicKey } = loadPolicyForStart({ policyPath: config.policyFile, publicKeyPath: config.publicKeyFile, ledger });
+  const { policy } = signedPolicy;
+  if (policy.asset !== token.label) {
+    throw new ConfigError(`the rule is for the asset ${policy.asset}, but this server pays in ${token.label}`);
+  }
+
+  const chain = chainReaderFor(network, config.rpcUrl);
+  const service = new PaymentService({
+    signer: wallet,
+    chain,
+    ledger,
+    developerPublicKey: publicKey,
+    signedPolicy,
+    network: network.id,
+    asset: token.address,
+    assetLabel: token.label,
+    decimals: token.decimals,
+    recoverEveryMs: config.recoverEveryMs,
+    maxContentBytes: config.maxContentBytes,
+    log,
+  });
+
+  const amount = (units: string) => `${decimalFromUnits(units, token.decimals)} ${token.label}`;
+  log(`wallet ${wallet.address} on ${network.name} (${network.id})${network.realFunds ? ', REAL FUNDS' : ''}, ledger ${config.ledgerPath}`);
+  log(
+    `rule ${policy.id}, version ${policy.version}: up to ${amount(policy.maxPerPayment)} per payment, ${amount(policy.maxTotal)} in total, ` +
+      `to ${policy.allowedDestinations.join(', ')}, until ${policy.expiresAt}`,
+  );
+  if (network.realFunds) {
+    // Said at start so nobody reads the rule's limits as the last word.
+    const cap = hardCapFor(network, token.label);
+    if (!cap) throw new ConfigError(`no hard cap is set for ${token.label}, so nothing can be paid on ${network.name}`);
+    log(`hard caps on ${network.name}: ${amount(cap.maxPerPayment)} per payment, ${amount(cap.maxTotal)} in total. No rule or setting raises them`);
+    // Every outcome here is decided by reading the chain at a finalised
+    // block. Find out now whether the endpoint can do that, not after a
+    // payment has been sent and is waiting on it.
+    await chain.check();
+    log(`the RPC endpoint is ${network.name} and can be read at the ${network.readAt} block; outcomes are decided there, which trails the head by minutes`);
+  }
+  const open = ledger.all().filter((p) => p.state === 'submitting' || p.state === 'submitted' || p.state === 'unknown').length;
+  log(open > 0 ? `${open} payment(s) left open by an earlier run; asking the chain before serving` : 'no payments left open by an earlier run');
+
+  const { closed } = await runServer(service, process.stdin, process.stdout, log);
+  log('serving the tools quote and pay');
+  await closed;
+  service.stop();
+  ledger.close();
+}

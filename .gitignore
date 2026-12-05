@@ -6,3 +6,6 @@ NOTES.private.md
 !.env.example
 .anchor/
 *signing-key*
+# Mainnet: the env file that holds the wallet key, and the one ledger. Named outright as well as matched above.
+.env.mainnet
+mainnet.ledger.jsonl

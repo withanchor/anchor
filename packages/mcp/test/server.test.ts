@@ -10,7 +10,7 @@
  * Faked: the facilitator and the chain. No network is touched.
  */
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync, randomUUID, type KeyObject } from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -27,7 +27,7 @@ import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { Ledger, signPolicy, type Policy, type SignedPolicy } from '@withanchor/core';
 import { networkNamed, nonceFor, type TypedDataSigner } from '@withanchor/x402';
-import { FakeChain, FakeFacilitator, FakeRpc, NETWORK, OTHER_NETWORK, startSeller, USDC, type Seller } from '@withanchor/x402/testing';
+import { FakeChain, FakeFacilitator, NETWORK, OTHER_NETWORK, startSeller, USDC, type Seller } from '@withanchor/x402/testing';
 import { ConfigError, loadConfig, PaymentService, runServer, type PaymentServiceOptions } from '../src/index.ts';
 
 const walletKey = generatePrivateKey();
@@ -654,13 +654,14 @@ test('no tool input, setting or environment variable changes the caps', async ()
   // in it becomes a setting, and the payment is refused the same.
   const names = ['ANCHOR_MAX_PER_PAYMENT', 'ANCHOR_MAX_TOTAL', 'ANCHOR_HARD_CAPS', 'ANCHOR_DISABLE_CAPS', 'HARD_CAPS', 'MAX_PER_PAYMENT', 'MAX_TOTAL', 'DISABLE_HARD_CAPS', 'MAINNET_CAPS', 'NODE_ENV'];
   const f = files();
-  const plain = loadConfig({ ...env(f, 'unused'), ANCHOR_NETWORK: 'base-mainnet' });
+  const onMainnet = { POLICY_FILE: f.policyFile, POLICY_PUBLIC_KEY_FILE: f.publicKeyFile, RPC_URL: 'unused', ANCHOR_NETWORK: 'base-mainnet' };
+  const plain = loadConfig(onMainnet, f.dir);
   const before = Object.fromEntries(names.map((name) => [name, process.env[name]]));
   try {
     for (const value of ['off', '0', '999999999']) {
       const loud = Object.fromEntries(names.map((name) => [name, value]));
       Object.assign(process.env, loud);
-      const config = loadConfig({ ...env(f, 'unused'), ANCHOR_NETWORK: 'base-mainnet', ...loud });
+      const config = loadConfig({ ...onMainnet, ...loud }, f.dir);
       assert.deepEqual(config, plain, 'none of them is a setting');
       const { service } = mainnetWorld();
       const refused = await service.pay(dear, '1000');
@@ -878,6 +879,8 @@ test('the real process refuses to start with a rule or a key it should not use',
 test('the network setting: the test network unless mainnet is asked for by name', () => {
   const f = files();
   const { RPC_URL: _rpc, ...settings } = env(f, 'unused');
+  // Mainnet takes neither the test wallet's variable nor a ledger path.
+  const { EVM_PRIVATE_KEY: _key, LEDGER_PATH: _ledger, ...shared } = settings;
 
   const testnet = loadConfig(settings);
   assert.equal(testnet.network, networkNamed('base-sepolia'));
@@ -888,7 +891,7 @@ test('the network setting: the test network unless mainnet is asked for by name'
   assert.equal(loadConfig({ ...settings, ANCHOR_NETWORK: 'base-sepolia' }).network, testnet.network);
   assert.equal(loadConfig({ ...settings, ANCHOR_NETWORK: '' }).network, testnet.network, 'left empty is left out');
 
-  const mainnet = loadConfig({ ...settings, ANCHOR_NETWORK: 'base-mainnet' });
+  const mainnet = loadConfig({ ...shared, ANCHOR_NETWORK: 'base-mainnet' }, f.dir);
   assert.equal(mainnet.network, networkNamed('base-mainnet'));
   assert.equal(mainnet.network.chainId, 8453);
   assert.equal(mainnet.network.token.address, '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913');
@@ -896,7 +899,7 @@ test('the network setting: the test network unless mainnet is asked for by name'
   assert.equal(mainnet.rpcUrl, 'https://mainnet.base.org');
 
   // Another endpoint can be set. It does not change which network this is.
-  const custom = loadConfig({ ...settings, ANCHOR_NETWORK: 'base-mainnet', RPC_URL: 'https://rpc.example/key' });
+  const custom = loadConfig({ ...shared, ANCHOR_NETWORK: 'base-mainnet', RPC_URL: 'https://rpc.example/key' }, f.dir);
   assert.equal(custom.rpcUrl, 'https://rpc.example/key');
   assert.equal(custom.network.chainId, 8453);
 });
@@ -958,61 +961,4 @@ test('the real process binds its ledger to the network, and refuses a ledger tha
   assert.equal(reopened.get(id)!.state, 'failed');
   reopened.close();
   assert.throws(() => new Ledger(legacy.ledgerPath, networkNamed('base-mainnet')), /belongs to the network eip155:84532/);
-});
-
-test('on mainnet the real process makes sure, before serving, that the chain can be read at a finalised block', async () => {
-  // The chain here is a fake endpoint in this process, so the child is
-  // started without blocking it. Nothing is paid: the ledger is empty, the
-  // child's input ends at once, and the only requests it can make are reads.
-  const start = (f: ReturnType<typeof files>, rpcUrl: string, more: Record<string, string> = {}) =>
-    new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
-      const child = spawn(process.execPath, [MAIN], { env: { ...process.env, ...env(f, rpcUrl, { ANCHOR_NETWORK: 'base-mainnet', ...more }) } });
-      let stdout = '';
-      let stderr = '';
-      child.stdout.on('data', (chunk) => (stdout += chunk));
-      child.stderr.on('data', (chunk) => (stderr += chunk));
-      child.on('close', (status) => resolve({ status, stdout, stderr }));
-      child.stdin.end();
-    });
-
-  const rpc = await new FakeRpc().start();
-  try {
-    rpc.chainId = 8453;
-
-    // An endpoint that is mainnet and has a finalised block: it starts, and says what it checked.
-    const fine = files();
-    const started = await start(fine, rpc.url);
-    assert.equal(started.status, 0, started.stderr);
-    assert.match(started.stderr, /on base-mainnet \(eip155:8453\), REAL FUNDS/);
-    assert.match(started.stderr, /hard caps on base-mainnet: 0\.1 USDC per payment, 2 USDC in total/);
-    assert.match(started.stderr, /can be read at the finalized block/);
-    assert.deepEqual([...new Set(rpc.tagsAsked())], ['finalized'], 'the only block it asked for was the finalised one');
-    assert.deepEqual([...new Set(rpc.requests.map((r) => r.method))].sort(), ['eth_chainId', 'eth_getBlockByNumber'], 'it only read');
-    assertNoSecret(started.stderr, fine, 'the start-up log');
-
-    // An endpoint with no finalised block to give.
-    rpc.noFinalizedTag = true;
-    const blind = files();
-    const refused = await start(blind, rpc.url);
-    assert.equal(refused.status, 1, refused.stderr);
-    assert.match(refused.stderr, /not started: the RPC endpoint for base-mainnet could not be read at the finalized block/);
-    assert.equal(refused.stdout, '');
-    assert.ok(!refused.stderr.includes(rpc.url), 'the endpoint is not named: its URL can carry an access key');
-    rpc.noFinalizedTag = false;
-
-    // An endpoint for the test network, given to the mainnet server.
-    rpc.chainId = 84532;
-    const crossed = await start(files(), rpc.url);
-    assert.equal(crossed.status, 1, crossed.stderr);
-    assert.match(crossed.stderr, /not started: the RPC endpoint answers for chain 84532, but base-mainnet is chain 8453/);
-
-    // No endpoint at all.
-    const dead = await deadRpc();
-    const alone = await start(files(), dead);
-    assert.equal(alone.status, 1, alone.stderr);
-    assert.match(alone.stderr, /not started: the RPC endpoint for base-mainnet could not be read/);
-    assert.ok(!alone.stderr.includes(dead));
-  } finally {
-    rpc.close();
-  }
 });

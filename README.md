@@ -79,10 +79,12 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 | `packages/mcp/src/service.ts` | The payment server's work: quote, pay under the signed rule, recover on start and on a timer |
 | `packages/mcp/src/tools.ts` | The two tools, `quote` and `pay`, and the checks on their input |
 | `packages/mcp/src/stdio.ts` | MCP over standard input and output, written out by hand for two tools |
-| `packages/mcp/src/config.ts`, `main.ts` | Settings from the environment, and the entry point |
+| `packages/mcp/src/config.ts` | Settings from the environment. Mainnet has a wallet variable of its own and one fixed ledger |
+| `packages/mcp/src/serve.ts`, `main.ts` | The server from start to end, and the entry point that says where the mainnet ledger is kept |
 | `examples/demo.ts` | The end-to-end story against the mock |
 | `examples/live/seller.ts`, `examples/live/pay.ts` | The live run on Base Sepolia (see `NOTES.md`) |
 | `examples/live/chaos.ts` | Many live payments, each with the buyer or the seller killed at a random moment, then checked against the chain |
+| `examples/live/new-mainnet-wallet.ts` | Makes a new mainnet wallet in `.env.mainnet` and prints only its address |
 
 ## Design choices worth knowing
 
@@ -187,10 +189,11 @@ Settings, from the environment (`.env.example` lists them):
 | Variable | Meaning |
 |---|---|
 | `ANCHOR_NETWORK` | The network, by name: `base-sepolia` (the default) or `base-mainnet`. Anything else is refused at start |
-| `EVM_PRIVATE_KEY` | The paying wallet. A test wallet only |
+| `EVM_PRIVATE_KEY` | The paying wallet on the test network. A test wallet only |
+| `EVM_PRIVATE_KEY_MAINNET` | The paying wallet on mainnet, and only there. See "Mainnet has its own files" |
 | `POLICY_FILE` | The signed rule |
 | `POLICY_PUBLIC_KEY_FILE` | The developer's public key |
-| `LEDGER_PATH` | The ledger file. Default `mcp.ledger.jsonl` |
+| `LEDGER_PATH` | The ledger file on the test network. Default `mcp.ledger.jsonl`. Refused on mainnet, where the ledger is not a setting |
 | `RPC_URL` | Chain RPC. Default the network's public endpoint. Its chain ID is checked before anything is read from it |
 | `RECOVER_EVERY_SECONDS` | How often open payments are checked. Default 15 |
 | `MAX_CONTENT_BYTES` | The most of a paid response handed back. Default 16384 |
@@ -288,8 +291,41 @@ failed. An asset with no cap listed cannot be paid on such a network at all.
 On a test network none of this applies and the rule alone decides.
 
 The total is counted from the ledger file, so it is only as lasting as the
-file. Keeping one ledger per network with real funds is what makes 2.00 mean
-2.00.
+file. That is why the payment server has exactly one ledger on mainnet and
+takes no setting for it (next section). Deleting that file starts the count
+again; nothing in the code can prevent that.
+
+### Mainnet has its own files
+
+The test network's files must not be able to start a mainnet server, and a
+mainnet key must never sit in a test process. So mainnet has its own:
+
+| | Test network | Mainnet |
+|---|---|---|
+| Env file | `.env` | `.env.mainnet` |
+| Wallet variable | `EVM_PRIVATE_KEY` | `EVM_PRIVATE_KEY_MAINNET` |
+| Ledger | `LEDGER_PATH`, default `mcp.ledger.jsonl` | always `mainnet.ledger.jsonl` at the root of this repository |
+
+- A server asked for mainnet with `EVM_PRIVATE_KEY` set does not start: that
+  is the test env file. A server on the test network with
+  `EVM_PRIVATE_KEY_MAINNET` set does not start either. Loading both files
+  at once is refused on both networks.
+- On mainnet `LEDGER_PATH` is refused. The ledger's place is fixed in code
+  by the entry point, so no setting can point the server at an empty ledger
+  and start the 2.00 total again. On the test network a ledger may not be
+  named `mainnet.ledger.jsonl`.
+- `.env.mainnet` and `mainnet.ledger.jsonl` are git-ignored, by name as well
+  as by pattern, and a test checks it.
+
+`npm run wallet:mainnet` makes the wallet: it generates a key, writes it to
+`.env.mainnet` under `EVM_PRIVATE_KEY_MAINNET`, and prints the address and
+nothing else. It will not replace a wallet that is already there, write into
+a test env file, or write into a file git is not ignoring. There is no other
+copy of the key. Start the server on mainnet with:
+
+```
+node --env-file=.env.mainnet packages/mcp/src/main.ts
+```
 
 ## The x402 adapter
 

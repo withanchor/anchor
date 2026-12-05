@@ -2421,3 +2421,139 @@ tests was written into a ledger by hand.
 - The transaction hash on mainnet needs an endpoint that serves logs.
 - The server on mainnet still takes the same wallet variable and any
   ledger path. That is the next task.
+
+
+---
+
+## 2026-12-05 — Step 3.4: separate mainnet environment, ledger and wallet script
+
+Fourth task of step 3. Until now a mainnet server would have read the same
+wallet variable as the test server and any ledger path it was given. Mainnet
+now has an env file, a wallet variable and a ledger of its own, and a script
+that makes its wallet without showing the key.
+
+**No mainnet wallet exists yet.** The script was written and run against
+temporary files only. The real `.env.mainnet` has not been created; that
+waits for the developer's go-ahead, or for them to run the script
+themselves.
+
+**Tried**
+
+Tests first, then the code.
+
+```
+node --test packages/mcp/test/mainnet-files.test.ts   # failed: no export named 'HOME'
+npm test          # 200 pass (was 192)
+npm run typecheck # clean
+```
+
+- `EVM_PRIVATE_KEY_MAINNET` is the mainnet wallet's variable. The test
+  wallet's stays `EVM_PRIVATE_KEY`. A server does not start with the other
+  network's variable set.
+- On mainnet the ledger is always `mainnet.ledger.jsonl` at the root of the
+  repository. `LEDGER_PATH` is refused there.
+- `examples/live/new-mainnet-wallet.ts`, also `npm run wallet:mainnet`:
+  generates a key, writes it to `.env.mainnet` (or a file it is given), and
+  prints the address.
+- `.gitignore` names `.env.mainnet` and `mainnet.ledger.jsonl` outright.
+  Both were already matched by `.env.*` and `*.ledger.jsonl`.
+
+**Happened**
+
+The plan's three tests:
+
+| Case | Result |
+|---|---|
+| The script output contains an address and no key | Standard output is one address. Nothing shaped like a key (64 hex digits) is in standard output or standard error. The key is in the file under `EVM_PRIVATE_KEY_MAINNET`, and it is the key of the printed address |
+| Both files are ignored by git | `git check-ignore` says so for `.env.mainnet` and `mainnet.ledger.jsonl`, and says the opposite for `README.md` and `.env.example`, so the check can tell the difference. Both names are in `.gitignore` as written lines, and neither file is tracked |
+| The server refuses to start on mainnet using the testnet env file | The real server, started with `--env-file` on a test env file and mainnet asked for: exit 1, "not started: EVM_PRIVATE_KEY is set. That is the test wallet's variable…", nothing served, no ledger made. The same file alone starts a test-network server as before |
+
+Beyond the plan's three:
+
+- The refusal holds when the network is written **into** the test env file,
+  and when **both** env files are loaded at once, on either network.
+- **A mainnet env file on the test network is refused too**:
+  "EVM_PRIVATE_KEY_MAINNET is set". A mainnet key has no business in a test
+  process.
+- The mainnet wallet is read **only** from its own variable. With only the
+  test variable present, a mainnet wallet is not made from it.
+- **`LEDGER_PATH` on mainnet stops the server**, whatever it names, and no
+  file is created. On the test network a ledger may not be called
+  `mainnet.ledger.jsonl`.
+- The script **never replaces a wallet**: a second run on the same file
+  exits 1 and leaves the file byte for byte as it was. It refuses a file
+  that holds `EVM_PRIVATE_KEY` or names another network, and it refuses a
+  file **git is not ignoring**: in a fresh git repository with no ignore
+  rule it writes nothing; with the rule it writes.
+- A file that exists without a wallet keeps its lines and gains the key.
+- The real server process on mainnet, against a fake endpoint, with its
+  ledger kept in a temporary folder: it starts, its ledger is the one fixed
+  file, bound to `eip155:8453` and empty, it starts again on it, and the
+  log names the wallet's address and never the key.
+- No refusal message quotes a key. Each is checked against the key that
+  was in the environment and against the shape of a key.
+- The last test in the file checks that the real `.env.mainnet` and the
+  real `mainnet.ledger.jsonl` were neither created nor changed by the run.
+
+**Surprised us**
+
+- **A path setting was a way around the hard caps.** The 2.00 total is
+  counted from the ledger. `LEDGER_PATH` could name a new, empty file, and
+  the total would start again. Task 3.2's tests could not see this: they
+  showed that no setting changes the numbers, and this one changes what the
+  numbers are counted over. On mainnet the ledger is therefore not a
+  setting at all.
+- **"Not a setting" needed a fixed place, and tests must never open it.**
+  The mainnet ledger sits at the root of the repository, found from the
+  code's own location, not from the working directory or the environment.
+  But a test that started the real entry point on mainnet would then open
+  the real mainnet ledger, and after step 4 that file will hold real
+  payments. A test recovering those against a fake chain could record a
+  wrong outcome. So the entry point is two lines that say where the ledger
+  lives, the server is a function that is told, and the mainnet process
+  test runs the same function from an entry of its own with a temporary
+  folder. Where the ledger lives is passed in code; there is still no
+  setting for it.
+- **Deleting the file still resets the total.** Nothing in the code can
+  stop a person removing `mainnet.ledger.jsonl`. The caps hold against a
+  rule, a setting and a tool input. They do not hold against someone
+  editing the code or deleting the ledger, and the notes should not claim
+  they do.
+- **One variable name would not have been enough.** The first thought was
+  to keep `EVM_PRIVATE_KEY` and tell the files apart some other way. But
+  the server never sees a file, only an environment, and
+  `ANCHOR_NETWORK=base-mainnet` on the command line overrides what the file
+  says. The variable's name is the only thing that travels with the key and
+  says which network it is for.
+- **The script checks git itself.** A key written to a file git can see is
+  one `git add -A` from being published. The ignore rules cover the default
+  name, but the script also takes any path, so it asks git before writing.
+
+**Changed, and why**
+
+- `packages/mcp/src/config.ts`: the two wallet variables and the refusals;
+  the mainnet ledger's fixed name and place; `walletFromEnv` takes the
+  network.
+- `packages/mcp/src/serve.ts` (new): the server from start to end, moved
+  out of `main.ts` unchanged apart from taking its settings and the
+  ledger's home as arguments. `main.ts` is now the entry point only.
+- `examples/live/new-mainnet-wallet.ts` (new), and `npm run wallet:mainnet`.
+- `packages/mcp/test/mainnet-files.test.ts` (new): nine tests. The mainnet
+  process test from task 3.3 moved here from `server.test.ts`.
+- `.gitignore`, `.env.example`, README ("Mainnet has its own files").
+
+**Not changed**
+
+No transition was added or removed, I1 to I6 hold as before, and the nonce
+derivation is untouched. The test network's server reads the same variables
+as before and the registered one needs no change. Nothing was signed or sent
+on mainnet, and no mainnet key exists.
+
+**Still open**
+
+- The real `.env.mainnet` is not made. Run `npm run wallet:mainnet` when
+  ready; it prints the address to fund.
+- A mainnet rule has to be signed before the server will start on mainnet:
+  `POLICY_FILE` and `POLICY_PUBLIC_KEY_FILE` in `.env.mainnet`.
+- The key in `.env.mainnet` is a plain line in a file on one disk. That is
+  acceptable for a wallet holding two dollars and for nothing larger.
