@@ -1166,3 +1166,114 @@ untouched.
   a caller to the price paid except the second read. That is enough here
   because the amount signed is always the recorded one.
 - Not run live yet. That comes with task 1.5.
+
+
+---
+
+## 2026-12-05 — Step 1.3: create and inspect signed spending rules
+
+Every script so far made its "developer" key on the spot and signed a rule
+in the same process that paid. That proves the signature check and nothing
+about keeping the key away from whatever pays. This task separates them.
+
+**Tried**
+
+Tests first, in `packages/cli/test/policy.test.ts`, then the code.
+
+```
+npm run policy -- create --asset USDC --max-per-payment 10000 --max-total 50000 \
+                         --destination 0x5085249D9cf732f9B54cCd7991A5799Ef86F509e --expires-in 1h
+npm run policy -- show --policy .anchor/policy.json --public-key .anchor/public-key.pem --decimals 6
+npm test          # 105 pass (was 93)
+npm run typecheck # clean
+```
+
+`create` writes three files: the signing key (made the first time, never
+rewritten), the public key, and the rule with its signature. It then prints
+the two settings a payment server needs, `POLICY_FILE` and
+`POLICY_PUBLIC_KEY_FILE`. `show` prints the limits, the recipients and the
+expiry, and checks the signature if it is given the public key.
+
+The server's side is `loadPolicyForStart` in `@withanchor/core`: read the
+public key and the rule, and throw unless the engine would act on that rule
+right now. A payment server calls it before it serves anything.
+
+**Happened**
+
+What `show` prints for a rule made as above:
+
+```
+id               pol_agent
+version          1
+agent            agent
+asset            USDC
+max per payment  10000 (0.01 USDC)
+max in total     50000 (0.05 USDC)
+may pay          0x5085249D9cf732f9B54cCd7991A5799Ef86F509e
+not before       2026-12-05T09:32:47.461Z
+expires          2026-12-05T10:32:47.461Z (in 0 h 59 min)
+signature        valid for this public key
+```
+
+The plan's six cases, each with a test:
+
+| Case | Result |
+|---|---|
+| A created rule verifies against the public key | yes, and the server's loader accepts it |
+| A rule edited after signing | loader throws "signature is not valid"; the engine rejects a payment under it |
+| An expired rule | loader throws "policy has expired"; the engine rejects; `create` will not write one |
+| An older version after a newer one was used | accepted before the newer one is used, refused after: "older than version 2 already used" |
+| The server's configuration | two settings, neither names the signing key; neither file holds it |
+| `policy show` | limits and expiry; the key appears in no output, as PEM, base64, base64url or hex |
+
+**Surprised us**
+
+- Node turns a private key into a public one without being asked.
+  `createPublicKey` given a private-key PEM returns the matching public key.
+  So a server pointed at the signing key by mistake would have started,
+  worked, and sat there holding the one file it must never hold. The loader
+  now looks for a private key first and refuses it, and its error message
+  does not quote the file.
+- An older rule is only refused once the newer one has been *used*. The
+  ledger learns a version when a payment is made under it. Between signing
+  version 2 and its first payment, version 1 still passes. The test shows
+  both sides of that line. Closing the gap would need the server to remember
+  the highest version it has loaded, not only the highest it has paid under.
+- "Never print the key" has more than one spelling. The test looks for the
+  key as the PEM body, as raw base64, as base64url and as hex, in everything
+  either command prints, including the error paths. An error from Node's own
+  key parser is never passed on, in case it quotes what it failed to parse.
+- `--version` is rarely needed. `create` reads the rule it is about to
+  replace and uses the next number. Asking for a number that is not higher
+  is refused, because the engine would refuse the result anyway.
+- On Windows the `0600` mode asked for on the key file does nothing. The
+  file is as readable as any other file of that user.
+
+**Changed, and why**
+
+- New package `@withanchor/cli` (`packages/cli`): `policy create` and
+  `policy show`, and `npm run policy`. It is the only code that reads a
+  signing key. A payment server has no reason to depend on it.
+- `packages/core/src/policyfile.ts`: `readPublicKey`, `readSignedPolicy` and
+  `loadPolicyForStart`, for the server's side.
+- `packages/core/src/amount.ts`: exact conversion between `0.01` and
+  smallest units, on strings. `show --decimals` uses it now; the payment
+  server will use it for the maximum an agent gives.
+- `.gitignore`: `.anchor/` and anything named `*signing-key*`.
+- README: a section on rules and the three files.
+
+**Not changed**
+
+The policy format, the signature, the engine, I1 to I6 and the nonce
+derivation. A rule made by the command is the same object `signPolicy`
+always produced.
+
+**Still open**
+
+- The signing key sits in a plain file. "Away from the agent" here means a
+  different file, which the payment server is never told about. An agent
+  with a shell on the same machine can still read it. The README already
+  says the design does not protect against the host.
+- No revocation. A rule stops by expiring or by a newer version being used.
+- The gap described above: a newer version signed but not yet used does not
+  block the older one.

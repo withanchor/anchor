@@ -1,6 +1,6 @@
 # Anchor
 
-Anchor is an open-source payments engine. Packages: `@withanchor/core` and `@withanchor/x402`.
+Anchor is an open-source payments engine. Packages: `@withanchor/core`, `@withanchor/x402` and `@withanchor/cli`.
 
 Prototype of the core transaction engine: a developer-signed spending policy,
 a durable record of intent, one provider call, and recovery that never pays
@@ -58,11 +58,14 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 | `packages/core/src/state.ts` | States, transitions, invariants. No knowledge of any provider |
 | `packages/core/src/ledger.ts` | Append-only operational ledger (JSON lines, fsync on every write, replay on start). Holds state transitions and facts that do not move a payment |
 | `packages/core/src/policy.ts` | Ed25519-signed policies: signature, version, expiry, limits, allowed destinations |
+| `packages/core/src/policyfile.ts` | Loads the two files a payment server is configured with, the public key and a signed policy, and refuses to go on if the policy is not usable |
+| `packages/core/src/amount.ts` | Exact conversion between `0.01` and smallest units. Strings only, no floats |
 | `packages/core/src/provider.ts` | The adapter interface, including the two capabilities a real provider must prove |
 | `packages/core/src/engine.ts` | `pay()`, `payUpTo()` (quote first, pay only up to a maximum) and `recover()` |
 | `packages/core/src/adapters/mock.ts` | A fake provider with switchable faults |
 | `packages/x402/src/x402.ts` | x402 v2 adapter: `exact` scheme, EVM, EIP-3009. Also `quote(url)`, which reads a price and signs nothing |
 | `packages/x402/src/chain.ts` | Reads nonce state and block time over JSON-RPC |
+| `packages/cli/src/policy.ts` | `policy create` and `policy show`. The only code that reads the signing key |
 | `examples/demo.ts` | The end-to-end story against the mock |
 | `examples/live/seller.ts`, `examples/live/pay.ts` | The live run on Base Sepolia (see `NOTES.md`) |
 | `examples/live/chaos.ts` | Many live payments, each with the buyer or the seller killed at a random moment, then checked against the chain |
@@ -97,6 +100,39 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 - **The engine holds only the developer's public key.** It can check a policy
   but cannot create or widen one. Sign policies somewhere the agent cannot reach.
 - **Amounts are integer strings in the asset's smallest unit.** No floats.
+
+## Signed spending rules
+
+A rule (a policy) says who may be paid, how much per payment, how much in
+total and until when. The developer signs it. Whatever makes the payments
+holds only the public key, so it can check a rule and cannot write one.
+
+```bash
+npm run policy -- create --asset USDC --max-per-payment 10000 --max-total 50000 \
+                         --destination 0xRecipient --expires-in 1h
+npm run policy -- show --policy .anchor/policy.json --public-key .anchor/public-key.pem --decimals 6
+```
+
+Amounts are whole numbers of the asset's smallest unit: USDC has six decimal
+places, so `10000` is 0.01 USDC. `create` writes three files, by default
+under `.anchor/`, which is git-ignored:
+
+| File | What it is | Who needs it |
+|---|---|---|
+| `signing-key.pem` | The developer's Ed25519 private key. Made the first time, reused after that, never rewritten | Only `policy create`. Keep it away from the agent and from the payment server (`--signing-key` puts it wherever you like) |
+| `public-key.pem` | The matching public key | The payment server |
+| `policy.json` | The rule and its signature | The payment server |
+
+Each new rule for the same id gets the next version number, and once a
+version has been used for a payment every older one is refused. `show` prints
+the limits, the recipients and the expiry, and checks the signature when it
+is given the public key. It has no option that takes the signing key. Neither
+command prints the key, and the loader a server uses
+(`loadPolicyForStart`) refuses a private key handed to it in place of the
+public one.
+
+Write recipients the way the seller will state them. For x402 that is the
+checksummed form of the address: the rule compares recipients as exact text.
 
 ## The x402 adapter
 

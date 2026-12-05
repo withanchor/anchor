@@ -4,3 +4,5 @@ node_modules
 NOTES.private.md
 .env.*
 !.env.example
+.anchor/
+*signing-key*
