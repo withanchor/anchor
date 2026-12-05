@@ -597,3 +597,166 @@ No USDC moved in any of the three. All three show `delivered: no`.
 The funded experiments: a normal payment, a buyer killed after the request
 has left, and a seller killed mid-settlement. They wait for test USDC in the
 new buyer wallet.
+
+
+---
+
+## 2026-12-05 — Live reruns on Base Sepolia, part 2: the funded ones
+
+Same fresh wallets and ledger as part 1 (`public.ledger.jsonl`). The buyer
+was given 20 test USDC from the faucet. Times are UTC. Every payment is
+0.01 test USDC.
+
+**Tried**
+
+A small driver script (kept outside the repository) started the seller and
+the buyer and killed one of them at a chosen moment. The seller ran with a
+preloaded hook that logged when each of its calls to the facilitator started
+and ended, and the facilitator's answer. No request bodies or headers.
+
+```
+node --env-file=.env examples/live/seller.ts
+node --env-file=.env examples/live/pay.ts             # normal
+node --env-file=.env examples/live/pay.ts             # buyer killed once its ledger says `submitted`
+node --env-file=.env examples/live/pay.ts             # buyer killed 150 ms into the seller's settle call (twice)
+node --env-file=.env examples/live/pay.ts --recover   # after each kill, with the seller stopped
+node --env-file=.env examples/live/pay.ts             # seller killed 150 ms into its settle call
+```
+
+**Happened**
+
+1. Normal payment, `0617c0be`. Completed and delivered.
+   [0xb04fc333…](https://sepolia.basescan.org/tx/0xb04fc333bf942de86c0ee1a5dc77d3c50d721d7cf9b3bbab79cd17c8195a7d73)
+
+   ```
+   08:17:35.319  authorized -> submitting  reported
+                 (seller: verify 341 ms, settle 613 ms)
+   08:17:36.427  (delivery)                reported
+   08:17:36.431  submitting -> submitted   reported  0xb04fc333…
+   08:17:36.915  submitted  -> completed   verified  eip3009:0x89afd6bd…
+   08:17:40.332  (reference)               verified  0xb04fc333…
+   ```
+
+   1.1 s from intent to `submitted`, 1.6 s to `completed`. The hash the
+   engine then found on chain by itself is the one the seller had reported.
+
+2. Buyer killed after `submitted`, `1a596902`. Killed at 08:17:52.797, 20 ms
+   after the `submitted` line. Recovery ran with the seller stopped.
+   [0x867ee3fe…](https://sepolia.basescan.org/tx/0x867ee3fe9b8a247c4716f2206347fad80e1d958ac105c2237be29903ba275eea)
+
+   ```
+   08:17:51.699  authorized -> submitting  reported
+   08:17:52.774  (delivery)                reported
+   08:17:52.777  submitting -> submitted   reported  0x867ee3fe…
+                 (buyer killed)
+   08:18:07.780  submitted  -> completed   verified  eip3009:0xc4b7d880…   (by --recover)
+   08:18:12.800  (reference)               verified  0x867ee3fe…
+   ```
+
+3. Buyer killed mid-settlement, first try, `590a8cc5`. Killed 150 ms after
+   the seller's settle call started, with the ledger at `submitting`. The
+   facilitator answered that call with HTTP 200 after 429 ms, and **no
+   transfer happened**.
+
+   ```
+   08:18:17.728  authorized -> submitting  reported
+                 (buyer killed at 08:18:18.331)
+   08:18:24.890  submitting -> unknown     reported  interrupted before the provider answered   (by --recover)
+   08:19:52.678  unknown    -> failed      verified  authorisation expired without being used
+   ```
+
+   Checked by hand before believing it: the nonce is unused on chain, no
+   transaction carried it in the blocks around that time, and the buyer's
+   balance did not change. `failed` is right.
+
+4. The same again, `52e2dd92`, this time logging the facilitator's answers.
+   Killed at 08:22:01.907, again 150 ms into the settle call. This time it
+   settled: `{"success":true,"transaction":"0x367b0fde…"}` after 695 ms.
+   [0x367b0fde…](https://sepolia.basescan.org/tx/0x367b0fded2d9be7c5ad3811c796a28782fe09a4efcbf87ce41821315db6d528b)
+
+   ```
+   08:22:01.302  authorized -> submitting  reported
+                 (buyer killed at 08:22:01.907; transfer in the block of 08:22:02)
+   08:22:15.769  submitting -> unknown     reported  interrupted before the provider answered   (by --recover)
+   08:22:16.740  unknown    -> completed   verified  eip3009:0xb129e9f0…
+   08:22:21.099  (reference)               verified  0x367b0fde…
+   ```
+
+   `delivered: no`. Paid, not delivered.
+
+5. Seller killed mid-settlement, `e49e02cb`. Killed at 08:24:14.707, 150 ms
+   into its settle call. The buyer was left alone and resolved it without a
+   restart.
+   [0x716daa1d…](https://sepolia.basescan.org/tx/0x716daa1d73479c099fcad4d1896ba9b92026fd47c57441e661a1cd41f7dc5530)
+
+   ```
+   08:24:13.847  authorized -> submitting  reported
+   08:24:14.713  submitting -> unknown     reported  fetch failed
+   08:24:16.335  unknown    -> completed   verified  eip3009:0xde20f029…
+   08:24:21.065  (reference)               verified  0x716daa1d…
+   ```
+
+   `delivered: no`. Paid, not delivered.
+
+**Checked on chain**
+
+Read from the token contract, not from the ledger: each of the four
+transactions succeeded, was sent by the facilitator
+(`0xd407e409e34e0b9afb99ecceb609bdbcd5e7f1bf`), carries one transfer of
+10000 units from the buyer to the recipient, and logs `AuthorizationUsed`
+with that payment's nonce.
+
+| | |
+|---|---|
+| Completed payments in the ledger | 4 |
+| Transfers out of the buyer, from before the first payment to the chain head | 4, all four in the ledger |
+| Buyer balance | 19,960,000 units (20 USDC less 0.04) |
+| Recipient balance | 40,000 units |
+
+Across both parts: eight payments, four completed, four failed, four
+transfers. No payment was sent twice and none was lost.
+
+**Surprised us**
+
+- The same kill at the same moment gave two different outcomes. Runs 3 and 4
+  are identical from the buyer's side: a process that died with `submitting`
+  on disk. One had moved money and one had not. Nothing the buyer could have
+  seen tells them apart. Only the chain does.
+- An HTTP 200 from the facilitator's `/settle` is not a settlement. In run 3
+  it answered 200 and nothing was broadcast. We did not capture the body
+  that time, so the reason is not known. Our guess, and only a guess, is a
+  200 carrying `"success": false`.
+- Killing the caller does not cancel a settlement. In runs 4 and 5 the
+  transfer was in a block within a second or two of the kill.
+- "Paid, not delivered" turned up twice in five funded runs. It is the
+  normal result of anything dying mid-settlement, not a corner case.
+- In run 2 the delivery line was written 3 ms before `submitted`, so a
+  payment can be delivered before the ledger says it was submitted. That is
+  the order things really happen in: the goods arrive in the same response
+  as the receipt.
+
+**Real against the test fakes**
+
+- The fake chain answers the transaction-hash lookup at once. The public RPC
+  took 3.4 to 5.0 s each time, because the search first finds a block by its
+  timestamp and then reads logs 200 blocks at a time.
+- The fake facilitator either settles or refuses with a reason. The real one
+  also has the run 3 case: a 200 with no transfer behind it.
+- The real refusal reason for an empty wallet (part 1) is a machine code,
+  `invalid_exact_evm_insufficient_balance`, not a sentence.
+- The fakes agreed with the real thing on everything the invariants rest on:
+  one nonce per payment, `authorizationState` reading true once the
+  transfer has landed, and the `AuthorizationUsed` log carrying the nonce.
+
+**Changed**
+
+Nothing in the code. The README's status and its list of live experiments
+now say what has been run.
+
+**Still open**
+
+- Why the facilitator answered 200 without settling in run 3.
+- The payer is still not recorded with the intent (see "Found, not fixed"
+  above).
+- Each experiment has run once or twice. That shows the paths work, not how
+  often each outcome happens.

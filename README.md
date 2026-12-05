@@ -7,11 +7,12 @@ a durable record of intent, one provider call, and recovery that never pays
 twice. No provider, protocol or network is built in; each is an adapter.
 
 **Status: prototype. The tests run offline: the x402 adapter is tested against
-the official x402 seller SDK with a fake facilitator and a fake chain. Five
-manual payments have been run through x402.org on Base Sepolia with test USDC
-(one empty-wallet failure and four successes, three of them recovered after
-the buyer or the seller was killed; see `NOTES.md`). No real funds have been
-touched, and some live experiments below are still to do.**
+the official x402 seller SDK with a fake facilitator and a fake chain. Every
+live experiment listed below has been run by hand through x402.org on Base
+Sepolia with test USDC, once or twice each, including a buyer and a seller
+killed mid-settlement. Each completed payment matched exactly one transfer on
+chain, and no payment was sent twice (see `NOTES.md`). No real funds have been
+touched.**
 
 ## Run it
 
@@ -160,7 +161,8 @@ has to happen on your machine.
 4. Terminal one: `npm run seller`
 5. Terminal two: `npm run pay`
 
-Then run these and write down what actually happens:
+Then run these and write down what actually happens. All of them have been
+run; `NOTES.md` has the ledger lines, timings and transaction links.
 
 | Experiment | How | What to record |
 |---|---|---|
@@ -177,7 +179,18 @@ show up as `unknown` then `failed` in the first experiment.
 
 ## What this does not do yet
 
-- **Only a few live payments so far.** The normal, empty-wallet, restart and seller-dies experiments have been run once each (see `NOTES.md`). Wrong-recipient has not been run live.
+- **Only a few live payments so far.** Every experiment in the table above
+  has been run once or twice (see `NOTES.md`). That shows each path works. It
+  does not show how often each outcome happens, or how the facilitator
+  behaves under load.
+- **An HTTP 200 from the facilitator is not a settlement.** In one live run
+  it answered the seller's settle call with 200 and no transfer followed. The
+  engine waited for the authorisation to expire and marked the payment
+  `failed`, which the chain confirmed. Why the facilitator did that is not
+  known.
+- **The paying wallet is not recorded with the payment.** Recovery asks the
+  chain about the wallet the adapter holds now. Run recovery with the same
+  key that made the payments.
 - **GET requests only** in the x402 adapter, and only the `exact` scheme with
   EIP-3009. No Permit2, no Solana.
 - **Chain reads use the latest block**, which can be reorganised on a real
