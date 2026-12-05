@@ -977,3 +977,92 @@ Nothing in `packages/` changed. I1 to I6 and the nonce derivation are untouched.
 - Recovery does the slow hash lookups in line with the status checks. Asking
   every open payment's status first and looking up hashes afterwards would
   resolve failures sooner.
+
+
+---
+
+## 2026-12-05 — Step 1.1: quote a paid URL without signing
+
+First task of step 1 of the plan: before anything can decide to pay, it has
+to be able to ask the price and commit to nothing.
+
+**Tried**
+
+Tests first, in `packages/x402/test/quote.test.ts`, then the code.
+
+```
+node --test packages/x402/test/quote.test.ts   # failed: no export named 'quote'
+npm test                                       # 71 pass (was 58)
+npm run typecheck                              # clean
+```
+
+`quote(url, { network, asset })` in `@withanchor/x402`, and `adapter.quote(url)`
+which fills in the adapter's own network and asset. It makes one plain GET
+and reads the `PAYMENT-REQUIRED` header. The answer is one of:
+
+- `priced`: amount in smallest units, recipient, asset, network, scheme,
+  protocol version, and whether the seller declares the payment-identifier
+  extension.
+- `unavailable`, with a cause: `not_payable` (the URL answered without
+  asking for payment), `unsupported` (another protocol version, scheme,
+  network or asset; up to eight of the seller's offers are listed) or
+  `error` (unreachable, slower than the timeout, not an http URL, or
+  requirements that are missing or malformed).
+
+It never throws. It takes no signer and no ledger, so it cannot sign or
+record anything; the tests check both anyway, through an adapter whose
+signer fails if called and a ledger file that must stay empty.
+
+**Happened**
+
+13 new tests, all offline. The well-formed answers come from the official
+seller middleware, including one route priced on Base mainnet so that "only
+another network" is the SDK's real output and not a guess at it. The broken
+answers (no header, a header that is not base64 JSON, no options, a float
+amount, a recipient that is not an address, protocol version 1, a seller
+that never answers) come from a bare HTTP server in the test file, because
+the official seller cannot be made to misbehave.
+
+**Surprised us**
+
+- The pay path had a hole the quote tests exposed. A seller sending a
+  malformed amount (`"0.01"`) made `submit` throw before anything was
+  signed. A throw means `unknown` to the engine, so a payment that had
+  certainly not moved money would have waited out the expiry. A missing
+  `maxTimeoutSeconds` did the same. Both are now a clean decline. New test:
+  "a malformed amount in the seller requirements is declined before anything
+  is signed".
+- The seller writes the recipient however it likes: checksummed, lower case
+  or upper. The policy compares destinations as exact strings, so a rule
+  listing a checksummed address would refuse a seller that sent the same
+  address in lower case. The quote returns the recipient in checksummed
+  form. Rules should list addresses that way.
+- `fetch` refuses port 1 outright as a "bad port", so the old "seller
+  unreachable" test never tried to connect. The quote test for an
+  unreachable seller uses a port that was listening a moment before.
+- The official SDK declares the payment-identifier extension as
+  `extensions["payment-identifier"] = { info: { required }, schema }` in
+  the 402 header. The quote reports only whether it is there. Nothing uses
+  it yet; redelivery is not on this path.
+
+**Changed, and why**
+
+- `packages/x402/src/x402.ts`: `quote`, the `Quote` type, and one function
+  that reads a seller's requirements, used by both quoting and paying so the
+  two cannot disagree about what the seller said. Everything the seller
+  wrote that might be shown to someone is cut to short printable text.
+- `packages/x402/test/fakes.ts`: the fake chain, the fake facilitator and
+  the official seller on localhost moved out of `x402.test.ts` unchanged, so
+  other test files can use them. Exported as `@withanchor/x402/testing`.
+- README: what `quote` returns.
+
+**Not changed**
+
+`@withanchor/core`, the transitions, I1 to I6 and the nonce derivation.
+
+**Still open**
+
+- A version 1 seller sends its requirements in the response body, not a
+  header. The quote reports that as "no PAYMENT-REQUIRED header". Step 2 of
+  the plan adds version 1 only if a chosen service needs it.
+- Not run against a live seller yet. That comes with task 1.5.

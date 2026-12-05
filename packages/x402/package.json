@@ -6,7 +6,7 @@
   "description": "Anchor x402 adapter: pay x402 services (exact scheme, EVM, EIP-3009) with chain-verified recovery.",
   "license": "Apache-2.0",
   "engines": { "node": ">=22.18" },
-  "exports": { ".": "./src/index.ts" },
+  "exports": { ".": "./src/index.ts", "./testing": "./test/fakes.ts" },
   "dependencies": {
     "@withanchor/core": "0.0.1",
     "viem": "^2.0.0"

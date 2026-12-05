@@ -61,7 +61,7 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 | `packages/core/src/provider.ts` | The adapter interface, including the two capabilities a real provider must prove |
 | `packages/core/src/engine.ts` | `pay()` and `recover()` |
 | `packages/core/src/adapters/mock.ts` | A fake provider with switchable faults |
-| `packages/x402/src/x402.ts` | x402 v2 adapter: `exact` scheme, EVM, EIP-3009 |
+| `packages/x402/src/x402.ts` | x402 v2 adapter: `exact` scheme, EVM, EIP-3009. Also `quote(url)`, which reads a price and signs nothing |
 | `packages/x402/src/chain.ts` | Reads nonce state and block time over JSON-RPC |
 | `examples/demo.ts` | The end-to-end story against the mock |
 | `examples/live/seller.ts`, `examples/live/pay.ts` | The live run on Base Sepolia (see `NOTES.md`) |
@@ -122,6 +122,16 @@ Four choices make that work after a crash:
 
 Other behaviour to know:
 
+- `quote(url)` asks a paid URL, unpaid, what it wants. It returns the price
+  in smallest units, the recipient, the asset, the network, the protocol
+  version and whether the seller declares the payment-identifier extension.
+  It uses no key, signs nothing and writes nothing. A URL that cannot be paid
+  comes back as `unavailable` with a cause: `not_payable` (it answered
+  without asking for payment), `unsupported` (another version, scheme,
+  network or asset; what the seller does offer is listed) or `error`
+  (unreachable, too slow, or requirements that are missing or malformed).
+  Paying reads the seller through the same code, so a quote and a payment
+  cannot disagree about what the seller said.
 - The seller's requested recipient and amount must equal what the policy
   authorised, or nothing is signed.
 - Any failure before signing is a certain `failed`. Anything after sending that

@@ -6,132 +6,29 @@
  * the official seller SDK's parsing and header handling, EIP-712 signing and
  * signature verification.
  *
- * Faked: the facilitator and the chain. No network is touched. These tests say
- * nothing about how x402.org or Base Sepolia actually behave.
+ * Faked: the facilitator and the chain (see fakes.ts). No network is touched.
+ * These tests say nothing about how x402.org or Base Sepolia actually behave.
  */
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
-import type { AddressInfo } from 'node:net';
-import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
-import { x402ResourceServer } from '@x402/core/server';
-import { ExactEvmScheme } from '@x402/evm/exact/server';
-import { paymentMiddleware } from '@x402/express';
-import express from 'express';
-import { verifyTypedData } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { AUTHORIZATION_TYPES, nonceFor, X402Adapter, type ChainReader, type X402Options } from '../src/index.ts';
+import { nonceFor, X402Adapter, type X402Options } from '../src/index.ts';
 import { Engine, Ledger, paidNotDelivered, signPolicy, type Payment, type PaymentRequest } from '@withanchor/core';
+import { FakeChain, FakeFacilitator, NETWORK, startSeller, USDC, type Seller } from './fakes.ts';
 
-const NETWORK = 'eip155:84532';
-const USDC = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
 const PRICE = '10000'; // 0.01 USDC
 
 const buyer = privateKeyToAccount(generatePrivateKey());
 const seller = privateKeyToAccount(generatePrivateKey()).address;
 const developer = generateKeyPairSync('ed25519');
 
-type Auth = { from: string; to: string; value: string; validAfter: string; validBefore: string; nonce: string };
-
-/** Stands in for the token contract: one use per nonce, nothing after expiry. */
-class FakeChain implements ChainReader {
-  now = Math.floor(Date.now() / 1000);
-  readonly used = new Set<string>();
-  /** nonce key -> the transaction that used it, and the chain time it landed. */
-  readonly settlements = new Map<string, { hash: string; at: number }>();
-  transfers = 0;
-  logLookups = 0;
-  logLookupFails = false;
-  private key = (authorizer: string, nonce: string) => `${authorizer.toLowerCase()}:${nonce.toLowerCase()}`;
-
-  execute(auth: Auth): string {
-    if (this.used.has(this.key(auth.from, auth.nonce))) throw new Error('authorization is used');
-    if (this.now >= Number(auth.validBefore)) throw new Error('authorization is expired');
-    this.used.add(this.key(auth.from, auth.nonce));
-    this.transfers += 1;
-    const hash = `0x${this.transfers.toString(16).padStart(64, 'c')}`;
-    this.settlements.set(this.key(auth.from, auth.nonce), { hash, at: this.now });
-    return hash;
-  }
-  async findAuthorizationUse(_token: string, authorizer: string, nonce: string, fromTime: number, toTime: number) {
-    this.logLookups += 1;
-    if (this.logLookupFails) throw new Error('rpc: eth_getLogs unavailable');
-    const found = this.settlements.get(this.key(authorizer, nonce));
-    return found && found.at >= fromTime && found.at <= toTime ? (found.hash as `0x${string}`) : undefined;
-  }
-  async authorizationUsed(_token: string, authorizer: string, nonce: string) {
-    return this.used.has(this.key(authorizer, nonce));
-  }
-  async latestBlockTime() {
-    return this.now;
-  }
-}
-
-type Mode = 'ok' | 'hang_after_execute' | 'hang_before_execute' | 'pending' | 'refuse' | 'settle_fails';
-
-/** Stands in for x402.org. Checks the signature for real; settles on the fake chain. */
-class FakeFacilitator {
-  mode: Mode = 'ok';
-  verifyCalls = 0;
-  settleCalls = 0;
-  lastPayload?: { payload: { signature: string; authorization: Auth } };
-  private readonly chain: FakeChain;
-  constructor(chain: FakeChain) {
-    this.chain = chain;
-  }
-
-  async getSupported() {
-    return { kinds: [{ x402Version: 2, scheme: 'exact', network: NETWORK }], extensions: [], signers: {} };
-  }
-  /** What `refuse` mode tells the seller. The real facilitator refused an empty wallet at this step. */
-  refuseReason = 'insufficient_funds';
-
-  async verify(payload: any, requirements: any) {
-    this.verifyCalls += 1;
-    this.lastPayload = payload;
-    if (this.mode === 'refuse') return { isValid: false, invalidReason: this.refuseReason, payer: payload.payload.authorization.from };
-    const { signature, authorization } = payload.payload;
-    const isValid = await verifyTypedData({
-      address: authorization.from,
-      domain: { name: requirements.extra.name, version: requirements.extra.version, chainId: 84532, verifyingContract: requirements.asset },
-      types: AUTHORIZATION_TYPES,
-      primaryType: 'TransferWithAuthorization',
-      message: {
-        from: authorization.from,
-        to: authorization.to,
-        value: BigInt(authorization.value),
-        validAfter: BigInt(authorization.validAfter),
-        validBefore: BigInt(authorization.validBefore),
-        nonce: authorization.nonce,
-      },
-      signature,
-    });
-    const matches = authorization.to.toLowerCase() === requirements.payTo.toLowerCase() && authorization.value === requirements.amount;
-    return isValid && matches ? { isValid: true, payer: authorization.from } : { isValid: false, invalidReason: 'invalid_signature' };
-  }
-  async settle(payload: any) {
-    this.settleCalls += 1;
-    this.lastPayload = payload;
-    const auth: Auth = payload.payload.authorization;
-    if (this.mode === 'hang_before_execute') return new Promise<never>(() => {});
-    if (this.mode === 'settle_fails') {
-      return { success: false, errorReason: 'insufficient_funds', errorMessage: 'transfer amount exceeds balance', transaction: '', network: NETWORK, payer: auth.from };
-    }
-    const transaction = this.chain.execute(auth);
-    if (this.mode === 'hang_after_execute') return new Promise<never>(() => {});
-    if (this.mode === 'pending') {
-      return { success: false, errorReason: 'settlement_pending', transaction, network: NETWORK, payer: auth.from };
-    }
-    return { success: true, transaction, network: NETWORK, payer: auth.from };
-  }
-}
-
 let chain: FakeChain;
 let facilitator: FakeFacilitator;
-let server: Server;
+let shop: Seller;
 let url: string;
 let httpCalls = 0;
 const countingFetch: typeof fetch = (...args) => {
@@ -142,24 +39,11 @@ const countingFetch: typeof fetch = (...args) => {
 before(async () => {
   chain = new FakeChain();
   facilitator = new FakeFacilitator(chain);
-  const resourceServer = new x402ResourceServer(facilitator as any).register(NETWORK, new ExactEvmScheme());
-  const app = express();
-  app.use(
-    paymentMiddleware(
-      { 'GET /report': { accepts: [{ scheme: 'exact', price: '$0.01', network: NETWORK, payTo: seller }], description: 'A paid report' } },
-      resourceServer,
-    ),
-  );
-  app.get('/report', (_req, res) => res.json({ report: 'the answer is 42' }));
-  server = app.listen(0);
-  await new Promise((resolve) => server.once('listening', resolve));
-  url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/report`;
+  shop = await startSeller(facilitator, [{ path: '/report', price: '$0.01', payTo: seller, body: { report: 'the answer is 42' } }]);
+  url = `${shop.origin}/report`;
 });
 
-after(() => {
-  server.closeAllConnections();
-  server.close();
-});
+after(() => shop.close());
 
 beforeEach(() => {
   facilitator.mode = 'ok';

@@ -25,6 +25,7 @@
  * the intent, before anything is signed.
  */
 import { createHash } from 'node:crypto';
+import { getAddress } from 'viem';
 import type { ProviderAdapter, ProviderCapabilities, RecoveryContext, StatusResult, SubmitRequest, SubmitResult } from '@withanchor/core';
 
 type Hex = `0x${string}`;
@@ -82,6 +83,64 @@ interface PaymentRequired {
   extensions?: unknown;
 }
 
+/** One way of paying that a seller offers, as the seller wrote it (cut to short printable text). */
+export interface Offer {
+  scheme: string;
+  network: string;
+  asset: string;
+  amount: string;
+}
+
+/**
+ * What a paid URL asks for. Reading it commits to nothing: no signature is
+ * made, nothing is written to a ledger, and the seller is asked the same
+ * unpaid question any client would ask.
+ *
+ *   priced       the seller takes an `exact` payment in our asset on our network
+ *   unavailable  it cannot be paid by this adapter. `cause` says which kind:
+ *     not_payable  the URL answered without asking for payment
+ *     unsupported  it asks for payment, but only in a version, scheme,
+ *                  network or asset this adapter does not use
+ *     error        no usable answer: unreachable, too slow, or requirements
+ *                  that are missing or malformed
+ */
+export type Quote =
+  | {
+      status: 'priced';
+      url: string;
+      /** The price, in the asset's smallest unit. */
+      amount: string;
+      /** Who the seller asks to be paid, as a checksummed address. */
+      destination: string;
+      /** The token contract. */
+      asset: string;
+      /** CAIP-2 network. */
+      network: string;
+      scheme: 'exact';
+      x402Version: number;
+      /** Whether the seller declares the payment-identifier extension. */
+      paymentIdentifier: boolean;
+    }
+  | {
+      status: 'unavailable';
+      url: string;
+      cause: 'not_payable' | 'unsupported' | 'error';
+      reason: string;
+      x402Version?: number;
+      /** For `unsupported`: what the seller does offer. */
+      offered?: Offer[];
+    };
+
+export interface QuoteOptions {
+  /** CAIP-2 network to pay on, e.g. `eip155:84532` for Base Sepolia. */
+  network: string;
+  /** Token contract to pay in on that network. */
+  asset: string;
+  fetch?: typeof fetch;
+  /** Give up on the seller after this long. Default 30 seconds. */
+  httpTimeoutMs?: number;
+}
+
 export interface X402Options {
   signer: TypedDataSigner;
   chain: ChainReader;
@@ -132,6 +191,114 @@ function refusalReason(response: Response, settle?: { errorReason?: unknown; err
   } catch {
     return undefined;
   }
+}
+
+const PAYMENT_IDENTIFIER = 'payment-identifier';
+const DEFAULT_HTTP_TIMEOUT_MS = 30_000;
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+type Unreadable = { ok: false; cause: 'not_payable' | 'unsupported' | 'error'; reason: string; x402Version?: number; offered?: Offer[] };
+type Requirements = { ok: true; required: PaymentRequired; choice: PaymentRequirements } | Unreadable;
+
+const unreadable = (cause: Unreadable['cause'], reason: string, more: { x402Version?: number; offered?: Offer[] } = {}): Unreadable => ({
+  ok: false,
+  cause,
+  reason,
+  ...more,
+});
+
+/**
+ * Ask a URL, unpaid, what it wants, and pick the option this adapter can pay.
+ * Nothing is signed or sent beyond that one plain GET, so every way this can
+ * go wrong is a certain "no money moved". Paying and quoting both read the
+ * seller through here, so they cannot disagree about what it said.
+ */
+async function readRequirements(url: string, options: Required<QuoteOptions>): Promise<Requirements> {
+  let target: URL | undefined;
+  try {
+    target = new URL(url);
+  } catch {
+    target = undefined;
+  }
+  if (!target || (target.protocol !== 'http:' && target.protocol !== 'https:')) {
+    return unreadable('error', 'could not read payment requirements: x402 needs an http or https URL');
+  }
+
+  let probe: Response;
+  try {
+    probe = await options.fetch(url, { signal: AbortSignal.timeout(options.httpTimeoutMs) });
+  } catch (error) {
+    const name = (error as Error).name;
+    const why = name === 'TimeoutError' || name === 'AbortError' ? `no answer within ${options.httpTimeoutMs} ms` : quoted((error as Error).message);
+    return unreadable('error', `could not read payment requirements: ${why}`);
+  }
+  // Only the status and one header are needed. Let go of the body.
+  void probe.body?.cancel().catch(() => {});
+  if (probe.status !== 402) return unreadable('not_payable', `resource did not ask for payment (HTTP ${probe.status})`);
+  const header = probe.headers.get('PAYMENT-REQUIRED');
+  if (!header) return unreadable('error', '402 response has no PAYMENT-REQUIRED header');
+
+  let required: unknown;
+  try {
+    required = b64decode<unknown>(header);
+  } catch {
+    required = undefined;
+  }
+  if (!isObject(required)) return unreadable('error', 'PAYMENT-REQUIRED header is not valid: expected base64-encoded JSON');
+  const version = required.x402Version;
+  if (version !== 2) {
+    return unreadable('unsupported', `unsupported x402 version ${quoted(version)}`, typeof version === 'number' ? { x402Version: version } : {});
+  }
+  const accepts = Array.isArray(required.accepts) ? required.accepts.filter(isObject) : [];
+  if (accepts.length === 0) return unreadable('error', 'PAYMENT-REQUIRED header lists no payment options');
+
+  const found = accepts.find(
+    (a) => a.scheme === 'exact' && a.network === options.network && typeof a.asset === 'string' && same(a.asset, options.asset),
+  );
+  if (!found) {
+    // What the seller does offer is its own text: untrusted, so cut down before anyone sees it.
+    const offered = accepts
+      .slice(0, 8)
+      .map((a) => ({ scheme: quoted(a.scheme), network: quoted(a.network), asset: quoted(a.asset), amount: quoted(a.amount) }));
+    return unreadable('unsupported', `seller does not accept exact payments in this asset on ${options.network}`, { x402Version: 2, offered });
+  }
+  if (typeof found.amount !== 'string' || !/^\d+$/.test(found.amount)) {
+    return unreadable('error', `PAYMENT-REQUIRED header is not valid: amount "${quoted(found.amount)}" is not a whole number of smallest units`);
+  }
+  if (typeof found.payTo !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(found.payTo)) {
+    return unreadable('error', `PAYMENT-REQUIRED header is not valid: recipient "${quoted(found.payTo)}" is not an address`);
+  }
+  return { ok: true, required: required as unknown as PaymentRequired, choice: found as unknown as PaymentRequirements };
+}
+
+/**
+ * Read a paid URL's price without paying it. Signs nothing, writes nothing,
+ * and never throws: a URL that cannot be paid comes back as `unavailable`
+ * with the reason.
+ */
+export async function quote(url: string, options: QuoteOptions): Promise<Quote> {
+  const read = await readRequirements(url, {
+    network: options.network,
+    asset: options.asset,
+    fetch: options.fetch ?? fetch,
+    httpTimeoutMs: options.httpTimeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS,
+  });
+  if (!read.ok) {
+    const { ok: _ok, ...why } = read;
+    return { status: 'unavailable', url, ...why };
+  }
+  const { extensions } = read.required;
+  return {
+    status: 'priced',
+    url,
+    amount: read.choice.amount,
+    destination: getAddress(read.choice.payTo),
+    asset: options.asset,
+    network: options.network,
+    scheme: 'exact',
+    x402Version: read.required.x402Version,
+    paymentIdentifier: isObject(extensions) && PAYMENT_IDENTIFIER in extensions,
+  };
 }
 
 /** One reference, one nonce, always. This is what makes recovery possible. */
@@ -195,8 +362,20 @@ export class X402Adapter implements ProviderAdapter {
       throw new Error(`maxValiditySeconds must be a whole number of seconds above zero, got ${options.maxValiditySeconds}`);
     }
     this.expiryMarginSeconds = options.expiryMarginSeconds ?? 30;
-    this.httpTimeoutMs = options.httpTimeoutMs ?? 30_000;
+    this.httpTimeoutMs = options.httpTimeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS;
     this.onDelivered = options.onDelivered;
+  }
+
+  /**
+   * What the URL costs and who it pays, in this adapter's asset and network.
+   * It does not use the signer and does not touch the chain or any ledger.
+   */
+  quote(url: string): Promise<Quote> {
+    return quote(url, this.reading());
+  }
+
+  private reading(): Required<QuoteOptions> {
+    return { network: this.network, asset: this.asset, fetch: this.fetch, httpTimeoutMs: this.httpTimeoutMs };
   }
 
   /** Stored in the ledger with the intent, before anything is signed or sent. */
@@ -242,23 +421,9 @@ export class X402Adapter implements ProviderAdapter {
 
     // ---- Phase 1: ask what the seller wants. Nothing is signed yet, so every
     // ---- failure in this phase is a certain "no money moved" and is declined.
-    let choice: PaymentRequirements;
-    let required: PaymentRequired;
-    try {
-      const probe = await this.fetch(request.resource, { signal: AbortSignal.timeout(this.httpTimeoutMs) });
-      if (probe.status !== 402) return declined(`resource did not ask for payment (HTTP ${probe.status})`);
-      const header = probe.headers.get('PAYMENT-REQUIRED');
-      if (!header) return declined('402 response has no PAYMENT-REQUIRED header');
-      required = b64decode<PaymentRequired>(header);
-      if (required.x402Version !== 2) return declined(`unsupported x402 version ${required.x402Version}`);
-      const found = required.accepts.find(
-        (a) => a.scheme === 'exact' && a.network === this.network && same(a.asset, this.asset),
-      );
-      if (!found) return declined(`seller does not accept exact payments in this asset on ${this.network}`);
-      choice = found;
-    } catch (error) {
-      return declined(`could not read payment requirements: ${(error as Error).message}`);
-    }
+    const read = await readRequirements(request.resource, this.reading());
+    if (!read.ok) return declined(read.reason);
+    const { choice, required } = read;
 
     // The policy authorised one destination and one amount. The seller does not get to change either.
     if (!same(choice.payTo, request.destination)) {
@@ -275,7 +440,9 @@ export class X402Adapter implements ProviderAdapter {
     // ---- Phase 2: sign. Every value is derived from the reference and the intent time.
     const intent = seconds(request.intentAt);
     // Never sign for longer than the ledger says, or recovery could give up too early.
-    const validity = Math.min(choice.maxTimeoutSeconds, X402Adapter.recordedValidity(request.context) ?? this.maxValiditySeconds);
+    // The seller's own limit caps it further, when the seller states a usable one.
+    const sellerLimit = typeof choice.maxTimeoutSeconds === 'number' && choice.maxTimeoutSeconds >= 1 ? Math.floor(choice.maxTimeoutSeconds) : Infinity;
+    const validity = Math.min(sellerLimit, X402Adapter.recordedValidity(request.context) ?? this.maxValiditySeconds);
     const authorization = {
       from: this.signer.address,
       to: choice.payTo as Hex,
