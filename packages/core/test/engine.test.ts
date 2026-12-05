@@ -482,6 +482,93 @@ test('ledger: a terminal payment cannot be moved', async () => {
   assert.throws(() => ledger.transition(payment.id, 'failed', 'verified'), InvalidTransition);
 });
 
+// ---------- recovery in a process that stays up ----------
+
+test('recovery leaves alone a payment whose provider call is still in flight in this process', async () => {
+  const { engine, provider } = setup();
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let reached!: () => void;
+  const inFlight = new Promise<void>((resolve) => (reached = resolve));
+  const realSubmit = provider.submit.bind(provider);
+  provider.submit = async (req) => {
+    reached();
+    await held;
+    return realSubmit(req);
+  };
+
+  const paying = engine.pay(request(), signed());
+  await inFlight;
+  // A scheduled recovery fires while the provider has not answered yet. The
+  // payment is `submitting` on disk, exactly as a crashed one would be, but
+  // this process knows it is not a crash.
+  const touched = await engine.recover();
+  assert.deepEqual(touched, []);
+
+  release();
+  const { payment } = await paying;
+  assert.equal(payment.state, 'completed');
+  assert.deepEqual(
+    payment.history.filter((e) => !e.kind).map((e) => e.to),
+    ['created', 'authorized', 'submitting', 'completed'],
+    'recovery did not mark it unknown, or failed, behind the back of the call',
+  );
+  assert.equal(provider.executions.get(payment.id), 1);
+
+  // Once the call is over it is fair game again.
+  await engine.recover();
+  assert.equal(payment.state, 'completed');
+});
+
+test('recovery still picks up a payment left in submitting by a process that died', async () => {
+  const first = setup();
+  const req = request();
+  class Crash extends Error {}
+  const dying = new Engine({
+    ledger: first.ledger,
+    provider: first.provider,
+    developerPublicKey: developer.publicKey,
+    testCrashAfterIntent: () => {
+      throw new Crash();
+    },
+  });
+  await assert.rejects(dying.pay(req, signed()), Crash);
+  // The same engine object, after its own call ended badly, does not treat the payment as in flight.
+  await dying.recover();
+  assert.equal(first.ledger.findByKey(req.idempotencyKey)!.state, 'failed');
+});
+
+test('two recoveries at once are one recovery', async () => {
+  const { engine, provider } = setup();
+  provider.fault = 'timeout_after_execute';
+  const { payment } = await engine.pay(request(), signed());
+  assert.equal(payment.state, 'unknown');
+  provider.fault = 'none';
+
+  let statusCalls = 0;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const realStatus = provider.getStatus.bind(provider);
+  provider.getStatus = async (...args) => {
+    statusCalls += 1;
+    await held;
+    return realStatus(...args);
+  };
+  const a = engine.recover();
+  const b = engine.recover(); // a timer firing while the first run is still asking
+  release();
+  await Promise.all([a, b]);
+  assert.equal(statusCalls, 1);
+  assert.equal(payment.state, 'completed');
+  assert.deepEqual(
+    payment.history.filter((e) => !e.kind).map((e) => e.to),
+    ['created', 'authorized', 'submitting', 'unknown', 'completed'],
+  );
+
+  await engine.recover(); // and a later one runs normally
+  assert.equal(statusCalls, 1, 'nothing left to ask about');
+});
+
 // ---------- pay up to a maximum: quote first, then decide ----------
 
 const PRICE = { amount: '1000000', destination: SERVICE }; // what the mock says the resource costs

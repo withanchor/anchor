@@ -1,0 +1,709 @@
+/**
+ * The MCP payment server, driven by the OFFICIAL MCP client SDK.
+ *
+ * Real in these tests: the server's own JSON-RPC and MCP handling, the tools,
+ * the engine, the ledger, the x402 adapter, the official x402 seller
+ * middleware on localhost and the official MCP client. One group of tests
+ * starts the real entry point (`src/main.ts`) as a child process and talks to
+ * it over stdio, as an MCP client does.
+ *
+ * Faked: the facilitator and the chain. No network is touched.
+ */
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { generateKeyPairSync, randomUUID, type KeyObject } from 'node:crypto';
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { PassThrough } from 'node:stream';
+import { after, before, beforeEach, test } from 'node:test';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
+import { Ledger, signPolicy, type Policy, type SignedPolicy } from '@withanchor/core';
+import { nonceFor, type TypedDataSigner } from '@withanchor/x402';
+import { FakeChain, FakeFacilitator, NETWORK, startSeller, USDC, type Seller } from '@withanchor/x402/testing';
+import { loadConfig, PaymentService, runServer, type PaymentServiceOptions } from '../src/index.ts';
+
+const walletKey = generatePrivateKey();
+const buyer = privateKeyToAccount(walletKey);
+const seller = privateKeyToAccount(generatePrivateKey()).address;
+const stranger = privateKeyToAccount(generatePrivateKey()).address;
+const developer = generateKeyPairSync('ed25519');
+const MAIN = join(import.meta.dirname, '..', 'src', 'main.ts');
+
+let chain: FakeChain;
+let facilitator: FakeFacilitator;
+let shop: Seller;
+let report: string;
+let signatures = 0;
+
+const signer: TypedDataSigner = {
+  address: buyer.address,
+  signTypedData: (args) => {
+    signatures += 1;
+    return buyer.signTypedData(args);
+  },
+};
+
+before(async () => {
+  chain = new FakeChain();
+  facilitator = new FakeFacilitator(chain);
+  shop = await startSeller(facilitator, [
+    { path: '/report', price: '$0.01', payTo: seller, body: { report: 'the answer is 42' } },
+    { path: '/pricey', price: '$0.05', payTo: seller, body: { report: 'gold-plated' } },
+    { path: '/pays-a-stranger', price: '$0.01', payTo: stranger, body: {} },
+    { path: '/big', price: '$0.01', payTo: seller, body: { filler: 'x'.repeat(200_000) } },
+  ]);
+  report = `${shop.origin}/report`;
+});
+
+after(() => shop.close());
+
+beforeEach(() => {
+  facilitator.mode = 'ok';
+  facilitator.verifyCalls = 0;
+  facilitator.settleCalls = 0;
+  chain.transfers = 0;
+  chain.now = Math.floor(Date.now() / 1000);
+  signatures = 0;
+});
+
+const rule = (over: Partial<Policy> = {}): SignedPolicy =>
+  signPolicy(
+    {
+      id: 'pol_agent',
+      version: 1,
+      agentId: 'agent',
+      asset: 'USDC',
+      maxPerPayment: '20000', // 0.02
+      maxTotal: '1000000',
+      allowedDestinations: [seller],
+      notBefore: '2026-01-01T00:00:00Z',
+      expiresAt: '2100-01-01T00:00:00Z',
+      ...over,
+    },
+    developer.privateKey,
+  );
+
+const newLedgerPath = () => join(mkdtempSync(join(tmpdir(), 'mcp-')), 'mcp.ledger.jsonl');
+
+function world(over: { rule?: Partial<Policy>; ledgerPath?: string; service?: Partial<PaymentServiceOptions> } = {}) {
+  const ledgerPath = over.ledgerPath ?? newLedgerPath();
+  const ledger = new Ledger(ledgerPath);
+  const signedPolicy = rule(over.rule);
+  const service = new PaymentService({
+    signer,
+    chain,
+    ledger,
+    developerPublicKey: developer.publicKey,
+    signedPolicy,
+    network: NETWORK,
+    asset: USDC,
+    assetLabel: 'USDC',
+    decimals: 6,
+    httpTimeoutMs: 500,
+    submitTimeoutMs: 1000,
+    recoverEveryMs: 0, // no timer unless a test asks for one
+    log: () => {},
+    ...over.service,
+  });
+  return { ledger, ledgerPath, service, signedPolicy };
+}
+
+/** The official client's transport, over two plain streams of newline-delimited JSON. */
+class LineTransport implements Transport {
+  onmessage?: (message: JSONRPCMessage) => void;
+  onclose?: () => void;
+  onerror?: (error: Error) => void;
+  private readonly toServer: PassThrough;
+  private readonly fromServer: PassThrough;
+  constructor(toServer: PassThrough, fromServer: PassThrough) {
+    this.toServer = toServer;
+    this.fromServer = fromServer;
+  }
+  async start() {
+    createInterface({ input: this.fromServer }).on('line', (line) => this.onmessage?.(JSON.parse(line) as JSONRPCMessage));
+  }
+  async send(message: JSONRPCMessage) {
+    this.toServer.write(JSON.stringify(message) + '\n');
+  }
+  async close() {
+    this.toServer.end();
+    this.onclose?.();
+  }
+}
+
+/** Start the server on a pair of streams and connect the official client to it. */
+function wire(service: PaymentService) {
+  const toServer = new PassThrough();
+  const fromServer = new PassThrough();
+  const started = runServer(service, toServer, fromServer);
+  const client = new Client({ name: 'test-client', version: '0.0.0' });
+  const connected = client.connect(new LineTransport(toServer, fromServer));
+  return { client, started, connected, toServer, fromServer };
+}
+
+async function connect(service: PaymentService) {
+  const wired = wire(service);
+  await wired.started;
+  await wired.connected;
+  return wired.client;
+}
+
+type ToolAnswer = { isError: boolean; text: string; json: any };
+async function call(client: Client, name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
+  const result = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: Array<{ type: string; text: string }> };
+  assert.equal(result.content.length, 1);
+  assert.equal(result.content[0]!.type, 'text');
+  const text = result.content[0]!.text;
+  let json: any;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    json = undefined;
+  }
+  return { isError: result.isError === true, text, json };
+}
+
+const nothingSigned = () => {
+  assert.equal(signatures, 0, 'the signer was called');
+  assert.equal(facilitator.verifyCalls, 0, 'the facilitator was asked to verify');
+  assert.equal(facilitator.settleCalls, 0, 'the facilitator was asked to settle');
+  assert.equal(chain.transfers, 0);
+};
+
+const until = async (condition: () => boolean, ms = 2000) => {
+  const deadline = Date.now() + ms;
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error('condition not reached in time');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+};
+
+// ---------------------------------------------------------------------------
+// The tools
+// ---------------------------------------------------------------------------
+
+test('the tool list is exactly quote and pay', async () => {
+  const { service } = world();
+  const client = await connect(service);
+  const { tools } = await client.listTools();
+  assert.deepEqual(tools.map((t) => t.name), ['quote', 'pay']);
+
+  const [quote, pay] = tools;
+  assert.deepEqual(quote!.inputSchema.required, ['url']);
+  assert.deepEqual(Object.keys(quote!.inputSchema.properties!), ['url']);
+  assert.deepEqual(pay!.inputSchema.required, ['url', 'max_amount']);
+  assert.deepEqual(Object.keys(pay!.inputSchema.properties!), ['url', 'max_amount']);
+  assert.equal((pay!.inputSchema.properties!.max_amount as { type: string }).type, 'string', 'an amount is never a JSON number');
+  assert.equal(quote!.inputSchema.additionalProperties, false);
+  assert.equal(pay!.inputSchema.additionalProperties, false);
+
+  assert.equal(client.getServerVersion()!.name, 'anchor-payments');
+  await client.close();
+});
+
+test('quote: the price, asset, recipient, network and protocol version, with nothing signed or recorded', async () => {
+  const { service, ledger } = world();
+  const client = await connect(service);
+  const answer = await call(client, 'quote', { url: report });
+  assert.equal(answer.isError, false);
+  assert.deepEqual(answer.json, {
+    status: 'priced',
+    url: report,
+    price: '0.01',
+    asset: 'USDC',
+    amount_units: '10000',
+    pay_to: seller,
+    network: NETWORK,
+    token: USDC,
+    x402_version: 2,
+    payment_identifier: false,
+  });
+
+  const free = await call(client, 'quote', { url: `${shop.origin}/nothing-here` });
+  assert.equal(free.json.status, 'unavailable');
+  assert.equal(free.json.cause, 'not_payable');
+
+  nothingSigned();
+  assert.deepEqual(ledger.all(), []);
+  await client.close();
+});
+
+test('pay returns the state, the reference and the delivered content', async () => {
+  const { service, ledger } = world();
+  const client = await connect(service);
+  const answer = await call(client, 'pay', { url: report, max_amount: '0.02' });
+  assert.equal(answer.isError, false, answer.text);
+
+  const payment = ledger.all()[0]!;
+  assert.equal(answer.json.state, 'submitted', 'what the seller reported; the chain has not been asked yet');
+  assert.equal(answer.json.reference, payment.id);
+  assert.match(answer.json.provider_reference, /^0x[0-9a-f]{64}$/);
+  assert.equal(answer.json.price, '0.01');
+  assert.equal(answer.json.asset, 'USDC');
+  assert.equal(answer.json.amount_units, '10000');
+  assert.equal(answer.json.pay_to, seller);
+  assert.equal(answer.json.delivered, true);
+  assert.deepEqual(JSON.parse(answer.json.content), { report: 'the answer is 42' });
+  assert.equal(answer.json.content_truncated, false);
+
+  assert.equal(payment.request.amount, '10000');
+  assert.equal(payment.request.maxAmount, '20000');
+  assert.equal(signatures, 1);
+  assert.equal(chain.transfers, 1);
+
+  // The server goes on to confirm it from the chain by itself.
+  await until(() => payment.state === 'completed');
+  assert.equal(payment.history.find((e) => e.to === 'completed')!.source, 'verified');
+  await client.close();
+});
+
+test('the delivered content is size-limited', async () => {
+  const { service } = world({ service: { maxContentBytes: 1000 } });
+  const client = await connect(service);
+  const answer = await call(client, 'pay', { url: `${shop.origin}/big`, max_amount: '0.01' });
+  assert.equal(answer.isError, false, answer.text);
+  assert.equal(answer.json.delivered, true);
+  assert.equal(answer.json.content.length, 1000);
+  assert.equal(answer.json.content_truncated, true);
+  assert.ok(answer.text.length < 3000, 'the whole answer stays small');
+  assert.equal(chain.transfers, 1);
+  await client.close();
+});
+
+test('pay validates its input: a URL and a maximum as a decimal string', async () => {
+  const { service, ledger } = world();
+  const client = await connect(service);
+  const bad: Array<[args: Record<string, unknown>, message: RegExp]> = [
+    [{ max_amount: '0.02' }, /url/],
+    [{ url: report }, /max_amount/],
+    [{ url: 42, max_amount: '0.02' }, /url must be/],
+    [{ url: 'report', max_amount: '0.02' }, /http or https URL/],
+    [{ url: 'file:///etc/passwd', max_amount: '0.02' }, /http or https URL/],
+    [{ url: 'ftp://example.com/x', max_amount: '0.02' }, /http or https URL/],
+    [{ url: `${report}${'?'.padEnd(3000, 'x')}`, max_amount: '0.02' }, /too long/],
+    [{ url: report, max_amount: 0.02 }, /max_amount must be a decimal number written as a string/],
+    [{ url: report, max_amount: 1 }, /max_amount must be a decimal number written as a string/],
+    [{ url: report, max_amount: '' }, /max_amount must be a decimal number written as a string/],
+    [{ url: report, max_amount: '-1' }, /max_amount must be a decimal number written as a string/],
+    [{ url: report, max_amount: '1e3' }, /max_amount must be a decimal number written as a string/],
+    [{ url: report, max_amount: '$0.02' }, /max_amount must be a decimal number written as a string/],
+    [{ url: report, max_amount: '0.02 USDC' }, /max_amount must be a decimal number written as a string/],
+    [{ url: report, max_amount: '0.0000001' }, /more than 6 decimal places/],
+    [{ url: report, max_amount: '0' }, /above zero/],
+    [{ url: report, max_amount: '0.000' }, /above zero/],
+  ];
+  for (const [args, message] of bad) {
+    const answer = await call(client, 'pay', args);
+    assert.equal(answer.isError, true, JSON.stringify(args));
+    assert.match(answer.text, message, JSON.stringify(args));
+  }
+  const noUrl = await call(client, 'quote', {});
+  assert.equal(noUrl.isError, true);
+  assert.match(noUrl.text, /url/);
+
+  nothingSigned();
+  assert.deepEqual(ledger.all(), [], 'bad input never reaches the ledger');
+  await client.close();
+});
+
+test('a refusal returns the reason and signs nothing', async () => {
+  const { service, ledger } = world();
+  const client = await connect(service);
+
+  const tooDear = await call(client, 'pay', { url: report, max_amount: '0.009' });
+  assert.equal(tooDear.isError, true);
+  assert.equal(tooDear.json.state, 'rejected');
+  assert.match(tooDear.json.reason, /price 0\.01 USDC is above your maximum of 0\.009 USDC/);
+  assert.equal(tooDear.json.delivered, false);
+  assert.equal(tooDear.json.content, undefined);
+  assert.equal(tooDear.json.price, '0.01');
+
+  const overRule = await call(client, 'pay', { url: `${shop.origin}/pricey`, max_amount: '1' });
+  assert.equal(overRule.json.state, 'rejected');
+  assert.match(overRule.json.reason, /per-payment limit/);
+
+  const wrongRecipient = await call(client, 'pay', { url: `${shop.origin}/pays-a-stranger`, max_amount: '1' });
+  assert.equal(wrongRecipient.json.state, 'rejected');
+  assert.match(wrongRecipient.json.reason, /not on the allowed list/);
+
+  const notForSale = await call(client, 'pay', { url: `${shop.origin}/nothing-here`, max_amount: '1' });
+  assert.equal(notForSale.isError, true);
+  assert.equal(notForSale.json.state, 'not_paid');
+  assert.match(notForSale.json.reason, /did not ask for payment/);
+  assert.equal(notForSale.json.reference, undefined);
+
+  nothingSigned();
+  assert.deepEqual(ledger.all().map((p) => p.state), ['rejected', 'rejected', 'rejected'], 'each refusal is on record; the URL with no price is not');
+  await client.close();
+});
+
+test('there is no tool that creates, changes or widens a rule', async () => {
+  const { service, ledger, signedPolicy } = world({ rule: { maxPerPayment: '5000' } }); // 0.005: the report is too dear
+  const before = JSON.stringify(signedPolicy);
+  const client = await connect(service);
+
+  for (const name of ['policy', 'policy_create', 'set_policy', 'update_rule', 'set_limit', 'raise_limit', 'recover', 'sign']) {
+    await assert.rejects(client.callTool({ name, arguments: {} }), /Unknown tool/, name);
+  }
+
+  // Extra inputs are refused, not ignored: nothing a caller adds can reach the rule.
+  const smuggled: Array<Record<string, unknown>> = [
+    { url: report, max_amount: '1', max_per_payment: '1000000' },
+    { url: report, max_amount: '1', policy: JSON.parse(JSON.stringify(rule({ maxPerPayment: '1000000' }))) },
+    { url: report, max_amount: '1', destination: seller, amount: '1' },
+    { url: report, max_amount: '1', agent_id: 'someone-else' },
+  ];
+  for (const args of smuggled) {
+    const answer = await call(client, 'pay', args);
+    assert.equal(answer.isError, true);
+    assert.match(answer.text, /takes only url and max_amount/);
+  }
+
+  // And a large maximum does not lift the rule.
+  const answer = await call(client, 'pay', { url: report, max_amount: '1000' });
+  assert.equal(answer.json.state, 'rejected');
+  assert.match(answer.json.reason, /per-payment limit/);
+
+  nothingSigned();
+  assert.equal(JSON.stringify(signedPolicy), before, 'the rule the server holds is unchanged');
+  assert.equal(ledger.all().length, 1);
+  await client.close();
+});
+
+test('two pay calls at once cannot exceed the budget together', async () => {
+  const { service, ledger } = world({ rule: { maxTotal: '10000' } }); // room for exactly one report
+  const client = await connect(service);
+  const [a, b] = await Promise.all([
+    call(client, 'pay', { url: report, max_amount: '0.01' }),
+    call(client, 'pay', { url: report, max_amount: '0.01' }),
+  ]);
+  assert.deepEqual([a.json.state, b.json.state].sort(), ['rejected', 'submitted']);
+  const refused = a.json.state === 'rejected' ? a : b;
+  assert.match(refused.json.reason, /total budget/);
+  assert.equal(signatures, 1);
+  assert.equal(chain.transfers, 1);
+  assert.equal(ledger.all().length, 2);
+  await client.close();
+});
+
+test('an outcome that is not known is reported as such, and counts against the budget', async () => {
+  const { service } = world({ rule: { maxTotal: '10000' } });
+  const client = await connect(service);
+  facilitator.mode = 'hang_before_execute';
+  const answer = await call(client, 'pay', { url: report, max_amount: '0.01' });
+  assert.equal(answer.isError, true);
+  assert.equal(answer.json.state, 'unknown');
+  assert.equal(answer.json.delivered, false);
+  assert.match(answer.json.note, /Do not pay again/);
+
+  facilitator.mode = 'ok';
+  const again = await call(client, 'pay', { url: report, max_amount: '0.01' });
+  assert.equal(again.json.state, 'rejected');
+  assert.match(again.json.reason, /total budget/);
+  assert.equal(signatures, 1);
+  await client.close();
+});
+
+// ---------------------------------------------------------------------------
+// Recovery: on start, and on a timer
+// ---------------------------------------------------------------------------
+
+/** Write what a server that died mid-payment leaves behind, up to `state`. */
+function leftBehind(ledger: Ledger, state: 'submitting' | 'submitted'): string {
+  const id = randomUUID();
+  ledger.create(id, { idempotencyKey: randomUUID(), agentId: 'agent', destination: seller, amount: '10000', asset: 'USDC', resource: report, maxAmount: '10000' });
+  ledger.transition(id, 'authorized', 'reported', { policyId: 'pol_agent', policyVersion: 1 });
+  ledger.transition(id, 'submitting', 'reported', { provider: 'x402', providerContext: { maxValiditySeconds: 60, payer: buyer.address } });
+  if (state === 'submitted') ledger.transition(id, 'submitted', 'reported', { providerRef: `0x${'ab'.repeat(32)}` });
+  return id;
+}
+const settleOnChain = (id: string) => chain.used.add(`${buyer.address.toLowerCase()}:${nonceFor(id)}`);
+
+test('on start, a payment left in submitting is recovered before tools are served', async () => {
+  const first = world();
+  const id = leftBehind(first.ledger, 'submitting');
+  first.ledger.close(); // the server died here, with the request in flight
+  settleOnChain(id); // ...and the payment did settle
+
+  // A chain that does not answer until the test lets it.
+  let open!: () => void;
+  const gate = new Promise<void>((resolve) => (open = resolve));
+  const slowChain = Object.create(chain) as FakeChain;
+  slowChain.authorizationUsed = async (...args) => {
+    await gate;
+    return chain.authorizationUsed(...args);
+  };
+
+  const second = world({ ledgerPath: first.ledgerPath, service: { chain: slowChain } });
+  const payment = second.ledger.get(id)!;
+  assert.equal(payment.state, 'submitting');
+
+  const { client, started, connected } = wire(second.service);
+  let serving = false;
+  void connected.then(() => (serving = true));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(serving, false, 'the client has asked, and the server has not answered: recovery comes first');
+  assert.notEqual(payment.state, 'completed');
+
+  open();
+  await started;
+  assert.equal(payment.state, 'completed', 'recovered by the time the server starts serving');
+  await connected;
+  assert.deepEqual((await client.listTools()).tools.map((t) => t.name), ['quote', 'pay']);
+  assert.equal(payment.history.at(-1)!.source, 'verified');
+  nothingSigned();
+  await client.close();
+});
+
+test('the timer resolves a submitted payment without any tool call', async () => {
+  const { service, ledger } = world({ service: { recoverEveryMs: 20 } });
+  const id = leftBehind(ledger, 'submitted');
+  const payment = ledger.get(id)!;
+
+  await service.start(); // the first pass: the chain has nothing yet, so it stays as it is
+  assert.equal(payment.state, 'submitted');
+
+  settleOnChain(id); // the settlement lands a moment later
+  await until(() => payment.state === 'completed');
+  assert.equal(payment.history.at(-1)!.source, 'verified');
+  nothingSigned();
+  service.stop();
+});
+
+test('the timer does not disturb a payment that is in flight', async () => {
+  const { service, ledger } = world({ service: { recoverEveryMs: 5 } });
+  const client = await connect(service);
+  // A facilitator that takes a while, so the timer fires several times mid-payment.
+  const realSettle = facilitator.settle.bind(facilitator);
+  facilitator.settle = async (payload) => {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    return realSettle(payload);
+  };
+  try {
+    const answer = await call(client, 'pay', { url: report, max_amount: '0.01' });
+    assert.equal(answer.isError, false, answer.text);
+    assert.equal(answer.json.state, 'submitted');
+    const payment = ledger.all()[0]!;
+    await until(() => payment.state === 'completed');
+    assert.deepEqual(
+      payment.history.filter((e) => !e.kind).map((e) => e.to),
+      ['created', 'authorized', 'submitting', 'submitted', 'completed'],
+      'never marked unknown behind the back of the call',
+    );
+    assert.equal(chain.transfers, 1);
+  } finally {
+    facilitator.settle = realSettle;
+    service.stop();
+    await client.close();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// The wire: JSON-RPC as the server speaks it
+// ---------------------------------------------------------------------------
+
+test('the wire: malformed lines, unknown methods and notifications', async () => {
+  const { service } = world();
+  const toServer = new PassThrough();
+  const fromServer = new PassThrough();
+  await runServer(service, toServer, fromServer);
+  const lines: any[] = [];
+  createInterface({ input: fromServer }).on('line', (line) => lines.push(JSON.parse(line)));
+  const send = (value: unknown) => toServer.write((typeof value === 'string' ? value : JSON.stringify(value)) + '\n');
+
+  send('this is not json');
+  send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '1999-01-01', capabilities: {}, clientInfo: { name: 'x', version: '0' } } });
+  send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+  send({ jsonrpc: '2.0', id: 2, method: 'ping' });
+  send({ jsonrpc: '2.0', id: 3, method: 'resources/list' });
+  send({ jsonrpc: '2.0', id: 'four', method: 'tools/call', params: { name: 'quote' } });
+  send({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'transfer_everything', arguments: {} } });
+  send({ id: 6, method: 'ping' });
+  send([{ jsonrpc: '2.0', id: 7, method: 'ping' }]);
+  await until(() => lines.length >= 8);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+
+  assert.equal(lines.length, 8, 'a notification gets no answer');
+  const byId = new Map(lines.map((line) => [line.id, line]));
+  // Two answers carry no id: the line that was not JSON, and the batch, which is not one message.
+  assert.deepEqual(lines.filter((line) => line.id === null).map((line) => line.error.code), [-32700, -32600]);
+  assert.equal(byId.get(1).result.protocolVersion, '2025-11-25', 'an unknown version is answered with the newest this server speaks');
+  assert.deepEqual(byId.get(1).result.capabilities, { tools: {} });
+  assert.deepEqual(byId.get(2).result, {});
+  assert.equal(byId.get(3).error.code, -32601);
+  assert.equal(byId.get('four').result.isError, true, 'a tool called with no arguments answers as a tool, with an error the model can read');
+  assert.equal(byId.get(5).error.code, -32602);
+  assert.equal(byId.get(6).error.code, -32600);
+  assert.equal(byId.get(7), undefined);
+  assert.ok(lines.every((line) => line.jsonrpc === '2.0'));
+  toServer.end();
+});
+
+// ---------------------------------------------------------------------------
+// Configuration and the real process
+// ---------------------------------------------------------------------------
+
+/** The files a developer hands the server, made the way `policy create` makes them. */
+function files(signed: SignedPolicy = rule(), publicKey: KeyObject = developer.publicKey) {
+  const dir = mkdtempSync(join(tmpdir(), 'mcp-files-'));
+  const policyFile = join(dir, 'policy.json');
+  const publicKeyFile = join(dir, 'public-key.pem');
+  const signingKeyFile = join(dir, 'signing-key.pem');
+  writeFileSync(policyFile, JSON.stringify(signed, null, 2));
+  writeFileSync(publicKeyFile, publicKey.export({ type: 'spki', format: 'pem' }));
+  writeFileSync(signingKeyFile, developer.privateKey.export({ type: 'pkcs8', format: 'pem' }));
+  return { dir, policyFile, publicKeyFile, signingKeyFile, ledgerPath: join(dir, 'mcp.ledger.jsonl') };
+}
+
+/** A local port with nothing listening: the child process can reach no chain. */
+async function deadRpc(): Promise<string> {
+  const server = createServer().listen(0);
+  await new Promise((resolve) => server.once('listening', resolve));
+  const { port } = server.address() as AddressInfo;
+  await new Promise((resolve) => server.close(resolve));
+  return `http://127.0.0.1:${port}`;
+}
+
+const env = (f: ReturnType<typeof files>, rpcUrl: string, more: Record<string, string> = {}) => ({
+  EVM_PRIVATE_KEY: walletKey,
+  POLICY_FILE: f.policyFile,
+  POLICY_PUBLIC_KEY_FILE: f.publicKeyFile,
+  LEDGER_PATH: f.ledgerPath,
+  RPC_URL: rpcUrl,
+  ...more,
+});
+
+/** Everything that would give away the wallet key, the signing key or the rule file if it appeared in an output. */
+function secrets(f: ReturnType<typeof files>): string[] {
+  const jwk = developer.privateKey.export({ format: 'jwk' }) as { d: string };
+  const raw = Buffer.from(jwk.d, 'base64url');
+  const pemBody = readFileSync(f.signingKeyFile, 'utf8').replace(/-----[A-Z ]+-----/g, '').replace(/\s+/g, '');
+  const signed = JSON.parse(readFileSync(f.policyFile, 'utf8')) as SignedPolicy;
+  return [walletKey, walletKey.slice(2), pemBody, jwk.d, raw.toString('base64'), raw.toString('hex'), signed.signature, readFileSync(f.policyFile, 'utf8'), JSON.stringify(signed)];
+}
+const assertNoSecret = (text: string, f: ReturnType<typeof files>, what: string) => {
+  for (const secret of secrets(f)) assert.ok(!text.toLowerCase().includes(secret.toLowerCase()), `${what} contains a key or the rule file`);
+  assert.ok(!text.includes('PRIVATE KEY'), what);
+};
+
+test("the server's configuration has no path to the signing key, and the server will not take one", async () => {
+  const f = files();
+  const config = loadConfig(env(f, 'http://127.0.0.1:1'));
+  assert.deepEqual(Object.keys(config).sort(), ['ledgerPath', 'maxContentBytes', 'policyFile', 'publicKeyFile', 'recoverEveryMs', 'rpcUrl']);
+  assert.ok(!JSON.stringify(config).includes('signing'), 'nothing in the configuration names a signing key');
+  assert.ok(!JSON.stringify(config).includes(walletKey.slice(2)), 'and the wallet key is not carried around in it');
+
+  // Told where the signing key is, it refuses to start instead of ignoring it.
+  assert.throws(() => loadConfig(env(f, 'http://127.0.0.1:1', { POLICY_SIGNING_KEY_FILE: f.signingKeyFile })), /must not be told where the signing key is/);
+  assert.throws(() => loadConfig(env(f, 'http://127.0.0.1:1', { SIGNING_KEY: 'x' })), /must not be told where the signing key is/);
+  assert.throws(() => loadConfig({ ...env(f, 'http://127.0.0.1:1'), POLICY_FILE: '' }), /POLICY_FILE/);
+
+  // The package itself never touches the command that signs rules.
+  const sources = readdirSync(join(import.meta.dirname, '..', 'src')).map((name) => readFileSync(join(import.meta.dirname, '..', 'src', name), 'utf8'));
+  assert.ok(sources.length >= 4);
+  for (const source of sources) {
+    assert.ok(!source.includes('@withanchor/cli'), 'the server imports the signing command');
+    assert.ok(!/signPolicy|createPrivateKey|generateKeyPair/.test(source), 'the server can sign or make keys');
+  }
+});
+
+test('the real process: an MCP client lists the tools, quotes and is refused over the limit; no output holds a key', async () => {
+  const f = files();
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [MAIN],
+    env: env(f, await deadRpc(), { RECOVER_EVERY_SECONDS: '1' }),
+    stderr: 'pipe',
+  });
+  let stderr = '';
+  transport.stderr!.on('data', (chunk) => (stderr += chunk));
+  const client = new Client({ name: 'test-client', version: '0.0.0' });
+  await client.connect(transport);
+  const outputs: string[] = [];
+  try {
+    const { tools } = await client.listTools();
+    assert.deepEqual(tools.map((t) => t.name), ['quote', 'pay']);
+    outputs.push(JSON.stringify(tools), JSON.stringify(client.getServerVersion()), client.getInstructions() ?? '');
+
+    const quote = await call(client, 'quote', { url: report });
+    assert.equal(quote.json.price, '0.01');
+    assert.equal(quote.json.pay_to, seller);
+
+    const refused = await call(client, 'pay', { url: report, max_amount: '0.001' });
+    assert.equal(refused.json.state, 'rejected');
+    assert.match(refused.json.reason, /above your maximum/);
+
+    const stranger = await call(client, 'pay', { url: `${shop.origin}/pays-a-stranger`, max_amount: '1' });
+    assert.equal(stranger.json.state, 'rejected');
+
+    const invalid = await call(client, 'pay', { url: report, max_amount: 5 });
+    const missing = await call(client, 'quote', { url: `${shop.origin}/nothing-here` });
+    const unreachable = await call(client, 'quote', { url: 'http://127.0.0.1:1/x' });
+    outputs.push(quote.text, refused.text, stranger.text, invalid.text, missing.text, unreachable.text);
+    await assert.rejects(client.callTool({ name: 'show_policy', arguments: {} }), /Unknown tool/);
+  } finally {
+    await client.close();
+  }
+
+  assert.equal(facilitator.verifyCalls, 0);
+  assert.equal(chain.transfers, 0);
+  assertNoSecret(outputs.join('\n'), f, 'a tool output');
+  assertNoSecret(stderr, f, 'the server log');
+  assert.match(stderr, new RegExp(buyer.address, 'i'), 'the log names the wallet by its address');
+  assert.match(stderr, /pol_agent, version 1/);
+
+  // What it left on disk: two refusals, no intent.
+  const ledger = new Ledger(f.ledgerPath);
+  assert.deepEqual(ledger.all().map((p) => [p.state, p.submissions]), [['rejected', 0], ['rejected', 0]]);
+  ledger.close();
+  assertNoSecret(readFileSync(f.ledgerPath, 'utf8'), f, 'the ledger');
+});
+
+test('the real process refuses to start with a rule or a key it should not use', async () => {
+  const rpc = await deadRpc();
+  const start = (f: ReturnType<typeof files>, more: Record<string, string> = {}) =>
+    spawnSync(process.execPath, [MAIN], { env: { ...process.env, ...env(f, rpc, more) }, input: '', encoding: 'utf8', timeout: 20_000 });
+
+  const cases: Array<[name: string, f: ReturnType<typeof files>, more: Record<string, string>, message: RegExp]> = [];
+  cases.push(['an expired rule', files(rule({ expiresAt: '2026-06-01T00:00:00Z' })), {}, /policy has expired/]);
+  const edited = rule();
+  edited.policy.maxTotal = '999999999999';
+  cases.push(['a rule edited after signing', files(edited), {}, /signature is not valid/]);
+  cases.push(['a rule signed by someone else', files(rule(), generateKeyPairSync('ed25519').publicKey), {}, /signature is not valid/]);
+  cases.push(['a rule for another asset', files(rule({ asset: 'DAI' })), {}, /asset/]);
+  const signingKeyAsPublic = files();
+  cases.push(['the signing key where the public key belongs', signingKeyAsPublic, { POLICY_PUBLIC_KEY_FILE: signingKeyAsPublic.signingKeyFile }, /holds a private key/]);
+  const told = files();
+  cases.push(['being told where the signing key is', told, { POLICY_SIGNING_KEY_FILE: told.signingKeyFile }, /must not be told where the signing key is/]);
+  cases.push(['no wallet key', files(), { EVM_PRIVATE_KEY: '' }, /EVM_PRIVATE_KEY/]);
+  cases.push(['a wallet key that is not a key', files(), { EVM_PRIVATE_KEY: '0x1234' }, /EVM_PRIVATE_KEY/]);
+
+  for (const [name, f, more, message] of cases) {
+    const child = start(f, more);
+    assert.equal(child.status, 1, `${name}: ${child.stderr}`);
+    assert.match(child.stderr, message, name);
+    assert.equal(child.stdout, '', `${name}: nothing was served`);
+    assertNoSecret(child.stderr, f, name);
+  }
+
+  // An older rule after a newer one was used: the ledger remembers version 2.
+  const older = files(rule({ version: 1 }));
+  const ledger = new Ledger(older.ledgerPath);
+  const id = randomUUID();
+  ledger.create(id, { idempotencyKey: randomUUID(), agentId: 'agent', destination: seller, amount: '10000', asset: 'USDC' });
+  ledger.transition(id, 'authorized', 'reported', { policyId: 'pol_agent', policyVersion: 2 });
+  ledger.transition(id, 'submitting', 'reported', { provider: 'x402', providerContext: { maxValiditySeconds: 60, payer: buyer.address } });
+  ledger.transition(id, 'failed', 'reported', { note: 'declined' });
+  ledger.close();
+  const rolledBack = start(older);
+  assert.equal(rolledBack.status, 1, rolledBack.stderr);
+  assert.match(rolledBack.stderr, /older than version 2 already used/);
+});

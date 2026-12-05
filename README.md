@@ -1,6 +1,6 @@
 # Anchor
 
-Anchor is an open-source payments engine. Packages: `@withanchor/core`, `@withanchor/x402` and `@withanchor/cli`.
+Anchor is an open-source payments engine. Packages: `@withanchor/core`, `@withanchor/x402`, `@withanchor/cli` and `@withanchor/mcp`.
 
 Prototype of the core transaction engine: a developer-signed spending policy,
 a durable record of intent, one provider call, and recovery that never pays
@@ -66,6 +66,10 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 | `packages/x402/src/x402.ts` | x402 v2 adapter: `exact` scheme, EVM, EIP-3009. Also `quote(url)`, which reads a price and signs nothing |
 | `packages/x402/src/chain.ts` | Reads nonce state and block time over JSON-RPC |
 | `packages/cli/src/policy.ts` | `policy create` and `policy show`. The only code that reads the signing key |
+| `packages/mcp/src/service.ts` | The payment server's work: quote, pay under the signed rule, recover on start and on a timer |
+| `packages/mcp/src/tools.ts` | The two tools, `quote` and `pay`, and the checks on their input |
+| `packages/mcp/src/stdio.ts` | MCP over standard input and output, written out by hand for two tools |
+| `packages/mcp/src/config.ts`, `main.ts` | Settings from the environment, and the entry point |
 | `examples/demo.ts` | The end-to-end story against the mock |
 | `examples/live/seller.ts`, `examples/live/pay.ts` | The live run on Base Sepolia (see `NOTES.md`) |
 | `examples/live/chaos.ts` | Many live payments, each with the buyer or the seller killed at a random moment, then checked against the chain |
@@ -133,6 +137,57 @@ public one.
 
 Write recipients the way the seller will state them. For x402 that is the
 checksummed form of the address: the rule compares recipients as exact text.
+
+## The payment server
+
+`@withanchor/mcp` is a prototype server for MCP clients. An agent connected to
+it gets two tools and nothing else:
+
+| Tool | Input | What it does |
+|---|---|---|
+| `quote` | `url` | Reads the price of a paid URL. Pays nothing, signs nothing, records nothing |
+| `pay` | `url`, `max_amount` | Reads the price, and pays only if it is at most `max_amount` and the signed rule allows the recipient and the amount. Returns the payment's state, its reference and the content that was paid for |
+
+`max_amount` is in whole tokens, as a decimal string such as `"0.05"`. A JSON
+number is refused: an amount never passes through a float. The tools answer
+in JSON text. The content handed back is cut to 16 KiB by default.
+
+The server holds the wallet key and the signed rule. It does not hold the
+signing key, has no tool that shows, creates, changes or widens a rule, and
+refuses any input beyond the two above. It refuses to start if the rule is
+expired, edited, signed by another key, older than a version already used, or
+if it is told where the signing key is. On start it asks the chain about
+every payment an earlier run left open, and only then serves. It asks again
+on a timer.
+
+```bash
+npm run policy -- create --asset USDC --max-per-payment 10000 --max-total 50000 \
+                         --destination 0xRecipient --expires-in 1h
+node --env-file=.env packages/mcp/src/main.ts
+```
+
+Settings, from the environment (`.env.example` lists them):
+
+| Variable | Meaning |
+|---|---|
+| `EVM_PRIVATE_KEY` | The paying wallet. A test wallet only |
+| `POLICY_FILE` | The signed rule |
+| `POLICY_PUBLIC_KEY_FILE` | The developer's public key |
+| `LEDGER_PATH` | The ledger file. Default `mcp.ledger.jsonl` |
+| `RPC_URL` | Chain RPC. Default the public Base Sepolia endpoint |
+| `RECOVER_EVERY_SECONDS` | How often open payments are checked. Default 15 |
+| `MAX_CONTENT_BYTES` | The most of a paid response handed back. Default 16384 |
+
+To connect an MCP client, register a server that runs over standard input and
+output with the command `node`, the arguments `--env-file=<path to .env>` and
+`<path to packages/mcp/src/main.ts>`, and absolute paths in the settings.
+Standard output carries the protocol only; the server's log goes to standard
+error and never contains a key.
+
+The protocol layer is written out in `packages/mcp/src/stdio.ts` and is not
+taken from an SDK, so the process that holds the wallet key depends only on
+the engine, the adapter and `viem`. The tests drive it with the official MCP
+client SDK, which is a dev dependency.
 
 ## The x402 adapter
 
@@ -277,7 +332,18 @@ show up as `unknown` then `failed` in the first experiment.
 - **Chain reads use the latest block**, which can be reorganised on a real
   network. Production use should read at a finalised block.
 - **The engine process holds the wallet key** for x402. The agent must run in a
-  different process and only ask the engine to pay.
+  different process and only ask the engine to pay. The payment server
+  (`@withanchor/mcp`) is that process.
+- **A repeated `pay` call is a new payment.** The `pay` tool takes a URL and a
+  maximum and makes up its own idempotency key each time. An agent that
+  calls it again after an answer it did not like, or after its own timeout,
+  pays again, within the rule's budget. The engine's promise is that one
+  payment is never sent twice, not that an agent never asks twice.
+- **The payment server is a prototype.** Standard input and output only, one
+  network (Base Sepolia), one asset (test USDC), a wallet key in an
+  environment file, and no authentication of whoever is on the other end of
+  the pipe. It fetches whatever URL it is given, and what it hands back is
+  the seller's text, untrusted.
 - **One process per ledger file.** There is no file locking, so two processes
   must not share a ledger.
 - **No policy revocation.** A policy stops by expiring or by a newer version
@@ -285,9 +351,10 @@ show up as `unknown` then `failed` in the first experiment.
 - **No protection from the host.** Anyone who can edit this code or the ledger
   file in the developer's environment can bypass the rules. The design guards
   against the agent, not against the machine it runs on.
-- **No HTTP API, MCP server, hosted service or dashboard.**
-- **`submitted` payments** are resolved only when `recover()` runs; nothing
-  polls on a schedule yet.
+- **No HTTP API, hosted service or dashboard.**
+- **`submitted` payments** are resolved only when `recover()` runs. The
+  payment server runs it on start and on a timer; the example scripts run it
+  in a loop until every payment is final.
 - **No redelivery.** The ledger shows a payment that is paid and not
   delivered, and stops there. Nothing goes back to the seller for the goods,
   because doing that safely needs the seller to recognise a payment it has

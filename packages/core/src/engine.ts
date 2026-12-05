@@ -64,6 +64,14 @@ export class Engine {
   private readonly testCrashAfterIntent?: (payment: Payment) => void;
   /** Payments whose reference lookup this process has already tried once. */
   private readonly settlementTried = new Set<string>();
+  /**
+   * Payments whose provider call this process is waiting on right now. On
+   * disk they look exactly like a payment a dead process left behind, and
+   * recovery must not treat them as one while the call is still open.
+   */
+  private readonly inFlight = new Set<string>();
+  /** The recovery run in progress, if there is one. Runs never overlap. */
+  private recovering?: Promise<Payment[]>;
 
   constructor(options: EngineOptions) {
     this.ledger = options.ledger;
@@ -178,6 +186,7 @@ export class Engine {
     const intentAt = intent.history.at(-1)!.at;
     this.testCrashAfterIntent?.(intent); // test only; see EngineOptions
 
+    this.inFlight.add(id);
     try {
       const result = await withTimeout(
         this.provider.submit({
@@ -211,6 +220,8 @@ export class Engine {
         replayed: false,
         reason: `outcome unknown: ${note}`,
       };
+    } finally {
+      this.inFlight.delete(id);
     }
   }
 
@@ -239,13 +250,28 @@ export class Engine {
   /**
    * Resolve every payment whose outcome is open, by asking the provider.
    * Run this on start-up and on a schedule. It never sends money.
+   *
+   * It is safe to call while payments are being made and while another run is
+   * still going: a payment this process is in the middle of sending is left
+   * alone, and a call made during a run joins that run instead of starting a
+   * second one over the same payments.
    */
-  async recover(): Promise<Payment[]> {
+  recover(): Promise<Payment[]> {
+    this.recovering ??= this.recoverOnce().finally(() => {
+      this.recovering = undefined;
+    });
+    return this.recovering;
+  }
+
+  private async recoverOnce(): Promise<Payment[]> {
     const touched: Payment[] = [];
     for (const payment of this.ledger.all()) {
       // A payment completed earlier whose reference could not be looked up then.
       if (payment.state === 'completed') await this.recordSettlement(payment);
       if (!NEEDS_RECOVERY.has(payment.state)) continue;
+      // The call that will decide this one has not returned yet. It is not a
+      // crash, and whatever it returns must find the payment as it left it.
+      if (this.inFlight.has(payment.id)) continue;
 
       // A payment still in `submitting` after a restart was interrupted mid-call.
       // We cannot know what the provider saw, so say so before asking.

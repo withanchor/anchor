@@ -1277,3 +1277,138 @@ always produced.
 - No revocation. A rule stops by expiring or by a newer version being used.
 - The gap described above: a newer version signed but not yet used does not
   block the older one.
+
+
+---
+
+## 2026-12-05 — Step 1.4: payment server with quote and pay tools
+
+The first thing in this repository that an agent can talk to. New package
+`@withanchor/mcp`: an MCP server over standard input and output with two
+tools. It holds the wallet key and the signed rule, and nothing that can
+write a rule.
+
+**Tried**
+
+Tests first, in `packages/mcp/test/server.test.ts`, driven by the official
+MCP client SDK (a dev dependency, version 1.32.2). Then the code.
+
+```
+npm install --save-dev @modelcontextprotocol/sdk
+npm test          # 124 pass (was 105)
+npm run typecheck # clean
+node --env-file=.env packages/mcp/src/main.ts    # the server; it speaks MCP on stdin/stdout
+```
+
+- `quote(url)`: the price in whole tokens and in smallest units, the asset,
+  the recipient, the network, the token contract, the protocol version and
+  whether the seller declares the payment-identifier extension.
+- `pay(url, max_amount)`: `max_amount` is a decimal string in whole tokens,
+  such as `"0.05"`. Returns the state, the payment's reference, the
+  provider's reference (the transaction hash once known), the price, the
+  recipient, whether the content arrived, and the content, cut to 16 KiB.
+
+**Happened**
+
+16 tests in the new file and 3 in the engine's. The plan's nine, each with a
+test of that name or close to it:
+
+| Case | Result |
+|---|---|
+| The tool list | exactly `quote` and `pay`, as the official client lists them |
+| Keys and the rule file in output | none, in any tool answer, the server's log or the ledger: looked for the wallet key, the signing key in four encodings, the rule's signature and the raw file |
+| A tool that creates, changes or widens a rule | none. Eight plausible names are "Unknown tool". Extra inputs (`policy`, `max_per_payment`, `destination`, `agent_id`) are refused, not ignored |
+| `pay` input | 17 bad inputs refused before the ledger is touched, among them a JSON number for the amount, `"1e3"`, `"$0.02"`, seven decimal places, zero, `file:` and `ftp:` URLs |
+| What `pay` returns | state `submitted`, the reference, a transaction hash, the content; a 200 kB response comes back as 1000 bytes with `content_truncated: true` when the limit is 1000 |
+| A refusal | state `rejected` and the reason, for a price above the maximum, above the rule's limit, and a recipient not in the rule; signer 0 calls, facilitator 0 calls |
+| Two `pay` calls at once, budget for one | one `submitted`, one `rejected` for the total budget, one transfer |
+| A payment left in `submitting` | recovered from the chain before the client's first message is answered |
+| The timer | a `submitted` payment becomes `completed` with no tool call |
+
+Two tests start the real entry point as a child process and talk to it over
+stdio with the official client: list the tools, quote, be refused over the
+limit, and then nine ways it must refuse to start (expired rule, edited rule,
+a rule signed by another key, another asset, the signing key in place of the
+public key, being told where the signing key is, no wallet key, a malformed
+wallet key, an older version after a newer one was used).
+
+**Surprised us**
+
+- **Recovery on a timer would have broken a payment in flight.** A payment
+  is `submitting` on disk from the moment its intent is written until the
+  provider answers. That is also exactly what a crashed payment looks like.
+  `recover()` could not tell them apart: it marked any `submitting` payment
+  `unknown`, "interrupted before the provider answered". Until now recovery
+  only ever ran in a fresh process, so nothing was ever in flight. With a
+  timer in a server that stays up, a payment taking longer than the timer's
+  interval would be marked `unknown` while its own call was still open. The
+  call's answer would then be refused by the ledger (a reported event cannot
+  move a payment out of `unknown`, I5), and against a provider whose "not
+  found" is authoritative it would have been marked `failed` while the money
+  was moving. The test that showed it: "recovery leaves alone a payment whose
+  provider call is still in flight in this process". The engine now keeps
+  the set of payments it is waiting on and recovery skips them. A payment a
+  dead process left behind is not in that set, so it is recovered as before.
+- **Two recovery runs at once would have collided the same way.** A second
+  run starting while the first was still asking would try the same
+  transition twice. A call to `recover()` during a run now joins that run.
+- **The official MCP SDK has 17 direct dependencies**, among them two web
+  frameworks, for a server that needs to read lines and write lines. The
+  process holding the wallet key should depend on as little as possible. So
+  the server's side of the protocol is written out by hand (about 130
+  lines: `initialize`, `ping`, `tools/list`, `tools/call`, notifications
+  ignored), and the official SDK is used where its judgement matters: as the
+  client in the tests. The server's runtime dependencies are the engine, the
+  adapter and `viem`.
+- **A tool refusal is not a protocol error.** A refused payment, bad input
+  and an unknown outcome all come back as an ordinary tool answer marked as
+  an error, with the reason in it, so the agent reads why. Only a tool name
+  that does not exist is a JSON-RPC error.
+- **"A decimal string" needed a decision.** Everywhere else in this
+  repository an amount is a whole number of smallest units. An agent reads
+  "0.01 USDC" on a page and will say `"0.01"`; given a field in smallest
+  units it would sooner or later be wrong by a factor of a million. The
+  tool takes whole tokens as a decimal string and converts exactly, on
+  strings. A JSON number is refused. The rule caps whatever is asked.
+- **Each `pay` call is a new payment.** The tool has two inputs, as the
+  plan says, so the server makes up the idempotency key. An agent that calls
+  again after a timeout of its own pays again, within the budget. The
+  engine's promise is about one payment not being sent twice. It has nothing
+  to say about an agent asking twice. The tool's description and every
+  answer tell the agent not to; that is advice, not a guarantee.
+- **`pay` answers `submitted`, not `completed`.** It returns as soon as the
+  seller has answered, with the seller's transaction hash as a reported
+  reference, and starts a recovery pass in the background. The chain's
+  confirmation follows about a second later in the ledger. Making the agent
+  wait for it would add the slow transaction-hash lookup to every call.
+
+**Changed, and why**
+
+- New package `@withanchor/mcp`: `service.ts` (quote, pay, recovery on start
+  and on a timer), `tools.ts` (the two tools and their input checks),
+  `stdio.ts` (the protocol), `config.ts` and `main.ts`.
+- `packages/core/src/engine.ts`: recovery skips payments in flight in this
+  process, and overlapping recovery calls share one run. No transition or
+  invariant changed; this makes I5 hold in a process that stays up.
+- `package.json`: the official MCP SDK as a dev dependency, for the tests.
+- README: the payment server, its settings, and what it does not do.
+  `.env.example`: the two new settings.
+
+**Not changed**
+
+The x402 adapter, the ledger format, I1 to I6 and the nonce derivation.
+Every package is still `private`.
+
+**Still open**
+
+- No idempotency input on `pay` (above).
+- The server fetches whatever URL the agent gives it, and hands back the
+  seller's text. Both are inherent in the job and neither is guarded beyond
+  http/https only and the size limit.
+- A response that arrives after the engine's own timeout is recorded in the
+  ledger as delivered, but the `pay` call that asked for it has already
+  answered `unknown`, so the agent never sees the content.
+- The protocol layer has been tested with one client implementation, the
+  official SDK's. A real agent connects in task 1.5.
+- The network, the asset and the RPC default are constants in
+  `config.ts`. Step 3.1 of the plan makes the network a setting.

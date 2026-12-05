@@ -16,6 +16,7 @@
     "policy": "node packages/cli/src/main.ts policy"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/express": "^5.0.0",
     "@types/node": "^22.0.0",
     "@x402/core": "^2.33.0",
