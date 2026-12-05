@@ -15,6 +15,15 @@ export interface EngineOptions {
   developerPublicKey: KeyObject;
   submitTimeoutMs?: number;
   now?: () => Date;
+  /**
+   * TEST ONLY. Never set this in production.
+   *
+   * Called once the `submitting` event is on disk and before the provider is
+   * called: intent recorded, nothing sent. A test or the live script uses it
+   * to kill the process at exactly that point, which no one can hit by hand.
+   * If it returns, the payment carries on as normal.
+   */
+  testCrashAfterIntent?: (payment: Payment) => void;
 }
 
 export interface PayResult {
@@ -40,6 +49,7 @@ export class Engine {
   private readonly developerPublicKey: KeyObject;
   private readonly submitTimeoutMs: number;
   private readonly now: () => Date;
+  private readonly testCrashAfterIntent?: (payment: Payment) => void;
   /** Payments whose reference lookup this process has already tried once. */
   private readonly settlementTried = new Set<string>();
 
@@ -49,6 +59,7 @@ export class Engine {
     this.developerPublicKey = options.developerPublicKey;
     this.submitTimeoutMs = options.submitTimeoutMs ?? 10_000;
     this.now = options.now ?? (() => new Date());
+    this.testCrashAfterIntent = options.testCrashAfterIntent;
   }
 
   async pay(request: PaymentRequest, signedPolicy: SignedPolicy): Promise<PayResult> {
@@ -82,6 +93,7 @@ export class Engine {
       ...(context ? { providerContext: context } : {}),
     });
     const intentAt = intent.history.at(-1)!.at;
+    this.testCrashAfterIntent?.(intent); // test only; see EngineOptions
 
     try {
       const result = await withTimeout(

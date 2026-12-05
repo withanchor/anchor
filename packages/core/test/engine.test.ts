@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import {
   assertTransition,
   Engine,
@@ -232,6 +234,69 @@ test('I4 + restart: a crash mid-submit is recovered from disk without a second p
   assert.equal(ledger.get(id)!.state, 'completed');
   assert.equal(first.provider.submitCalls, 0, 'the restarted engine must not submit');
   assert.equal(first.provider.duplicatePayments(), 0);
+});
+
+test('crash switch (test only): the process can die with the intent on disk and nothing sent', async () => {
+  const { engine: _unused, ledger, provider, path } = setup();
+  class Crash extends Error {}
+  const engine = new Engine({
+    ledger,
+    provider,
+    developerPublicKey: developer.publicKey,
+    testCrashAfterIntent: (payment) => {
+      // What a dying process leaves behind: the intent, durable, and no provider call.
+      const onDisk = readFileSync(path, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+      assert.equal(onDisk.at(-1).to, 'submitting');
+      assert.equal(onDisk.at(-1).paymentId, payment.id);
+      assert.equal(provider.submitCalls, 0);
+      throw new Crash();
+    },
+  });
+  const req = request();
+  await assert.rejects(engine.pay(req, signed()), Crash);
+  assert.equal(provider.submitCalls, 0);
+  ledger.close();
+
+  // The restarted process finds the open intent and asks; it does not send.
+  const reopened = new Ledger(path);
+  const payment = reopened.findByKey(req.idempotencyKey)!;
+  assert.equal(payment.state, 'submitting');
+  const restarted = new Engine({ ledger: reopened, provider, developerPublicKey: developer.publicKey });
+  await restarted.recover();
+  assert.equal(payment.state, 'failed', 'the mock vouches that it never received this reference');
+  assert.deepEqual(payment.history.map((e) => e.to), ['created', 'authorized', 'submitting', 'unknown', 'failed']);
+  assert.equal(provider.submitCalls, 0);
+
+  // I6 still holds: asking again with the same key does not start a second payment.
+  const again = await restarted.pay(req, signed());
+  assert.equal(again.replayed, true);
+  assert.equal(provider.submitCalls, 0);
+});
+
+test('crash switch (test only): a real process exit leaves a ledger that recovers', () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'engine-')), 'crash.ledger.jsonl');
+  const core = pathToFileURL(join(import.meta.dirname, '..', 'src', 'index.ts')).href;
+  const script = `
+    import { generateKeyPairSync } from 'node:crypto';
+    import { Engine, Ledger, MockProvider, signPolicy } from ${JSON.stringify(core)};
+    const developer = generateKeyPairSync('ed25519');
+    const provider = new MockProvider();
+    const ledger = new Ledger(${JSON.stringify(path)});
+    const engine = new Engine({ ledger, provider, developerPublicKey: developer.publicKey, testCrashAfterIntent: () => process.exit(86) });
+    const policy = signPolicy({ id: 'p', version: 1, agentId: 'a', asset: 'USDC', maxPerPayment: '10', maxTotal: '10', allowedDestinations: ['d'],
+      notBefore: new Date(Date.now() - 60000).toISOString(), expiresAt: new Date(Date.now() + 60000).toISOString() }, developer.privateKey);
+    await engine.pay({ idempotencyKey: 'k', agentId: 'a', destination: 'd', amount: '5', asset: 'USDC' }, policy);
+    console.log('provider calls: ' + provider.submitCalls); // never reached
+  `;
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
+  assert.equal(child.status, 86, child.stderr);
+  assert.equal(child.stdout, '', 'the process died before the provider was called');
+
+  const ledger = new Ledger(path);
+  const payment = ledger.findByKey('k')!;
+  assert.equal(payment.state, 'submitting');
+  assert.equal(payment.submissions, 1);
+  ledger.close();
 });
 
 // ---------- ledger ----------

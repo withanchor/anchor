@@ -159,7 +159,7 @@ Then run these and write down what actually happens:
 | Experiment | How | What to record |
 |---|---|---|
 | Normal payment | `npm run pay` | Time to `submitted`, time to `completed`, the transaction hash |
-| Restart | `npm run pay`, press Ctrl-C before it prints a result, then `npm run pay -- --recover` | Does it reach `completed` or `failed` with no second transfer? |
+| Restart | `npm run pay -- --crash-after-intent` (test only: exits once the intent is on disk, before anything is sent), then `npm run pay -- --recover`. The window is far too short to hit with Ctrl-C | Does it reach `failed` with no transfer? Killing the buyer a moment later, after the request has left, should reach `completed` with one |
 | Seller dies mid-settlement | Kill the seller right after starting `npm run pay` | Does the payment settle anyway? How does recovery resolve it? |
 | Empty wallet | Pay from a wallet with no test USDC | How long until `failed`? (Expect the expiry wait.) |
 | Wrong recipient | Change `PAY_TO` for the buyer only | Should fail before signing |

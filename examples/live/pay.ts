@@ -3,11 +3,12 @@
  *
  * First run against Base Sepolia on 2026-12-05; see NOTES.md for what happened.
  *
- *   npm run pay              make one payment, then poll the chain until it is final
- *   npm run pay -- --recover do not pay; resolve whatever the ledger left open
+ *   npm run pay                          make one payment, then poll the chain until it is final
+ *   npm run pay -- --recover             do not pay; resolve whatever the ledger left open
+ *   npm run pay -- --crash-after-intent  TEST ONLY: exit (code 86) once the intent is on disk,
+ *                                        before anything is signed or sent
  *
- * The second form is the restart test: start a payment, kill this process
- * (Ctrl-C) before it prints a result, then run with --recover.
+ * The restart test: run with --crash-after-intent, then with --recover.
  */
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { privateKeyToAccount } from 'viem/accounts';
@@ -36,7 +37,23 @@ const adapter = new X402Adapter({
 // For this script the "developer" key is made on the spot. In real use it is
 // created once, kept away from the agent, and only its public half lives here.
 const developer = generateKeyPairSync('ed25519');
-const engine = new Engine({ ledger, provider: adapter, developerPublicKey: developer.publicKey, submitTimeoutMs: 60_000 });
+// TEST ONLY: with --crash-after-intent the process exits the instant the intent
+// to pay is on disk, before anything is signed or sent.
+const crashAfterIntent = process.argv.includes('--crash-after-intent');
+const engine = new Engine({
+  ledger,
+  provider: adapter,
+  developerPublicKey: developer.publicKey,
+  submitTimeoutMs: 60_000,
+  ...(crashAfterIntent
+    ? {
+        testCrashAfterIntent: () => {
+          console.log('crash switch: the intent is on disk and nothing has been sent. Exiting now.');
+          process.exit(86);
+        },
+      }
+    : {}),
+});
 
 const show = () => {
   for (const p of ledger.all()) {

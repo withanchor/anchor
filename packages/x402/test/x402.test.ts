@@ -502,6 +502,39 @@ test('seller unreachable before anything is signed: failed, not unknown', async 
   assert.equal(payment.state, 'failed');
 });
 
+test('crash switch (test only): intent on disk, nothing signed or sent; recovery waits out the expiry, then failed', async () => {
+  const first = setup();
+  class Crash extends Error {}
+  const engine = new Engine({
+    ledger: first.ledger,
+    provider: first.adapter,
+    developerPublicKey: developer.publicKey,
+    testCrashAfterIntent: () => {
+      throw new Crash();
+    },
+  });
+  const req = request();
+  await assert.rejects(engine.pay(req, policy()), Crash);
+  assert.equal(httpCalls, 0, 'the process died before it even asked the seller its price');
+  assert.equal(facilitator.verifyCalls, 0);
+  first.ledger.close();
+
+  const second = setup(first.path);
+  const payment = second.ledger.findByKey(req.idempotencyKey)!;
+  assert.equal(payment.state, 'submitting');
+  assert.deepEqual(payment.providerContext, { maxValiditySeconds: 60 });
+
+  // The restarted process cannot know that nothing was sent. It asks the chain and waits.
+  await second.engine.recover();
+  assert.equal(payment.state, 'unknown');
+  chain.now = intentOf(payment) + 60 + MARGIN + 1;
+  await second.engine.recover();
+  assert.equal(payment.state, 'failed');
+  assert.equal(payment.history.at(-1)!.source, 'verified');
+  assert.equal(httpCalls, 0);
+  assert.equal(chain.transfers, 0);
+});
+
 test('restart mid-payment: recovered from the ledger and the chain, with no HTTP call', async () => {
   const first = setup();
   const id = randomUUID();
