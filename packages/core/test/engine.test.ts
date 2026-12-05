@@ -18,6 +18,7 @@ import {
   TRANSITIONS,
   type PaymentRequest,
   type Policy,
+  type QuotedPaymentRequest,
   type State,
 } from '../src/index.ts';
 
@@ -479,4 +480,194 @@ test('ledger: a terminal payment cannot be moved', async () => {
   const { engine, ledger } = setup();
   const { payment } = await engine.pay(request(), signed());
   assert.throws(() => ledger.transition(payment.id, 'failed', 'verified'), InvalidTransition);
+});
+
+// ---------- pay up to a maximum: quote first, then decide ----------
+
+const PRICE = { amount: '1000000', destination: SERVICE }; // what the mock says the resource costs
+
+const quoted = (over: Partial<QuotedPaymentRequest> = {}): QuotedPaymentRequest => ({
+  idempotencyKey: randomUUID(),
+  agentId: 'agent_1',
+  asset: 'USDC',
+  resource: 'mock://report',
+  maxAmount: '1500000',
+  ...over,
+});
+
+function quotingSetup(price: { amount: string; destination: string } | undefined = PRICE) {
+  const world = setup();
+  world.provider.price = price;
+  return world;
+}
+
+test('pay up to a maximum: a price within the maximum and the rule is paid', async () => {
+  const { engine, provider } = quotingSetup();
+  const result = await engine.payUpTo(quoted(), signed());
+  assert.equal(result.payment!.state, 'completed');
+  assert.equal(result.replayed, false);
+  assert.equal(provider.quoteCalls, 1);
+  assert.equal(provider.submitCalls, 1);
+  assert.equal(provider.executions.get(result.payment!.id), 1);
+});
+
+test('pay up to a maximum: the ledger amount is the quoted amount, and the maximum is on record beside it', async () => {
+  const { engine, ledger, path } = quotingSetup();
+  const { payment } = await engine.payUpTo(quoted({ maxAmount: '1999999' }), signed());
+  assert.equal(payment!.request.amount, PRICE.amount);
+  assert.equal(payment!.request.destination, SERVICE);
+  assert.equal(payment!.request.maxAmount, '1999999');
+  ledger.close();
+  const created = JSON.parse(readFileSync(path, 'utf8').split('\n')[0]);
+  assert.deepEqual([created.to, created.request.amount, created.request.maxAmount], ['created', '1000000', '1999999']);
+});
+
+test('pay up to a maximum: a price above the maximum is rejected and the provider is never asked to pay', async () => {
+  const { engine, provider } = quotingSetup();
+  const { payment, reason } = await engine.payUpTo(quoted({ maxAmount: '999999' }), signed());
+  assert.equal(payment!.state, 'rejected');
+  assert.match(reason!, /price 1000000 is above the caller's maximum of 999999/);
+  assert.equal(payment!.history.at(-1)!.note, reason);
+  assert.equal(payment!.submissions, 0, 'no intent was written');
+  assert.equal(provider.submitCalls, 0);
+  assert.equal(payment!.request.amount, '1000000', 'the refusal is recorded with the price that was refused');
+});
+
+test('pay up to a maximum: a price equal to the maximum is allowed', async () => {
+  const { engine } = quotingSetup();
+  const { payment } = await engine.payUpTo(quoted({ maxAmount: '1000000' }), signed());
+  assert.equal(payment!.state, 'completed');
+});
+
+test('pay up to a maximum: a recipient the rule does not list is rejected, nothing sent', async () => {
+  const { engine, provider } = quotingSetup({ amount: '1000000', destination: '0xSomeoneElse' });
+  const { payment, reason } = await engine.payUpTo(quoted(), signed());
+  assert.equal(payment!.state, 'rejected');
+  assert.match(reason!, /not on the allowed list/);
+  assert.equal(provider.submitCalls, 0);
+});
+
+test("pay up to a maximum: the caller's maximum cannot lift the rule's per-payment limit", async () => {
+  const { engine, provider } = quotingSetup({ amount: '2000001', destination: SERVICE });
+  const { payment, reason } = await engine.payUpTo(quoted({ maxAmount: '999999999' }), signed());
+  assert.equal(payment!.state, 'rejected');
+  assert.match(reason!, /per-payment limit/);
+  assert.equal(provider.submitCalls, 0);
+});
+
+test('pay up to a maximum: an expired or forged rule still rejects', async () => {
+  const { engine, provider } = quotingSetup();
+  const expired = await engine.payUpTo(quoted(), signed({ expiresAt: '2026-06-01T00:00:00Z' }));
+  assert.equal(expired.payment!.state, 'rejected');
+  const forged = await engine.payUpTo(quoted(), signPolicy(basePolicy({ maxTotal: '999999999' }), attacker.privateKey));
+  assert.equal(forged.payment!.state, 'rejected');
+  assert.equal(provider.submitCalls, 0);
+});
+
+test('pay up to a maximum: the total budget still counts unknown and in-flight payments', async () => {
+  const { engine, provider } = quotingSetup();
+  provider.capabilities = { idempotentSubmit: true, authoritativeStatus: false };
+  const rule = () => signed({ maxTotal: '2000000' }); // room for two payments of 1.00
+
+  // One whose outcome is unknown...
+  provider.fault = 'timeout_before_execute';
+  const first = await engine.payUpTo(quoted(), rule());
+  assert.equal(first.payment!.state, 'unknown');
+
+  // ...and one that is still in flight when the third is asked for.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  provider.fault = 'none';
+  const realSubmit = provider.submit.bind(provider);
+  let reachedProvider!: () => void;
+  const inFlight = new Promise<void>((resolve) => (reachedProvider = resolve));
+  provider.submit = async (req) => {
+    reachedProvider();
+    await held;
+    return realSubmit(req);
+  };
+  const second = engine.payUpTo(quoted(), rule());
+  await inFlight;
+  const third = await engine.payUpTo(quoted(), rule());
+  assert.equal(third.payment!.state, 'rejected');
+  assert.match(third.reason!, /budget/);
+
+  release();
+  assert.equal((await second).payment!.state, 'completed');
+  assert.equal(provider.executions.size, 1);
+});
+
+test('pay up to a maximum: two calls at once cannot both fit a budget with room for one', async () => {
+  const { engine, provider } = quotingSetup();
+  const rule = () => signed({ maxTotal: '1000000' });
+  const [a, b] = await Promise.all([engine.payUpTo(quoted(), rule()), engine.payUpTo(quoted(), rule())]);
+  assert.deepEqual([a.payment!.state, b.payment!.state].sort(), ['completed', 'rejected']);
+  assert.equal(provider.executions.size, 1);
+});
+
+test('pay up to a maximum: the same idempotency key twice is one payment', async () => {
+  const { engine, ledger, provider } = quotingSetup();
+  const req = quoted();
+  const first = await engine.payUpTo(req, signed());
+  const second = await engine.payUpTo(req, signed());
+  assert.equal(second.replayed, true);
+  assert.equal(second.payment!.id, first.payment!.id);
+  assert.equal(provider.submitCalls, 1);
+  assert.equal(provider.quoteCalls, 1, 'a replay does not even ask the price');
+
+  // The same key, twice at the same moment: both are quoted, one pays.
+  const again = quoted();
+  const [a, b] = await Promise.all([engine.payUpTo(again, signed()), engine.payUpTo(again, signed())]);
+  assert.equal(a.payment!.id, b.payment!.id);
+  assert.deepEqual([a.replayed, b.replayed].sort(), [false, true]);
+  assert.equal(provider.submitCalls, 2);
+  assert.equal(ledger.all().length, 2);
+  assert.equal(provider.duplicatePayments(), 0);
+});
+
+test('pay up to a maximum: no price means no payment and nothing in the ledger', async () => {
+  const { engine, ledger, provider, path } = quotingSetup();
+  provider.price = undefined;
+  const none = await engine.payUpTo(quoted(), signed());
+  assert.equal(none.payment, undefined);
+  assert.match(none.reason!, /no price/);
+
+  provider.price = PRICE;
+  provider.quote = async () => {
+    throw new Error('seller unreachable');
+  };
+  const threw = await engine.payUpTo(quoted(), signed());
+  assert.equal(threw.payment, undefined);
+  assert.match(threw.reason!, /seller unreachable/);
+
+  provider.quote = () => new Promise(() => {}); // never answers; the engine's timeout is 30 ms here
+  const slow = await engine.payUpTo(quoted(), signed());
+  assert.equal(slow.payment, undefined);
+  assert.match(slow.reason!, /no answer after 30 ms/);
+
+  provider.quote = async () => ({ status: 'priced', amount: '1.5', destination: SERVICE });
+  const malformed = await engine.payUpTo(quoted(), signed());
+  assert.equal(malformed.payment, undefined);
+
+  assert.equal(provider.submitCalls, 0);
+  assert.deepEqual(ledger.all(), []);
+  assert.equal(readFileSync(path, 'utf8'), '');
+});
+
+test('pay up to a maximum: a maximum that is not a whole number of smallest units is refused before the price is asked', async () => {
+  const { engine, ledger, provider } = quotingSetup();
+  for (const maxAmount of ['1.5', '-1', '', '1e6', ' 5']) {
+    const result = await engine.payUpTo(quoted({ maxAmount }), signed());
+    assert.equal(result.payment, undefined, maxAmount);
+    assert.match(result.reason!, /maxAmount/, maxAmount);
+  }
+  assert.equal(provider.quoteCalls, 0);
+  assert.deepEqual(ledger.all(), []);
+});
+
+test('pay up to a maximum: a provider that cannot quote is a programming error, not a payment', async () => {
+  const { engine, ledger, provider } = quotingSetup();
+  (provider as { quote?: unknown }).quote = undefined;
+  await assert.rejects(engine.payUpTo(quoted(), signed()), /cannot quote/);
+  assert.deepEqual(ledger.all(), []);
 });

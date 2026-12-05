@@ -59,7 +59,7 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 | `packages/core/src/ledger.ts` | Append-only operational ledger (JSON lines, fsync on every write, replay on start). Holds state transitions and facts that do not move a payment |
 | `packages/core/src/policy.ts` | Ed25519-signed policies: signature, version, expiry, limits, allowed destinations |
 | `packages/core/src/provider.ts` | The adapter interface, including the two capabilities a real provider must prove |
-| `packages/core/src/engine.ts` | `pay()` and `recover()` |
+| `packages/core/src/engine.ts` | `pay()`, `payUpTo()` (quote first, pay only up to a maximum) and `recover()` |
 | `packages/core/src/adapters/mock.ts` | A fake provider with switchable faults |
 | `packages/x402/src/x402.ts` | x402 v2 adapter: `exact` scheme, EVM, EIP-3009. Also `quote(url)`, which reads a price and signs nothing |
 | `packages/x402/src/chain.ts` | Reads nonce state and block time over JSON-RPC |
@@ -77,6 +77,15 @@ created ──> authorized ──> submitting ──> submitted ──> complete
   received". If it cannot promise that, the payment stays `unknown`.
 - **Budgets are counted conservatively.** A payment that might have moved money
   counts as spent until a provider confirms it failed.
+- **The caller can cap the price, and cannot raise the rule.** `payUpTo`
+  takes a resource and a maximum, not an amount. The engine asks the adapter
+  for the price first (`quote`, an optional part of the adapter interface),
+  records the payment with the quoted amount and recipient, and writes the
+  intent only if the price is within the caller's maximum and the signed
+  policy allows that recipient and amount. If no price can be had, nothing is
+  recorded. A price above the maximum is recorded as `rejected`. When the
+  adapter is then asked to pay it reads the seller again, and declines if the
+  amount or recipient is no longer the recorded one.
 - **Reported and verified are different.** Each ledger event says whether the
   SDK observed it or the provider confirmed it.
 - **Delivery is tracked apart from payment.** A payment's state is only about

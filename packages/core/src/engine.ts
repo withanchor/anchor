@@ -3,9 +3,9 @@
  * recovery by asking the provider. No retries of money movement, ever.
  */
 import { randomUUID, type KeyObject } from 'node:crypto';
-import { Ledger, type Payment, type PaymentRequest } from './ledger.ts';
+import { Ledger, type Payment, type PaymentRequest, type QuotedPaymentRequest } from './ledger.ts';
 import { evaluate, verifyPolicy, type SignedPolicy } from './policy.ts';
-import type { ProviderAdapter } from './provider.ts';
+import type { ProviderAdapter, QuoteResult } from './provider.ts';
 import { NEEDS_RECOVERY } from './state.ts';
 
 export interface EngineOptions {
@@ -32,6 +32,18 @@ export interface PayResult {
   replayed: boolean;
   reason?: string;
 }
+
+/**
+ * What `payUpTo` returns. `payment` is absent only when no price could be
+ * had: then nothing was recorded, nothing was sent, and `reason` says why.
+ */
+export interface QuotedPayResult {
+  payment?: Payment;
+  replayed: boolean;
+  reason?: string;
+}
+
+const WHOLE_UNITS = /^\d+$/;
 
 class Timeout extends Error {}
 
@@ -66,9 +78,80 @@ export class Engine {
     // I6: the same key always returns the same payment and never acts twice.
     const existing = this.ledger.findByKey(request.idempotencyKey);
     if (existing) return { payment: existing, replayed: true };
+    return this.execute(request, signedPolicy);
+  }
 
+  /**
+   * Pay for a resource at the provider's price, up to the caller's maximum.
+   *
+   * The engine asks the price first. Asking commits to nothing, so if no
+   * price can be had there is no payment and the ledger is not touched. Once
+   * there is a price, the payment is recorded with the QUOTED amount and
+   * destination, and it goes ahead only if that amount is within the caller's
+   * maximum and the signed policy allows it. The maximum can only narrow what
+   * the policy allows, never widen it.
+   *
+   * The provider is asked again when it is paid. An adapter must decline if
+   * the amount or destination it is then asked for differs from the recorded
+   * ones, so a price that moved after the quote is never paid.
+   */
+  async payUpTo(request: QuotedPaymentRequest, signedPolicy: SignedPolicy): Promise<QuotedPayResult> {
+    const replay = (): QuotedPayResult | undefined => {
+      const existing = this.ledger.findByKey(request.idempotencyKey);
+      return existing ? { payment: existing, replayed: true } : undefined;
+    };
+    const nothing = (reason: string): QuotedPayResult => ({ replayed: false, reason });
+
+    const before = replay(); // I6
+    if (before) return before;
+    if (!this.provider.quote) throw new Error(`provider ${this.provider.name} cannot quote a price`);
+    if (!WHOLE_UNITS.test(request.maxAmount)) return nothing('maxAmount must be a non-negative integer string of smallest units');
+
+    let quote: QuoteResult;
+    try {
+      quote = await withTimeout(this.provider.quote(request.resource), this.submitTimeoutMs);
+    } catch (error) {
+      return nothing(`no price: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (quote.status !== 'priced') return nothing(quote.reason);
+    if (!WHOLE_UNITS.test(quote.amount)) return nothing('no price: the provider quoted an amount that is not a whole number of smallest units');
+
+    // Asking the price took time, and another call with the same key may have
+    // got there first (I6). From here until the intent is on disk nothing
+    // waits, so two calls cannot both pass the budget check below.
+    const meanwhile = replay();
+    if (meanwhile) return meanwhile;
+    const refusal =
+      BigInt(quote.amount) > BigInt(request.maxAmount)
+        ? `price ${quote.amount} is above the caller's maximum of ${request.maxAmount}`
+        : undefined;
+    return this.execute(
+      {
+        idempotencyKey: request.idempotencyKey,
+        agentId: request.agentId,
+        destination: quote.destination,
+        amount: quote.amount,
+        asset: request.asset,
+        resource: request.resource,
+        maxAmount: request.maxAmount,
+      },
+      signedPolicy,
+      refusal,
+    );
+  }
+
+  /**
+   * Record the payment, check it, write the intent and call the provider
+   * once. Nothing in here waits before the intent is on disk. `refusal` is a
+   * reason the caller already has for not paying; the payment is recorded and
+   * rejected with it.
+   */
+  private async execute(request: PaymentRequest, signedPolicy: SignedPolicy, refusal?: string): Promise<PayResult> {
     const id = randomUUID();
     this.ledger.create(id, request);
+    if (refusal !== undefined) {
+      return { payment: this.ledger.transition(id, 'rejected', 'reported', { note: refusal }), replayed: false, reason: refusal };
+    }
 
     const policy = signedPolicy.policy;
     const valid = verifyPolicy(

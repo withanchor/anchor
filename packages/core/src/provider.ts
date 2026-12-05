@@ -44,6 +44,15 @@ export type StatusResult =
   | { status: 'failed'; reason: string }
   | { status: 'not_found' };
 
+/**
+ * What a provider says paying for something would cost, and who would be
+ * paid. `priced` carries the amount in the asset's smallest unit and the
+ * destination exactly as the provider will ask for them when paid.
+ */
+export type QuoteResult =
+  | { status: 'priced'; amount: string; destination: string }
+  | { status: 'unavailable'; reason: string };
+
 export interface ProviderCapabilities {
   /** Sending the same `reference` twice cannot move money twice. */
   idempotentSubmit: boolean;
@@ -63,6 +72,14 @@ export interface ProviderAdapter {
    * the adapter must return `declined` only when it is certain nothing moved.
    */
   submit(request: SubmitRequest): Promise<SubmitResult>;
+  /**
+   * Optional. Ask what paying for `resource` would cost, without committing
+   * to anything. It must not sign, send a payment or record anything, and it
+   * must be safe to call any number of times. The engine calls it before it
+   * writes a payment down, so a price that cannot be had costs nothing.
+   * An adapter without it cannot be used with `Engine.payUpTo`.
+   */
+  quote?(resource: string): Promise<QuoteResult>;
   /**
    * Optional. Settings this adapter must see again, unchanged, when it
    * recovers a payment: anything that decides when the payment can no longer

@@ -6,7 +6,7 @@
  * first job of a real adapter is to find out, and set `capabilities` honestly.
  */
 import type { RecoveryContext } from '../ledger.ts';
-import type { ProviderAdapter, ProviderCapabilities, StatusResult, SubmitRequest, SubmitResult } from '../provider.ts';
+import type { ProviderAdapter, ProviderCapabilities, QuoteResult, StatusResult, SubmitRequest, SubmitResult } from '../provider.ts';
 
 export type Fault =
   | 'none'
@@ -46,6 +46,15 @@ export class MockProvider implements ProviderAdapter {
         return { outcome: 'completed', providerRef };
       }
     }
+  }
+
+  /** What every resource costs and who is paid. Unset, the mock has no price to give. */
+  price?: { amount: string; destination: string };
+  quoteCalls = 0;
+
+  async quote(_resource: string): Promise<QuoteResult> {
+    this.quoteCalls += 1;
+    return this.price ? { status: 'priced', ...this.price } : { status: 'unavailable', reason: 'no price: the mock has none set' };
   }
 
   /** Set to have the engine store a recovery context with each intent. */

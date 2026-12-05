@@ -1066,3 +1066,103 @@ the official seller cannot be made to misbehave.
   header. The quote reports that as "no PAYMENT-REQUIRED header". Step 2 of
   the plan adds version 1 only if a chosen service needs it.
 - Not run against a live seller yet. That comes with task 1.5.
+
+
+---
+
+## 2026-12-05 — Step 1.2: pay only up to a caller-supplied maximum
+
+Until now the caller told the engine the amount and the recipient, and the
+adapter refused if the seller asked for anything else. An agent does not
+know either. It knows a URL and how much it is willing to spend.
+
+**Tried**
+
+Tests first: 13 in `packages/core/test/engine.test.ts` against the mock, 9 in
+`packages/x402/test/payupto.test.ts` against the official seller middleware.
+All 22 failed for want of `payUpTo`, then the code.
+
+```
+npm test          # 93 pass (was 71)
+npm run typecheck # clean
+```
+
+`Engine.payUpTo({ idempotencyKey, agentId, asset, resource, maxAmount }, rule)`:
+
+1. The same idempotency key returns the payment it already made (I6).
+2. The engine asks the adapter for the price: `quote(resource)`, a new
+   optional method on the adapter interface. It returns an amount and a
+   destination, or says none is available.
+3. No price, a quote that throws, or one that is slower than the engine's
+   timeout: there is no payment and the ledger is not touched.
+4. With a price, the payment is recorded with the quoted amount and
+   destination. Above the caller's maximum it is `rejected` there. Otherwise
+   the signed rule is checked exactly as before, and only then is the intent
+   written.
+5. The adapter reads the seller again when it pays, and declines if the
+   amount or recipient is not the recorded one.
+
+**Happened**
+
+Every case in the plan's list has a test at both levels where both make
+sense:
+
+| Case | Result |
+|---|---|
+| Price within the maximum and the rule | paid; `submitted`, then `completed` from the chain |
+| Price above the maximum | `rejected`; signer 0 calls, facilitator 0 calls, seller asked once |
+| Recipient not in the rule | `rejected`; nothing signed |
+| Maximum above the rule's per-payment limit | `rejected` by the rule |
+| Seller raises the price after the quote | `failed` before signing: "seller asks for 20000, but 10000 was authorised" |
+| Seller swaps the recipient after the quote | `failed` before signing |
+| Ledger amount | the quoted 10000, with the caller's maximum recorded beside it |
+| Budget with an `unknown` payment and one in flight | the next payment is `rejected` |
+| Two calls at once, budget for one | one paid, one `rejected` |
+| Same idempotency key twice, also at the same moment | one payment |
+
+**Surprised us**
+
+- Asking the price is the first thing in the pay path that waits before the
+  payment exists. Two calls with the same key can both pass the "have I seen
+  this key" check, both wait for a quote, and both go on to create a
+  payment. The second would have hit the ledger's own I6 guard and thrown.
+  The key is checked again after the quote returns. From that point to the
+  intent on disk nothing waits, which is also why two calls at once cannot
+  both fit a budget with room for one. That property was already true of
+  `pay`; it is now stated in the code and has a test.
+- A refusal for price is worth recording; a missing price is not. "The agent
+  asked for something costing 0.02 and was refused" belongs in the ledger,
+  with the price that was refused. "The seller was down" has no amount to
+  record, so nothing is written and the key can be used again.
+- Changing the price after the quote needed no new code in the adapter. It
+  already compared what the seller asks at payment time with what was
+  authorised. The quote only moved where the authorised amount comes from.
+- The seller is asked its price twice for every payment, once to quote and
+  once to pay. That costs one extra request and buys the check above.
+
+**Changed, and why**
+
+- `packages/core/src/provider.ts`: optional `quote(resource)` on the adapter
+  interface, with a result of `priced` (amount, destination) or
+  `unavailable` (reason). Nothing about x402 is in it. An adapter without it
+  works as before and cannot be used with `payUpTo`.
+- `packages/core/src/engine.ts`: `payUpTo`. `pay` is unchanged in behaviour;
+  the two share the code from "record the payment" onwards.
+- `packages/core/src/ledger.ts`: `maxAmount` on the recorded request, so the
+  ledger shows what was asked as well as what was paid.
+- `packages/core/src/adapters/mock.ts`: the mock can quote a price.
+- `packages/x402/src/x402.ts`: nothing. The adapter's `quote` from 1.1
+  already fits the interface.
+
+**Not changed**
+
+No transition was added. A price above the maximum uses `created` to
+`rejected`, which already existed. I1 to I6 and the nonce derivation are
+untouched.
+
+**Still open**
+
+- The quote is not signed by the seller, so nothing ties the price shown to
+  a caller to the price paid except the second read. That is enough here
+  because the amount signed is always the recorded one.
+- Not run live yet. That comes with task 1.5.

@@ -26,6 +26,27 @@ export interface PaymentRequest {
   asset: string;
   /** What is being paid for, when the adapter needs it (for x402: the paid URL). */
   resource?: string;
+  /**
+   * The most the caller said it would pay, in the same unit as `amount`.
+   * Present when the amount came from the provider's quote and not from the
+   * caller. It is a record of what was asked; `amount` is what is paid.
+   */
+  maxAmount?: string;
+}
+
+/**
+ * A request to pay for a resource at whatever the provider quotes, up to a
+ * maximum. The amount and the destination are not the caller's to give: they
+ * come from the quote, and the signed policy decides whether they are allowed.
+ */
+export interface QuotedPaymentRequest {
+  idempotencyKey: string;
+  agentId: string;
+  asset: string;
+  /** What is being paid for. The provider prices it. */
+  resource: string;
+  /** The most the caller will pay, in the asset's smallest unit, as a decimal string. */
+  maxAmount: string;
 }
 
 /**
