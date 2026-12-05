@@ -1721,3 +1721,171 @@ ledger format, I1 to I6 and the nonce derivation. Every package is still
 - No paging: one question, at most twenty answers.
 - A listing's price and recipient are the directory's word. Only `quote`
   asks the seller, and only the paid request is what gets signed.
+
+
+---
+
+## 2026-12-05 — Step 2.3: first payment to a third-party seller
+
+Every payment so far went to a seller we started ourselves, running the
+official seller middleware and settling through x402.org. This one went to
+somebody else's service, found through discovery, running somebody else's
+code and settling through somebody else's facilitator. It was paid once,
+delivered, and the chain shows one transfer, to the seller's address.
+
+**The choice, and task 2.2**
+
+Five candidates from task 2.1 were shown: one per seller, paid with GET, no
+required parameters, each quoting live exactly what it was listed at. The
+user chose the first:
+
+- `https://api.stablecoingateways.com/v1/fx/rates`, 0.001 test USDC, paid to
+  `0x3177FA489523ddF60f293898f7Ee5912576f3d9b`, protocol version 2.
+
+It speaks version 2, as did all twenty sellers the directory listed. Task
+2.2 of the plan, version 1 support, applies only if the chosen service needs
+it. It does not, so nothing was built and there is no commit for it.
+
+**Tried**
+
+```
+npm run policy -- create --asset USDC --max-per-payment 1000 --max-total 1000 \
+                         --destination 0x3177FA489523ddF60f293898f7Ee5912576f3d9b \
+                         --agent coding-agent --expires-in 1h
+```
+
+- The rule: 0.001 USDC per payment, 0.001 in total, that one recipient, one
+  hour. Room for exactly one payment. Version 2 of the same rule id; the
+  step 1 rule named our own recipient and could not have paid this seller.
+- A fresh ledger. The ledger of step 1 was set aside under another name.
+- The payment server was stopped and came back on the new rule: it reads
+  the rule once, when it starts. One server process, checked before paying.
+- The agent, an MCP client connected to that server, called `quote`, then
+  `pay` once with a maximum of `"0.001"`. Nothing else was called.
+- Before the rule was signed, the chain head and the buyer's balance were
+  read. Afterwards every transfer of test USDC out of the buyer from that
+  block to the head was read from the token contract, 200 blocks per call.
+
+Same buyer wallet as before, `0x9F94B7aED9c5AB560751083b1dD974a037d57d09`.
+Times are UTC.
+
+**Happened**
+
+`quote` answered 0.001 USDC, 1000 units, to the address in the listing,
+`eip155:84532`, version 2, no payment-identifier extension.
+
+`pay` answered `submitted`, `delivered: true`, the seller's transaction hash
+and about 4 kB of JSON: the euro reference rates for 29 currencies. Payment
+`3b376223`:
+
+```
+10:36:33.920  created                    reported  (price 1000, maximum 1000)
+10:36:33.936  created    -> authorized   reported  rule version 2
+10:36:33.939  authorized -> submitting   reported
+10:36:39.228  (delivery)                 reported
+10:36:39.231  submitting -> submitted    reported  0x2fc31131…
+10:36:40.259  submitted  -> completed    verified  eip3009:0x88dd5b67…
+10:36:44.839  (reference)                verified  0x2fc31131…
+```
+
+5.3 s from intent to `submitted`, 6.3 s to `completed`. The chain's
+confirmation was in the ledger a second after the agent had its answer, with
+no further call. The hash the engine then found on chain by itself is the
+one the seller reported.
+
+**Checked on chain**
+
+Read from the token contract, not from the ledger.
+[0x2fc31131…](https://sepolia.basescan.org/tx/0x2fc31131b72972bf99e954028bab4ed8b7e31946072cbc7656e07b148c63bdab)
+
+| | |
+|---|---|
+| Transaction | success, block 67725650, stamped 10:36:38, 4 s after intent |
+| Sent by | `0x625d8a65134079f8faaac39a7947c73d93c6ac39`, calling `transferWithAuthorization` (`0xe3ee160e`) on the token |
+| Its events | one `Transfer` of 1000 units from the buyer to `0x3177…3d9b`, and `AuthorizationUsed` with this payment's nonce |
+| Blocks read | 67725300 to 67725718, from before the rule was signed to after the confirmation |
+| Transfers out of the buyer | 1, the one above |
+| Buyer balance | 19,660,000 to 19,659,000 units |
+| Seller's address | 391,000 to 392,000 units |
+| Our own recipient from step 1 | 340,000 units before and after: nothing went to us |
+| Completed payments in the ledger | 1 |
+
+No live result disagreed with the offline tests, so no test was added and
+nothing under `packages/` changed.
+
+**What differed from the local seller**
+
+| | Local seller | This seller |
+|---|---|---|
+| Who runs it | us, on localhost | a third party, on the public internet |
+| Seller software | the official seller middleware | not that: its 402 also carries a `WWW-Authenticate` header and an `error` text, and it puts the requirements in the body as well as in the `PAYMENT-REQUIRED` header |
+| Facilitator | x402.org; settlements sent by `0xd407…f1bf` | another one; this settlement was sent by `0x625d…ac39` |
+| Offers in one 402 | one | four: test USDC on Base Sepolia, USDC on Base, and XRP on two XRP Ledger networks |
+| Recipient | one address | one for Base Sepolia and another for Base mainnet |
+| `extra` on the offer | token name and version | those, and an invoice id that is new on every request |
+| Token name in `extra` | `USDC` | `USDC` for the testnet offer, `USD Coin` for the mainnet one |
+| Extensions declared | none | `bazaar`, and two of its own (`price_usd`, `xrp_quote`) |
+| Seller's time limit | 300 s | 600 s. We signed for 60 s either way |
+| Price | 0.01 | 0.001 |
+| Intent to `submitted` | 1.1 to 3.5 s | 5.3 s |
+| Transfer in a block | 1 to 2 s after intent | 4 s after intent |
+| What is delivered | a few bytes of JSON | about 4 kB of JSON, ending in a receipt the seller signed: the transaction hash, the payer, the invoice id and hashes of the request and the response |
+| How we found it | we typed the URL | `find`, then `quote` |
+
+**Surprised us**
+
+- **It worked first time, with no change to the adapter.** A different
+  seller implementation and a different facilitator accepted the same
+  signed authorisation, with our 60-second validity and our derived nonce.
+  The parts written against the official SDK and a fake facilitator held
+  against software we have never seen.
+- **The invoice id went through untouched.** The seller puts a fresh invoice
+  id in `extra` on every 402. The adapter reads the requirements again when
+  it pays and sends back the offer it chose, whole, so the id the seller
+  issued at payment time is the one in the seller's own receipt. Echoing the
+  seller's offer and not rebuilding it was the right call; we had not
+  designed for this.
+- **Picking the offer matters more with a real seller.** Four offers, two of
+  them in an asset this adapter cannot pay and one on a network where the
+  money is real. The adapter paid the one offer on our network in our asset
+  and never looked at the price or recipient of the others. The rule would
+  have refused the mainnet recipient in any case: it is a different address.
+- **The seller keeps its own record of the sale.** The content ends with a
+  signed receipt naming our transaction and our wallet. That is the seller
+  doing for itself what our `delivery` fact does for us. Nothing here reads
+  or checks it.
+- **Five seconds, not one or two.** Most of the wait is on the seller's side: the
+  transfer was in a block 4 s after intent. A caller with a short timeout of
+  its own would have given up on a payment that was about to succeed, and
+  the answer to that is still that `unknown` is not failure.
+- **A new rule needs a new server.** The server reads the rule when it
+  starts and cannot be handed another, by design. So "sign a rule for this
+  seller" also means "stop the server". The agent's app started it again by
+  itself at the next tool call, as in step 1.
+- **The rule makes the choice binding.** One recipient and 1000 units in
+  total: the agent could not have paid any other of the twenty sellers, or
+  this one twice.
+
+**Changed, and why**
+
+- README: the status paragraph.
+
+**Not changed**
+
+Everything under `packages/`. The x402 adapter, the engine, the payment
+server, the ledger format, I1 to I6 and the nonce derivation are as they
+were. Every package is still `private`.
+
+**Still open**
+
+- One seller, one payment. Nineteen others were listed and not paid; two of
+  them cannot be paid at all, because the adapter only GETs.
+- Which facilitator the seller uses is known only as an address. We did not
+  try to find out whose it is.
+- The seller's receipt is not verified, and its 16 KiB of room in the `pay`
+  answer is the only limit on what a seller can hand to an agent.
+- Sellers that want query parameters or a request body. This one answered a
+  bare GET; most of the others would not have much to say to one.
+- No failure was tried against a third party: no kill, no empty wallet, no
+  wrong recipient. Those were all done against our own seller.
+- Protocol version 1 is still unsupported, and still unmet.

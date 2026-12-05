@@ -16,7 +16,10 @@ chain showed exactly 22 transfers, with no duplicate and none lost. An agent
 connected to the payment server has since paid for a URL and received it,
 been refused one priced over its rule, and had the server killed under it
 mid-payment and the payment resolved from the chain on restart: one
-transfer, none, one (see `NOTES.md`). No real funds have been touched.**
+transfer, none, one (see `NOTES.md`). It has also paid a seller we do not
+control, found through Bazaar discovery and settled by a facilitator we had
+not used before: one payment, one transfer, to the seller's address. No real
+funds have been touched.**
 
 ## Run it
 
