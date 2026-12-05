@@ -1588,3 +1588,136 @@ I1 to I6 and the nonce derivation are as they were. Every package is still
 - Nothing stops two server processes sharing a ledger file.
 - One agent, one app, one run of each case. The protocol layer has now met
   two clients: the official SDK's and this agent's app.
+
+
+---
+
+## 2026-12-05 — Step 2.1: find payable services through Bazaar discovery
+
+First task of step 2 of the plan: before paying a seller we do not control,
+find one. x402 sellers that declare the `bazaar` extension are catalogued by
+their facilitator, and a facilitator may publish the catalogue.
+
+**Tried**
+
+Read the discovery documentation first: the x402 Bazaar page
+(`docs.x402.org/extensions/bazaar`), the extension's specification
+(`specs/extensions/bazaar.md` in the x402 repository) and the Coinbase
+Developer Platform reference for its two discovery endpoints. Then asked the
+real endpoints, unpaid and without a key, to see what they actually send.
+Then tests first, in `packages/x402/test/find.test.ts`, then the code.
+
+```
+node --test packages/x402/test/find.test.ts   # failed: no export named 'find'
+npm test                                      # 137 pass (was 124)
+npm run typecheck                             # clean
+npm run find -- --quote                       # live: list Base Sepolia, ask each seller its price
+```
+
+`find({ network, asset, maxAmount, limit })` in `@withanchor/x402` makes one
+GET to a discovery endpoint and keeps the entries this adapter could pay: an
+`exact` offer, on that network, in that asset, listed at or below the
+maximum. The answer is one of:
+
+- `listed`: the services (URL, listed price in smallest units, recipient as
+  a checksummed address, asset, network, protocol version, the seller's
+  timeout, the HTTP method the listing declares, a description, when the
+  directory last saw it), how many entries the directory sent, how many
+  could not be read, and whether there is more than was returned.
+- `unavailable`, with the reason.
+
+It takes no signer and no ledger, and it never throws. `npm run find` prints
+the result for Base Sepolia; `--quote` then asks each seller, unpaid, what it
+wants now. The payment server still offers exactly `quote` and `pay`.
+
+**Happened**
+
+13 new tests, all offline. The plan's three, and what else they grew into:
+
+| Case | Result |
+|---|---|
+| Parses a recorded discovery response | five real entries, recorded from the live search endpoint and cut down to the fields the parser reads. Price, recipient, version and method come out as listed. The list endpoint's shape (`items`) is read too |
+| Filters by network | the same response asked about Base Sepolia gives five services, about Base mainnet four, with the mainnet recipient, which is not the testnet one for two of them. An XRP offer is never returned |
+| Filters by maximum price | a price equal to the maximum is kept; amounts are compared as whole numbers of any size; a maximum that is not a whole number is refused before the directory is asked |
+| Discovery outage | unreachable, HTTP 503, 400, 404, not JSON, no list, and no answer within the timeout each come back as `unavailable` with a one-line reason |
+| Outage does not affect quote or pay | with one discovery call hanging and two more failing, a quote is priced and a payment completes; one signature, one transfer, one ledger entry |
+| What the directory sends | of 18 hostile or malformed entries, 12 are skipped as unreadable, 2 are well formed but not payable here, 4 are listed. Seller text with newlines, control characters and 5,000 characters comes back as 200 printable ones. A 3 MB answer is not read |
+| What we send | one GET with `type`, `scheme`, `network`, `asset` and `limit`. No key, no cookie, nothing that names this project. The price limit is not sent |
+
+Live, on the default endpoint: 20 entries received, 20 with an offer in test
+USDC on Base Sepolia, none unreadable, all catalogued under protocol version
+2. Asked for its price, each of 18 sellers answered exactly what its listing
+said, price and recipient both. The other two answered 404.
+
+**Surprised us**
+
+- **The facilitator we have been settling through publishes no catalogue.**
+  `x402.org/facilitator/discovery/resources` is a 404. The specification
+  calls the discovery endpoints optional, and that facilitator does not have
+  them. The catalogue we can read is the Coinbase Developer Platform's.
+- **The list endpoint ignores the network filter.** The specification gives
+  `GET /discovery/resources` a `network` parameter. The real one accepted it
+  and sent back the same first page of a catalogue of about 92,000 entries,
+  nearly all on mainnets: one Base Sepolia offer in the first hundred. The
+  search endpoint does honour it. So the default is the search endpoint, and
+  every filter is applied again on our side whatever the directory did with
+  the query. The test's discovery server ignores the query for that reason.
+- **Twenty is all there is to see.** The search endpoint refuses a `limit`
+  above 20 with HTTP 400, and returned the same twenty for `offset` and
+  `cursor` alike, while saying `partialResults: true`. There are more Base
+  Sepolia sellers than we can list this way. We did not find out how many.
+- **The specification says a search needs a `query`.** The real endpoint
+  answered without one. `find` sends a query only when given one.
+- **Two of the twenty are paid with POST.** They answered our GET with 404,
+  which `quote` reports as "did not ask for payment". The listing does say
+  so, in `extensions.bazaar.info.input.method`. This was the one place the
+  live result disagreed with the first version of the code, which had no
+  idea a listing had a method. Test first ("reports the HTTP method a
+  listing declares"), then the field. `find` reports the method and does
+  not filter on it; the adapter still pays with GET only.
+- **Most GET sellers want query parameters.** Eight of the eighteen declare
+  required ones (a domain, a postcode, a currency pair) and seven more give
+  examples; three take none.
+  The URL in the listing is the bare resource. What a seller does with a
+  paid request that lacks its parameters is not something a listing or a
+  quote can tell us; it may well be "paid, and an error for content".
+- **A listing has two recipients.** Sellers that take payment on Base and on
+  Base Sepolia do not always use the same address for both. Filtering by
+  network has to pick the offer, not just the entry, or the recipient shown
+  is the wrong one.
+- **One seller sends a fresh invoice id in every listing and every quote**,
+  inside the offer's `extra`. The adapter echoes the seller's chosen offer
+  back when it pays, so this should pass through untouched. Not tried yet.
+- **Version 1 did not turn up.** Every entry was catalogued under version 2
+  and every seller that answered spoke version 2. The specification says
+  facilitators are not expected to catalogue version 1 at all. `find` reads
+  a version 1 entry's price (`maxAmountRequired`) and reports its version,
+  but does not map version 1 network names such as `base-sepolia`; that
+  belongs to task 2.2, if the chosen seller needs it.
+
+**Changed, and why**
+
+- `packages/x402/src/find.ts`: `find`, `Service`, `Found`,
+  `DEFAULT_DISCOVERY_URL`. Exported from `@withanchor/x402`.
+- `packages/x402/src/text.ts`: the three small helpers for reading somebody
+  else's text (`quoted`, `isObject`, `same`) moved out of `x402.ts`
+  unchanged, so the adapter and discovery treat seller text the same way.
+- `packages/x402/test/fixtures/discovery-search.json`: the recorded
+  response, five entries of twenty, descriptions cut to 100 characters.
+- `examples/live/find.ts` and `npm run find`. It needs no key and no `.env`.
+- README: what `find` does and does not promise.
+
+**Not changed**
+
+`@withanchor/core`, the engine, the payment server and its two tools, the
+ledger format, I1 to I6 and the nonce derivation. Every package is still
+`private`.
+
+**Still open**
+
+- Which seller to pay. That is the user's choice; the candidates are listed
+  for them and nothing is paid until they choose.
+- The adapter cannot pay a POST seller, or send a body.
+- No paging: one question, at most twenty answers.
+- A listing's price and recipient are the directory's word. Only `quote`
+  asks the seller, and only the paid request is what gets signed.

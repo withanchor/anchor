@@ -1,0 +1,205 @@
+{
+  "x402Version": 2,
+  "partialResults": true,
+  "resources": [
+    {
+      "resource": "https://api.stablecoingateways.com/v1/fx/rates",
+      "type": "http",
+      "x402Version": 2,
+      "description": "Currency exchange rates from the European Central Bank: euro reference rates for 29 currencies plus ",
+      "lastUpdated": "2026-12-05T10:19:47.596Z",
+      "extensions": {
+        "bazaar": {
+          "info": {
+            "input": {
+              "type": "http",
+              "method": "GET"
+            }
+          }
+        }
+      },
+      "accepts": [
+        {
+          "scheme": "exact",
+          "network": "eip155:8453",
+          "amount": "1000",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+          "payTo": "0x39BF4378b74f9E19c5113b00b01f57d94537bad1",
+          "maxTimeoutSeconds": 600
+        },
+        {
+          "scheme": "exact",
+          "network": "xrpl:0",
+          "amount": "1356",
+          "asset": "XRP",
+          "payTo": "r3BsahzSMtF4HiJuL8HMf1se6T1JtMB6hg",
+          "maxTimeoutSeconds": 600
+        },
+        {
+          "scheme": "exact",
+          "network": "eip155:84532",
+          "amount": "1000",
+          "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+          "payTo": "0x3177FA489523ddF60f293898f7Ee5912576f3d9b",
+          "maxTimeoutSeconds": 600
+        },
+        {
+          "scheme": "exact",
+          "network": "xrpl:1",
+          "amount": "1356",
+          "asset": "XRP",
+          "payTo": "rDbkEYdqLHcnWAHAVFwhH6KM6puCPbXNgs",
+          "maxTimeoutSeconds": 600
+        }
+      ]
+    },
+    {
+      "resource": "https://api.stablecoingateways.com/v1/sanctions/address",
+      "type": "http",
+      "x402Version": 2,
+      "description": "Crypto wallet sanctions lookup (OFAC): look up whether this blockchain address appears on the US Tre",
+      "lastUpdated": "2026-12-04T10:52:56.376Z",
+      "extensions": {
+        "bazaar": {
+          "info": {
+            "input": {
+              "type": "http",
+              "method": "GET"
+            }
+          }
+        }
+      },
+      "accepts": [
+        {
+          "scheme": "exact",
+          "network": "eip155:8453",
+          "amount": "2000",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+          "payTo": "0x39BF4378b74f9E19c5113b00b01f57d94537bad1",
+          "maxTimeoutSeconds": 600
+        },
+        {
+          "scheme": "exact",
+          "network": "xrpl:0",
+          "amount": "2517",
+          "asset": "XRP",
+          "payTo": "r3BsahzSMtF4HiJuL8HMf1se6T1JtMB6hg",
+          "maxTimeoutSeconds": 600
+        },
+        {
+          "scheme": "exact",
+          "network": "eip155:84532",
+          "amount": "2000",
+          "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+          "payTo": "0x3177FA489523ddF60f293898f7Ee5912576f3d9b",
+          "maxTimeoutSeconds": 600
+        },
+        {
+          "scheme": "exact",
+          "network": "xrpl:1",
+          "amount": "2517",
+          "asset": "XRP",
+          "payTo": "rDbkEYdqLHcnWAHAVFwhH6KM6puCPbXNgs",
+          "maxTimeoutSeconds": 600
+        }
+      ]
+    },
+    {
+      "resource": "https://omniterminal.app/api/x402/v1/news",
+      "type": "http",
+      "x402Version": 2,
+      "description": "Omni Terminal delivers fresh, deduplicated market-moving news and catalyst context across equities, ",
+      "lastUpdated": "2026-12-02T19:46:55.719Z",
+      "extensions": {
+        "bazaar": {
+          "info": {
+            "input": {
+              "type": "http",
+              "method": "GET"
+            }
+          }
+        }
+      },
+      "accepts": [
+        {
+          "scheme": "exact",
+          "network": "eip155:84532",
+          "amount": "10000",
+          "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+          "payTo": "0x733f40A4FA0cd13d59aBADE04b9eD2e9acAc6457",
+          "maxTimeoutSeconds": 300
+        },
+        {
+          "scheme": "exact",
+          "network": "eip155:8453",
+          "amount": "10000",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+          "payTo": "0x733f40A4FA0cd13d59aBADE04b9eD2e9acAc6457",
+          "maxTimeoutSeconds": 300
+        }
+      ]
+    },
+    {
+      "resource": "https://crosscheckapi.com/v1/accept-lite",
+      "type": "http",
+      "x402Version": 2,
+      "description": "Verify output another AI agent hands back, by code alone, for $0.005: no model call, answers in abou",
+      "lastUpdated": "2026-12-05T07:33:35.001Z",
+      "extensions": {
+        "bazaar": {
+          "info": {
+            "input": {
+              "type": "http",
+              "method": "POST"
+            }
+          }
+        }
+      },
+      "accepts": [
+        {
+          "scheme": "exact",
+          "network": "eip155:8453",
+          "amount": "5000",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+          "payTo": "0x2Fe63598Ad75281fA36d271f4c155a074296A943",
+          "maxTimeoutSeconds": 300
+        },
+        {
+          "scheme": "exact",
+          "network": "eip155:84532",
+          "amount": "5000",
+          "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+          "payTo": "0x2Fe63598Ad75281fA36d271f4c155a074296A943",
+          "maxTimeoutSeconds": 300
+        }
+      ]
+    },
+    {
+      "resource": "https://rook-x402-service.onrender.com/v1/convert",
+      "type": "http",
+      "x402Version": 2,
+      "description": "Convert between markdown, HTML, plain text, JSON and CSV. Body: { from, to, input }.",
+      "lastUpdated": "2026-12-04T05:59:53.741Z",
+      "extensions": {
+        "bazaar": {
+          "info": {
+            "input": {
+              "type": "http",
+              "method": "POST"
+            }
+          }
+        }
+      },
+      "accepts": [
+        {
+          "scheme": "exact",
+          "network": "eip155:84532",
+          "amount": "20000",
+          "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+          "payTo": "0xF23C807195B18f2c1B993a7489c30a41ffE30730",
+          "maxTimeoutSeconds": 300
+        }
+      ]
+    }
+  ]
+}

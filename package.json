@@ -13,6 +13,7 @@
     "seller": "node --env-file=.env examples/live/seller.ts",
     "pay": "node --env-file=.env examples/live/pay.ts",
     "chaos": "node --env-file=.env examples/live/chaos.ts",
+    "find": "node examples/live/find.ts",
     "policy": "node packages/cli/src/main.ts policy"
   },
   "devDependencies": {

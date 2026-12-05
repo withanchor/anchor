@@ -27,6 +27,7 @@
 import { createHash } from 'node:crypto';
 import { getAddress } from 'viem';
 import type { ProviderAdapter, ProviderCapabilities, RecoveryContext, StatusResult, SubmitRequest, SubmitResult } from '@withanchor/core';
+import { isObject, quoted, same } from './text.ts';
 
 type Hex = `0x${string}`;
 
@@ -167,11 +168,7 @@ export interface X402Options {
 
 const b64encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64');
 const b64decode = <T>(value: string) => JSON.parse(Buffer.from(value, 'base64').toString('utf8')) as T;
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const declined = (reason: string): SubmitResult => ({ outcome: 'declined', reason });
-
-/** Text from the seller is untrusted: keep it printable, on one line and short. */
-const quoted = (text: unknown) => String(text).replace(/[^\x20-\x7E]/g, '?').slice(0, 200);
 
 /**
  * Why the seller says it did not settle, if it says. A refused verification
@@ -195,7 +192,6 @@ function refusalReason(response: Response, settle?: { errorReason?: unknown; err
 
 const PAYMENT_IDENTIFIER = 'payment-identifier';
 const DEFAULT_HTTP_TIMEOUT_MS = 30_000;
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 type Unreadable = { ok: false; cause: 'not_payable' | 'unsupported' | 'error'; reason: string; x402Version?: number; offered?: Offer[] };
 type Requirements = { ok: true; required: PaymentRequired; choice: PaymentRequirements } | Unreadable;

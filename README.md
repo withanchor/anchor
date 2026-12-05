@@ -67,6 +67,7 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 | `packages/core/src/engine.ts` | `pay()`, `payUpTo()` (quote first, pay only up to a maximum) and `recover()` |
 | `packages/core/src/adapters/mock.ts` | A fake provider with switchable faults |
 | `packages/x402/src/x402.ts` | x402 v2 adapter: `exact` scheme, EVM, EIP-3009. Also `quote(url)`, which reads a price and signs nothing |
+| `packages/x402/src/find.ts` | `find()`: lists payable services from a Bazaar discovery endpoint, filtered by network and maximum price. Signs nothing |
 | `packages/x402/src/chain.ts` | Reads nonce state and block time over JSON-RPC |
 | `packages/cli/src/policy.ts` | `policy create` and `policy show`. The only code that reads the signing key |
 | `packages/mcp/src/service.ts` | The payment server's work: quote, pay under the signed rule, recover on start and on a timer |
@@ -241,6 +242,21 @@ Other behaviour to know:
   (unreachable, too slow, or requirements that are missing or malformed).
   Paying reads the seller through the same code, so a quote and a payment
   cannot disagree about what the seller said.
+- `find({ network, asset, maxAmount })` asks a Bazaar discovery endpoint
+  which paid HTTP services exist and keeps those this adapter could pay: the
+  `exact` scheme, on that network, in that asset, listed at or below the
+  maximum. `npm run find` prints them for Base Sepolia; add `--quote` to ask
+  each seller its price now. A listing is a lead, not a price: it is what a
+  directory says a seller said earlier, so the filters are applied here
+  whatever the directory does with the query, entries that cannot be read
+  are skipped, and seller text is cut to one short printable line. Each
+  service comes with the HTTP method its listing declares; the adapter pays
+  with GET only, and a seller that wants POST answers a quote as
+  `not_payable`. `find`
+  makes one GET that says nothing about who is asking. It uses no key and
+  writes nothing, and a directory that is down comes back as `unavailable`
+  with the reason. Paying never depends on it, and the payment server does
+  not offer it as a tool.
 - The seller's requested recipient and amount must equal what the policy
   authorised, or nothing is signed.
 - Any failure before signing is a certain `failed`. Anything after sending that
