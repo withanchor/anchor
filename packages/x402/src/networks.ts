@@ -48,6 +48,14 @@ export interface X402Network extends Network {
   readonly rpcUrl: string;
   /** Where a person can look a transaction up. */
   readonly explorerUrl: string;
+  /**
+   * The block the chain is read at when a payment's outcome is decided.
+   * `finalized` where funds are real: a recent block can still be
+   * reorganised, and neither "it settled" nor "it expired unused" may rest
+   * on a block that could disappear. It costs time: on Base the finalised
+   * block trails the head by about a quarter of an hour.
+   */
+  readonly readAt: 'latest' | 'finalized';
 }
 
 function frozen(network: X402Network): X402Network {
@@ -65,6 +73,7 @@ export const NETWORKS: Readonly<Record<string, X402Network>> = Object.freeze(
       token: { address: '0x036CbD53842c5426634e7929541eC2318f3dCF7e', label: 'USDC', decimals: 6, eip712Name: 'USDC', eip712Version: '2' },
       rpcUrl: 'https://sepolia.base.org',
       explorerUrl: 'https://sepolia.basescan.org',
+      readAt: 'latest',
     }),
     'base-mainnet': frozen({
       name: 'base-mainnet',
@@ -74,6 +83,7 @@ export const NETWORKS: Readonly<Record<string, X402Network>> = Object.freeze(
       token: { address: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', label: 'USDC', decimals: 6, eip712Name: 'USD Coin', eip712Version: '2' },
       rpcUrl: 'https://mainnet.base.org',
       explorerUrl: 'https://basescan.org',
+      readAt: 'finalized',
     }),
   }),
 );

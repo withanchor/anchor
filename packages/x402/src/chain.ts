@@ -6,8 +6,10 @@
  * bytes32 indexed nonce)`. It has been run by hand against test USDC on Base
  * Sepolia (see NOTES.md) and has no automated test against a real network.
  *
- * It reads the `latest` block. On a real network a recent block can still be
- * reorganised, so production use should read at a finalised block instead.
+ * Which block it reads is the network's setting. On a test network it is
+ * the `latest` block. On a network with real funds it is the `finalized`
+ * block and nothing newer: a recent block can still be reorganised, and a
+ * payment's outcome must not rest on one. See `readAt` in networks.ts.
  */
 import { createPublicClient, http, parseAbiItem } from 'viem';
 import type { X402Network } from './networks.ts';
@@ -44,19 +46,42 @@ export interface RpcChainReaderOptions {
   chainId?: number;
   /** A name for that chain, for the error message only. */
   chainName?: string;
+  /**
+   * The block every read is made at. Default `latest`. With `finalized`,
+   * nothing newer than the finalised block is read: not the contract's
+   * state, not the time, not the logs.
+   */
+  blockTag?: 'latest' | 'finalized';
 }
+
+export interface RpcChainReader extends ChainReader {
+  /**
+   * Ask the endpoint the two things every later read depends on: that it is
+   * the right chain, and that it can give the block this reader reads at.
+   * Throws if either fails. Reads only.
+   */
+  check(): Promise<void>;
+}
+
+/** The endpoint did not give the block asked for. As with WrongChain, the message never names the endpoint. */
+export class BlockNotReadable extends Error {}
 
 /** The endpoint is for another chain. The message never names the endpoint: its URL can carry an access key. */
 export class WrongChain extends Error {}
 
-/** A reader for one of the listed networks: it checks that the endpoint is that network. */
-export function chainReaderFor(network: X402Network, rpcUrl: string = network.rpcUrl, options: Pick<RpcChainReaderOptions, 'logRange'> = {}): ChainReader {
-  return rpcChainReader(rpcUrl, { ...options, chainId: network.chainId, chainName: network.name });
+/**
+ * A reader for one of the listed networks. It checks that the endpoint is
+ * that network, and it reads at the block the network's setting names. The
+ * caller chooses neither.
+ */
+export function chainReaderFor(network: X402Network, rpcUrl: string = network.rpcUrl, options: Pick<RpcChainReaderOptions, 'logRange'> = {}): RpcChainReader {
+  return rpcChainReader(rpcUrl, { logRange: options.logRange, chainId: network.chainId, chainName: network.name, blockTag: network.readAt });
 }
 
-export function rpcChainReader(rpcUrl: string, options: RpcChainReaderOptions = {}): ChainReader {
+export function rpcChainReader(rpcUrl: string, options: RpcChainReaderOptions = {}): RpcChainReader {
   const client = createPublicClient({ transport: http(rpcUrl) });
   const logRange = BigInt(options.logRange ?? 200);
+  const finalised = options.blockTag === 'finalized';
   const timeOf = async (blockNumber: bigint) => Number((await client.getBlock({ blockNumber })).timestamp);
 
   // Checked before the first read and remembered once it has passed. A
@@ -78,6 +103,22 @@ export function rpcChainReader(rpcUrl: string, options: RpcChainReaderOptions = 
       });
     }
     return checked;
+  };
+
+  // Reading at the finalised block. The block is fetched by its tag and then
+  // everything is read at that block's number, so the state and the time
+  // always belong to one block. The highest block seen is kept and never
+  // gone back from: an endpoint that spreads requests over several nodes can
+  // answer one from a node that has seen a block finalised and the next from
+  // a node that has not. Reading the time from the newer block and the nonce
+  // from the older one could miss a transfer between the two and call a
+  // settled payment failed. Asked for a block it does not have yet, the node
+  // behind fails the read, and a failed read decides nothing.
+  let seen: { number: bigint; time: number } | undefined;
+  const finalisedBlock = async (): Promise<{ number: bigint; time: number }> => {
+    const block = await client.getBlock({ blockTag: 'finalized' });
+    if (!seen || block.number > seen.number) seen = { number: block.number, time: Number(block.timestamp) };
+    return seen;
   };
 
   /** The first block stamped at or after `time`, or undefined if the chain has not reached it. */
@@ -104,6 +145,18 @@ export function rpcChainReader(rpcUrl: string, options: RpcChainReaderOptions = 
   }
 
   return {
+    check: async () => {
+      try {
+        await rightChain();
+        if (finalised) await finalisedBlock();
+        else await client.getBlock({ blockTag: 'latest' });
+      } catch (error) {
+        if (error instanceof WrongChain) throw error;
+        // The underlying error is dropped on purpose: it quotes the endpoint's URL.
+        const name = options.chainName ? ` for ${options.chainName}` : '';
+        throw new BlockNotReadable(`the RPC endpoint${name} could not be read at the ${finalised ? 'finalized' : 'latest'} block`);
+      }
+    },
     authorizationUsed: async (token, authorizer, nonce) => {
       await rightChain();
       return client.readContract({
@@ -111,15 +164,17 @@ export function rpcChainReader(rpcUrl: string, options: RpcChainReaderOptions = 
         abi: EIP3009_ABI,
         functionName: 'authorizationState',
         args: [authorizer, nonce],
+        ...(finalised ? { blockNumber: (await finalisedBlock()).number } : {}),
       });
     },
     latestBlockTime: async () => {
       await rightChain();
+      if (finalised) return (await finalisedBlock()).time;
       return Number((await client.getBlock({ blockTag: 'latest' })).timestamp);
     },
     findAuthorizationUse: async (token, authorizer, nonce, fromTime, toTime) => {
       await rightChain();
-      const head = await client.getBlockNumber();
+      const head = finalised ? (await finalisedBlock()).number : await client.getBlockNumber();
       const first = await firstBlockAtOrAfter(fromTime, head);
       if (first === undefined) return undefined;
       for (let from = first; from <= head; from += logRange) {

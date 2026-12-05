@@ -2265,3 +2265,159 @@ total. No test signs anything for chain 8453.
 - The caps are for this prototype's first real payments. They are not a
   feature and there is no plan to make them configurable.
 - Chain reads on mainnet still use the latest block. That is the next task.
+
+
+---
+
+## 2026-12-05 — Step 3.3: finalised reads for recovery on mainnet
+
+Third task of step 3. Recovery decides what happened to a payment by
+reading the chain. Until now it read the latest block, which on a real
+network can still be reorganised away. On mainnet it now reads the finalised
+block and nothing newer.
+
+**Tried**
+
+Tests first, then the code.
+
+```
+node --test packages/x402/test/finalised.test.ts   # 9 of 10 failed: no readAt setting, the reader asked for "latest"
+npm test          # 192 pass (was 181)
+npm run typecheck # clean
+```
+
+- Each network setting gained `readAt`: `finalized` for `base-mainnet`,
+  `latest` for `base-sepolia`. It is part of the frozen list. The reader
+  for a network takes it from there and offers no option to change it.
+- With `finalized`, the reader fetches the block by that tag and then reads
+  everything at that block's number: the nonce's state, the time, and the
+  upper end of the log search.
+- The payment server, on a network with real funds, asks the endpoint for
+  its chain ID and its finalised block before it serves, and does not start
+  if either fails.
+
+**Does the RPC support it?**
+
+Yes. Asked on 2026-12-05 through the reader itself, against the public
+endpoint Base documents (`https://mainnet.base.org`). Reads only, no key
+loaded:
+
+| Asked | Answered |
+|---|---|
+| The reader's own check: chain ID, then the block tagged `finalized` | Passed: chain 8453, and a finalised block was returned |
+| `latest` minus `finalized` | 4820 blocks, 964 s. Earlier the same day: 4884 blocks, 977 s |
+| `latest` minus `safe` | 108 blocks, 22 s. Earlier: 191 blocks, 38 s |
+| `authorizationState` at the finalised block's number, for an address and nonce nobody has used | `false`, as it should be |
+| `eth_getLogs` | Refused every time. See below |
+
+So on Base mainnet the finalised block trails the head by about 16
+minutes. A minute later the finalised block number had not moved at all
+while the head had: it advances in steps, not block by block, so the lag
+swings by a few minutes around that figure.
+
+**Happened**
+
+The plan's two tests:
+
+| Case | Result |
+|---|---|
+| On mainnet the chain reader requests the finalised block | For all three kinds of read, the only block the fake endpoint was asked for by name was `finalized`; nothing above the finalised block's number was read; the head (`eth_blockNumber`) was never asked for. On the test network the same reads ask for `latest`, as before |
+| A transfer seen only in a newer block is not yet treated as completed | Finalised block 900, transfer in block 950, head 1000. A reader of the latest block says the nonce is used. The mainnet reader says it is not, the adapter answers "not found", and recovery leaves the payment `unknown`. With the finalised block at 949, still `unknown`. At 950: `completed`, verified, and the transaction hash recorded |
+
+Beyond the plan's two:
+
+- **Expiry is judged at the finalised block too.** With the head 1100 s
+  past the intent and the finalised block not yet past the expiry, an unused
+  nonce leaves the payment `unknown`. It becomes `failed` only when a
+  finalised block is stamped past the expiry and its margin. Reading the
+  time from the head and the nonce from the finalised block would have
+  called a payment failed that could still settle in between.
+- **A transfer that landed before the expiry is found however late
+  recovery looks.** Finalised block far past the expiry, nonce used inside
+  the validity: `completed`, not `failed`.
+- **An endpoint with no finalised block decides nothing.** Every read
+  fails, the reader does not fall back to `latest`, and the payment stays
+  `unknown`.
+- **The reader never goes back in time.** See the first surprise below.
+- **The block read is not the caller's choice.** An option naming `latest`
+  is ignored by the mainnet reader, and the setting is frozen.
+- **The real server process on mainnet**, against the fake endpoint: it
+  starts when the endpoint is chain 8453 with a finalised block, logs the
+  caps and the check, and makes only `eth_chainId` and
+  `eth_getBlockByNumber finalized` requests. It exits with "not started"
+  when the endpoint has no finalised block, when it answers for chain 84532,
+  and when nothing answers. The refusal never contains the endpoint's URL.
+  Nothing was signed: the ledger was empty and the process's input ended at
+  once.
+
+**Surprised us**
+
+- **"Finalised" is not one block across an endpoint's nodes.** A public
+  endpoint spreads requests over several nodes, and the finalised block
+  moves in steps of minutes. One node can have taken the step while another
+  has not. Recovery reads the nonce, then the time, then the nonce again. If
+  the time came from the node ahead and the second nonce read from the node
+  behind, a transfer between their two finalised blocks would be missed, and
+  past the expiry the payment would be called `failed` although it settled.
+  So the reader pins every read to a block number, keeps the highest block
+  it has seen, and never reads below it. A node asked for a block it does
+  not have fails the read, and a failed read leaves the payment `unknown`.
+  This was found by thinking, not by observing it; there is a test for it.
+- **The public mainnet endpoint refuses `eth_getLogs` outright.** Every
+  call came back HTTP 429, "request limit reached": one block, one block by
+  hash, ten blocks, two hundred, three seconds apart, with ordinary reads
+  before and after answering normally. On Base Sepolia the public endpoint
+  serves logs 200 blocks at a time. On mainnet this means the transaction
+  hash of a completed payment cannot be looked up through the default
+  endpoint. Completion itself does not depend on it: it is read from the
+  nonce's state, which works. The engine already treats a failed hash
+  lookup as "complete, reference unknown" and tries again after a restart.
+  To get hashes on mainnet, `RPC_URL` has to name an endpoint that serves
+  logs.
+- **Sixteen minutes changes how a payment feels.** On the test network a
+  payment went from `submitted` to `completed` within seconds. On mainnet
+  the seller's answer still arrives at once and the content with it, but
+  the chain's confirmation comes about a quarter of an hour later. A payment
+  whose answer was lost sits in `unknown` for that long, counted against the
+  rule's budget and the hard caps, and one that never settled is `failed`
+  only after the expiry plus that lag. Nothing is wrong in any of this; it
+  is what "confirmed" costs.
+- **`safe` would be much faster and was not chosen.** The `safe` block
+  trailed the head by 22 to 38 s. The plan says finalised, and for the first
+  real payments the slower, stronger answer is the right one.
+- **Leaving the process the quick way crashed it.** The new server test
+  ended the process moments after a chain read, and Node on Windows aborted
+  inside `process.exit` with an internal assertion, losing the exit code.
+  The ledger was already closed, so nothing was at risk, but a refusal to
+  start has to exit with 1, not with a crash. The server now sets its exit
+  code and lets the process run out of work, with a timer as the backstop.
+
+**Changed, and why**
+
+- `packages/x402/src/networks.ts`: `readAt` on each network.
+- `packages/x402/src/chain.ts`: reads at the finalised block when the
+  network says so, pinned to one block number and never going backwards;
+  `check()`; `BlockNotReadable`. The `latest` path is the code that ran on
+  Base Sepolia, unchanged.
+- `packages/x402/test/finalised.test.ts` (new): ten tests against the fake
+  endpoint.
+- `packages/mcp/src/main.ts`: the check before serving on a network with
+  real funds, and the way the process ends. `packages/mcp/test/
+  server.test.ts`: the real process on mainnet against the fake endpoint.
+- README: "Finalised reads where funds are real", and the limits.
+
+**Not changed**
+
+Recovery still only reads. No transition was added or removed, I1 to I6
+hold as before, and the nonce derivation is untouched. I5 is, if anything,
+stricter on mainnet: a `verified` event now needs a finalised block behind
+it. No test signs anything for chain 8453; every mainnet payment in these
+tests was written into a ledger by hand.
+
+**Still open**
+
+- Finalised reads have been tested against a fake endpoint and read from
+  the real one, but have never decided a real payment.
+- The transaction hash on mainnet needs an endpoint that serves logs.
+- The server on mainnet still takes the same wallet variable and any
+  ledger path. That is the next task.

@@ -74,7 +74,7 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 | `packages/x402/src/x402.ts` | x402 v2 adapter: `exact` scheme, EVM, EIP-3009. Also `quote(url)`, which reads a price and signs nothing |
 | `packages/x402/src/find.ts` | `find()`: lists payable services from a Bazaar discovery endpoint, filtered by network and maximum price. Signs nothing |
 | `packages/x402/src/networks.ts` | The networks the adapter pays on: chain ID, token contract and its signing domain, public endpoint. A fixed list |
-| `packages/x402/src/chain.ts` | Reads nonce state and block time over JSON-RPC, after checking the endpoint is the right chain |
+| `packages/x402/src/chain.ts` | Reads nonce state and block time over JSON-RPC, after checking the endpoint is the right chain. At the finalised block where funds are real |
 | `packages/cli/src/policy.ts` | `policy create` and `policy show`. The only code that reads the signing key |
 | `packages/mcp/src/service.ts` | The payment server's work: quote, pay under the signed rule, recover on start and on a timer |
 | `packages/mcp/src/tools.ts` | The two tools, `quote` and `pay`, and the checks on their input |
@@ -240,6 +240,34 @@ Three checks follow from the setting:
 
 The adapter also signs over the token's own signing domain from the list, and
 declines, before signing, a seller that states a different one.
+
+### Finalised reads where funds are real
+
+Recovery decides a payment's outcome by reading the chain: is the nonce
+used, and has the expiry passed. On `base-sepolia` it reads the latest
+block. On `base-mainnet` it reads the **finalised** block and nothing newer,
+because a recent block can still be reorganised:
+
+- A transfer that only a newer block has seen is not `completed` yet. The
+  payment stays `unknown` until the transfer's block is final.
+- An expiry counts only once a finalised block is stamped past it. Until
+  then an unused nonce means "not yet known", not `failed`.
+- The transaction hash is searched for only up to the finalised block.
+
+Which block is read is part of the network's setting, not an option. The
+reader takes the finalised block by its tag and then reads everything at
+that block's number, so the nonce and the time always come from one block,
+and it never reads further back than a block it has already seen. An
+endpoint that cannot give a finalised block decides nothing: the read fails
+and the payment stays `unknown`. On a network with real funds the payment
+server makes this check before it serves and does not start if it fails.
+
+The price is time. On Base mainnet the finalised block trailed the head by
+about 16 minutes when measured (see `NOTES.md`, step 3.3). A payment the
+seller answered normally is `submitted` at once and its content is
+delivered; the move to `completed`, which is the chain's confirmation, comes
+that much later. A payment whose answer was lost stays `unknown` for as
+long, and counts against the budget and the hard caps meanwhile.
 
 ### Hard caps where funds are real
 
@@ -418,8 +446,15 @@ anything is signed.
   only, not in a live run.
 - **GET requests only** in the x402 adapter, and only the `exact` scheme with
   EIP-3009. No Permit2, no Solana.
-- **Chain reads use the latest block**, which can be reorganised on a real
-  network. Production use should read at a finalised block.
+- **The transaction hash may never be recorded on mainnet through the
+  public endpoint.** `https://mainnet.base.org` refused every `eth_getLogs`
+  call we made, whatever its size, while answering the other reads. A
+  payment is still confirmed `completed` from the nonce's state; only the
+  hash lookup needs logs. An endpoint that serves logs can be named in
+  `RPC_URL`.
+- **Finalised reads have never decided a real payment.** They are tested
+  against a local fake endpoint, and the real one has been read but no
+  mainnet payment has been made.
 - **The engine process holds the wallet key** for x402. The agent must run in a
   different process and only ask the engine to pay. The payment server
   (`@withanchor/mcp`) is that process.
