@@ -1,0 +1,147 @@
+/**
+ * The payment engine: policy check, durable intent, one provider call, and
+ * recovery by asking the provider. No retries of money movement, ever.
+ */
+import { randomUUID, type KeyObject } from 'node:crypto';
+import { Ledger, type Payment, type PaymentRequest } from './ledger.ts';
+import { evaluate, verifyPolicy, type SignedPolicy } from './policy.ts';
+import type { ProviderAdapter } from './provider.ts';
+import { NEEDS_RECOVERY } from './state.ts';
+
+export interface EngineOptions {
+  ledger: Ledger;
+  provider: ProviderAdapter;
+  /** The developer's PUBLIC key. The engine never holds the signing key. */
+  developerPublicKey: KeyObject;
+  submitTimeoutMs?: number;
+  now?: () => Date;
+}
+
+export interface PayResult {
+  payment: Payment;
+  /** True when this call found an existing payment for the idempotency key and did nothing. */
+  replayed: boolean;
+  reason?: string;
+}
+
+class Timeout extends Error {}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Timeout(`no answer after ${ms} ms`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+export class Engine {
+  private readonly ledger: Ledger;
+  private readonly provider: ProviderAdapter;
+  private readonly developerPublicKey: KeyObject;
+  private readonly submitTimeoutMs: number;
+  private readonly now: () => Date;
+
+  constructor(options: EngineOptions) {
+    this.ledger = options.ledger;
+    this.provider = options.provider;
+    this.developerPublicKey = options.developerPublicKey;
+    this.submitTimeoutMs = options.submitTimeoutMs ?? 10_000;
+    this.now = options.now ?? (() => new Date());
+  }
+
+  async pay(request: PaymentRequest, signedPolicy: SignedPolicy): Promise<PayResult> {
+    // I6: the same key always returns the same payment and never acts twice.
+    const existing = this.ledger.findByKey(request.idempotencyKey);
+    if (existing) return { payment: existing, replayed: true };
+
+    const id = randomUUID();
+    this.ledger.create(id, request);
+
+    const policy = signedPolicy.policy;
+    const valid = verifyPolicy(
+      signedPolicy,
+      this.developerPublicKey,
+      this.now(),
+      this.ledger.highestPolicyVersion(policy.id),
+    );
+    const others = this.ledger.all().filter((p) => p.id !== id);
+    const decision = valid.allowed ? evaluate(policy, request, others) : valid;
+    if (!decision.allowed) {
+      const payment = this.ledger.transition(id, 'rejected', 'reported', { note: decision.reason });
+      return { payment, replayed: false, reason: decision.reason };
+    }
+    this.ledger.transition(id, 'authorized', 'reported', { policyId: policy.id, policyVersion: policy.version });
+
+    // I4: this line is on disk before the provider hears anything.
+    const intent = this.ledger.transition(id, 'submitting', 'reported', { provider: this.provider.name });
+    const intentAt = intent.history.at(-1)!.at;
+
+    try {
+      const result = await withTimeout(
+        this.provider.submit({ ...request, reference: id, intentAt }),
+        this.submitTimeoutMs,
+      );
+      if (result.outcome === 'declined') {
+        return {
+          payment: this.ledger.transition(id, 'failed', 'reported', { note: result.reason }),
+          replayed: false,
+          reason: result.reason,
+        };
+      }
+      const to = result.outcome === 'completed' ? 'completed' : 'submitted';
+      return {
+        payment: this.ledger.transition(id, to, 'reported', { providerRef: result.providerRef }),
+        replayed: false,
+      };
+    } catch (error) {
+      // Timeout, dropped connection, 5xx: the provider may or may not have executed.
+      const note = error instanceof Error ? error.message : String(error);
+      return {
+        payment: this.ledger.transition(id, 'unknown', 'reported', { note }),
+        replayed: false,
+        reason: `outcome unknown: ${note}`,
+      };
+    }
+  }
+
+  /**
+   * Resolve every payment whose outcome is open, by asking the provider.
+   * Run this on start-up and on a schedule. It never sends money.
+   */
+  async recover(): Promise<Payment[]> {
+    const touched: Payment[] = [];
+    for (const payment of this.ledger.all()) {
+      if (!NEEDS_RECOVERY.has(payment.state)) continue;
+
+      // A payment still in `submitting` after a restart was interrupted mid-call.
+      // We cannot know what the provider saw, so say so before asking.
+      if (payment.state === 'submitting') {
+        this.ledger.transition(payment.id, 'unknown', 'reported', { note: 'interrupted before the provider answered' });
+      }
+
+      const intentAt = payment.history.find((e) => e.to === 'submitting')!.at;
+      let status;
+      try {
+        status = await withTimeout(this.provider.getStatus(payment.id, intentAt), this.submitTimeoutMs);
+      } catch {
+        continue; // still unknown; try again on the next run
+      }
+
+      if (status.status === 'completed') {
+        this.ledger.transition(payment.id, 'completed', 'verified', { providerRef: status.providerRef });
+      } else if (status.status === 'failed') {
+        this.ledger.transition(payment.id, 'failed', 'verified', { note: status.reason });
+      } else if (status.status === 'pending') {
+        if (payment.state !== 'submitted') {
+          this.ledger.transition(payment.id, 'submitted', 'verified', { providerRef: status.providerRef });
+        }
+      } else if (this.provider.capabilities.authoritativeStatus && payment.state === 'unknown') {
+        // The provider guarantees that "not found" means it never received the payment.
+        this.ledger.transition(payment.id, 'failed', 'verified', { note: 'provider has no record of this reference' });
+      }
+      // Otherwise: not_found from a provider that cannot vouch for it. Stay unknown.
+      touched.push(payment);
+    }
+    return touched;
+  }
+}

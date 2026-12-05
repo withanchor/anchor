@@ -1,0 +1,323 @@
+/**
+ * The x402 adapter, driven through the engine, against the OFFICIAL seller
+ * middleware (@x402/express) running on localhost.
+ *
+ * Real in these tests: the adapter, the engine, the ledger, the HTTP exchange,
+ * the official seller SDK's parsing and header handling, EIP-712 signing and
+ * signature verification.
+ *
+ * Faked: the facilitator and the chain. No network is touched. These tests say
+ * nothing about how x402.org or Base Sepolia actually behave.
+ */
+import assert from 'node:assert/strict';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
+import { mkdtempSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import type { Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, beforeEach, test } from 'node:test';
+import { x402ResourceServer } from '@x402/core/server';
+import { ExactEvmScheme } from '@x402/evm/exact/server';
+import { paymentMiddleware } from '@x402/express';
+import express from 'express';
+import { verifyTypedData } from 'viem';
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
+import { AUTHORIZATION_TYPES, nonceFor, X402Adapter, type ChainReader } from '../src/index.ts';
+import { Engine, Ledger, signPolicy, type PaymentRequest } from '@withanchor/core';
+
+const NETWORK = 'eip155:84532';
+const USDC = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
+const PRICE = '10000'; // 0.01 USDC
+
+const buyer = privateKeyToAccount(generatePrivateKey());
+const seller = privateKeyToAccount(generatePrivateKey()).address;
+const developer = generateKeyPairSync('ed25519');
+
+type Auth = { from: string; to: string; value: string; validAfter: string; validBefore: string; nonce: string };
+
+/** Stands in for the token contract: one use per nonce, nothing after expiry. */
+class FakeChain implements ChainReader {
+  now = Math.floor(Date.now() / 1000);
+  readonly used = new Set<string>();
+  transfers = 0;
+  private key = (authorizer: string, nonce: string) => `${authorizer.toLowerCase()}:${nonce.toLowerCase()}`;
+
+  execute(auth: Auth): string {
+    if (this.used.has(this.key(auth.from, auth.nonce))) throw new Error('authorization is used');
+    if (this.now >= Number(auth.validBefore)) throw new Error('authorization is expired');
+    this.used.add(this.key(auth.from, auth.nonce));
+    this.transfers += 1;
+    return `0x${'ab'.repeat(32)}`;
+  }
+  async authorizationUsed(_token: string, authorizer: string, nonce: string) {
+    return this.used.has(this.key(authorizer, nonce));
+  }
+  async latestBlockTime() {
+    return this.now;
+  }
+}
+
+type Mode = 'ok' | 'hang_after_execute' | 'hang_before_execute' | 'pending';
+
+/** Stands in for x402.org. Checks the signature for real; settles on the fake chain. */
+class FakeFacilitator {
+  mode: Mode = 'ok';
+  verifyCalls = 0;
+  settleCalls = 0;
+  lastPayload?: { payload: { signature: string; authorization: Auth } };
+  private readonly chain: FakeChain;
+  constructor(chain: FakeChain) {
+    this.chain = chain;
+  }
+
+  async getSupported() {
+    return { kinds: [{ x402Version: 2, scheme: 'exact', network: NETWORK }], extensions: [], signers: {} };
+  }
+  async verify(payload: any, requirements: any) {
+    this.verifyCalls += 1;
+    const { signature, authorization } = payload.payload;
+    const isValid = await verifyTypedData({
+      address: authorization.from,
+      domain: { name: requirements.extra.name, version: requirements.extra.version, chainId: 84532, verifyingContract: requirements.asset },
+      types: AUTHORIZATION_TYPES,
+      primaryType: 'TransferWithAuthorization',
+      message: {
+        from: authorization.from,
+        to: authorization.to,
+        value: BigInt(authorization.value),
+        validAfter: BigInt(authorization.validAfter),
+        validBefore: BigInt(authorization.validBefore),
+        nonce: authorization.nonce,
+      },
+      signature,
+    });
+    const matches = authorization.to.toLowerCase() === requirements.payTo.toLowerCase() && authorization.value === requirements.amount;
+    return isValid && matches ? { isValid: true, payer: authorization.from } : { isValid: false, invalidReason: 'invalid_signature' };
+  }
+  async settle(payload: any) {
+    this.settleCalls += 1;
+    this.lastPayload = payload;
+    const auth: Auth = payload.payload.authorization;
+    if (this.mode === 'hang_before_execute') return new Promise<never>(() => {});
+    const transaction = this.chain.execute(auth);
+    if (this.mode === 'hang_after_execute') return new Promise<never>(() => {});
+    if (this.mode === 'pending') {
+      return { success: false, errorReason: 'settlement_pending', transaction, network: NETWORK, payer: auth.from };
+    }
+    return { success: true, transaction, network: NETWORK, payer: auth.from };
+  }
+}
+
+let chain: FakeChain;
+let facilitator: FakeFacilitator;
+let server: Server;
+let url: string;
+let httpCalls = 0;
+const countingFetch: typeof fetch = (...args) => {
+  httpCalls += 1;
+  return fetch(...args);
+};
+
+before(async () => {
+  chain = new FakeChain();
+  facilitator = new FakeFacilitator(chain);
+  const resourceServer = new x402ResourceServer(facilitator as any).register(NETWORK, new ExactEvmScheme());
+  const app = express();
+  app.use(
+    paymentMiddleware(
+      { 'GET /report': { accepts: [{ scheme: 'exact', price: '$0.01', network: NETWORK, payTo: seller }], description: 'A paid report' } },
+      resourceServer,
+    ),
+  );
+  app.get('/report', (_req, res) => res.json({ report: 'the answer is 42' }));
+  server = app.listen(0);
+  await new Promise((resolve) => server.once('listening', resolve));
+  url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/report`;
+});
+
+after(() => {
+  server.closeAllConnections();
+  server.close();
+});
+
+beforeEach(() => {
+  facilitator.mode = 'ok';
+  facilitator.verifyCalls = 0;
+  facilitator.settleCalls = 0;
+  chain.transfers = 0;
+  chain.now = Math.floor(Date.now() / 1000);
+  httpCalls = 0;
+});
+
+const policy = () =>
+  signPolicy(
+    {
+      id: 'pol_x402',
+      version: 1,
+      agentId: 'agent_1',
+      asset: 'USDC',
+      maxPerPayment: '50000',
+      maxTotal: '10000000',
+      allowedDestinations: [seller, '0x000000000000000000000000000000000000dEaD'],
+      notBefore: '2026-01-01T00:00:00Z',
+      expiresAt: '2100-01-01T00:00:00Z',
+    },
+    developer.privateKey,
+  );
+
+const request = (over: Partial<PaymentRequest> = {}): PaymentRequest => ({
+  idempotencyKey: randomUUID(),
+  agentId: 'agent_1',
+  destination: seller,
+  amount: PRICE,
+  asset: 'USDC',
+  resource: url,
+  ...over,
+});
+
+function setup(path = join(mkdtempSync(join(tmpdir(), 'x402-')), 'x402.ledger.jsonl')) {
+  const delivered: string[] = [];
+  const adapter = new X402Adapter({
+    signer: buyer,
+    chain,
+    network: NETWORK,
+    asset: USDC,
+    fetch: countingFetch,
+    httpTimeoutMs: 250,
+    onDelivered: async (_ref, response) => void delivered.push(await response.text()),
+  });
+  const ledger = new Ledger(path);
+  const engine = new Engine({ ledger, provider: adapter, developerPublicKey: developer.publicKey, submitTimeoutMs: 1000 });
+  return { adapter, ledger, engine, delivered, path };
+}
+
+test('the official seller SDK accepts the payment; the chain then confirms it', async () => {
+  const { engine, delivered } = setup();
+  const { payment } = await engine.pay(request(), policy());
+
+  assert.equal(payment.state, 'submitted', 'the seller reported a transaction; that is not yet proof');
+  assert.equal(payment.history.at(-1)!.source, 'reported');
+  assert.match(payment.providerRef!, /^0x/);
+  assert.match(delivered[0], /42/);
+  assert.equal(facilitator.verifyCalls, 1);
+  assert.equal(chain.transfers, 1);
+
+  await engine.recover();
+  assert.equal(payment.state, 'completed');
+  assert.equal(payment.history.at(-1)!.source, 'verified');
+  assert.equal(chain.transfers, 1);
+});
+
+test('duplicate request with the same key: no second payment', async () => {
+  const { engine } = setup();
+  const req = request();
+  await engine.pay(req, policy());
+  const again = await engine.pay(req, policy());
+  assert.equal(again.replayed, true);
+  assert.equal(facilitator.settleCalls, 1);
+  assert.equal(chain.transfers, 1);
+});
+
+test('facilitator times out AFTER broadcasting: unknown, then completed from the chain, paid once', async () => {
+  const { engine } = setup();
+  facilitator.mode = 'hang_after_execute';
+  const { payment } = await engine.pay(request(), policy());
+  assert.equal(payment.state, 'unknown');
+
+  const callsBefore = httpCalls;
+  await engine.recover();
+  assert.equal(payment.state, 'completed');
+  assert.equal(payment.history.at(-1)!.source, 'verified');
+  assert.equal(httpCalls, callsBefore, 'recovery must not contact the seller');
+  assert.equal(facilitator.settleCalls, 1);
+  assert.equal(chain.transfers, 1);
+});
+
+test('facilitator times out BEFORE broadcasting: stays unknown until expiry, then failed', async () => {
+  const { engine } = setup();
+  facilitator.mode = 'hang_before_execute';
+  const { payment } = await engine.pay(request(), policy());
+  assert.equal(payment.state, 'unknown');
+
+  await engine.recover();
+  assert.equal(payment.state, 'unknown', 'a timeout with no transaction is not a failure while it could still settle');
+
+  chain.now += 300 + 30 + 1; // past the widest expiry plus the margin, in chain time
+  await engine.recover();
+  assert.equal(payment.state, 'failed');
+  assert.equal(payment.history.at(-1)!.source, 'verified');
+  assert.equal(chain.transfers, 0);
+});
+
+test('a late settlement just before expiry is still found', async () => {
+  const { engine } = setup();
+  facilitator.mode = 'hang_before_execute';
+  const { payment } = await engine.pay(request(), policy());
+  chain.execute(facilitator.lastPayload!.payload.authorization); // the facilitator settles late
+  chain.now += 1000;
+  await engine.recover();
+  assert.equal(payment.state, 'completed');
+});
+
+test('settlement_pending with a transaction hash is not treated as failure', async () => {
+  const { engine } = setup();
+  facilitator.mode = 'pending';
+  const { payment } = await engine.pay(request(), policy());
+  assert.notEqual(payment.state, 'failed');
+  assert.notEqual(payment.state, 'completed');
+  await engine.recover();
+  assert.equal(payment.state, 'completed');
+  assert.equal(chain.transfers, 1);
+});
+
+test('the same signed payment replayed to the chain cannot move money twice', async () => {
+  const { engine } = setup();
+  await engine.pay(request(), policy());
+  assert.throws(() => chain.execute(facilitator.lastPayload!.payload.authorization), /used/);
+  assert.equal(chain.transfers, 1);
+});
+
+test('one reference always yields one nonce', () => {
+  const reference = randomUUID();
+  assert.equal(nonceFor(reference), nonceFor(reference));
+  assert.notEqual(nonceFor(reference), nonceFor(randomUUID()));
+  assert.match(nonceFor(reference), /^0x[0-9a-f]{64}$/);
+});
+
+test('seller asks for a different recipient than the policy authorised: nothing is signed', async () => {
+  const { engine } = setup();
+  const { payment, reason } = await engine.pay(request({ destination: '0x000000000000000000000000000000000000dEaD' }), policy());
+  assert.equal(payment.state, 'failed');
+  assert.match(reason!, /authorised/);
+  assert.equal(facilitator.verifyCalls, 0);
+  assert.equal(chain.transfers, 0);
+});
+
+test('seller asks for a different amount than the policy authorised: nothing is signed', async () => {
+  const { engine } = setup();
+  const { payment } = await engine.pay(request({ amount: '9999' }), policy());
+  assert.equal(payment.state, 'failed');
+  assert.equal(facilitator.verifyCalls, 0);
+});
+
+test('seller unreachable before anything is signed: failed, not unknown', async () => {
+  const { engine } = setup();
+  const { payment } = await engine.pay(request({ resource: 'http://127.0.0.1:1/report' }), policy());
+  assert.equal(payment.state, 'failed');
+});
+
+test('restart mid-payment: recovered from the ledger and the chain, with no HTTP call', async () => {
+  const first = setup();
+  const id = randomUUID();
+  first.ledger.create(id, request());
+  first.ledger.transition(id, 'authorized', 'reported', { policyId: 'pol_x402', policyVersion: 1 });
+  first.ledger.transition(id, 'submitting', 'reported', { provider: 'x402' });
+  first.ledger.close(); // the process dies with the request in flight
+  chain.used.add(`${buyer.address.toLowerCase()}:${nonceFor(id)}`); // ...and the payment did settle
+
+  const second = setup(first.path);
+  await second.engine.recover();
+  assert.equal(second.ledger.get(id)!.state, 'completed');
+  assert.equal(httpCalls, 0);
+});

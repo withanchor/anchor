@@ -1,0 +1,264 @@
+import assert from 'node:assert/strict';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
+import { appendFileSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import {
+  assertTransition,
+  Engine,
+  InvalidTransition,
+  Ledger,
+  MockProvider,
+  signPolicy,
+  TERMINAL,
+  TRANSITIONS,
+  type PaymentRequest,
+  type Policy,
+  type State,
+} from '../src/index.ts';
+
+const developer = generateKeyPairSync('ed25519');
+const attacker = generateKeyPairSync('ed25519');
+const SERVICE = '0xServiceWallet';
+
+const basePolicy = (over: Partial<Policy> = {}): Policy => ({
+  id: 'pol_research_agent',
+  version: 1,
+  agentId: 'agent_1',
+  asset: 'USDC',
+  maxPerPayment: '2000000', // 2.00 USDC
+  maxTotal: '5000000', //      5.00 USDC
+  allowedDestinations: [SERVICE],
+  notBefore: '2026-01-01T00:00:00Z',
+  expiresAt: '2027-01-01T00:00:00Z',
+  ...over,
+});
+
+const request = (over: Partial<PaymentRequest> = {}): PaymentRequest => ({
+  idempotencyKey: randomUUID(),
+  agentId: 'agent_1',
+  destination: SERVICE,
+  amount: '1000000',
+  asset: 'USDC',
+  ...over,
+});
+
+function setup(path = join(mkdtempSync(join(tmpdir(), 'engine-')), 'test.ledger.jsonl')) {
+  const ledger = new Ledger(path);
+  const provider = new MockProvider();
+  const engine = new Engine({
+    ledger,
+    provider,
+    developerPublicKey: developer.publicKey,
+    submitTimeoutMs: 30,
+    now: () => new Date('2026-12-03T00:00:00Z'),
+  });
+  return { ledger, provider, engine, path };
+}
+
+const signed = (over: Partial<Policy> = {}) => signPolicy(basePolicy(over), developer.privateKey);
+
+// ---------- state machine ----------
+
+test('I1: only listed transitions are allowed', () => {
+  const states = Object.keys(TRANSITIONS) as State[];
+  for (const from of states) {
+    for (const to of states) {
+      const listed = TRANSITIONS[from].includes(to);
+      const attempt = () => assertTransition('p', from, to, 'verified');
+      if (listed) assert.doesNotThrow(attempt, `${from} -> ${to}`);
+      else assert.throws(attempt, InvalidTransition, `${from} -> ${to}`);
+    }
+  }
+});
+
+test('I2: terminal states have no exits', () => {
+  for (const state of TERMINAL) assert.deepEqual(TRANSITIONS[state], []);
+});
+
+test('I3: nothing leads back into submitting', () => {
+  for (const [from, targets] of Object.entries(TRANSITIONS)) {
+    if (from !== 'authorized') assert.ok(!targets.includes('submitting'), `${from} must not reach submitting`);
+  }
+});
+
+test('I5: unknown is resolved only by a verified event', () => {
+  assert.throws(() => assertTransition('p', 'unknown', 'completed', 'reported'), InvalidTransition);
+  assert.throws(() => assertTransition('p', 'unknown', 'failed', 'reported'), InvalidTransition);
+  assert.doesNotThrow(() => assertTransition('p', 'unknown', 'completed', 'verified'));
+});
+
+// ---------- happy path and idempotency ----------
+
+test('a permitted payment completes and moves money once', async () => {
+  const { engine, provider } = setup();
+  const { payment } = await engine.pay(request(), signed());
+  assert.equal(payment.state, 'completed');
+  assert.equal(provider.executions.get(payment.id), 1);
+  assert.deepEqual(
+    payment.history.map((e) => e.to),
+    ['created', 'authorized', 'submitting', 'completed'],
+  );
+});
+
+test('I6: the same idempotency key never acts twice', async () => {
+  const { engine, provider } = setup();
+  const req = request();
+  const first = await engine.pay(req, signed());
+  const second = await engine.pay(req, signed());
+  assert.equal(second.replayed, true);
+  assert.equal(second.payment.id, first.payment.id);
+  assert.equal(provider.submitCalls, 1);
+});
+
+// ---------- policy ----------
+
+test('policy: rejects a policy signed by anyone but the developer', async () => {
+  const { engine, provider } = setup();
+  const forged = signPolicy(basePolicy({ maxTotal: '999999999' }), attacker.privateKey);
+  const { payment, reason } = await engine.pay(request(), forged);
+  assert.equal(payment.state, 'rejected');
+  assert.match(reason!, /signature/);
+  assert.equal(provider.submitCalls, 0);
+});
+
+test('policy: rejects a policy edited after signing', async () => {
+  const { engine } = setup();
+  const tampered = signed();
+  tampered.policy.maxPerPayment = '999999999';
+  const { payment } = await engine.pay(request({ amount: '50000000' }), tampered);
+  assert.equal(payment.state, 'rejected');
+});
+
+test('policy: rejects an expired policy', async () => {
+  const { engine } = setup();
+  const { payment, reason } = await engine.pay(request(), signed({ expiresAt: '2026-06-01T00:00:00Z' }));
+  assert.equal(payment.state, 'rejected');
+  assert.match(reason!, /expired/);
+});
+
+test('policy: rejects a destination that is not on the list', async () => {
+  const { engine, provider } = setup();
+  const { payment } = await engine.pay(request({ destination: '0xAttacker' }), signed());
+  assert.equal(payment.state, 'rejected');
+  assert.equal(provider.submitCalls, 0);
+});
+
+test('policy: rejects an amount above the per-payment limit', async () => {
+  const { engine } = setup();
+  const { payment } = await engine.pay(request({ amount: '2000001' }), signed());
+  assert.equal(payment.state, 'rejected');
+});
+
+test('policy: enforces the total budget across payments', async () => {
+  const { engine } = setup();
+  for (let i = 0; i < 2; i++) assert.equal((await engine.pay(request({ amount: '2000000' }), signed())).payment.state, 'completed');
+  assert.equal((await engine.pay(request({ amount: '1000000' }), signed())).payment.state, 'completed'); // 5.00 used
+  const over = await engine.pay(request({ amount: '1' }), signed());
+  assert.equal(over.payment.state, 'rejected');
+  assert.match(over.reason!, /budget/);
+});
+
+test('policy: an older version cannot be replayed after a newer one was used', async () => {
+  const { engine } = setup();
+  await engine.pay(request(), signed({ version: 2, maxTotal: '1000000' }));
+  const { payment, reason } = await engine.pay(request(), signed({ version: 1 }));
+  assert.equal(payment.state, 'rejected');
+  assert.match(reason!, /older/);
+});
+
+// ---------- uncertainty and recovery ----------
+
+test('timeout AFTER the provider executed: unknown, then recovered as completed, paid once', async () => {
+  const { engine, provider } = setup();
+  provider.fault = 'timeout_after_execute';
+  const { payment } = await engine.pay(request(), signed());
+  assert.equal(payment.state, 'unknown');
+
+  provider.fault = 'none';
+  await engine.recover();
+  assert.equal(payment.state, 'completed');
+  assert.equal(payment.history.at(-1)!.source, 'verified');
+  assert.equal(provider.submitCalls, 1, 'recovery must not submit again');
+  assert.equal(provider.duplicatePayments(), 0);
+});
+
+test('timeout BEFORE the provider received it: recovered as failed when status is authoritative', async () => {
+  const { engine, provider } = setup();
+  provider.fault = 'timeout_before_execute';
+  const { payment } = await engine.pay(request(), signed());
+  assert.equal(payment.state, 'unknown');
+  await engine.recover();
+  assert.equal(payment.state, 'failed');
+  assert.equal(provider.executions.size, 0);
+});
+
+test('not_found stays unknown when the provider cannot vouch for its status query', async () => {
+  const { engine, provider } = setup();
+  provider.capabilities = { idempotentSubmit: true, authoritativeStatus: false };
+  provider.fault = 'timeout_before_execute';
+  const { payment } = await engine.pay(request(), signed());
+  await engine.recover();
+  assert.equal(payment.state, 'unknown');
+});
+
+test('an unknown payment still counts against the budget', async () => {
+  const { engine, provider } = setup();
+  provider.capabilities = { idempotentSubmit: true, authoritativeStatus: false };
+  provider.fault = 'timeout_before_execute';
+  await engine.pay(request({ amount: '2000000' }), signed({ maxTotal: '2000000' }));
+  provider.fault = 'none';
+  const next = await engine.pay(request({ amount: '1' }), signed({ maxTotal: '2000000' }));
+  assert.equal(next.payment.state, 'rejected');
+});
+
+test('I4 + restart: a crash mid-submit is recovered from disk without a second payment', async () => {
+  const first = setup();
+  // Reproduce the on-disk state of a process that died while the provider call was in flight.
+  const id = randomUUID();
+  first.ledger.create(id, request());
+  first.ledger.transition(id, 'authorized', 'reported', { policyId: 'pol_research_agent', policyVersion: 1 });
+  first.ledger.transition(id, 'submitting', 'reported', { provider: 'mock' });
+  first.ledger.close(); // process dies here
+  first.provider.executions.set(id, 1); // ...but the provider did move the money
+
+  // New process, same ledger file, same provider.
+  const ledger = new Ledger(first.path);
+  assert.equal(ledger.get(id)!.state, 'submitting');
+  const engine = new Engine({ ledger, provider: first.provider, developerPublicKey: developer.publicKey });
+  await engine.recover();
+
+  assert.equal(ledger.get(id)!.state, 'completed');
+  assert.equal(first.provider.submitCalls, 0, 'the restarted engine must not submit');
+  assert.equal(first.provider.duplicatePayments(), 0);
+});
+
+// ---------- ledger ----------
+
+test('ledger: a torn final line from a crash mid-write is ignored', async () => {
+  const { engine, path } = setup();
+  const { payment } = await engine.pay(request(), signed());
+  appendFileSync(path, '{"seq":99,"paymentId":"' + payment.id + '","from":"comple');
+  const reopened = new Ledger(path);
+  assert.equal(reopened.get(payment.id)!.state, 'completed');
+});
+
+test('ledger: refuses a log in which a payment was submitted twice', () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'engine-')), 'bad.ledger.jsonl');
+  const base = { at: '2026-12-03T00:00:00Z', paymentId: 'p1', source: 'reported' };
+  const lines = [
+    { seq: 1, ...base, from: null, to: 'created', request: request() },
+    { seq: 2, ...base, from: 'created', to: 'authorized' },
+    { seq: 3, ...base, from: 'authorized', to: 'submitting' },
+    { seq: 4, ...base, from: 'submitting', to: 'submitting' },
+  ];
+  writeFileSync(path, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  assert.throws(() => new Ledger(path));
+});
+
+test('ledger: a terminal payment cannot be moved', async () => {
+  const { engine, ledger } = setup();
+  const { payment } = await engine.pay(request(), signed());
+  assert.throws(() => ledger.transition(payment.id, 'failed', 'verified'), InvalidTransition);
+});

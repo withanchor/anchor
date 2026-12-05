@@ -1,0 +1,76 @@
+/**
+ * Pay the local seller through the engine, on Base Sepolia.
+ *
+ * First run against Base Sepolia on 2026-12-05; see NOTES.md for what happened.
+ *
+ *   npm run pay              make one payment, then poll the chain until it is final
+ *   npm run pay -- --recover do not pay; resolve whatever the ledger left open
+ *
+ * The second form is the restart test: start a payment, kill this process
+ * (Ctrl-C) before it prints a result, then run with --recover.
+ */
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
+import { privateKeyToAccount } from 'viem/accounts';
+import { Engine, Ledger, signPolicy, TERMINAL } from '@withanchor/core';
+import { rpcChainReader, X402Adapter } from '@withanchor/x402';
+
+const NETWORK = 'eip155:84532';
+const USDC = '0x036CbD53842c5426634e7929541eC2318f3dCF7e'; // test USDC on Base Sepolia, per the x402 docs
+
+const key = process.env.EVM_PRIVATE_KEY as `0x${string}` | undefined;
+const payTo = process.env.PAY_TO;
+if (!key || !payTo) throw new Error('Set EVM_PRIVATE_KEY (a TEST wallet only) and PAY_TO in .env');
+const resource = process.env.RESOURCE_URL ?? 'http://localhost:4021/report';
+
+const buyer = privateKeyToAccount(key);
+const ledger = new Ledger(process.env.LEDGER_PATH ?? 'live.ledger.jsonl');
+const adapter = new X402Adapter({
+  signer: buyer,
+  chain: rpcChainReader(process.env.RPC_URL ?? 'https://sepolia.base.org'),
+  network: NETWORK,
+  asset: USDC,
+  onDelivered: async (_ref, response) => console.log('delivered:', await response.text()),
+});
+
+// For this script the "developer" key is made on the spot. In real use it is
+// created once, kept away from the agent, and only its public half lives here.
+const developer = generateKeyPairSync('ed25519');
+const engine = new Engine({ ledger, provider: adapter, developerPublicKey: developer.publicKey, submitTimeoutMs: 60_000 });
+
+const show = () => {
+  for (const p of ledger.all()) {
+    console.log(`\npayment ${p.id}  ${p.state}  ${p.providerRef ?? ''}`);
+    for (const e of p.history) console.log(`  #${e.seq} ${e.at} ${(e.from ?? '-').padEnd(10)} -> ${e.to.padEnd(10)} ${e.source} ${e.providerRef ?? e.note ?? ''}`);
+  }
+};
+
+if (!process.argv.includes('--recover')) {
+  const policy = signPolicy(
+    {
+      id: 'pol_live_test',
+      version: 1,
+      agentId: 'live-test-agent',
+      asset: 'USDC',
+      maxPerPayment: '10000', // 0.01 USDC
+      maxTotal: '50000', //     0.05 USDC
+      allowedDestinations: [payTo],
+      notBefore: new Date(Date.now() - 60_000).toISOString(),
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    },
+    developer.privateKey,
+  );
+  console.log(`paying 0.01 test USDC from ${buyer.address} to ${payTo} for ${resource}`);
+  const result = await engine.pay(
+    { idempotencyKey: randomUUID(), agentId: 'live-test-agent', destination: payTo, amount: '10000', asset: 'USDC', resource },
+    policy,
+  );
+  console.log(`after pay(): ${result.payment.state}${result.reason ? `  (${result.reason})` : ''}`);
+}
+
+// Poll the chain until every payment is final, or about seven minutes pass.
+for (let i = 0; i < 85 && ledger.all().some((p) => !TERMINAL.has(p.state)); i++) {
+  await engine.recover();
+  if (ledger.all().some((p) => !TERMINAL.has(p.state))) await new Promise((r) => setTimeout(r, 5000));
+}
+show();
+ledger.close();

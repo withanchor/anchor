@@ -1,0 +1,251 @@
+/**
+ * x402 adapter (protocol version 2, scheme `exact`, EVM, EIP-3009).
+ *
+ * The engine's "provider" here is a paid HTTP resource. The buyer signs an
+ * EIP-3009 transfer authorisation; the seller hands it to its facilitator,
+ * which broadcasts it. The buyer never talks to the facilitator.
+ *
+ * Two properties of EIP-3009 carry the whole recovery design:
+ *
+ *   1. An authorisation has a 32-byte nonce the token contract accepts once.
+ *      The same signed payment can never move money twice.
+ *   2. An authorisation has an expiry (`validBefore`). After it, an unused
+ *      authorisation can never move money at all.
+ *
+ * So the chain, not the seller or the facilitator, answers "what happened?":
+ *
+ *   nonce used                     -> completed
+ *   nonce unused, expiry passed    -> failed, with certainty
+ *   nonce unused, expiry not yet   -> still unknown; ask again later
+ *
+ * For that to survive a crash, the nonce and the expiry bound are DERIVED from
+ * the payment reference and the ledger's intent time. Nothing has to be saved
+ * between signing and sending.
+ */
+import { createHash } from 'node:crypto';
+import type { ProviderAdapter, ProviderCapabilities, StatusResult, SubmitRequest, SubmitResult } from '@withanchor/core';
+
+type Hex = `0x${string}`;
+
+/** Satisfied by a viem `LocalAccount`. The key itself never enters this file. */
+export interface TypedDataSigner {
+  address: Hex;
+  signTypedData(args: {
+    domain: { name: string; version: string; chainId: number; verifyingContract: Hex };
+    types: typeof AUTHORIZATION_TYPES;
+    primaryType: 'TransferWithAuthorization';
+    message: { from: Hex; to: Hex; value: bigint; validAfter: bigint; validBefore: bigint; nonce: Hex };
+  }): Promise<Hex>;
+}
+
+/** The two facts recovery needs from the chain. See `chain.ts` for the real one. */
+export interface ChainReader {
+  authorizationUsed(token: Hex, authorizer: Hex, nonce: Hex): Promise<boolean>;
+  /** Timestamp of the latest block, in seconds. Chain time, not local time. */
+  latestBlockTime(): Promise<number>;
+}
+
+export const AUTHORIZATION_TYPES = {
+  TransferWithAuthorization: [
+    { name: 'from', type: 'address' },
+    { name: 'to', type: 'address' },
+    { name: 'value', type: 'uint256' },
+    { name: 'validAfter', type: 'uint256' },
+    { name: 'validBefore', type: 'uint256' },
+    { name: 'nonce', type: 'bytes32' },
+  ],
+} as const;
+
+interface PaymentRequirements {
+  scheme: string;
+  network: string;
+  amount: string;
+  asset: string;
+  payTo: string;
+  maxTimeoutSeconds: number;
+  extra?: { name?: string; version?: string; assetTransferMethod?: string; [key: string]: unknown };
+}
+
+interface PaymentRequired {
+  x402Version: number;
+  resource?: unknown;
+  accepts: PaymentRequirements[];
+  extensions?: unknown;
+}
+
+export interface X402Options {
+  signer: TypedDataSigner;
+  chain: ChainReader;
+  /** CAIP-2 network, e.g. `eip155:84532` for Base Sepolia. */
+  network: string;
+  /** Token contract the policy's asset refers to on that network. */
+  asset: Hex;
+  fetch?: typeof fetch;
+  /** Longest an authorisation may stay valid. Also the bound recovery waits for. */
+  maxValiditySeconds?: number;
+  /** Extra chain time to wait past expiry before declaring failure. */
+  expiryMarginSeconds?: number;
+  /** Abort an HTTP call after this long. */
+  httpTimeoutMs?: number;
+  /** Called with the paid resource's response when the seller delivers it. */
+  onDelivered?: (reference: string, response: Response) => void | Promise<void>;
+}
+
+const b64encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64');
+const b64decode = <T>(value: string) => JSON.parse(Buffer.from(value, 'base64').toString('utf8')) as T;
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const declined = (reason: string): SubmitResult => ({ outcome: 'declined', reason });
+
+/** One reference, one nonce, always. This is what makes recovery possible. */
+export function nonceFor(reference: string): Hex {
+  // This prefix is part of every payment's identity. Never change it, not even
+  // for a rename: recovery of past payments recomputes the nonce from it.
+  return `0x${createHash('sha256').update(`anchor/x402/v1/${reference}`).digest('hex')}`;
+}
+
+const seconds = (iso: string) => Math.floor(Date.parse(iso) / 1000);
+
+export class X402Adapter implements ProviderAdapter {
+  readonly name = 'x402';
+  readonly capabilities: ProviderCapabilities = {
+    // The token contract accepts each nonce once, so the same payment cannot settle twice.
+    idempotentSubmit: true,
+    // getStatus never answers `not_found` to mean "never received"; it uses expiry instead.
+    authoritativeStatus: false,
+  };
+
+  private readonly signer: TypedDataSigner;
+  private readonly chain: ChainReader;
+  private readonly network: string;
+  private readonly chainId: number;
+  private readonly asset: Hex;
+  private readonly fetch: typeof fetch;
+  private readonly maxValiditySeconds: number;
+  private readonly expiryMarginSeconds: number;
+  private readonly httpTimeoutMs: number;
+  private readonly onDelivered?: X402Options['onDelivered'];
+
+  constructor(options: X402Options) {
+    const match = /^eip155:(\d+)$/.exec(options.network);
+    if (!match) throw new Error(`x402 adapter supports eip155 networks only, got ${options.network}`);
+    this.signer = options.signer;
+    this.chain = options.chain;
+    this.network = options.network;
+    this.chainId = Number(match[1]);
+    this.asset = options.asset;
+    this.fetch = options.fetch ?? fetch;
+    this.maxValiditySeconds = options.maxValiditySeconds ?? 300;
+    this.expiryMarginSeconds = options.expiryMarginSeconds ?? 30;
+    this.httpTimeoutMs = options.httpTimeoutMs ?? 30_000;
+    this.onDelivered = options.onDelivered;
+  }
+
+  async submit(request: SubmitRequest): Promise<SubmitResult> {
+    if (!request.resource) return declined('x402 needs the URL of the paid resource');
+
+    // ---- Phase 1: ask what the seller wants. Nothing is signed yet, so every
+    // ---- failure in this phase is a certain "no money moved" and is declined.
+    let choice: PaymentRequirements;
+    let required: PaymentRequired;
+    try {
+      const probe = await this.fetch(request.resource, { signal: AbortSignal.timeout(this.httpTimeoutMs) });
+      if (probe.status !== 402) return declined(`resource did not ask for payment (HTTP ${probe.status})`);
+      const header = probe.headers.get('PAYMENT-REQUIRED');
+      if (!header) return declined('402 response has no PAYMENT-REQUIRED header');
+      required = b64decode<PaymentRequired>(header);
+      if (required.x402Version !== 2) return declined(`unsupported x402 version ${required.x402Version}`);
+      const found = required.accepts.find(
+        (a) => a.scheme === 'exact' && a.network === this.network && same(a.asset, this.asset),
+      );
+      if (!found) return declined(`seller does not accept exact payments in this asset on ${this.network}`);
+      choice = found;
+    } catch (error) {
+      return declined(`could not read payment requirements: ${(error as Error).message}`);
+    }
+
+    // The policy authorised one destination and one amount. The seller does not get to change either.
+    if (!same(choice.payTo, request.destination)) {
+      return declined(`seller asks to pay ${choice.payTo}, but ${request.destination} was authorised`);
+    }
+    if (BigInt(choice.amount) !== BigInt(request.amount)) {
+      return declined(`seller asks for ${choice.amount}, but ${request.amount} was authorised`);
+    }
+    const method = choice.extra?.assetTransferMethod;
+    if (method !== undefined && method !== 'eip3009') return declined(`unsupported transfer method ${method}`);
+    const { name, version } = choice.extra ?? {};
+    if (!name || !version) return declined('seller did not supply the token EIP-712 name and version');
+
+    // ---- Phase 2: sign. Every value is derived from the reference and the intent time.
+    const intent = seconds(request.intentAt);
+    const validity = Math.min(choice.maxTimeoutSeconds, this.maxValiditySeconds);
+    const authorization = {
+      from: this.signer.address,
+      to: choice.payTo as Hex,
+      value: BigInt(choice.amount),
+      validAfter: BigInt(intent - 600),
+      validBefore: BigInt(intent + validity),
+      nonce: nonceFor(request.reference),
+    };
+    let signature: Hex;
+    try {
+      signature = await this.signer.signTypedData({
+        domain: { name, version, chainId: this.chainId, verifyingContract: this.asset },
+        types: AUTHORIZATION_TYPES,
+        primaryType: 'TransferWithAuthorization',
+        message: authorization,
+      });
+    } catch (error) {
+      return declined(`could not sign the authorisation: ${(error as Error).message}`); // nothing left this machine
+    }
+    const paymentPayload = {
+      x402Version: 2,
+      resource: required.resource,
+      accepted: choice,
+      payload: {
+        signature,
+        authorization: {
+          from: authorization.from,
+          to: authorization.to,
+          value: authorization.value.toString(),
+          validAfter: authorization.validAfter.toString(),
+          validBefore: authorization.validBefore.toString(),
+          nonce: authorization.nonce,
+        },
+      },
+    };
+
+    // ---- Phase 3: send. From here on, anything short of a transaction hash is
+    // ---- "we do not know", and is thrown so the engine records `unknown`.
+    const response = await this.fetch(request.resource, {
+      headers: { 'PAYMENT-SIGNATURE': b64encode(paymentPayload) },
+      signal: AbortSignal.timeout(this.httpTimeoutMs),
+    });
+    const settleHeader = response.headers.get('PAYMENT-RESPONSE');
+    const settle = settleHeader ? b64decode<{ success?: boolean; transaction?: string }>(settleHeader) : undefined;
+    if (response.ok && this.onDelivered) await this.onDelivered(request.reference, response);
+    if (settle?.transaction) {
+      // Covers success and `settlement_pending` alike: a transaction was broadcast.
+      // The chain confirms it during recovery; the seller's word is only `reported`.
+      return { outcome: 'accepted', providerRef: settle.transaction };
+    }
+    throw new Error(`seller answered HTTP ${response.status} without a settlement transaction`);
+  }
+
+  async getStatus(reference: string, intentAt: string): Promise<StatusResult> {
+    const nonce = nonceFor(reference);
+    const used = () => this.chain.authorizationUsed(this.asset, this.signer.address, nonce);
+    const completed: StatusResult = { status: 'completed', providerRef: `eip3009:${nonce}` };
+
+    if (await used()) return completed;
+
+    // Could it still execute? Only chain time counts, and only past the widest
+    // expiry this adapter could have signed, plus a margin.
+    const deadline = seconds(intentAt) + this.maxValiditySeconds + this.expiryMarginSeconds;
+    if ((await this.chain.latestBlockTime()) <= deadline) return { status: 'not_found' };
+
+    // Expired. Look once more AFTER reading the time, so a settlement that
+    // landed just before expiry cannot be missed between the two reads.
+    if (await used()) return completed;
+    return { status: 'failed', reason: 'authorisation expired without being used' };
+  }
+}

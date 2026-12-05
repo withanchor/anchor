@@ -1,0 +1,10 @@
+{
+  "name": "@withanchor/core",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Anchor core: transaction state machine, operational ledger, signed spending policies and the payment engine.",
+  "license": "Apache-2.0",
+  "engines": { "node": ">=22.18" },
+  "exports": { ".": "./src/index.ts" }
+}

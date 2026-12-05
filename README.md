@@ -1,0 +1,184 @@
+# Anchor
+
+Anchor is an open-source payments engine. Packages: `@withanchor/core` and `@withanchor/x402`.
+
+Prototype of the core transaction engine: a developer-signed spending policy,
+a durable record of intent, one provider call, and recovery that never pays
+twice. No provider, protocol or network is built in; each is an adapter.
+
+**Status: prototype. The tests run offline: the x402 adapter is tested against
+the official x402 seller SDK with a fake facilitator and a fake chain. Five
+manual payments have been run through x402.org on Base Sepolia with test USDC
+(one empty-wallet failure and four successes, three of them recovered after
+the buyer or the seller was killed; see `NOTES.md`). No real funds have been
+touched, and some live experiments below are still to do.**
+
+## Run it
+
+Needs Node 22.18 or newer.
+
+```bash
+npm install
+npm test         # 33 tests, all offline
+npm run demo     # the full flow against the mock provider, with a timeout and a restart
+npm run typecheck
+```
+
+`@withanchor/core` has no runtime dependencies. `@withanchor/x402` depends on
+`viem` for signing and chain reads. The official x402 and Express packages are
+dev dependencies, used by the tests and the local seller.
+
+## The invariants
+
+The state machine in `packages/core/src/state.ts` is the product. Everything else serves it.
+
+| # | Invariant | Enforced in | Test |
+|---|---|---|---|
+| I1 | A payment only moves along a listed transition | `assertTransition` | "only listed transitions are allowed" |
+| I2 | `completed`, `failed` and `rejected` are terminal | `TRANSITIONS` | "terminal states have no exits" |
+| I3 | A payment enters `submitting` at most once; the engine never re-sends | `Ledger.append`, `Ledger.apply` | "nothing leads back into submitting" |
+| I4 | `submitting` is on disk before the provider is called | `Ledger.append` (fsync), `Engine.pay` | "a crash mid-submit is recovered from disk" |
+| I5 | `unknown` is resolved only by evidence from the provider | `assertTransition` | "unknown is resolved only by a verified event" |
+| I6 | One idempotency key maps to one payment | `Engine.pay`, `Ledger.create` | "the same idempotency key never acts twice" |
+
+```
+created ──> authorized ──> submitting ──> submitted ──> completed
+   │                           │  │           │  │
+   └──> rejected               │  └──> failed <──┘
+                               └──> unknown ──> submitted | completed | failed
+                                               (verified events only)
+```
+
+## Layout
+
+| File | What it does |
+|---|---|
+| `packages/core/src/state.ts` | States, transitions, invariants. No knowledge of any provider |
+| `packages/core/src/ledger.ts` | Append-only operational ledger (JSON lines, fsync on every write, replay on start) |
+| `packages/core/src/policy.ts` | Ed25519-signed policies: signature, version, expiry, limits, allowed destinations |
+| `packages/core/src/provider.ts` | The adapter interface, including the two capabilities a real provider must prove |
+| `packages/core/src/engine.ts` | `pay()` and `recover()` |
+| `packages/core/src/adapters/mock.ts` | A fake provider with switchable faults |
+| `packages/x402/src/x402.ts` | x402 v2 adapter: `exact` scheme, EVM, EIP-3009 |
+| `packages/x402/src/chain.ts` | Reads nonce state and block time over JSON-RPC |
+| `examples/demo.ts` | The end-to-end story against the mock |
+| `examples/live/seller.ts`, `examples/live/pay.ts` | The live run on Base Sepolia (see `NOTES.md`) |
+
+## Design choices worth knowing
+
+- **Recovery asks, it never resends.** A timed-out payment becomes `unknown` and
+  is resolved by `getStatus`. There is no automatic retry of money movement and
+  no failover between providers.
+- **`not_found` is only trusted if the provider earns it.** An adapter sets
+  `capabilities.authoritativeStatus` to say that "no record" means "never
+  received". If it cannot promise that, the payment stays `unknown`.
+- **Budgets are counted conservatively.** A payment that might have moved money
+  counts as spent until a provider confirms it failed.
+- **Reported and verified are different.** Each ledger event says whether the
+  SDK observed it or the provider confirmed it.
+- **The engine holds only the developer's public key.** It can check a policy
+  but cannot create or widen one. Sign policies somewhere the agent cannot reach.
+- **Amounts are integer strings in the asset's smallest unit.** No floats.
+
+## The x402 adapter
+
+In x402 the buyer never talks to the facilitator. The buyer signs an EIP-3009
+transfer authorisation and sends it to the seller in a `PAYMENT-SIGNATURE`
+header; the seller's facilitator broadcasts it. So the engine's "provider" is
+the paid URL, and the adapter asks the **chain** what happened, not the seller.
+
+| Chain says | Engine state |
+|---|---|
+| The authorisation's nonce is used | `completed` (verified) |
+| Nonce unused, and chain time is past the expiry plus a margin | `failed` (verified): it can never execute |
+| Nonce unused, expiry not reached | stays `unknown`; ask again later |
+
+Three choices make that work after a crash:
+
+- **The nonce is derived from the payment reference** (`nonceFor`). Recovery
+  recomputes it; nothing has to be saved between signing and sending.
+- **Timestamps are derived from the ledger's intent time**, not the clock.
+- **Failure is declared on chain time**, read before the final nonce check, so
+  a settlement landing just before expiry is not missed.
+
+Other behaviour to know:
+
+- The seller's requested recipient and amount must equal what the policy
+  authorised, or nothing is signed.
+- Any failure before signing is a certain `failed`. Anything after sending that
+  lacks a transaction hash is `unknown`, including a plain rejection by the
+  seller. That payment resolves to `failed` only once the authorisation
+  expires, up to about five and a half minutes later. This is deliberately
+  conservative and slow.
+- A transaction hash from the seller makes the payment `submitted`, as a
+  `reported` event. Only the chain makes it `completed`.
+- `settlement_pending` with a transaction hash is treated as `submitted`, never
+  as failure.
+
+### What the tests prove, and what they do not
+
+`packages/x402/test/x402.test.ts` runs the adapter against the official `@x402/express`
+seller middleware on localhost. That checks the wire format, the headers and
+the EIP-712 signature against the official SDK (version 2.33.0).
+
+The facilitator and the chain in those tests are fakes written for this
+project. The tests therefore say **nothing** about how x402.org or Base Sepolia
+really behave: whether the public facilitator returns `settlement_pending`,
+how long it takes, what it does on a duplicate, or whether the token's
+`authorizationState` call works as coded in `packages/x402/src/chain.ts`.
+
+## First live run
+
+First done on 2026-12-05 (see `NOTES.md`). It needs network access and a funded test wallet, so it
+has to happen on your machine.
+
+1. Create a **new test wallet**. Never use a wallet that holds real funds.
+2. Fund it with test USDC on Base Sepolia from a faucet. It needs no ETH: the
+   facilitator pays gas.
+3. `cp .env.example .env` and fill in `EVM_PRIVATE_KEY` and `PAY_TO`. Keep
+   `.env` on your machine; it is git-ignored.
+4. Terminal one: `npm run seller`
+5. Terminal two: `npm run pay`
+
+Then run these and write down what actually happens:
+
+| Experiment | How | What to record |
+|---|---|---|
+| Normal payment | `npm run pay` | Time to `submitted`, time to `completed`, the transaction hash |
+| Restart | `npm run pay`, press Ctrl-C before it prints a result, then `npm run pay -- --recover` | Does it reach `completed` or `failed` with no second transfer? |
+| Seller dies mid-settlement | Kill the seller right after starting `npm run pay` | Does the payment settle anyway? How does recovery resolve it? |
+| Empty wallet | Pay from a wallet with no test USDC | How long until `failed`? (Expect the expiry wait.) |
+| Wrong recipient | Change `PAY_TO` for the buyer only | Should fail before signing |
+| Check on a block explorer | Look up the buyer address | Exactly one transfer per completed payment |
+
+If the token's EIP-712 version on Base Sepolia is not what the seller SDK sends
+(`USDC`, version `2`), the facilitator will reject the signature. That would
+show up as `unknown` then `failed` in the first experiment.
+
+## What this does not do yet
+
+- **Only a few live payments so far.** The normal, empty-wallet, restart and seller-dies experiments have been run once each (see `NOTES.md`). Wrong-recipient has not been run live.
+- **GET requests only** in the x402 adapter, and only the `exact` scheme with
+  EIP-3009. No Permit2, no Solana.
+- **Chain reads use the latest block**, which can be reorganised on a real
+  network. Production use should read at a finalised block.
+- **The engine process holds the wallet key** for x402. The agent must run in a
+  different process and only ask the engine to pay.
+- **One process per ledger file.** There is no file locking, so two processes
+  must not share a ledger.
+- **No policy revocation.** A policy stops by expiring or by a newer version
+  being used. A leaked policy stays valid until its expiry.
+- **No protection from the host.** Anyone who can edit this code or the ledger
+  file in the developer's environment can bypass the rules. The design guards
+  against the agent, not against the machine it runs on.
+- **No HTTP API, MCP server, hosted service or dashboard.**
+- **`submitted` payments** are resolved only when `recover()` runs; nothing
+  polls on a schedule yet.
+
+## Names and publishing
+
+Anchor is the working product name. The npm scope `@withanchor` and the GitHub
+organisation `withanchor` are intended but not yet registered, and the name has
+not been cleared by a trademark search. Every package is marked `private`, so
+nothing can be published by accident. Remove that flag only when the name is
+settled.
