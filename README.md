@@ -64,6 +64,7 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 | `packages/x402/src/chain.ts` | Reads nonce state and block time over JSON-RPC |
 | `examples/demo.ts` | The end-to-end story against the mock |
 | `examples/live/seller.ts`, `examples/live/pay.ts` | The live run on Base Sepolia (see `NOTES.md`) |
+| `examples/live/chaos.ts` | Many live payments, each with the buyer or the seller killed at a random moment, then checked against the chain |
 
 ## Design choices worth knowing
 
@@ -176,6 +177,23 @@ run; `NOTES.md` has the ledger lines, timings and transaction links.
 | Empty wallet | Pay from a wallet with no test USDC | How long until `failed`? (Expect the expiry wait.) |
 | Wrong recipient | Change `PAY_TO` for the buyer only | Should fail before signing |
 | Check on a block explorer | Look up the buyer address | Exactly one transfer per completed payment |
+
+### Many payments, killed at random
+
+```bash
+npm run chaos -- --n 30  # 30 payments, which is also the default
+```
+
+Each payment is 0.01 test USDC. For each one the harness starts a buyer
+process, waits for its intent to reach the ledger, and a random time later (up
+to 1.5 s) kills either the buyer or the seller outright. When all are done it
+stops the seller and recovers from the ledger file alone. Then it reads the
+chain: every payment's nonce, and every transfer out of the buyer since the
+run began. It reports completed, failed, paid-not-delivered, duplicates and
+lost, and exits non-zero if any ledger outcome disagrees with the chain. Each
+run writes a new ledger file, `chaos-<time>.ledger.jsonl`. The seller prints
+the facilitator's full answer to each verify and settle call, and the harness
+repeats any answer that was not a plain success.
 
 If the token's EIP-712 version on Base Sepolia is not what the seller SDK sends
 (`USDC`, version `2`), the facilitator will reject the signature. That would

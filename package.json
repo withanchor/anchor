@@ -11,7 +11,8 @@
     "typecheck": "tsc",
     "demo": "node examples/demo.ts",
     "seller": "node --env-file=.env examples/live/seller.ts",
-    "pay": "node --env-file=.env examples/live/pay.ts"
+    "pay": "node --env-file=.env examples/live/pay.ts",
+    "chaos": "node --env-file=.env examples/live/chaos.ts"
   },
   "devDependencies": {
     "@types/express": "^5.0.0",
