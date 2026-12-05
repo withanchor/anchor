@@ -103,6 +103,29 @@ const b64decode = <T>(value: string) => JSON.parse(Buffer.from(value, 'base64').
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const declined = (reason: string): SubmitResult => ({ outcome: 'declined', reason });
 
+/** Text from the seller is untrusted: keep it printable, on one line and short. */
+const quoted = (text: unknown) => String(text).replace(/[^\x20-\x7E]/g, '?').slice(0, 200);
+
+/**
+ * Why the seller says it did not settle, if it says. A refused verification
+ * comes back as `error` in a fresh PAYMENT-REQUIRED header; a failed settlement
+ * as `errorReason` in the PAYMENT-RESPONSE header.
+ */
+function refusalReason(response: Response, settle?: { errorReason?: unknown; errorMessage?: unknown }): string | undefined {
+  if (settle?.errorReason) {
+    const detail = settle.errorMessage && settle.errorMessage !== settle.errorReason ? ` (${quoted(settle.errorMessage)})` : '';
+    return quoted(settle.errorReason) + detail;
+  }
+  const header = response.headers.get('PAYMENT-REQUIRED');
+  if (!header) return undefined;
+  try {
+    const { error } = b64decode<{ error?: unknown }>(header);
+    return error ? quoted(error) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** One reference, one nonce, always. This is what makes recovery possible. */
 export function nonceFor(reference: string): Hex {
   // This prefix is part of every payment's identity. Never change it, not even
@@ -237,14 +260,22 @@ export class X402Adapter implements ProviderAdapter {
       signal: AbortSignal.timeout(this.httpTimeoutMs),
     });
     const settleHeader = response.headers.get('PAYMENT-RESPONSE');
-    const settle = settleHeader ? b64decode<{ success?: boolean; transaction?: string }>(settleHeader) : undefined;
+    const settle = settleHeader
+      ? b64decode<{ success?: boolean; transaction?: string; errorReason?: unknown; errorMessage?: unknown }>(settleHeader)
+      : undefined;
     if (response.ok && this.onDelivered) await this.onDelivered(request.reference, response);
     if (settle?.transaction) {
       // Covers success and `settlement_pending` alike: a transaction was broadcast.
       // The chain confirms it during recovery; the seller's word is only `reported`.
       return { outcome: 'accepted', providerRef: settle.transaction };
     }
-    throw new Error(`seller answered HTTP ${response.status} without a settlement transaction`);
+    // The seller's reason is written down as what we were told, and nothing
+    // more. It never decides the outcome: a seller can be wrong, lying or out
+    // of date, and only the chain says whether the money moved.
+    const reason = refusalReason(response, settle);
+    throw new Error(
+      `seller answered HTTP ${response.status} without a settlement transaction` + (reason ? `; seller's reason: ${reason}` : ''),
+    );
   }
 
   async getStatus(reference: string, intentAt: string): Promise<StatusResult> {

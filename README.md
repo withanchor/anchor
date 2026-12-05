@@ -110,6 +110,9 @@ Other behaviour to know:
   seller. That payment resolves to `failed` only once the authorisation
   expires, up to about five and a half minutes later. This is deliberately
   conservative and slow.
+- When the seller says why it refused, that reason is kept as a `reported`
+  note on the `unknown` event, cut to one short printable line. It is a record
+  of what we were told. It is never used to decide that a payment failed.
 - A transaction hash from the seller makes the payment `submitted`, as a
   `reported` event. Only the chain makes it `completed`.
 - Once recovery has marked a payment `completed`, the adapter finds the token

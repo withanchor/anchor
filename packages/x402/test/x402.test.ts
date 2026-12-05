@@ -70,7 +70,7 @@ class FakeChain implements ChainReader {
   }
 }
 
-type Mode = 'ok' | 'hang_after_execute' | 'hang_before_execute' | 'pending';
+type Mode = 'ok' | 'hang_after_execute' | 'hang_before_execute' | 'pending' | 'refuse' | 'settle_fails';
 
 /** Stands in for x402.org. Checks the signature for real; settles on the fake chain. */
 class FakeFacilitator {
@@ -86,8 +86,13 @@ class FakeFacilitator {
   async getSupported() {
     return { kinds: [{ x402Version: 2, scheme: 'exact', network: NETWORK }], extensions: [], signers: {} };
   }
+  /** What `refuse` mode tells the seller. The real facilitator refused an empty wallet at this step. */
+  refuseReason = 'insufficient_funds';
+
   async verify(payload: any, requirements: any) {
     this.verifyCalls += 1;
+    this.lastPayload = payload;
+    if (this.mode === 'refuse') return { isValid: false, invalidReason: this.refuseReason, payer: payload.payload.authorization.from };
     const { signature, authorization } = payload.payload;
     const isValid = await verifyTypedData({
       address: authorization.from,
@@ -112,6 +117,9 @@ class FakeFacilitator {
     this.lastPayload = payload;
     const auth: Auth = payload.payload.authorization;
     if (this.mode === 'hang_before_execute') return new Promise<never>(() => {});
+    if (this.mode === 'settle_fails') {
+      return { success: false, errorReason: 'insufficient_funds', errorMessage: 'transfer amount exceeds balance', transaction: '', network: NETWORK, payer: auth.from };
+    }
     const transaction = this.chain.execute(auth);
     if (this.mode === 'hang_after_execute') return new Promise<never>(() => {});
     if (this.mode === 'pending') {
@@ -155,6 +163,7 @@ after(() => {
 
 beforeEach(() => {
   facilitator.mode = 'ok';
+  facilitator.refuseReason = 'insufficient_funds';
   facilitator.verifyCalls = 0;
   facilitator.settleCalls = 0;
   chain.transfers = 0;
@@ -308,6 +317,62 @@ test('facilitator times out BEFORE broadcasting: stays unknown until expiry, the
   assert.equal(payment.state, 'failed');
   assert.equal(payment.history.at(-1)!.source, 'verified');
   assert.equal(chain.transfers, 0);
+});
+
+test("the seller's refusal reason is recorded as a reported note, and does not decide the outcome", async () => {
+  const { engine } = setup();
+  facilitator.mode = 'refuse';
+  const { payment, reason } = await engine.pay(request(), policy());
+
+  assert.equal(payment.state, 'unknown', 'a refusal after sending is not proof that nothing moved');
+  const told = payment.history.at(-1)!;
+  assert.equal(told.source, 'reported');
+  assert.match(told.note!, /HTTP 402 without a settlement transaction; seller's reason: insufficient_funds/);
+  assert.match(reason!, /insufficient_funds/);
+
+  await engine.recover();
+  assert.equal(payment.state, 'unknown', 'the reason must not be used to declare failure');
+
+  chain.now += 300 + 30 + 1;
+  await engine.recover();
+  assert.equal(payment.state, 'failed');
+  assert.equal(payment.history.at(-1)!.source, 'verified');
+  assert.equal(payment.history.at(-1)!.note, 'authorisation expired without being used');
+  assert.equal(chain.transfers, 0);
+});
+
+test('a seller that claims a refusal while the payment in fact settles is not believed', async () => {
+  const { engine } = setup();
+  facilitator.mode = 'refuse';
+  const { payment } = await engine.pay(request(), policy());
+  assert.match(payment.history.at(-1)!.note!, /insufficient_funds/);
+
+  // The signed authorisation reached the seller. Suppose it is broadcast anyway.
+  chain.execute(facilitator.lastPayload!.payload.authorization);
+  await engine.recover();
+  assert.equal(payment.state, 'completed');
+  assert.equal(chain.transfers, 1);
+});
+
+test('a failed settlement reports its reason too, and stays unknown until the chain decides', async () => {
+  const { engine } = setup();
+  facilitator.mode = 'settle_fails';
+  const { payment } = await engine.pay(request(), policy());
+  assert.equal(payment.state, 'unknown');
+  assert.match(payment.history.at(-1)!.note!, /seller's reason: insufficient_funds \(transfer amount exceeds balance\)/);
+  await engine.recover();
+  assert.equal(payment.state, 'unknown');
+});
+
+test("the seller's reason is untrusted text: it is kept printable, on one line and short", async () => {
+  const { engine } = setup();
+  facilitator.mode = 'refuse';
+  facilitator.refuseReason = 'line one\nline two\u0000' + 'x'.repeat(500);
+  const { payment } = await engine.pay(request(), policy());
+  const note = payment.history.at(-1)!.note!;
+  assert.match(note, /seller's reason: line one\?line two\?x+$/);
+  assert.ok(!/[^\x20-\x7E]/.test(note));
+  assert.ok(note.length < 300);
 });
 
 test('a late settlement just before expiry is still found', async () => {
