@@ -18,7 +18,8 @@
     "find": "node examples/live/find.ts",
     "wallet:mainnet": "node examples/live/new-mainnet-wallet.ts",
     "policy": "node packages/cli/src/main.ts policy",
-    "ledger": "node packages/cli/src/main.ts ledger"
+    "ledger": "node packages/cli/src/main.ts ledger",
+    "signer": "node --disable-sigusr1 packages/signer/src/main.ts"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

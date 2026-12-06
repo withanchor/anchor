@@ -131,6 +131,12 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 | `packages/x402/src/chain.ts` | Reads nonce state and block time over JSON-RPC, after checking the endpoint is the right chain. At the finalised block where funds are real |
 | `packages/cli/src/policy.ts` | `policy create` and `policy show`. The only code that reads the signing key |
 | `packages/cli/src/ledger.ts` | `ledger check <file>`: the command around `checkLedger` |
+| `packages/signer/src/seal.ts`, `keystore.ts` | A secret sealed under a passphrase (scrypt, AES-256-GCM). The wallet keystore, which holds the wallet key and, under the same seal, the public key rules must be signed by. The sealed rule key |
+| `packages/signer/src/journal.ts` | The signer's own count: one authenticated line for each signature given, on disk before the signature is made |
+| `packages/signer/src/decide.ts` | Whether an authorisation may be signed: the pinned key, the rule, the hard caps and the totals, through the engine's own three checks. Signs nothing |
+| `packages/signer/src/signer.ts`, `http.ts` | Decide, count, then sign, and the listener on 127.0.0.1 that a payment server asks |
+| `packages/signer/src/client.ts` | What a payment server holds in place of a key: a signer for the x402 adapter that asks the separate signer |
+| `packages/signer/src/commands.ts`, `prompt.ts`, `main.ts` | `signer init` and `signer start`. Both need a person at a terminal; neither takes a passphrase from anywhere else. The design is in `docs/signer.md` |
 | `packages/mcp/src/service.ts` | The payment server's work: quote, pay under the signed rule, recover on start and on a timer |
 | `packages/mcp/src/tools.ts` | The two tools, `quote` and `pay`, and the checks on their input |
 | `packages/mcp/src/stdio.ts` | MCP over standard input and output, written out by hand for two tools |

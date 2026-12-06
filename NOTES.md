@@ -4419,3 +4419,151 @@ from was the code they meant and the passphrase was not observed.
   doing the work chose the passphrase, the run would show nothing.
 - **Typing a passphrase at a real terminal cannot be tested by the suite.**
   Tests will inject the prompt.
+
+## 2026-12-06 — Step 6.2: the signer package
+
+The design of step 6.1, built: `packages/signer` (`@withanchor/signer`). It
+is a package and two commands. Nothing uses it yet: the payment server
+still holds its own key until the next task. Nothing here touched a network.
+
+**What there is**
+
+| Part | What it does |
+|---|---|
+| `seal.ts` | A secret under a passphrase: scrypt (N = 2^17) and AES-256-GCM. A file that asks for less work is refused before any is done. A passphrase has a floor of 14 characters |
+| `keystore.ts` | The wallet keystore: the wallet key and, under the same seal, the public key rules must be signed by. Once opened it can sign and cannot say what the key is. Also the sealed rule key |
+| `journal.ts` | The count. One line for each signature, each with a MAC chained to the line before, under a key sealed in the keystore |
+| `decide.ts` | The eleven checks of the design, as a function that signs nothing |
+| `signer.ts` | Decide, count, sign, in that order |
+| `http.ts` | The listener on 127.0.0.1 |
+| `client.ts` | A signer for the x402 adapter that asks the separate signer |
+| `commands.ts`, `prompt.ts`, `main.ts` | `npm run signer -- init` and `npm run signer` |
+
+**Tests first**
+
+Three test files, 44 tests. On the first run none could load: there was no
+package.
+
+The plan's nine, and where each is tested:
+
+| The plan's test | How |
+|---|---|
+| Wrong recipient refused | Asked over the listener. Nothing signed, nothing counted |
+| Amount above the rule refused | The same, and an amount of zero |
+| Expired rule refused | And one that is not valid yet |
+| Rule signed by another key refused | And a rule edited after signing, two ways |
+| Swapped public key file has no effect on a running signer | The file is swapped while the signer runs, and stays swapped while it is started again from the folder that holds it. A rule signed by the swapped key is refused both times |
+| Total holds after the ledger is deleted | Through the engine and the x402 adapter against the local seller. Two payments use up the rule. The ledger is deleted. The engine, counting nothing, lets a third through to the adapter; the signer refuses it; the payment ends `failed`, the seller is sent nothing and the chain shows two transfers |
+| Hard caps hold whatever the rule says | A rule that allows 1.00 a payment and 100.00 in total, on a network with real funds: 0.100001 is refused, and with 2.00 counted, so is 0.000001, under that rule and under another |
+| No terminal means no start | In-process, and as a real process with its input piped: exit code 2, nothing asked, nothing made, for `init`, `start` and no command at all |
+| The key never appears in logs or errors | Every answer, log line and journal line of a run through a signature and six kinds of refusal is searched for the wallet key in hex and base64 and for the journal key. So is a run where the signing itself fails with the key in its error text |
+
+Added beyond the plan: an authorisation valid for too long, or already
+expired; a network not on the list; a test keystore asked for a network
+with real funds and the other way round; another wallet's `from`; a nonce
+asked for twice; an older version of a rule after a newer one; a rule for
+another asset; the count on disk before the key is used; a count that
+cannot be written; thirteen bodies that are not signing requests; requests
+as a web page would send them; the client's refusals; the sealed file
+(wrong passphrase, five edits, too little work, a short passphrase, never
+written over); the journal (edited, a line removed, reordered, added,
+another keystore's, an unfinished last line); `init` and `start` with the
+person stood in for.
+
+**No test signs anything for a network with real funds.** Where such a
+network is named, the wallet handed to the signer fails the test if it is
+asked to sign, and only refusals are asked for. That the caps would allow
+a small payment there is tested on the decision function alone, which
+holds no key.
+
+**All 44 passed on their first run with the code in place.** That is not
+evidence that they test anything, so fourteen lines of the signer were
+changed one at a time and the tests run against each:
+
+| Change | Caught |
+|---|---|
+| The rule's signature is not checked | yes |
+| No limit on how long an authorisation lives | yes |
+| A nonce can be signed twice | yes |
+| The hard caps are not checked | yes |
+| A test keystore signs on a network with real funds | yes |
+| The key is used before the count is written | yes |
+| Any `Host` is accepted | yes |
+| A request with an `Origin` is accepted | yes |
+| A journal line's MAC is not checked | no, at first |
+| A journal line's sequence number is not checked | no |
+| A sealed file may ask for less work | yes |
+| The public part of a sealed file is not authenticated | yes |
+| Anything typed starts from zero when the count is missing | yes |
+| No terminal is needed | yes |
+
+The two that were not caught were checks that overlapped. The MAC was
+compared and then the whole line was compared with one rebuilt from the
+right MAC, so the first comparison could go and nothing changed. The line
+is now compared with one rebuilt from the MAC it carries, and the two
+checks say different things. The sequence number is covered by the chain:
+a line out of place has the wrong MAC whatever its number says. That check
+stays as it is and is redundant.
+
+**Where the code differs from the design**
+
+- The design lists `seal.ts`, `prompt.ts`, `keystore.ts`, `journal.ts`,
+  `decide.ts`, `signer.ts`, `http.ts`, `client.ts`, `main.ts`. The commands
+  are in `commands.ts`, so that a test can stand in for the terminal, and
+  `main.ts` is the few lines that hand them the real one.
+- `init` makes the empty count with the keystore. A missing count at start
+  is then never the ordinary case, and the signer can say so plainly. To
+  start from zero a person types the words "start from zero"; `y` does not
+  do it.
+- A sealed file may ask for more work than the constant, up to eight times,
+  so that the constant can be raised later without stranding old files.
+- The client gives up on the signer after 5 seconds.
+- `.gitignore` names the signer's three files, for a keystore someone puts
+  inside the project with `--dir`.
+
+**What surprised me**
+
+- How little code the checks are. `decide.ts` is mostly three calls into
+  the core. The files around it, which keep a secret and a count, are
+  several times its size.
+- That the journal entries had to be dressed as payments to be counted.
+  The core's checks take a list of payments. A journal line has an amount,
+  an asset and a rule id, and the rest of a payment is filled in with
+  values that mean nothing. It works and it is ten lines. It is the cost of
+  changing nothing in the core, and it is written down in the design as
+  considered.
+- The workspace link. A new package under `packages/` is not importable by
+  name until `npm install` has linked it, and that changes the lock file.
+  It was run offline.
+
+**Limits, stated plainly**
+
+- **Nothing uses the signer yet.** The payment server still reads a wallet
+  key from its environment. That is task 6.3.
+- **Typing a passphrase at a real terminal is not tested.** The suite
+  stands in for the person. The code that reads keystrokes with nothing
+  echoed has been run by nobody yet.
+- **A count put back to an earlier copy opens.** There is a test that shows
+  it, named as a limit. The start banner shows the count so that a person
+  can notice.
+- **A signature whose signing failed after it was counted stays counted.**
+  So does one whose answer never reached the caller.
+- **The opened wallet key is in the process's memory as an ordinary
+  string**, inside the signing library. It is not wiped and cannot be.
+- **The debugger check reads the start options and `NODE_OPTIONS`.** It
+  does not stop a debugger attached by other means.
+- **`--real-funds` exists and has not been used.** A keystore for real
+  funds can be made. No test makes one that signs, and no such keystore
+  exists.
+- **One wallet for each signer, one signer for each keystore.** Two
+  signers on one keystore would be two writers on one count; nothing stops
+  that yet.
+
+**How the suite was run**
+
+Other work was under way in `bench/` in the same folder while this task
+was finished, with tests of its own not yet passing. So the typecheck and
+the full suite were run on a copy: the last commit with this task's files
+over it. Typecheck clean; 342 tests, 338 pass, none fail, 4 skipped. Three
+of the four are tests that need a git checkout, which the copy is not; they
+pass in the real folder. The fourth is the one that was skipped before.

@@ -21,3 +21,8 @@ polygon.ledger.jsonl
 ethereum.ledger.jsonl
 # Held for a moment by a payment server while it counts the total across those ledgers.
 real-funds.lock
+# The signer keeps these outside the project by default. Named here for a keystore someone puts inside it with --dir.
+*.keystore.json
+*.sealed.json
+signatures.journal.jsonl
+signatures.journal.jsonl.torn

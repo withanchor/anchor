@@ -1,0 +1,200 @@
+/**
+ * The decision: may this authorisation be signed?
+ *
+ * A function of what it is given and nothing else. It reads no file, uses no
+ * key and signs nothing, so it can be asked about anything, a network with
+ * real funds included, without anything happening.
+ *
+ * The rule's meaning and the hard caps are not written again here. The three
+ * checks that carry them are the engine's own, from `@withanchor/core`:
+ * `verifyPolicy`, `checkHardCaps` and `evaluate`. What they count is the
+ * signer's journal, handed to them in the shape they take.
+ *
+ * The request names no signing domain and no type. The one thing that can
+ * be signed is a transfer authorisation on the token of a network in the
+ * fixed list, and the domain is that list's.
+ */
+import type { KeyObject } from 'node:crypto';
+import { getAddress } from 'viem';
+import { checkHardCaps, evaluate, verifyPolicy, type Payment, type PaymentRequest, type SignedPolicy } from '@withanchor/core';
+import { networkWithId, type X402Network } from '@withanchor/x402';
+import type { JournalEntry, NewEntry } from './journal.ts';
+
+type Hex = `0x${string}`;
+
+/**
+ * The longest an authorisation may stay usable, in seconds, counted from the
+ * signer's clock. A signature is a cheque: this bounds how long one can be
+ * held. A constant, not a setting. An authorisation can outlive its rule by
+ * at most this long.
+ */
+export const MAX_AUTHORIZATION_SECONDS = 600;
+
+export interface SignRequest {
+  /** The network's id, for example `eip155:84532`. */
+  network: string;
+  authorization: { from: string; to: string; value: string; validAfter: string; validBefore: string; nonce: string };
+  rule: SignedPolicy;
+}
+
+export interface DecideContext {
+  /** The wallet this signer signs as. */
+  address: string;
+  /** The public key rules must be signed by: the one sealed in the keystore. */
+  pinned: KeyObject;
+  /** Whether the keystore is for real funds. */
+  realFunds: boolean;
+  now: Date;
+  /** Every signature given so far. */
+  entries: readonly JournalEntry[];
+}
+
+/** What is to be signed, once allowed: the six values, the network whose token domain it is signed in, and the line to count first. */
+export interface Allowed {
+  allowed: true;
+  network: X402Network;
+  message: { from: Hex; to: Hex; value: bigint; validAfter: bigint; validBefore: bigint; nonce: Hex };
+  entry: NewEntry;
+}
+
+export type SignDecision = Allowed | { allowed: false; reason: string };
+
+const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+const UINT = /^(0|[1-9]\d{0,77})$/;
+const NONCE = /^0x[0-9a-fA-F]{64}$/;
+const isUnits = (value: unknown) => typeof value === 'string' && /^\d{1,78}$/.test(value);
+const isText = (value: unknown) => typeof value === 'string' && value.length > 0 && value.length <= 200;
+
+/**
+ * Read a request body. Returns what is wrong with it, in a few words, if it
+ * is not a signing request. Fields it does not know are ignored: nothing a
+ * caller adds reaches what is signed.
+ */
+export function parseRequest(body: unknown): SignRequest | { problem: string } {
+  const problem = (what: string) => ({ problem: what });
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return problem('the request is not an object');
+  const { network, authorization, rule } = body as Record<string, unknown>;
+  if (!isText(network)) return problem('network is missing');
+
+  if (typeof authorization !== 'object' || authorization === null) return problem('authorization is missing');
+  const auth = authorization as Record<string, unknown>;
+  if (typeof auth.from !== 'string' || !ADDRESS.test(auth.from)) return problem('authorization.from is not an address');
+  if (typeof auth.to !== 'string' || !ADDRESS.test(auth.to)) return problem('authorization.to is not an address');
+  for (const name of ['value', 'validAfter', 'validBefore'] as const) {
+    if (typeof auth[name] !== 'string' || !UINT.test(auth[name])) return problem(`authorization.${name} is not a whole number written as text`);
+  }
+  if (typeof auth.nonce !== 'string' || !NONCE.test(auth.nonce)) return problem('authorization.nonce is not 32 bytes');
+
+  // The same shape a policy file must have. See `readSignedPolicy` in the core.
+  const file = rule as { policy?: Record<string, unknown>; signature?: unknown } | null;
+  const policy = typeof file === 'object' && file !== null ? file.policy : undefined;
+  const wellFormed =
+    typeof policy === 'object' &&
+    policy !== null &&
+    isText(file!.signature) &&
+    isText(policy.id) &&
+    typeof policy.version === 'number' &&
+    isText(policy.agentId) &&
+    isText(policy.asset) &&
+    isUnits(policy.maxPerPayment) &&
+    isUnits(policy.maxTotal) &&
+    Array.isArray(policy.allowedDestinations) &&
+    policy.allowedDestinations.every(isText) &&
+    isText(policy.notBefore) &&
+    isText(policy.expiresAt);
+  if (!wellFormed) return problem('rule is not a signed rule');
+
+  return {
+    network: network as string,
+    authorization: {
+      from: auth.from,
+      to: auth.to,
+      value: auth.value as string,
+      validAfter: auth.validAfter as string,
+      validBefore: auth.validBefore as string,
+      nonce: auth.nonce.toLowerCase(),
+    },
+    rule: rule as SignedPolicy,
+  };
+}
+
+/** A journal entry in the shape the core's checks count: a payment that may have moved money. */
+function counted(entry: JournalEntry): Payment {
+  return {
+    id: entry.nonce,
+    request: { idempotencyKey: entry.nonce, agentId: '', destination: entry.to, amount: entry.value, asset: entry.asset },
+    // A signature given is money that may move. It is never taken off the count.
+    state: 'submitting',
+    policyId: entry.policyId,
+    policyVersion: entry.policyVersion,
+    delivered: false,
+    submissions: 1,
+    history: [],
+  };
+}
+
+const no = (reason: string): SignDecision => ({ allowed: false, reason });
+
+/** Every check, in order. The first that fails is the reason. */
+export function decide(request: SignRequest, context: DecideContext): SignDecision {
+  const { authorization: auth, rule } = request;
+  const { policy } = rule;
+
+  // The network: one on the fixed list, and of this keystore's kind.
+  const network = networkWithId(request.network);
+  if (!network) return no(`network ${request.network.slice(0, 40).replace(/[^\x21-\x7e]/g, '?')} is not one this signer signs on`);
+  if (network.realFunds && !context.realFunds) return no(`${network.name} has real funds, and this keystore is for test networks`);
+  if (!network.realFunds && context.realFunds) return no(`${network.name} is a test network, and this keystore is for real funds`);
+
+  if (auth.from.toLowerCase() !== context.address.toLowerCase()) return no('the authorisation is from another wallet than this signer holds');
+
+  // The rule: signed by the pinned key, not older than one already used, and in its time.
+  let highest = 0;
+  for (const entry of context.entries) if (entry.policyId === policy.id && entry.policyVersion > highest) highest = entry.policyVersion;
+  const valid = verifyPolicy(rule, context.pinned, context.now, highest);
+  if (!valid.allowed) return no(valid.reason);
+  if (policy.asset !== network.token.label) return no(`the rule is for the asset ${policy.asset.slice(0, 20)}, and ${network.name} pays in ${network.token.label}`);
+
+  // How long the signature could be held.
+  const now = Math.floor(context.now.getTime() / 1000);
+  const validBefore = BigInt(auth.validBefore);
+  if (validBefore <= BigInt(now)) return no('the authorisation has already expired');
+  if (validBefore > BigInt(now + MAX_AUTHORIZATION_SECONDS)) return no(`the authorisation would be valid for longer than ${MAX_AUTHORIZATION_SECONDS} seconds`);
+
+  // One nonce, one signature.
+  if (context.entries.some((entry) => entry.nonce.toLowerCase() === auth.nonce.toLowerCase())) return no('this nonce has been signed before');
+
+  // The amount and the recipient, as the engine would check them, against what this signer has counted.
+  const to = getAddress(auth.to.toLowerCase());
+  const asked: PaymentRequest = { idempotencyKey: auth.nonce, agentId: policy.agentId, destination: to, amount: BigInt(auth.value).toString(), asset: policy.asset };
+  const others = context.entries.map(counted);
+  const capped = checkHardCaps(network, asked, others);
+  if (!capped.allowed) return no(capped.reason);
+  const within = evaluate(policy, asked, others);
+  if (!within.allowed) return no(within.reason);
+
+  return {
+    allowed: true,
+    network,
+    message: {
+      from: getAddress(context.address.toLowerCase()),
+      to,
+      value: BigInt(auth.value),
+      validAfter: BigInt(auth.validAfter),
+      validBefore,
+      nonce: auth.nonce.toLowerCase() as Hex,
+    },
+    entry: {
+      network: network.id,
+      realFunds: network.realFunds,
+      asset: policy.asset,
+      payer: getAddress(context.address.toLowerCase()),
+      to,
+      value: asked.amount,
+      validBefore: Number(validBefore),
+      nonce: auth.nonce.toLowerCase(),
+      policyId: policy.id,
+      policyVersion: policy.version,
+    },
+  };
+}
