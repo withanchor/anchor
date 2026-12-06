@@ -3656,3 +3656,99 @@ clean.
 - **Nothing here has run against a real seller,** as before.
 - **A partial file looks like any other file.** Only the answer and the
   ledger say it is incomplete; the file's name does not.
+
+## 2026-12-06 — Step 5.1: a naive payer, to have something to compare with
+
+The claim to be measured in this step is that Anchor does not pay twice.
+A count of zero means little without a payer that does pay twice under the
+same faults. This entry is that payer, and one test of it.
+
+**What it is**
+
+`bench/naive.ts` does what a simple x402 client loop does. It asks the
+seller what it wants, has the official x402 client (`@x402/core/client`
+with the exact EVM scheme from `@x402/evm`) sign a payment, sends it and
+reads the answer. If that does not end in an answer, it starts again from
+the top, up to three times. It keeps no record of any kind. The official
+client draws a new random nonce for every payment it signs, so nothing in
+the loop had to be written to make each attempt a new payment: that is what
+the stock client does.
+
+It is a process of its own, run by the benchmark and by nothing else. No
+package exports it, it exports nothing itself, and it only knows Base
+Sepolia: the client is given that one network, and the file refuses to
+start if a wallet for real funds is in its environment.
+
+**Test first**
+
+Three tests in `bench/test/naive.test.ts`. On the first run the file could
+not load, because the three modules it imports did not exist. That is the
+only failure there was to show: the payer is new, so there was no earlier
+behaviour for a test to fail against.
+
+| Test | After |
+|---|---|
+| No fault: one life of the payer, one transfer, to the seller's address, of the price | passes |
+| The process dies after sending, before the response: two lives, the first killed and silent; two transfers for one intended payment, each of the price, with two different nonces; the payer's own word names the second transfer only | passes |
+| No package's manifest or source names the benchmark, and `bench/naive.ts` exports nothing | passes |
+
+**How the kill is made**
+
+The payer is a real process and the kill is a real kill, from outside.
+The seller, the fake facilitator and the fake chain live in the test's own
+process. The facilitator settles the payment on the fake chain and then,
+before it answers the seller, kills the payer and waits until it is gone.
+So the kill always lands after the money has moved and before the payer has
+read a byte of the answer. Nothing is timed.
+
+A small supervisor then does the one thing the benchmark assumes of
+whatever runs a payer in real use: a job that died is run again. It hands
+nothing from one life to the next. The second life of the naive payer knows
+nothing of the first, pays, and reports one payment.
+
+**Changed**
+
+- `bench/naive.ts`: the payer.
+- `bench/world.ts`: the local world. One fake chain, with the JSON-RPC
+  endpoint from the adapter's test helpers in front of it, and one or more
+  lanes: a lane is one seller with its own facilitator, used by one payer
+  process at a time, so a fault can be aimed at one payment and a transfer
+  can be put down to the payment that caused it without asking the payer.
+  Chain time follows the machine's clock and can be moved forward.
+- `bench/supervisor.ts`: runs a payer process, kills it where it says it
+  is waiting, and starts it again when it has died.
+- `package.json`, `tsconfig.json`: `npm test` and the typecheck take in
+  `bench/`.
+
+Nothing in `packages/` changed.
+
+`npm test`: 268 tests, 267 pass, one skipped as before. The typecheck is
+clean.
+
+**What surprised me**
+
+- The baseline needed no cleverness. About twenty lines around the
+  official client pay twice. The second transfer is not a bug in that
+  client: a new nonce for each signed payment is right for a client that
+  remembers nothing.
+- A payer process takes about a second to start on this machine, nearly
+  all of it loading modules. Two hundred payments for each payer, with a
+  new process for every life, is several hundred starts. The runner in the
+  next task has to run payments side by side or it will take ten minutes.
+  That is why the world has lanes.
+- Ending the payer with `process.exit` straight after a fetch aborted Node
+  on Windows, with an assertion in libuv, as it had in the payment server.
+  The payer now ends by running out of work.
+
+**Limits, stated plainly**
+
+- **The kill is placed, not drawn.** It lands after settlement every time,
+  because the facilitator does the killing. A kill at a random moment would
+  often land before the payment was sent and cost nothing. This test shows
+  that the double payment happens when the kill falls in that window, not
+  how often it would.
+- **The facilitator and the chain are fakes.** The fake chain takes any
+  unused nonce, as the token contract does. Nothing here says what the
+  x402.org facilitator does with two payments in a row.
+- **Three attempts and no pause between them** is one choice of simple
+  loop among many. A loop with more attempts pays more often, not less.

@@ -10,5 +10,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["packages/*/src", "packages/*/test", "examples"]
+  "include": ["packages/*/src", "packages/*/test", "examples", "bench"]
 }

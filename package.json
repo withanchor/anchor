@@ -7,7 +7,7 @@
   "engines": { "node": ">=22.18" },
   "workspaces": ["packages/*"],
   "scripts": {
-    "test": "node --test packages/*/test/*.test.ts",
+    "test": "node --test packages/*/test/*.test.ts bench/test/*.test.ts",
     "typecheck": "tsc",
     "demo": "node examples/demo.ts",
     "seller": "node --env-file=.env examples/live/seller.ts",
