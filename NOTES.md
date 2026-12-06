@@ -3188,3 +3188,157 @@ a ledger without writing it behaves as in the entry above.
   open the ledger again; for the payment server that means a restart.
 - **The short write is made to happen by replacing the write call in the
   test.** No disk was filled.
+
+## 2026-12-06 — Step 4: the first payment with real funds, on Base
+
+One payment, 0.005 USDC, from the agent's side of the payment server to a
+real seller on Base mainnet. It went through once, the content came back,
+and the chain confirms it at a finalised block. As everywhere in this
+notebook, the wallet, the transaction hash, the block and the clock times
+are left out; times are relative to the moment the intent was recorded.
+
+**Before it**
+
+- The developer lifted the "test networks only" rule for this one path: the
+  payment server, the real-funds environment file, a listed network, a
+  signed rule, the hard caps. Tests, the demo and the live scripts stay on
+  test networks.
+- The developer funded the wallet with a few USDC on Base and chose the
+  seller: the third of the three quoted in step 3.5,
+  `https://pro-api.coingecko.com/api/v3/x402/onchain/search/pools`, asked
+  with `?query=weth`.
+- A rule was signed for it with a key of its own, not the test key:
+  `pol_first-real-payment`, version 1, that recipient only, 0.005 USDC per
+  payment, 0.50 in total, one hour.
+
+**The stop**
+
+The real server was started once and asked for a quote, nothing else. It
+said what it would spend from and under what limits, then quoted:
+
+```
+wallet <address> on base-mainnet (eip155:8453), REAL FUNDS, ledger …base-mainnet.ledger.jsonl
+rule pol_first-real-payment, version 1: up to 0.005 USDC per payment, 0.5 USDC in total, to 0x110c…b784, until <one hour after signing>
+hard caps on base-mainnet: 0.1 USDC per payment, 2 USDC in total. No rule or setting raises them
+that total is one total across every network with real funds; 0 USDC of it is counted on the others so far
+the RPC endpoint is base-mainnet and can be read at the finalized block; outcomes are decided there, which trails the head by minutes
+no payments left open by an earlier run
+serving the tools quote and pay
+```
+
+Quote: 0.005 USDC (5000 units) to
+`0x110cdBba7FE6434Ec4CE3464CC523942ad6Fb784`, `eip155:8453`, the listed
+USDC contract, x402 version 2. The same as in step 3.5. The server was
+stopped, and the developer was shown the price and the recipient and asked.
+The answer was yes, for one payment.
+
+**The payment**
+
+The server was started again and driven over stdio as an MCP client drives
+it: `initialize`, `quote`, then `pay` with `max_amount` "0.005", once. The
+small client that did this is kept outside the repository. It will not run
+if the ledger already holds a payment, it stops if the quote is not exactly
+the price and recipient that were approved, and it has no retry.
+
+```
++0.000 s   created                    reported
++0.023 s   created -> authorized      reported  pol_first-real-payment v1
++0.028 s   authorized -> submitting   reported  x402, valid for 60 s
++4.873 s   delivery                   reported
++4.887 s   submitting -> submitted    reported  <transaction hash>
++14 min 21 s   submitted -> completed   verified  eip3009:<nonce>
+```
+
+`pay` answered `submitted`, `delivered: true`, the transaction hash, and the
+content: JSON, a list of WETH pools, cut at the server's limit of 16 kB
+(`content_truncated: true`).
+
+**Checked on the chain, by reading only**
+
+| Asked | Found |
+|---|---|
+| Did the transaction succeed | Yes |
+| What moved in it | One `Transfer` event in all: USDC, from the wallet to the approved recipient, 5000 units |
+| Whose authorisation was used | One `AuthorizationUsed` event, the wallet's |
+| The wallet's USDC, one block before and in the block | Down by exactly 5000 units |
+| Who sent the transaction and paid the gas | The seller's facilitator. The wallet holds no ETH and has never sent a transaction, before or after |
+
+**Recovery**
+
+The server that paid was stopped two seconds after `pay` answered, with the
+payment `submitted`. It was then started twice more, and no tool was called
+either time.
+
+| Run | What the server said | What it wrote |
+|---|---|---|
+| Second start, left up | "1 payment(s) left open by an earlier run; asking the chain before serving". It read `submitted` on 50 passes, 15 s apart, then `completed` | One event: `submitted -> completed`, verified, 14 min 21 s after the intent |
+| Third start | "no payments left open by an earlier run" | Nothing. Seven events before, seven after |
+
+After the third start the finalised block was past the payment's block,
+and the wallet's balance read at the finalised block was the balance after
+the payment. No lock file and no side file were left behind.
+
+Against the plan for this step:
+
+| Wanted | Got |
+|---|---|
+| Exactly one transfer on chain, right amount, right recipient | Yes |
+| The wallet's balance down by exactly the price | Yes, 5000 units, and no gas |
+| Recovery runs once more and sends nothing | Yes |
+| The ledger shows completed | Yes, verified |
+| With the transaction hash | As the seller reported it. Not as a verified fact; see below |
+| And the delivery status | Yes, reported |
+
+**Surprises**
+
+- **The ledger did not get the verified transaction hash.** After a
+  payment completes, recovery looks for the transaction that used its
+  nonce, in the token's own `AuthorizationUsed` events, and records the
+  hash as a verified fact. Both later starts tried and recorded nothing.
+  Run by hand through the same chain reader, with the requests counted: 14
+  block reads were answered and `eth_getLogs` was refused four times out of
+  four, HTTP 429, "request limit reached". So the ledger holds the hash as
+  the seller reported it, and the completion as the chain confirmed it by
+  nonce, and nothing that joins the two. They were joined by hand: the
+  receipt of that hash holds the `AuthorizationUsed` event with exactly
+  that nonce. The lookup is tried again at every start.
+- **The public endpoint that answers block reads does not answer log
+  searches, at least today.** The completion does not need them. The hash
+  does.
+- **Finality took about a quarter of an hour,** in line with what was read
+  earlier. In blocks it was several thousand: they were coming about five a
+  second.
+- **One event, two log lines.** A timer pass that joins a recovery run
+  already going logs the same result, so "is completed" appeared twice for
+  one event on disk.
+- **The block's stamp is 2.3 s later than the seller's answer** by this
+  machine's clock. Not explained.
+
+**Changed, and why**
+
+Nothing in the code. This entry, and the ledger of the real network, which
+is not in the repository.
+
+**Limits, stated plainly**
+
+- **One payment to one seller proves one path.** The success path, on one
+  network, with a seller that answered within five seconds. Nothing went
+  wrong, so nothing about timeouts, declines or a crash was shown with real
+  funds. Those are shown on the test network and in the tests.
+- **The content was cut.** The seller sent more than the server passes on.
+  What the agent got is the first 16 kB of a JSON document, which does not
+  parse as it stands. Paid and delivered, and still not all of what was
+  bought.
+- **The rule was signed on the same machine that paid, in the same
+  sitting.** The signing key was not in the payment server's process, but
+  it was within reach of whoever ran it. In this run the rule wrote down
+  the developer's decision; it was not a control out of the payer's reach.
+  The hard caps are in the code and were.
+- **The check that the wallet sent nothing else leans on the balance.** A
+  search of the wallet's transfers over a range of blocks was refused by
+  the public endpoint (HTTP 429). The balance before and after, and the
+  one event in the transaction, are what was read.
+- **The client that drove the server is not in the repository.** It called
+  the same two tools an MCP client calls, over the same stdio protocol, at
+  the developer's go-ahead. The server registered with the agent's own
+  client stays on the test network.
