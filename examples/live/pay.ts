@@ -9,6 +9,10 @@
  *                                        before anything is signed or sent
  *
  * The restart test: run with --crash-after-intent, then with --recover.
+ *
+ * This script holds the test wallet's key itself, from .env, and makes its
+ * own rule: it shows the engine and recovery. It does not use the separate
+ * signer, and no rule a signer enforces protects that key.
  */
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { privateKeyToAccount } from 'viem/accounts';

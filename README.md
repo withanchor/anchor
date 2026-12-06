@@ -1,6 +1,6 @@
 # Anchor
 
-Anchor is an open-source payments engine. Packages: `@withanchor/core`, `@withanchor/x402`, `@withanchor/cli` and `@withanchor/mcp`.
+Anchor is an open-source payments engine. Packages: `@withanchor/core`, `@withanchor/x402`, `@withanchor/cli`, `@withanchor/signer` and `@withanchor/mcp`.
 
 Prototype of the core transaction engine: a developer-signed spending policy,
 a durable record of intent, one provider call, and recovery that never pays
@@ -145,18 +145,19 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 | `packages/x402/src/find.ts` | `find()`: lists payable services from a Bazaar discovery endpoint, filtered by network and maximum price. Signs nothing |
 | `packages/x402/src/networks.ts` | The networks the adapter pays on: chain ID, token contract and its signing domain, public endpoint. A fixed list |
 | `packages/x402/src/chain.ts` | Reads nonce state and block time over JSON-RPC, after checking the endpoint is the right chain. At the finalised block where funds are real |
-| `packages/cli/src/policy.ts` | `policy create` and `policy show`. The only code that reads the signing key |
+| `packages/cli/src/policy.ts` | `policy create`, `policy seal-key` and `policy show`. The only code that opens the sealed signing key, and only with a passphrase typed at a terminal |
 | `packages/cli/src/ledger.ts` | `ledger check <file>`: the command around `checkLedger` |
 | `packages/signer/src/seal.ts`, `keystore.ts` | A secret sealed under a passphrase (scrypt, AES-256-GCM). The wallet keystore, which holds the wallet key and, under the same seal, the public key rules must be signed by. The sealed rule key |
 | `packages/signer/src/journal.ts` | The signer's own count: one authenticated line for each signature given, on disk before the signature is made |
 | `packages/signer/src/decide.ts` | Whether an authorisation may be signed: the pinned key, the rule, the hard caps and the totals, through the engine's own three checks. Signs nothing |
 | `packages/signer/src/signer.ts`, `http.ts` | Decide, count, then sign, and the listener on 127.0.0.1 that a payment server asks |
-| `packages/signer/src/client.ts` | What a payment server holds in place of a key: a signer for the x402 adapter that asks the separate signer |
+| `packages/signer/src/client.ts`, `fingerprint.ts` | What a payment server holds in place of a key: a signer for the x402 adapter that asks the separate signer. All of this package that a payment server loads |
 | `packages/signer/src/commands.ts`, `prompt.ts`, `main.ts` | `signer init` and `signer start`. Both need a person at a terminal; neither takes a passphrase from anywhere else. The design is in `docs/signer.md` |
 | `packages/mcp/src/service.ts` | The payment server's work: quote, pay under the signed rule, recover on start and on a timer |
 | `packages/mcp/src/tools.ts` | The two tools, `quote` and `pay`, and the checks on their input |
 | `packages/mcp/src/stdio.ts` | MCP over standard input and output, written out by hand for two tools |
-| `packages/mcp/src/config.ts` | Settings from the environment. Networks with real funds have a wallet variable of their own and a fixed ledger each |
+| `packages/mcp/src/signer.ts` | The server's link to the separate signer: what the adapter signs through, and the check made before every payment |
+| `packages/mcp/src/config.ts` | Settings from the environment. No key is among them, and a wallet key in the environment stops the server. Networks with real funds have a fixed ledger each |
 | `packages/mcp/src/responses.ts` | Keeps every paid response on disk, whole, under a name the seller has no say in |
 | `packages/mcp/src/ledgers.ts` | The ledger of each network with real funds, the reading of the others' so that the hard cap total is one total, and the lock that lets one server count it at a time |
 | `packages/mcp/src/serve.ts`, `main.ts` | The server from start to end, and the entry point that says where those ledgers are kept |
@@ -215,20 +216,38 @@ npm run policy -- show --policy .anchor/policy.json --public-key .anchor/public-
 ```
 
 Amounts are whole numbers of the asset's smallest unit: USDC has six decimal
-places, so `10000` is 0.01 USDC. `create` writes three files, by default
-under `.anchor/`, which is git-ignored:
+places, so `10000` is 0.01 USDC.
+
+**Signing a rule takes a person.** `create` asks for the rule passphrase at
+a terminal, with nothing shown, and takes it from nowhere else: no option,
+variable or file supplies one. Run from a script, through a pipe or by an
+agent's tool, it stops before it has asked, signed or written anything.
+
+`create` writes three files:
 
 | File | What it is | Who needs it |
 |---|---|---|
-| `signing-key.pem` | The developer's Ed25519 private key. Made the first time, reused after that, never rewritten | Only `policy create`. Keep it away from the agent and from the payment server (`--signing-key` puts it wherever you like) |
-| `public-key.pem` | The matching public key | The payment server |
-| `policy.json` | The rule and its signature | The payment server |
+| `rule-key.sealed.json` | The developer's Ed25519 signing key, sealed under the passphrase (scrypt, AES-256-GCM). Made the first time, reused after that, never rewritten | Only `policy create`, and only with the passphrase. By default it is kept outside the project, in your own state folder beside the signer's files (`%LOCALAPPDATA%\Anchor\signer` on Windows, `$XDG_STATE_HOME/anchor/signer` or `~/.local/state/anchor/signer` elsewhere). `--signing-key` puts it wherever you like |
+| `public-key.pem` | The matching public key. By default under `.anchor/`, which is git-ignored | The payment server |
+| `policy.json` | The rule and its signature. By default under `.anchor/` | The payment server, which sends it to the signer with every request |
+
+`create` prints the fingerprint of the key it signed with. The signer prints
+the fingerprint of the key it obeys when it starts. A rule is of use only if
+the two are the same, so compare them.
+
+A signing key in plain text is refused. An earlier version of this command
+wrote one, as `.anchor/signing-key.pem`, and whoever can read that file can
+sign a rule. Seal it under a passphrase with
+`npm run policy -- seal-key --from .anchor/signing-key.pem`. That leaves the
+plain file where it is; delete it yourself once the sealed key has signed a
+rule.
 
 Each new rule for the same id gets the next version number, and once a
 version has been used for a payment every older one is refused. `show` prints
 the limits, the recipients and the expiry, and checks the signature when it
-is given the public key. It has no option that takes the signing key. Neither
-command prints the key, and the loader a server uses
+is given the public key. It has no option that takes the signing key and
+needs nobody at a terminal. No command prints the key or the passphrase, and
+the loader a server uses
 (`loadPolicyForStart`) refuses a private key handed to it in place of the
 public one.
 
@@ -272,19 +291,29 @@ ledger's delivery line records the size, the hash and whether it was all of
 it, and none of the content. None of this touches the payment: its state is
 what it would have been.
 
-The server holds the wallet key and the signed rule. It does not hold the
-signing key, has no tool that shows, creates, changes or widens a rule, and
-refuses any input beyond the two above. It refuses to start if the rule is
-expired, edited, signed by another key, older than a version already used, or
-if it is told where the signing key is. On start it asks the chain about
-every payment an earlier run left open, and only then serves. It asks again
-on a timer.
+The server holds the signed rule and no key. The wallet key is held by a
+separate signer (the next section), and the server asks it for each
+signature. The server does not hold the signing key either, has no tool that
+shows, creates, changes or widens a rule, and refuses any input beyond the
+two above. It refuses to start if the rule is expired, edited, signed by
+another key, older than a version already used, if it is told where the
+signing key is, or if there is a wallet key in its environment. On start it
+asks the chain about every payment an earlier run left open, and only then
+serves. It asks again on a timer.
 
 ```bash
+# You, at a terminal: sign a rule, then start the signer and leave it running.
 npm run policy -- create --asset USDC --max-per-payment 10000 --max-total 50000 \
                          --destination 0xRecipient --expires-in 1h
-node --env-file=.env packages/mcp/src/main.ts
+npm run signer
+
+# The server. Its env file is its own, and has no key in it.
+node --env-file=.env.server packages/mcp/src/main.ts
 ```
+
+`.env.server` holds the settings in the table below and nothing else. It is
+not `.env`: that file holds the test wallet's key for the example scripts,
+and a server started from it does not start.
 
 To try it against something, the local seller (`npm run seller`) has two
 paid pages: `http://localhost:4021/report` at 0.01 test USDC and
@@ -297,8 +326,7 @@ Settings, from the environment (`.env.example` lists them):
 | Variable | Meaning |
 |---|---|
 | `ANCHOR_NETWORK` | The network, by name: `base-sepolia` (the default), or one with real funds from the list under "Networks". Anything else is refused at start |
-| `EVM_PRIVATE_KEY` | The paying wallet on the test network. A test wallet only |
-| `EVM_PRIVATE_KEY_MAINNET` | The paying wallet on a network with real funds, and only there. See "Real funds have their own files" |
+| `ANCHOR_SIGNER_URL` | Where the signer listens. Default `http://127.0.0.1:4025`. Only `http://127.0.0.1:<port>` is accepted: the signer is on this machine |
 | `POLICY_FILE` | The signed rule |
 | `POLICY_PUBLIC_KEY_FILE` | The developer's public key |
 | `LEDGER_PATH` | The ledger file on the test network. Default `mcp.ledger.jsonl`. Refused where funds are real: there the ledger is not a setting |
@@ -307,16 +335,94 @@ Settings, from the environment (`.env.example` lists them):
 | `MAX_CONTENT_BYTES` | The largest paid response handed back inline. Default 16384. A larger one is kept in a file and described |
 | `MAX_RESPONSE_BYTES` | The most of a paid response read and kept at all. Default 10485760. Reading stops there |
 
+`EVM_PRIVATE_KEY` and `EVM_PRIVATE_KEY_MAINNET` are not settings of the
+server. With either set it does not start, on any network.
+
 To connect an MCP client, register a server that runs over standard input and
-output with the command `node`, the arguments `--env-file=<path to .env>` and
+output with the command `node`, the arguments `--env-file=<path to .env.server>` and
 `<path to packages/mcp/src/main.ts>`, and absolute paths in the settings.
 Standard output carries the protocol only; the server's log goes to standard
 error and never contains a key.
 
 The protocol layer is written out in `packages/mcp/src/stdio.ts` and is not
-taken from an SDK, so the process that holds the wallet key depends only on
-the engine, the adapter and `viem`. The tests drive it with the official MCP
-client SDK, which is a dev dependency.
+taken from an SDK, so the server depends only on the engine, the adapter, the
+signer's client and `viem`. The tests drive it with the official MCP client
+SDK, which is a dev dependency.
+
+## The signer
+
+`@withanchor/signer` is a separate process that holds the wallet key. The
+payment server holds none. For each payment it sends the signer six values
+(from, to, amount, the two times and the nonce) and the signed rule, and is
+given a signature or a refusal with the reason.
+
+```bash
+npm run signer -- init     # once: makes a wallet, seals it, and seals the rule's public key with it
+npm run signer             # asks for the wallet passphrase, then signs until you stop it with Ctrl-C
+```
+
+Both need you at a terminal, and neither takes a passphrase or a key from an
+option, a variable or a file. Start the signer yourself, in a terminal of
+your own, and not from the program the agent runs in. Nothing restarts it: a
+restart needs you. The design, and what was considered and left out, is in
+`docs/signer.md`.
+
+What it checks on every request, whoever sends it:
+
+- **The rule is signed by the key sealed in its keystore.** That key was put
+  there when the keystore was made, from the sealed rule key and never from
+  a public key file. No file, setting or request changes it; replacing
+  `public-key.pem` changes nothing, now or after a restart.
+- **The rule allows it:** the recipient, the amount, the dates, and no older
+  version of a rule than one already used.
+- **The totals, from its own count.** It keeps a journal of every signature
+  it has given, written to disk before the signature is made, and counts
+  from that and not from a ledger. Deleting or replacing a ledger makes no
+  room. A signature once given is counted for good, whatever became of the
+  payment.
+- **The hard caps**, where funds are real.
+- **The authorisation itself:** from its own wallet, on a network from the
+  fixed list, valid for ten minutes at most, with a nonce it has not signed
+  before. It builds what it signs from the six values and its own network
+  list. It never signs a message it was handed.
+
+What the payment server does with the answer:
+
+| The signer | `pay` |
+|---|---|
+| Is running and the rule allows the payment | Pays |
+| Is not running, obeys another key than the server's public key file, or holds a wallet for the other kind of network | `not_paid`, with the reason. The seller is not asked for anything, and nothing is recorded or signed |
+| Refuses, goes away after that check, or does not answer within 5 seconds | The payment ends `failed`, with the reason. The signature never reached the server, so nothing was sent and no money moved |
+
+`quote` needs no signer, and nor does recovery, which reads the chain.
+
+Its files are kept outside the project by default, in your own state folder
+(the same one as the sealed rule key): `wallet.keystore.json`,
+`rule-key.sealed.json` and `signatures.journal.jsonl`. `--dir` moves them.
+The keystore is sealed, so a copy of it is a backup that gives nothing away
+without the passphrase. Nobody can recover a lost passphrase.
+
+**What this protects, and what it does not.** The rule holds from the moment
+a person starts the signer until it stops, provided the code it started from
+was the code they meant and the passphrase was not observed. An agent that
+can read and write every file in the project and call the signer cannot sign
+a rule or widen one, cannot have another public key accepted, cannot get a
+signature outside a rule signed by the sealed key or beyond the hard caps,
+cannot make room in a total by deleting ledgers, and finds the wallet key in
+no file and no variable.
+
+It still can: spend what the rule allows, through `pay` or by asking the
+signer itself (that is counted, and leaves no ledger entry); use any signed
+rule that has not expired, not only the one the server was started with; use
+up the budget or stop the signer; guess at a passphrase for as long as it
+likes, from a copy of a sealed file; change the code the next signer a
+person starts will run; and watch a passphrase being typed. The last three
+are closed by running the signer as another user or on another machine, or
+by confining the agent, and by nothing in this repository.
+
+The example scripts (`npm run pay`, `npm run chaos`, the benchmark) do not
+use the signer. They build the adapter with the test wallet's key from
+`.env`, to show the engine and recovery, and no rule protects that key.
 
 ## Networks
 
@@ -490,35 +596,33 @@ the networks with real funds have their own:
 
 | | Test network | Networks with real funds |
 |---|---|---|
-| Env file | `.env` | `.env.mainnet` |
-| Wallet variable | `EVM_PRIVATE_KEY` | `EVM_PRIVATE_KEY_MAINNET` |
+| Wallet | A test keystore, in the signer. It never signs where funds are real | A keystore made with `signer init --real-funds`. It signs where funds are real and nowhere else. None has been made |
 | Ledger | `LEDGER_PATH`, default `mcp.ledger.jsonl` | always `<network name>.ledger.jsonl` at the root of this repository, for example `arbitrum-one.ledger.jsonl` |
 | Lock | none | `real-funds.lock` in the same place, there only while a server counts the total |
 
-- A server asked for a network with real funds with `EVM_PRIVATE_KEY` set
-  does not start: that is the test env file. A server on the test network
-  with `EVM_PRIVATE_KEY_MAINNET` set does not start either. Loading both
-  files at once is refused on every network.
+- A server with `EVM_PRIVATE_KEY` or `EVM_PRIVATE_KEY_MAINNET` in its
+  environment does not start, on any network. It holds no key; the signer
+  does.
 - Where funds are real `LEDGER_PATH` is refused. The ledger's name and place
   are fixed in code, so no setting can point the server at an empty ledger
   and start the 2.00 total again. On the test network a ledger may not take
   one of those names.
-- One wallet variable serves all six networks, because an address is the
-  same on each. `ANCHOR_NETWORK` in `.env.mainnet` says which one a server
-  pays on; change that line, or name the network when starting the server,
-  to pay on another. Nothing else in the file changes.
+- One keystore for real funds serves all six networks, because an address
+  is the same on each. `ANCHOR_NETWORK` in the server's env file says which
+  one it pays on.
 - `.env.mainnet` and each of those ledgers are git-ignored, by name as well
   as by pattern, and a test checks it.
 
-`npm run wallet:mainnet` makes the wallet: it generates a key, writes it to
-`.env.mainnet` under `EVM_PRIVATE_KEY_MAINNET`, and prints the address and
-nothing else. It will not replace a wallet that is already there, write into
-a test env file, or write into a file git is not ignoring. There is no other
-copy of the key. Start the server where funds are real with:
-
-```
-node --env-file=.env.mainnet packages/mcp/src/main.ts
-```
+**Nothing can be paid where funds are real at the moment.** The one real
+payment so far was made by a server that read its wallet key from
+`.env.mainnet`, which `npm run wallet:mainnet` writes. A server no longer
+starts from a file with a key in it. To pay with such a wallet again, a
+person has to seal its key into a keystore for real funds
+(`npm run signer -- init --import --real-funds`, with the key typed at the
+prompt) and take it out of the env file. That has not been done, and nothing
+in this repository does it. `npm run wallet:mainnet` still makes a wallet
+and prints only its address; it will not replace one that is already there,
+write into a test env file, or write into a file git is not ignoring.
 
 ## The x402 adapter
 
@@ -629,7 +733,8 @@ has to happen on your machine.
 2. Fund it with test USDC on Base Sepolia from a faucet. It needs no ETH: the
    facilitator pays gas.
 3. `cp .env.example .env` and fill in `EVM_PRIVATE_KEY` and `PAY_TO`. Keep
-   `.env` on your machine; it is git-ignored.
+   `.env` on your machine; it is git-ignored. These scripts hold the test
+   wallet's key themselves and do not use the signer.
 4. Terminal one: `npm run seller`
 5. Terminal two: `npm run pay`
 
@@ -680,9 +785,10 @@ anything is signed.
   `failed`, which the chain confirmed. Why the facilitator did that is not
   known.
 - **Older ledger entries name no paying wallet.** A payment recorded before
-  the payer was stored is checked against the wallet the adapter holds now,
-  so recover those with the key that made them. This has been tested offline
-  only, not in a live run.
+  the payer was stored is checked against the wallet the adapter holds now.
+  In the payment server that is the wallet the signer signs as, once the
+  signer has answered, so recover those with a signer that holds the wallet
+  that made them. Tested offline only, and not through the signer.
 - **GET requests only** in the x402 adapter, and only the `exact` scheme with
   EIP-3009. No Permit2, no Solana.
 - **Without a hash from the seller, the transaction hash may never be
@@ -701,9 +807,32 @@ anything is signed.
   endpoints were read and sellers on each were asked for a price, but
   nothing has been signed or paid on any of them. The public endpoints
   belong to other people and can change their limits or go away.
-- **The engine process holds the wallet key** for x402. The agent must run in a
-  different process and only ask the engine to pay. The payment server
-  (`@withanchor/mcp`) is that process.
+- **The signer and the agent share an account.** The payment server holds no
+  wallet key; the signer does, sealed, and checks every request itself. That
+  holds from the moment a person starts the signer until it stops, provided
+  the code it started from was the code they meant and the passphrase was
+  not observed. An agent with a shell under the same operating-system user
+  can change the code the next start runs, arrange to watch a passphrase
+  being typed, or read the signer's memory where the system allows it.
+  Running the signer as another user or on another machine closes that, and
+  nothing here does it for you.
+- **No live payment has gone through the signer.** It has been tested
+  offline, with the person at the terminal stood in for. A passphrase has
+  been typed at a real terminal by nobody yet.
+- **Nothing can be paid where funds are real** until a person seals that
+  wallet's key into a keystore by hand. See "Real funds have their own
+  files".
+- **A signature asked of the signer directly leaves no ledger entry.** It is
+  within the rule and the signer counts it, but there is no record of what
+  was bought, no recovery and no delivery. The signer's journal is then the
+  only record.
+- **The signer's count can be set back at its next start.** A journal put
+  back to an earlier copy still opens, and a missing one can be started from
+  zero by a person who types that they mean it. The start shows the count so
+  that a person can notice. A running signer is not affected.
+- **The example scripts hold a wallet key.** `npm run pay`, `npm run chaos`
+  and the benchmark read the test wallet's key from `.env` and sign with it
+  themselves. No rule a signer enforces protects that key.
 - **A repeated `pay` call is a new payment.** The `pay` tool takes a URL and a
   maximum and makes up its own idempotency key each time. An agent that
   calls it again after an answer it did not like, or after its own timeout,
@@ -716,14 +845,15 @@ anything is signed.
   cannot tell a payment that went through from one that did not.
 - **The payment server is a prototype.** Standard input and output only,
   networks from a fixed list (Base Sepolia by default; one payment has been
-  made where funds are real), one asset (USDC), a wallet key in an
-  environment file, and no authentication of whoever is on the other end of
-  the pipe. It fetches whatever URL it is given, and what it hands back is
+  made where funds are real), one asset (USDC), and no authentication of
+  whoever is on the other end of the pipe. It fetches whatever URL it is given, and what it hands back is
   the seller's text, untrusted.
 - **One process per ledger file.** There is no file locking, so two processes
   must not share a ledger.
 - **No policy revocation.** A policy stops by expiring or by a newer version
-  being used. A leaked policy stays valid until its expiry.
+  being used. A leaked policy stays valid until its expiry. To the signer,
+  every signed rule that has not expired is a grant, not only the one the
+  server was started with.
 - **No protection from the host.** Anyone who can edit this code or the ledger
   file in the developer's environment can bypass the rules. The design guards
   against the agent, not against the machine it runs on.

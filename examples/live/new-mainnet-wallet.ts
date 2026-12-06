@@ -9,6 +9,11 @@
  * never printed or logged, and there is no other copy of it: no recovery
  * phrase, no backup. It signs nothing and sends nothing.
  *
+ * A payment server does not start from the file this writes: the server
+ * takes no wallet key. To pay with this wallet, a person seals its key into
+ * a signer keystore for real funds (`npm run signer -- init --import
+ * --real-funds`, typed at the prompt) and removes it from the file.
+ *
  *   node examples/live/new-mainnet-wallet.ts            writes .env.mainnet here
  *   node examples/live/new-mainnet-wallet.ts <file>     writes that file
  *

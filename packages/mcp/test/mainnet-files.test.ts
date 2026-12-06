@@ -1,9 +1,13 @@
 /**
- * Networks with real funds have their own files: their own env file, their
- * own wallet variable and, each of them, one ledger that is not a setting.
- * The test network's files do not start a server on one of them, and the
- * other way round. "Mainnet" in the names below is Base mainnet, the first of
- * them; the others are held to the same.
+ * Networks with real funds have their own files: their own env file and,
+ * each of them, one ledger that is not a setting. The test network's files
+ * do not start a server on one of them, and the other way round. "Mainnet"
+ * in the names below is Base mainnet, the first of them; the others are held
+ * to the same.
+ *
+ * The payment server holds no wallet key on any network: a separate signer
+ * does. Either wallet variable in a server's environment stops it, and the
+ * file the wallet script writes is no longer one a server starts from.
  *
  * Nothing in this file signs or sends anything on mainnet. Every key here is
  * generated for the run, lives in a temporary file or a child process's
@@ -26,7 +30,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { Ledger, signPolicy, TORN_SUFFIX } from '@withanchor/core';
 import { NETWORKS, networkNamed } from '@withanchor/x402';
 import { FakeRpc } from '@withanchor/x402/testing';
-import { ConfigError, countedOnOtherNetworks, HOME, ledgerNameFor, loadConfig, realFundsLedgers, RESPONSES_FOLDER, walletFromEnv } from '../src/index.ts';
+import { ConfigError, countedOnOtherNetworks, HOME, ledgerNameFor, loadConfig, realFundsLedgers, RESPONSES_FOLDER } from '../src/index.ts';
 
 const REPO = join(import.meta.dirname, '..', '..', '..');
 const MAIN = join(import.meta.dirname, '..', 'src', 'main.ts');
@@ -45,6 +49,8 @@ const seller = privateKeyToAccount(generatePrivateKey()).address;
 const KEY_SHAPED = /[0-9a-fA-F]{64}/;
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const tmp = (prefix: string) => mkdtempSync(join(tmpdir(), prefix));
+/** Where no signer listens. No server started here reaches a signer a person may be running. */
+const NO_SIGNER = 'http://127.0.0.1:9';
 const hasGit = spawnSync('git', ['-C', REPO, 'rev-parse', '--is-inside-work-tree'], { encoding: 'utf8' }).stdout?.trim() === 'true';
 
 /** The real files, as they were before this file ran. */
@@ -125,10 +131,17 @@ test('the wallet script output contains an address and no key', () => {
   assert.ok(!/^\s*EVM_PRIVATE_KEY\s*=/m.test(text), 'the test wallet\'s variable is not in a mainnet file');
   assert.equal(text.match(/EVM_PRIVATE_KEY_MAINNET=/g)!.length, 1);
 
-  // The file it wrote starts a configuration that is mainnet, with that wallet.
+  // The file names mainnet. A payment server does not start from it: it holds
+  // a wallet key, and the server takes none. The refusal does not quote it.
   const env = Object.fromEntries(text.split('\n').filter((line) => /^[A-Z_]+=/.test(line)).map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
   assert.equal(env.ANCHOR_NETWORK, 'base-mainnet');
-  assert.ok(walletFromEnv(env, MAINNET).address === made.stdout.trim());
+  const f = files();
+  assert.throws(() => loadConfig({ ...env, POLICY_FILE: f.policyFile, POLICY_PUBLIC_KEY_FILE: f.publicKeyFile }, dir), (error: Error) => {
+    assert.ok(error instanceof ConfigError);
+    assert.match(error.message, /^EVM_PRIVATE_KEY_MAINNET is set\. The payment server holds no wallet key/);
+    assert.ok(!error.message.includes(key.slice(2)), 'the refusal quoted the key');
+    return true;
+  });
 });
 
 test('the wallet script never replaces a wallet, and never writes into a test-network file', () => {
@@ -249,13 +262,13 @@ test('the mainnet env file and the ledger of every network with real funds are i
 // The settings
 // ---------------------------------------------------------------------------
 
-test('on mainnet the wallet has its own variable and the ledger is not a setting', () => {
+test('on mainnet the ledger is not a setting, and no wallet variable is taken on any network', () => {
   const f = files();
   const home = tmp('home-');
   const mainnetKey = generatePrivateKey();
   const testKey = generatePrivateKey();
   const base = { POLICY_FILE: f.policyFile, POLICY_PUBLIC_KEY_FILE: f.publicKeyFile };
-  const mainnet = { ...base, ANCHOR_NETWORK: 'base-mainnet', EVM_PRIVATE_KEY_MAINNET: mainnetKey };
+  const mainnet = { ...base, ANCHOR_NETWORK: 'base-mainnet' };
   const noKey = (error: Error) => {
     assert.ok(error instanceof ConfigError);
     assert.ok(!error.message.includes(mainnetKey.slice(2)) && !error.message.includes(testKey.slice(2)), 'a refusal quoted a key');
@@ -265,34 +278,27 @@ test('on mainnet the wallet has its own variable and the ledger is not a setting
   // The ledger: one fixed file, in a place no setting chooses.
   const config = loadConfig(mainnet, home);
   assert.equal(config.ledgerPath, join(home, 'base-mainnet.ledger.jsonl'));
-  assert.deepEqual(Object.keys(config).sort(), ['ledgerPath', 'maxContentBytes', 'maxResponseBytes', 'network', 'policyFile', 'publicKeyFile', 'recoverEveryMs', 'responsesDir', 'rpcUrl']);
-  assert.ok(!JSON.stringify(config).includes(mainnetKey.slice(2)), 'the configuration carries no key');
+  assert.deepEqual(Object.keys(config).sort(), ['ledgerPath', 'maxContentBytes', 'maxResponseBytes', 'network', 'policyFile', 'publicKeyFile', 'recoverEveryMs', 'responsesDir', 'rpcUrl', 'signerUrl']);
+  assert.ok(!KEY_SHAPED.test(JSON.stringify(config)), 'the configuration carries no key');
   for (const path of ['other.ledger.jsonl', join(home, 'fresh.ledger.jsonl'), join(home, 'base-mainnet.ledger.jsonl'), join(home, 'mainnet.ledger.jsonl')]) {
     assert.throws(() => loadConfig({ ...mainnet, LEDGER_PATH: path }, home), /LEDGER_PATH is set.*not a setting/, path);
   }
 
-  // The wallet: from EVM_PRIVATE_KEY_MAINNET, and from nowhere else.
-  assert.ok(walletFromEnv(mainnet, MAINNET).address === privateKeyToAccount(mainnetKey).address);
-  assert.throws(() => walletFromEnv({ ...base, ANCHOR_NETWORK: 'base-mainnet' }, MAINNET), /EVM_PRIVATE_KEY_MAINNET is not set/);
-  assert.throws(() => walletFromEnv({ ...mainnet, EVM_PRIVATE_KEY_MAINNET: '0x1234' }, MAINNET), noKey);
-  // The test wallet's key is never used on mainnet, even if it is the only one there.
-  assert.throws(() => walletFromEnv({ ...base, EVM_PRIVATE_KEY: testKey }, MAINNET), noKey);
+  // The wallet: there is none here. A wallet variable stops the server where
+  // funds are real, whichever of the two it is and whatever it holds.
+  const testnet = { ...base };
+  for (const settings of [mainnet, testnet]) {
+    assert.throws(() => loadConfig({ ...settings, EVM_PRIVATE_KEY_MAINNET: mainnetKey }, home), /EVM_PRIVATE_KEY_MAINNET is set\. The payment server holds no wallet key/);
+    assert.throws(() => loadConfig({ ...settings, EVM_PRIVATE_KEY_MAINNET: mainnetKey }, home), noKey);
+    assert.throws(() => loadConfig({ ...settings, EVM_PRIVATE_KEY: testKey }, home), /EVM_PRIVATE_KEY is set\. The payment server holds no wallet key/);
+    assert.throws(() => loadConfig({ ...settings, EVM_PRIVATE_KEY: testKey }, home), noKey);
+    assert.throws(() => loadConfig({ ...settings, EVM_PRIVATE_KEY: testKey, EVM_PRIVATE_KEY_MAINNET: mainnetKey }, home), noKey);
+    assert.throws(() => loadConfig({ ...settings, EVM_PRIVATE_KEY_MAINNET: '0x1234' }, home), /EVM_PRIVATE_KEY_MAINNET is set/);
+  }
 
-  // The test wallet's variable in a mainnet environment stops the server, with or without the mainnet one.
-  assert.throws(() => loadConfig({ ...mainnet, EVM_PRIVATE_KEY: testKey }, home), /EVM_PRIVATE_KEY is set/);
-  assert.throws(() => loadConfig({ ...mainnet, EVM_PRIVATE_KEY: testKey }, home), noKey);
-  assert.throws(() => loadConfig({ ...base, ANCHOR_NETWORK: 'base-mainnet', EVM_PRIVATE_KEY: testKey }, home), /EVM_PRIVATE_KEY is set/);
-
-  // And the other way round: the mainnet wallet's variable stops a test-network server.
-  const testnet = { ...base, EVM_PRIVATE_KEY: testKey };
-  assert.throws(() => loadConfig({ ...testnet, EVM_PRIVATE_KEY_MAINNET: mainnetKey }, home), /EVM_PRIVATE_KEY_MAINNET is set/);
-  assert.throws(() => loadConfig({ ...testnet, EVM_PRIVATE_KEY_MAINNET: mainnetKey }, home), noKey);
-  assert.throws(() => walletFromEnv({ ...base, EVM_PRIVATE_KEY_MAINNET: mainnetKey }, TESTNET), noKey);
-
-  // On the test network nothing changed: the ledger is a setting, and the wallet is EVM_PRIVATE_KEY.
+  // On the test network the ledger is still a setting.
   assert.equal(loadConfig({ ...testnet, LEDGER_PATH: 'somewhere.ledger.jsonl' }, home).ledgerPath, 'somewhere.ledger.jsonl');
   assert.equal(loadConfig(testnet, home).ledgerPath, 'mcp.ledger.jsonl');
-  assert.ok(walletFromEnv(testnet, TESTNET).address === privateKeyToAccount(testKey).address);
   // The ledger names of the networks with real funds are not available to it, nor the name the mainnet ledger once had.
   const taken = [...REAL_FUNDS.map(ledgerNameFor), OLD_MAINNET_LEDGER];
   for (const name of taken) {
@@ -302,7 +308,7 @@ test('on mainnet the wallet has its own variable and the ledger is not a setting
   }
 });
 
-test('every network with real funds has a ledger of its own, takes the mainnet wallet variable, and refuses the test network\'s files', () => {
+test('every network with real funds has a ledger of its own, and takes no wallet variable', () => {
   const f = files();
   const home = tmp('home-');
   const mainnetKey = generatePrivateKey();
@@ -312,7 +318,7 @@ test('every network with real funds has a ledger of its own, takes the mainnet w
 
   const paths = new Set<string>();
   for (const network of REAL_FUNDS) {
-    const env = { ...base, ANCHOR_NETWORK: network.name, EVM_PRIVATE_KEY_MAINNET: mainnetKey };
+    const env = { ...base, ANCHOR_NETWORK: network.name };
     const config = loadConfig(env, home);
     assert.equal(config.network, network);
     assert.equal(config.rpcUrl, network.rpcUrl);
@@ -323,11 +329,10 @@ test('every network with real funds has a ledger of its own, takes the mainnet w
     for (const path of ['fresh.ledger.jsonl', join(home, ledgerNameFor(network)), join(home, ledgerNameFor(MAINNET))]) {
       assert.throws(() => loadConfig({ ...env, LEDGER_PATH: path }, home), /LEDGER_PATH is set.*not a setting/, `${network.name}: ${path}`);
     }
-    // One wallet, the same on each: from EVM_PRIVATE_KEY_MAINNET and nowhere else.
-    assert.ok(walletFromEnv(env, network).address === privateKeyToAccount(mainnetKey).address, network.name);
-    assert.throws(() => walletFromEnv({ ...base, EVM_PRIVATE_KEY: testKey }, network), ConfigError, network.name);
-    assert.throws(() => loadConfig({ ...env, EVM_PRIVATE_KEY: testKey }, home), /EVM_PRIVATE_KEY is set/, network.name);
-    assert.throws(() => loadConfig({ ...base, ANCHOR_NETWORK: network.name, EVM_PRIVATE_KEY: testKey }, home), /EVM_PRIVATE_KEY is set/, network.name);
+    // No wallet on any of them: either variable stops the server.
+    assert.throws(() => loadConfig({ ...env, EVM_PRIVATE_KEY_MAINNET: mainnetKey }, home), /EVM_PRIVATE_KEY_MAINNET is set\. The payment server holds no wallet key/, network.name);
+    assert.throws(() => loadConfig({ ...env, EVM_PRIVATE_KEY: testKey }, home), /EVM_PRIVATE_KEY is set\. The payment server holds no wallet key/, network.name);
+    assert.throws(() => loadConfig({ ...env, EVM_PRIVATE_KEY: testKey }, home), ConfigError, network.name);
   }
   assert.equal(paths.size, REAL_FUNDS.length, 'no two networks share a ledger');
 
@@ -407,17 +412,18 @@ test('what the other networks with real funds have counted is read from their le
 // The real process
 // ---------------------------------------------------------------------------
 
-test('the server refuses to start on mainnet using the testnet env file', async () => {
+test('the server refuses to start from an env file that holds a wallet key, on any network', async () => {
   const f = files();
   const rpc = await deadRpc();
   const testKey = generatePrivateKey();
   const ledgerPath = join(f.dir, 'test.ledger.jsonl');
-  // A test-network env file, as .env.example lays it out.
+  // The server's own env file on the test network: its settings, and no key.
+  const serverEnvFile = join(f.dir, '.env.server');
+  const serverSettings = [`ANCHOR_SIGNER_URL=${NO_SIGNER}`, `POLICY_FILE=${f.policyFile}`, `POLICY_PUBLIC_KEY_FILE=${f.publicKeyFile}`, `LEDGER_PATH=${ledgerPath}`, `RPC_URL=${rpc}`, ''].join('\n').replaceAll('\\', '/');
+  writeFileSync(serverEnvFile, serverSettings);
+  // The env file of the test scripts, as .env.example lays it out: the same, and a test wallet's key.
   const testEnvFile = join(f.dir, '.env');
-  writeFileSync(
-    testEnvFile,
-    [`EVM_PRIVATE_KEY=${testKey}`, `PAY_TO=${seller}`, `POLICY_FILE=${f.policyFile}`, `POLICY_PUBLIC_KEY_FILE=${f.publicKeyFile}`, `LEDGER_PATH=${ledgerPath}`, `RPC_URL=${rpc}`, ''].join('\n').replaceAll('\\', '/'),
-  );
+  writeFileSync(testEnvFile, `EVM_PRIVATE_KEY=${testKey}\nPAY_TO=${seller}\n${serverSettings}`);
   const start = (envFiles: string[], more: Record<string, string> = {}) =>
     spawnSync(process.execPath, [...envFiles.map((file) => `--env-file=${file}`), MAIN], { env: clean(more), input: '', encoding: 'utf8', timeout: 20_000 });
   const quiet = (child: { stdout: string; stderr: string }) => {
@@ -426,15 +432,25 @@ test('the server refuses to start on mainnet using the testnet env file', async 
     assert.ok(!KEY_SHAPED.test(child.stderr), 'the refusal contains something shaped like a key');
   };
 
-  // The file alone starts a test-network server, as it always did.
-  const asTest = start([testEnvFile]);
+  // The server's own file starts a test-network server.
+  const asTest = start([serverEnvFile]);
   assert.equal(asTest.status, 0, asTest.stderr);
   assert.match(asTest.stderr, /on base-sepolia \(eip155:84532\)/);
+  quiet(asTest);
+  const ledgerAsLeft = readFileSync(ledgerPath, 'utf8');
 
-  // The same file with mainnet asked for: refused, before anything is opened.
+  // The scripts' file does not: it holds a key. Refused before anything is opened.
+  const withKey = start([testEnvFile]);
+  assert.equal(withKey.status, 1, withKey.stderr);
+  assert.match(withKey.stderr, /not started: EVM_PRIVATE_KEY is set\. The payment server holds no wallet key/);
+  assert.doesNotMatch(withKey.stderr, /serving the tools/);
+  assert.equal(readFileSync(ledgerPath, 'utf8'), ledgerAsLeft, 'the ledger was not opened');
+  quiet(withKey);
+
+  // The same file with mainnet asked for: refused the same way.
   const asMainnet = start([testEnvFile], { ANCHOR_NETWORK: 'base-mainnet' });
   assert.equal(asMainnet.status, 1, asMainnet.stderr);
-  assert.match(asMainnet.stderr, /not started: EVM_PRIVATE_KEY is set\. That is the test wallet's variable/);
+  assert.match(asMainnet.stderr, /not started: EVM_PRIVATE_KEY is set\. The payment server holds no wallet key/);
   assert.doesNotMatch(asMainnet.stderr, /REAL FUNDS|serving the tools/);
   quiet(asMainnet);
 
@@ -446,17 +462,19 @@ test('the server refuses to start on mainnet using the testnet env file', async 
   assert.match(fromFile.stderr, /not started: EVM_PRIVATE_KEY is set/);
   quiet(fromFile);
 
-  // A mainnet env file on the test network: refused the same way.
+  // A mainnet env file as the wallet script writes it, with a key in it: refused on mainnet and on the test network.
   const mainnetKey = generatePrivateKey();
   const mainnetEnvFile = join(f.dir, '.env.mainnet');
-  writeFileSync(
-    mainnetEnvFile,
-    ['ANCHOR_NETWORK=base-mainnet', `EVM_PRIVATE_KEY_MAINNET=${mainnetKey}`, `POLICY_FILE=${f.policyFile}`, `POLICY_PUBLIC_KEY_FILE=${f.publicKeyFile}`, `RPC_URL=${rpc}`, ''].join('\n').replaceAll('\\', '/'),
-  );
-  const crossed = start([mainnetEnvFile], { ANCHOR_NETWORK: 'base-sepolia' });
-  assert.equal(crossed.status, 1, crossed.stderr);
-  assert.match(crossed.stderr, /not started: EVM_PRIVATE_KEY_MAINNET is set/);
-  assert.ok(!crossed.stderr.includes(mainnetKey.slice(2)), 'the refusal contains the key');
+  const mainnetSettings = ['ANCHOR_NETWORK=base-mainnet', `ANCHOR_SIGNER_URL=${NO_SIGNER}`, `POLICY_FILE=${f.policyFile}`, `POLICY_PUBLIC_KEY_FILE=${f.publicKeyFile}`, `RPC_URL=${rpc}`, ''].join('\n').replaceAll('\\', '/');
+  writeFileSync(mainnetEnvFile, `EVM_PRIVATE_KEY_MAINNET=${mainnetKey}\n${mainnetSettings}`);
+  for (const more of [{}, { ANCHOR_NETWORK: 'base-sepolia' }] as Array<Record<string, string>>) {
+    const crossed = start([mainnetEnvFile], more);
+    assert.equal(crossed.status, 1, crossed.stderr);
+    assert.match(crossed.stderr, /not started: EVM_PRIVATE_KEY_MAINNET is set\. The payment server holds no wallet key/);
+    assert.doesNotMatch(crossed.stderr, /REAL FUNDS|serving the tools/);
+    assert.ok(!crossed.stderr.includes(mainnetKey.slice(2)), 'the refusal contains the key');
+    assert.equal(crossed.stdout, '');
+  }
 
   // Both files at once: refused, whichever network is named.
   for (const network of ['base-mainnet', 'base-sepolia']) {
@@ -466,9 +484,9 @@ test('the server refuses to start on mainnet using the testnet env file', async 
     quiet(both);
   }
 
-  // A mainnet env file that tries to choose its ledger.
+  // A mainnet env file, with no key, that tries to choose its ledger.
   const chosen = join(f.dir, '.env.chosen');
-  writeFileSync(chosen, readFileSync(mainnetEnvFile, 'utf8') + `LEDGER_PATH=${join(f.dir, 'fresh.ledger.jsonl').replaceAll('\\', '/')}\n`);
+  writeFileSync(chosen, mainnetSettings + `LEDGER_PATH=${join(f.dir, 'fresh.ledger.jsonl').replaceAll('\\', '/')}\n`);
   const fresh = start([chosen]);
   assert.equal(fresh.status, 1, fresh.stderr);
   assert.match(fresh.stderr, /not started: LEDGER_PATH is set/);
@@ -485,12 +503,10 @@ test('on mainnet the real process keeps one ledger, and checks the chain can be 
   writeFileSync(entry, `import { serve } from ${JSON.stringify(pathToFileURL(SERVE).href)};\nawait serve({ env: process.env, home: process.argv[2] });\n`);
 
   const f = files();
-  const mainnetKey = generatePrivateKey();
-  const address = privateKeyToAccount(mainnetKey).address;
   const start = (home: string, rpcUrl: string, more: Record<string, string> = {}) =>
     new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
       const child = spawn(process.execPath, [entry, home], {
-        env: clean({ ANCHOR_NETWORK: 'base-mainnet', EVM_PRIVATE_KEY_MAINNET: mainnetKey, POLICY_FILE: f.policyFile, POLICY_PUBLIC_KEY_FILE: f.publicKeyFile, RPC_URL: rpcUrl, ...more }),
+        env: clean({ ANCHOR_NETWORK: 'base-mainnet', ANCHOR_SIGNER_URL: NO_SIGNER, POLICY_FILE: f.policyFile, POLICY_PUBLIC_KEY_FILE: f.publicKeyFile, RPC_URL: rpcUrl, ...more }),
       });
       let stdout = '';
       let stderr = '';
@@ -499,7 +515,7 @@ test('on mainnet the real process keeps one ledger, and checks the chain can be 
       child.on('close', (status) => resolve({ status, stdout, stderr }));
       child.stdin.end();
     });
-  const noKey = (text: string) => assert.ok(!text.includes(mainnetKey.slice(2)) && !KEY_SHAPED.test(text), 'the log contains a key');
+  const noKey = (text: string) => assert.ok(!KEY_SHAPED.test(text), 'the log contains something shaped like a key');
 
   const rpc = await new FakeRpc().start();
   try {
@@ -509,7 +525,8 @@ test('on mainnet the real process keeps one ledger, and checks the chain can be 
     const home = tmp('home-');
     const started = await start(home, rpc.url);
     assert.equal(started.status, 0, started.stderr);
-    assert.ok(started.stderr.includes(`wallet ${address} on base-mainnet (eip155:8453), REAL FUNDS`), 'the log names the wallet and the network');
+    assert.ok(started.stderr.includes('on base-mainnet (eip155:8453), REAL FUNDS'), 'the log names the network');
+    assert.match(started.stderr, /holds no wallet key/);
     assert.match(started.stderr, /hard caps on base-mainnet: 0\.1 USDC per payment, 2 USDC in total/);
     assert.match(started.stderr, /one total across every network with real funds; 0 USDC of it is counted on the others so far/);
     assert.match(started.stderr, /can be read at the finalized block/);
@@ -566,12 +583,10 @@ test('the real process on another network with real funds: its own ledger, the s
   writeFileSync(entry, `import { serve } from ${JSON.stringify(pathToFileURL(SERVE).href)};\nawait serve({ env: process.env, home: process.argv[2] });\n`);
 
   const f = files();
-  const mainnetKey = generatePrivateKey();
-  const address = privateKeyToAccount(mainnetKey).address;
   const start = (network: string, home: string, rpcUrl: string, more: Record<string, string> = {}) =>
     new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
       const child = spawn(process.execPath, [entry, home], {
-        env: clean({ ANCHOR_NETWORK: network, EVM_PRIVATE_KEY_MAINNET: mainnetKey, POLICY_FILE: f.policyFile, POLICY_PUBLIC_KEY_FILE: f.publicKeyFile, RPC_URL: rpcUrl, ...more }),
+        env: clean({ ANCHOR_NETWORK: network, ANCHOR_SIGNER_URL: NO_SIGNER, POLICY_FILE: f.policyFile, POLICY_PUBLIC_KEY_FILE: f.publicKeyFile, RPC_URL: rpcUrl, ...more }),
       });
       let stdout = '';
       let stderr = '';
@@ -595,13 +610,13 @@ test('the real process on another network with real funds: its own ledger, the s
     rpc.chainId = ARBITRUM.chainId;
     const started = await start('arbitrum-one', home, rpc.url);
     assert.equal(started.status, 0, started.stderr);
-    assert.ok(started.stderr.includes(`wallet ${address} on arbitrum-one (eip155:42161), REAL FUNDS`), 'the log names the wallet and the network');
+    assert.ok(started.stderr.includes('on arbitrum-one (eip155:42161), REAL FUNDS'), 'the log names the network');
     assert.match(started.stderr, /hard caps on arbitrum-one: 0\.1 USDC per payment, 2 USDC in total/);
     assert.match(started.stderr, /one total across every network with real funds; 1\.96 USDC of it is counted on the others so far/);
     assert.match(started.stderr, /can be read at the finalized block/);
     assert.deepEqual([...new Set(rpc.tagsAsked())], ['finalized']);
     assert.deepEqual([...new Set(rpc.requests.map((r) => r.method))].sort(), ['eth_chainId', 'eth_getBlockByNumber'], 'it only read');
-    assert.ok(!started.stderr.includes(mainnetKey.slice(2)) && !KEY_SHAPED.test(started.stderr), 'the log contains a key');
+    assert.ok(!KEY_SHAPED.test(started.stderr), 'the log contains something shaped like a key');
 
     // Its ledger is its own file, bound to Arbitrum. The Base ledger beside it was read and not written.
     const ledgerPath = join(home, 'arbitrum-one.ledger.jsonl');
@@ -620,7 +635,7 @@ test('the real process on another network with real funds: its own ledger, the s
     assert.match(crossed.stderr, /not started: the RPC endpoint answers for chain 8453, but arbitrum-one is chain 42161/);
     rpc.chainId = ARBITRUM.chainId;
 
-    // No setting moves its ledger, and the test wallet's variable stops it.
+    // No setting moves its ledger, and a wallet variable stops it.
     const elsewhere = join(tmp('elsewhere-'), 'fresh.ledger.jsonl');
     const moved = await start('arbitrum-one', home, rpc.url, { LEDGER_PATH: elsewhere });
     assert.equal(moved.status, 1, moved.stderr);
@@ -629,6 +644,9 @@ test('the real process on another network with real funds: its own ledger, the s
     const testWallet = await start('arbitrum-one', home, rpc.url, { EVM_PRIVATE_KEY: generatePrivateKey() });
     assert.equal(testWallet.status, 1, testWallet.stderr);
     assert.match(testWallet.stderr, /not started: EVM_PRIVATE_KEY is set/);
+    const realWallet = await start('arbitrum-one', home, rpc.url, { EVM_PRIVATE_KEY_MAINNET: generatePrivateKey() });
+    assert.equal(realWallet.status, 1, realWallet.stderr);
+    assert.match(realWallet.stderr, /not started: EVM_PRIVATE_KEY_MAINNET is set\. The payment server holds no wallet key/);
 
     // Another network's ledger that cannot be counted: it does not start, and opens no ledger of its own.
     const broken = tmp('home-');

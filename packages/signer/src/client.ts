@@ -12,11 +12,19 @@
  * mistaken for a seller that may have been paid.
  *
  * The signer is on this machine, at 127.0.0.1, and nowhere else.
+ *
+ * This file is also the package's entry `@withanchor/signer/client`: all of
+ * the signer that a payment server loads. Nothing reachable from here can
+ * open a sealed file, hold a wallet key or sign.
  */
 import type { SignedPolicy } from '@withanchor/core';
 import type { TypedDataSigner } from '@withanchor/x402';
 import { DEFAULT_SIGNER_PORT, SIGNER_HOST } from './http.ts';
 import type { SignerInfo } from './signer.ts';
+
+export { fingerprintOf, spaced } from './fingerprint.ts';
+export { DEFAULT_SIGNER_PORT, SIGNER_HOST } from './http.ts';
+export type { SignerInfo } from './signer.ts';
 
 type Hex = `0x${string}`;
 
@@ -37,6 +45,8 @@ export interface RemoteSignerOptions {
   rule: SignedPolicy;
   /** Give up on the signer after this long. Default 5 seconds. */
   timeoutMs?: number;
+  /** Give up on the signer when this aborts, as well: for a caller that is closing down. */
+  signal?: AbortSignal;
   fetch?: typeof fetch;
 }
 
@@ -75,11 +85,12 @@ export function remoteSigner(options: RemoteSignerOptions): RemoteSigner {
     let response: Response;
     let body: unknown;
     try {
-      response = await doFetch(origin + path, { ...init, redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
+      const waiting = AbortSignal.timeout(timeoutMs);
+      response = await doFetch(origin + path, { ...init, redirect: 'error', signal: options.signal ? AbortSignal.any([waiting, options.signal]) : waiting });
       body = await response.json();
     } catch (error) {
       const name = (error as Error).name;
-      const why = name === 'TimeoutError' || name === 'AbortError' ? `no answer within ${timeoutMs} ms` : 'it could not be reached';
+      const why = name === 'TimeoutError' ? `no answer within ${timeoutMs} ms` : name === 'AbortError' ? 'the wait was called off' : 'it could not be reached';
       throw new SignerUnreachable(`the signer at ${origin} does not answer: ${why}. A person starts it in a terminal`);
     }
     if (typeof body !== 'object' || body === null) throw new SignerUnreachable(`the signer at ${origin} does not answer as a signer does`);

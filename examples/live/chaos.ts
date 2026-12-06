@@ -8,7 +8,8 @@
  *   npm run chaos -- --n 30 --max-delay 2000 kill up to 2000 ms after intent (default 1500)
  *
  * TEST WALLETS ONLY. Each payment is 0.01 test USDC from the wallet in .env to
- * PAY_TO. Every run writes a new ledger file, chaos-<time>.ledger.jsonl.
+ * PAY_TO. Every run writes a new ledger file, chaos-<time>.ledger.jsonl. The
+ * buyer holds that wallet's key itself and does not use the separate signer.
  *
  * What it does:
  *

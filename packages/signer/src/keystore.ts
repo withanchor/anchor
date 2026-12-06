@@ -18,20 +18,13 @@
  * The wallet key never leaves this file's closures. An opened keystore
  * offers a function that signs, and no way to read the key.
  */
-import { createHash, createPrivateKey, createPublicKey, randomBytes, randomUUID, type KeyObject } from 'node:crypto';
+import { createPrivateKey, createPublicKey, randomBytes, randomUUID, type KeyObject } from 'node:crypto';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import type { TypedDataSigner } from '@withanchor/x402';
+import { fingerprintOf } from './fingerprint.ts';
 import { seal, SealError, unseal, type Sealed } from './seal.ts';
 
 type Hex = `0x${string}`;
-
-/** SHA-256 of the public key in its standard encoding, in hex. What a person compares. */
-export function fingerprintOf(publicKey: KeyObject): string {
-  return createHash('sha256').update(publicKey.export({ type: 'spki', format: 'der' })).digest('hex');
-}
-
-/** A fingerprint in groups of four, for reading aloud or comparing by eye. */
-export const spaced = (fingerprint: string): string => fingerprint.match(/.{1,4}/g)!.join(' ');
 
 function ed25519Public(key: KeyObject): KeyObject {
   const publicKey = key.type === 'private' ? createPublicKey(key) : key;

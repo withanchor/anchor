@@ -9,6 +9,7 @@
   "exports": { ".": "./src/index.ts" },
   "dependencies": {
     "@withanchor/core": "0.0.1",
+    "@withanchor/signer": "0.0.1",
     "@withanchor/x402": "0.0.1",
     "viem": "^2.0.0"
   }

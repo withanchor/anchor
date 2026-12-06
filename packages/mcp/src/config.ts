@@ -5,8 +5,9 @@
  *                           default), or one with real funds: `base-mainnet`,
  *                           `arbitrum-one`, `optimism`, `avalanche`, `polygon`,
  *                           `ethereum`. Anything else is refused.
- *   EVM_PRIVATE_KEY         the paying wallet's key on a test network. A TEST wallet only.
- *   EVM_PRIVATE_KEY_MAINNET the paying wallet's key on a network with real funds, and only there.
+ *   ANCHOR_SIGNER_URL       where the separate signer listens (default
+ *                           http://127.0.0.1:4025). It is on this machine, at
+ *                           that address; anything else is refused.
  *   POLICY_FILE             the signed spending rule
  *   POLICY_PUBLIC_KEY_FILE  the developer's public key, to check the rule with
  *   LEDGER_PATH             the ledger file on a test network (default mcp.ledger.jsonl).
@@ -19,19 +20,23 @@
  *   MAX_RESPONSE_BYTES      the most of a paid response read and kept at all
  *                           (default 10485760). Reading stops there.
  *
- * The key that SIGNS rules is not among these, on purpose. The server needs
- * the public key and the signed rule, and refuses to start if it is told
- * where the signing key is.
+ * No key is among these, on purpose.
+ *
+ *   - The WALLET key is held by a separate signer, started by a person in a
+ *     terminal of their own (`npm run signer`). The server asks it for each
+ *     signature and is given a signature or a refusal, never the key. A
+ *     server that finds EVM_PRIVATE_KEY or EVM_PRIVATE_KEY_MAINNET in its
+ *     environment does not start, on any network: a key it can read is a key
+ *     the agent beside it can read, and no rule binds that key. So the
+ *     server is started from an env file of its own, with no key in it, and
+ *     not from the one the test scripts use.
+ *   - The key that SIGNS rules is sealed, and opened by `policy create` with
+ *     a passphrase. The server needs the public key and the signed rule, and
+ *     refuses to start if it is told where the signing key is.
  *
  * A network with real funds has files of its own, so that the test
  * network's cannot start it:
  *
- *   - Its wallet is read from EVM_PRIVATE_KEY_MAINNET, which belongs in an
- *     env file of its own (`.env.mainnet`). With EVM_PRIVATE_KEY set, which
- *     is what the test env file sets, a server on such a network does not
- *     start. With EVM_PRIVATE_KEY_MAINNET set, a test-network server does
- *     not start. The one variable serves every network with real funds: an
- *     address is the same on all of them.
  *   - Its ledger is always `<network name>.ledger.jsonl` at the root of this
  *     repository, one file for each such network. LEDGER_PATH is refused
  *     there. The hard caps count those files, and a setting that could name
@@ -43,8 +48,8 @@
  */
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
 import { networkNamed, UnknownNetwork, type X402Network } from '@withanchor/x402';
+import { DEFAULT_SIGNER_URL, signerOrigin } from '@withanchor/signer/client';
 import { ledgerNameFor, OLD_MAINNET_LEDGER, realFundsLedgers } from './ledgers.ts';
 import { DEFAULT_CEILING_BYTES, DEFAULT_INLINE_BYTES } from './responses.ts';
 
@@ -57,8 +62,8 @@ export const HOME = fileURLToPath(new URL('../../../', import.meta.url));
 /** Where paid responses are kept, relative to the folder that holds the ledger. */
 export const RESPONSES_FOLDER = join('.anchor', 'responses');
 
-const TEST_WALLET = 'EVM_PRIVATE_KEY';
-const MAINNET_WALLET = 'EVM_PRIVATE_KEY_MAINNET';
+/** The variables a wallet key is kept in, for the test scripts and for the wallet script. Neither is a setting of this server. */
+const WALLET_VARIABLES = ['EVM_PRIVATE_KEY', 'EVM_PRIVATE_KEY_MAINNET'];
 
 export interface ServerConfig {
   /** The network's setting, from the fixed list. It carries the chain ID and the token. */
@@ -66,6 +71,8 @@ export interface ServerConfig {
   policyFile: string;
   publicKeyFile: string;
   ledgerPath: string;
+  /** Where the separate signer is asked: `http://127.0.0.1:<port>`. */
+  signerUrl: string;
   rpcUrl: string;
   recoverEveryMs: number;
   /** The largest paid response handed back inline. */
@@ -88,20 +95,17 @@ function wholeNumber(env: Env, name: string, fallback: number, min: number, max:
   return Number(value);
 }
 
-/** The wallet variable of the other kind of network is set: this is the wrong env file, or two at once. */
-function refuseOtherWallet(env: Env, network: X402Network): void {
-  if (network.realFunds && env[TEST_WALLET]) {
-    throw new ConfigError(
-      `${TEST_WALLET} is set. That is the test wallet's variable, so this is the test network's env file. On ${network.name}, where funds are real, ` +
-        `the wallet is read from ${MAINNET_WALLET}, kept in an env file of its own (.env.mainnet), and the server does not start with the test one loaded`,
-    );
-  }
-  if (!network.realFunds && env[MAINNET_WALLET]) {
-    throw new ConfigError(
-      `${MAINNET_WALLET} is set. That is the variable of the wallet that holds real funds, and ${network.name} is a test network. ` +
-        `The server does not start with the mainnet env file loaded; a test network takes its wallet from ${TEST_WALLET}`,
-    );
-  }
+/**
+ * A wallet key is in the environment. This server holds none, and does not
+ * start beside one: the value is never read, quoted or checked for shape.
+ */
+function refuseWalletKey(env: Env): void {
+  const held = WALLET_VARIABLES.find((name) => env[name]);
+  if (!held) return;
+  throw new ConfigError(
+    `${held} is set. The payment server holds no wallet key: a separate signer does, and the server asks it for each signature (ANCHOR_SIGNER_URL). ` +
+      'A key this process can read is a key no rule binds. Start the server from an env file of its own with no wallet key in it, and start the signer yourself with: npm run signer',
+  );
 }
 
 /**
@@ -123,7 +127,15 @@ export function loadConfig(env: Env, home: string = HOME): ServerConfig {
     throw error;
   }
 
-  refuseOtherWallet(env, network);
+  refuseWalletKey(env);
+
+  let signerUrl: string;
+  try {
+    signerUrl = signerOrigin(env.ANCHOR_SIGNER_URL || DEFAULT_SIGNER_URL);
+  } catch (error) {
+    // The message is the client's own and quotes nothing it was given.
+    throw new ConfigError(`ANCHOR_SIGNER_URL: ${(error as Error).message}`);
+  }
 
   let ledgerPath: string;
   if (network.realFunds) {
@@ -153,32 +165,11 @@ export function loadConfig(env: Env, home: string = HOME): ServerConfig {
     policyFile: required('POLICY_FILE'),
     publicKeyFile: required('POLICY_PUBLIC_KEY_FILE'),
     ledgerPath,
+    signerUrl,
     rpcUrl: env.RPC_URL || network.rpcUrl,
     recoverEveryMs: wholeNumber(env, 'RECOVER_EVERY_SECONDS', 15, 1, 3600) * 1000,
     maxContentBytes: wholeNumber(env, 'MAX_CONTENT_BYTES', DEFAULT_INLINE_BYTES, 1, 1024 * 1024),
     maxResponseBytes: wholeNumber(env, 'MAX_RESPONSE_BYTES', DEFAULT_CEILING_BYTES, 1, 1024 * 1024 * 1024),
     responsesDir: network.realFunds ? join(home, RESPONSES_FOLDER) : RESPONSES_FOLDER,
   };
-}
-
-/**
- * The paying wallet for a network: from EVM_PRIVATE_KEY on a test network,
- * from EVM_PRIVATE_KEY_MAINNET on one with real funds, and never from the
- * other's. The key is checked by shape only and never echoed. It is kept out
- * of `ServerConfig` so that the configuration can be logged.
- */
-export function walletFromEnv(env: Env, network: X402Network): PrivateKeyAccount {
-  refuseOtherWallet(env, network);
-  const name = network.realFunds ? MAINNET_WALLET : TEST_WALLET;
-  const key = env[name];
-  if (!key || !/^0x[0-9a-fA-F]{64}$/.test(key)) {
-    throw new ConfigError(`${name} is not set, or is not a 32-byte hex key.${network.realFunds ? '' : ' Use a TEST wallet only'}`);
-  }
-  return privateKeyToAccount(key as `0x${string}`);
-}
-
-/** Take the wallet keys out of an environment once the signer holds the one it needs. */
-export function forgetWalletKeys(env: Env): void {
-  delete env[TEST_WALLET];
-  delete env[MAINNET_WALLET];
 }

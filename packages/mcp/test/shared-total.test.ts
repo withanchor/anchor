@@ -15,7 +15,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { generateKeyPairSync, randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -28,6 +28,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { COUNTS_AS_SPENT, Ledger, signPolicy, type Payment } from '@withanchor/core';
 import { NETWORKS, networkNamed, type TypedDataSigner, type X402Network } from '@withanchor/x402';
 import { FakeChain, FakeRpc } from '@withanchor/x402/testing';
+import { Journal, listen, Signer } from '@withanchor/signer';
 import { ledgerNameFor, PaymentService, sharedTotal, TOTAL_LOCK } from '../src/index.ts';
 
 const REPO = join(import.meta.dirname, '..', '..', '..');
@@ -310,10 +311,26 @@ test('the real process takes the step alone too: with the lock held, pay is refu
   const shop = await sellerOnAnyNetwork();
   const rpc = await new FakeRpc().start();
   rpc.chainId = ARBITRUM.chainId;
-  // A key made for this run, for a wallet that holds nothing anywhere. It is never printed.
-  const key = generatePrivateKey();
+  // The server holds no key. It asks a signer, and this one is for real funds
+  // and fails the test if it is ever asked to sign: every payment below is
+  // refused by the server before a signature is asked for.
+  let signatures = 0;
+  const journal = Journal.create(join(tmp('signer-'), 'signatures.journal.jsonl'), { key: randomBytes(32), keystoreId: randomUUID() });
+  const signer = await listen(
+    new Signer({
+      address: privateKeyToAccount(generatePrivateKey()).address,
+      signTypedData: () => {
+        signatures += 1;
+        throw new Error('a signature was asked for where funds are real');
+      },
+      pinned: developer.publicKey,
+      realFunds: true,
+      journal,
+    }),
+    { port: 0 },
+  );
   const child = spawn(process.execPath, [entry, home], {
-    env: { ...env, ANCHOR_NETWORK: 'arbitrum-one', EVM_PRIVATE_KEY_MAINNET: key, POLICY_FILE: policyFile, POLICY_PUBLIC_KEY_FILE: publicKeyFile, RPC_URL: rpc.url },
+    env: { ...env, ANCHOR_NETWORK: 'arbitrum-one', ANCHOR_SIGNER_URL: signer.url, POLICY_FILE: policyFile, POLICY_PUBLIC_KEY_FILE: publicKeyFile, RPC_URL: rpc.url },
   });
   let stderr = '';
   child.stderr.on('data', (chunk) => (stderr += chunk));
@@ -331,7 +348,7 @@ test('the real process takes the step alone too: with the lock held, pay is refu
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
     return Promise.race([
       new Promise<any>((resolve) => (answers.has(id) ? resolve(answers.get(id)) : waiting.set(id, resolve))),
-      closed.then((status) => Promise.reject(new Error(`the server ended with ${status}: ${stderr.replaceAll(key.slice(2), '<key>')}`))),
+      closed.then((status) => Promise.reject(new Error(`the server ended with ${status}: ${stderr}`))),
     ]);
   };
   const pay = async () => {
@@ -358,13 +375,17 @@ test('the real process takes the step alone too: with the lock held, pay is refu
     const status = await closed;
     rpc.close();
     shop.close();
-    assert.equal(status, 0, stderr.replaceAll(key.slice(2), '<key>'));
+    signer.close();
+    journal.close();
+    assert.equal(status, 0, stderr);
   }
+  assert.equal(signatures, 0, 'the signer was asked to sign where funds are real');
+  assert.equal(journal.entries.length, 0);
 
   // Both are in its ledger as refusals that were never sent; the chain was only read, at the start.
   const mine = Ledger.read(join(home, ledgerNameFor(ARBITRUM)), ARBITRUM);
   assert.deepEqual(mine.map((p) => [p.state, p.submissions]), [['rejected', 0], ['rejected', 0]]);
   assert.deepEqual([...new Set(rpc.requests.map((r) => r.method))].sort(), ['eth_chainId', 'eth_getBlockByNumber']);
-  assert.ok(!stderr.includes(key.slice(2)), 'the log contains the key');
+  assert.ok(!/[0-9a-fA-F]{64}/.test(stderr), 'the log contains something shaped like a key');
   assert.deepEqual(readdirSync(home).sort(), ['arbitrum-one.ledger.jsonl', 'base-mainnet.ledger.jsonl']);
 });

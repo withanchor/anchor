@@ -5,8 +5,8 @@
  *
  * Written from the MCP specification, and tested against the official client
  * SDK. It is written out here, not taken from an SDK, so that the process
- * holding the wallet key has no dependencies beyond the engine, the adapter
- * and the signing library.
+ * that decides what is paid has no dependencies beyond the engine, the
+ * adapter and the signer's client. It holds no wallet key.
  *
  * Handled: initialize, notifications (accepted and ignored), ping, tools/list
  * and tools/call. Anything else is "method not found".

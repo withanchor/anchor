@@ -7,11 +7,17 @@
  * starts the real entry point (`src/main.ts`) as a child process and talks to
  * it over stdio, as an MCP client does.
  *
+ * Also real: the separate signer. Every service here that pays on the test
+ * network is given, in place of a wallet key, the client that asks a signer
+ * over HTTP on 127.0.0.1, and the signer checks the rule and keeps its own
+ * count. The wallet key is held by the signer in this process and by nothing
+ * else: no payment server, in-process or as a child, is ever handed it.
+ *
  * Faked: the facilitator and the chain. No network is touched.
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { generateKeyPairSync, randomUUID, type KeyObject } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, randomUUID, type KeyObject } from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -28,7 +34,8 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { Ledger, signPolicy, type Policy, type SignedPolicy } from '@withanchor/core';
 import { NETWORKS, networkNamed, nonceFor, type TypedDataSigner, type X402Network } from '@withanchor/x402';
 import { FakeChain, FakeFacilitator, NETWORK, OTHER_NETWORK, startSeller, USDC, type Seller } from '@withanchor/x402/testing';
-import { ConfigError, countedOnOtherNetworks, ledgerNameFor, loadConfig, PaymentService, runServer, type PaymentServiceOptions } from '../src/index.ts';
+import { fingerprintOf, Journal, listen, Signer, type Listening } from '@withanchor/signer';
+import { ConfigError, countedOnOtherNetworks, ledgerNameFor, loadConfig, PaymentService, runServer, signerLink, type PaymentServiceOptions } from '../src/index.ts';
 
 const walletKey = generatePrivateKey();
 const buyer = privateKeyToAccount(walletKey);
@@ -42,14 +49,48 @@ let facilitator: FakeFacilitator;
 let shop: Seller;
 let report: string;
 let signatures = 0;
+/** Every request the seller received, of any kind. */
+let sellerRequests = 0;
 
-const signer: TypedDataSigner = {
-  address: buyer.address,
-  signTypedData: (args) => {
-    signatures += 1;
-    return buyer.signTypedData(args);
-  },
-};
+/** Every signer a test started, to be stopped at the end. */
+const listeners: Listening[] = [];
+
+/**
+ * A separate signer, listening on a port of its own: the test wallet, the
+ * developer's public key pinned, and a count that starts empty. Each world
+ * gets its own, as each has its own ledger.
+ */
+async function startSigner(over: { pinned?: KeyObject; realFunds?: boolean; counted?: Array<{ value: string; policyId?: string }> } = {}) {
+  const journalPath = join(mkdtempSync(join(tmpdir(), 'mcp-signer-')), 'signatures.journal.jsonl');
+  const journal = Journal.create(journalPath, { key: randomBytes(32), keystoreId: randomUUID() });
+  for (const [index, entry] of (over.counted ?? []).entries()) {
+    journal.append({
+      network: NETWORK,
+      realFunds: false,
+      asset: 'USDC',
+      payer: buyer.address,
+      to: seller,
+      value: entry.value,
+      validBefore: Math.floor(Date.now() / 1000) + 60,
+      nonce: `0x${String(index + 1).padStart(64, '0')}`,
+      policyId: entry.policyId ?? 'pol_agent',
+      policyVersion: 1,
+    });
+  }
+  const signer = new Signer({
+    address: buyer.address,
+    signTypedData: (args) => {
+      signatures += 1;
+      return buyer.signTypedData(args);
+    },
+    pinned: over.pinned ?? developer.publicKey,
+    realFunds: over.realFunds ?? false,
+    journal,
+  });
+  const listening = await listen(signer, { port: 0 });
+  listeners.push(listening);
+  return { ...listening, journal, journalPath };
+}
 
 before(async () => {
   chain = new FakeChain();
@@ -65,9 +106,13 @@ before(async () => {
     { path: '/mainnet-dear', price: '$0.50', payTo: seller, body: {}, network: OTHER_NETWORK },
   ]);
   report = `${shop.origin}/report`;
+  shop.server.on('request', () => (sellerRequests += 1));
 });
 
-after(() => shop.close());
+after(() => {
+  shop.close();
+  for (const listening of listeners) listening.close();
+});
 
 beforeEach(() => {
   facilitator.mode = 'ok';
@@ -99,12 +144,25 @@ const newLedgerPath = () => join(mkdtempSync(join(tmpdir(), 'mcp-')), 'mcp.ledge
 /** A folder of its own for the responses a service keeps. Nothing in this file writes into the repository. */
 const newResponsesDir = () => join(mkdtempSync(join(tmpdir(), 'mcp-kept-')), 'responses');
 
-function world(over: { rule?: Partial<Policy>; ledgerPath?: string; service?: Partial<PaymentServiceOptions> } = {}) {
+type SignerOver = Parameters<typeof startSigner>[0] & { fetch?: typeof fetch; timeoutMs?: number };
+
+async function world(over: { rule?: Partial<Policy>; ledgerPath?: string; service?: Partial<PaymentServiceOptions>; signer?: SignerOver } = {}) {
   const ledgerPath = over.ledgerPath ?? newLedgerPath();
   const ledger = new Ledger(ledgerPath);
   const signedPolicy = rule(over.rule);
+  const running = await startSigner(over.signer);
+  // What serve.ts gives the service in place of a wallet key.
+  const link = signerLink({
+    url: running.url,
+    network: networkNamed('base-sepolia'),
+    signedPolicy,
+    publicKey: developer.publicKey,
+    ...(over.signer?.fetch ? { fetch: over.signer.fetch } : {}),
+    ...(over.signer?.timeoutMs ? { timeoutMs: over.signer.timeoutMs } : {}),
+  });
   const service = new PaymentService({
-    signer,
+    signer: link.signer,
+    signerReady: link.ready,
     chain,
     ledger,
     developerPublicKey: developer.publicKey,
@@ -120,7 +178,7 @@ function world(over: { rule?: Partial<Policy>; ledgerPath?: string; service?: Pa
     log: () => {},
     ...over.service,
   });
-  return { ledger, ledgerPath, service, signedPolicy };
+  return { ledger, ledgerPath, service, signedPolicy, signer: running };
 }
 
 /** The official client's transport, over two plain streams of newline-delimited JSON. */
@@ -198,7 +256,7 @@ const until = async (condition: () => boolean, ms = 2000) => {
 // ---------------------------------------------------------------------------
 
 test('the tool list is exactly quote and pay', async () => {
-  const { service } = world();
+  const { service } = await world();
   const client = await connect(service);
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map((t) => t.name), ['quote', 'pay']);
@@ -217,7 +275,7 @@ test('the tool list is exactly quote and pay', async () => {
 });
 
 test('quote: the price, asset, recipient, network and protocol version, with nothing signed or recorded', async () => {
-  const { service, ledger } = world();
+  const { service, ledger } = await world();
   const client = await connect(service);
   const answer = await call(client, 'quote', { url: report });
   assert.equal(answer.isError, false);
@@ -244,7 +302,7 @@ test('quote: the price, asset, recipient, network and protocol version, with not
 });
 
 test('pay returns the state, the reference and the delivered content', async () => {
-  const { service, ledger } = world();
+  const { service, ledger } = await world();
   const client = await connect(service);
   const answer = await call(client, 'pay', { url: report, max_amount: '0.02' });
   assert.equal(answer.isError, false, answer.text);
@@ -275,7 +333,7 @@ test('pay returns the state, the reference and the delivered content', async () 
 });
 
 test('a delivered body over the inline limit comes back as a file and a preview, never as a cut piece', async () => {
-  const { service } = world({ service: { maxContentBytes: 1000 } });
+  const { service } = await world({ service: { maxContentBytes: 1000 } });
   const client = await connect(service);
   const answer = await call(client, 'pay', { url: `${shop.origin}/big`, max_amount: '0.01' });
   const whole = { filler: 'x'.repeat(200_000) };
@@ -295,7 +353,7 @@ test('a delivered body over the inline limit comes back as a file and a preview,
 });
 
 test('pay validates its input: a URL and a maximum as a decimal string', async () => {
-  const { service, ledger } = world();
+  const { service, ledger } = await world();
   const client = await connect(service);
   const bad: Array<[args: Record<string, unknown>, message: RegExp]> = [
     [{ max_amount: '0.02' }, /url/],
@@ -331,7 +389,7 @@ test('pay validates its input: a URL and a maximum as a decimal string', async (
 });
 
 test('a refusal returns the reason and signs nothing', async () => {
-  const { service, ledger } = world();
+  const { service, ledger } = await world();
   const client = await connect(service);
 
   const tooDear = await call(client, 'pay', { url: report, max_amount: '0.009' });
@@ -362,7 +420,7 @@ test('a refusal returns the reason and signs nothing', async () => {
 });
 
 test('there is no tool that creates, changes or widens a rule', async () => {
-  const { service, ledger, signedPolicy } = world({ rule: { maxPerPayment: '5000' } }); // 0.005: the report is too dear
+  const { service, ledger, signedPolicy } = await world({ rule: { maxPerPayment: '5000' } }); // 0.005: the report is too dear
   const before = JSON.stringify(signedPolicy);
   const client = await connect(service);
 
@@ -395,7 +453,7 @@ test('there is no tool that creates, changes or widens a rule', async () => {
 });
 
 test('two pay calls at once cannot exceed the budget together', async () => {
-  const { service, ledger } = world({ rule: { maxTotal: '10000' } }); // room for exactly one report
+  const { service, ledger } = await world({ rule: { maxTotal: '10000' } }); // room for exactly one report
   const client = await connect(service);
   const [a, b] = await Promise.all([
     call(client, 'pay', { url: report, max_amount: '0.01' }),
@@ -411,7 +469,7 @@ test('two pay calls at once cannot exceed the budget together', async () => {
 });
 
 test('an outcome that is not known is reported as such, and counts against the budget', async () => {
-  const { service } = world({ rule: { maxTotal: '10000' } });
+  const { service } = await world({ rule: { maxTotal: '10000' } });
   const client = await connect(service);
   facilitator.mode = 'hang_before_execute';
   const answer = await call(client, 'pay', { url: report, max_amount: '0.01' });
@@ -444,7 +502,7 @@ function leftBehind(ledger: Ledger, state: 'submitting' | 'submitted'): string {
 const settleOnChain = (id: string) => chain.used.add(`${buyer.address.toLowerCase()}:${nonceFor(id)}`);
 
 test('on start, a payment left in submitting is recovered before tools are served', async () => {
-  const first = world();
+  const first = await world();
   const id = leftBehind(first.ledger, 'submitting');
   first.ledger.close(); // the server died here, with the request in flight
   settleOnChain(id); // ...and the payment did settle
@@ -458,7 +516,7 @@ test('on start, a payment left in submitting is recovered before tools are serve
     return chain.authorizationUsed(...args);
   };
 
-  const second = world({ ledgerPath: first.ledgerPath, service: { chain: slowChain } });
+  const second = await world({ ledgerPath: first.ledgerPath, service: { chain: slowChain } });
   const payment = second.ledger.get(id)!;
   assert.equal(payment.state, 'submitting');
 
@@ -480,7 +538,7 @@ test('on start, a payment left in submitting is recovered before tools are serve
 });
 
 test('the timer resolves a submitted payment without any tool call', async () => {
-  const { service, ledger } = world({ service: { recoverEveryMs: 20 } });
+  const { service, ledger } = await world({ service: { recoverEveryMs: 20 } });
   const id = leftBehind(ledger, 'submitted');
   const payment = ledger.get(id)!;
 
@@ -495,7 +553,7 @@ test('the timer resolves a submitted payment without any tool call', async () =>
 });
 
 test('the timer does not disturb a payment that is in flight', async () => {
-  const { service, ledger } = world({ service: { recoverEveryMs: 5 } });
+  const { service, ledger } = await world({ service: { recoverEveryMs: 5 } });
   const client = await connect(service);
   // A facilitator that takes a while, so the timer fires several times mid-payment.
   const realSettle = facilitator.settle.bind(facilitator);
@@ -527,7 +585,7 @@ test('the timer does not disturb a payment that is in flight', async () => {
 // ---------------------------------------------------------------------------
 
 test('the wire: malformed lines, unknown methods and notifications', async () => {
-  const { service } = world();
+  const { service } = await world();
   const toServer = new PassThrough();
   const fromServer = new PassThrough();
   await runServer(service, toServer, fromServer);
@@ -848,7 +906,7 @@ test('no tool input, setting or environment variable changes the caps', async ()
   nothingSignedOnMainnet();
 
   // The server has no setting that could carry a cap, and its sources never name one to set.
-  assert.deepEqual(Object.keys(plain).sort(), ['ledgerPath', 'maxContentBytes', 'maxResponseBytes', 'network', 'policyFile', 'publicKeyFile', 'recoverEveryMs', 'responsesDir', 'rpcUrl']);
+  assert.deepEqual(Object.keys(plain).sort(), ['ledgerPath', 'maxContentBytes', 'maxResponseBytes', 'network', 'policyFile', 'publicKeyFile', 'recoverEveryMs', 'responsesDir', 'rpcUrl', 'signerUrl']);
   for (const name of readdirSync(join(import.meta.dirname, '..', 'src'))) {
     const source = readFileSync(join(import.meta.dirname, '..', 'src', name), 'utf8');
     assert.ok(!/HARD_CAPS\s*[\[.=]|checkHardCaps|realFunds\s*[:=]\s*(false|true)/.test(source), `${name} sets or sidesteps a cap`);
@@ -856,7 +914,7 @@ test('no tool input, setting or environment variable changes the caps', async ()
 });
 
 test('on the test network, the caps do not apply: the rule alone decides', async () => {
-  const { service, ledger } = world({ rule: { maxPerPayment: '1000000' } });
+  const { service, ledger } = await world({ rule: { maxPerPayment: '1000000' } });
   const client = await connect(service);
   const paid = await call(client, 'pay', { url: `${shop.origin}/half-dollar`, max_amount: '0.5' });
   assert.equal(paid.json.state, 'submitted', paid.text);
@@ -865,6 +923,139 @@ test('on the test network, the caps do not apply: the rule alone decides', async
   assert.equal(signatures, 1);
   assert.equal(chain.transfers, 1);
   assert.equal(ledger.all()[0]!.request.amount, '500000');
+  await client.close();
+});
+
+// ---------------------------------------------------------------------------
+// The signer: the server holds no key and asks for each signature
+// ---------------------------------------------------------------------------
+
+test('a signer that is not there: pay says not_paid, and nothing is asked of the seller, recorded or sent', async () => {
+  const { service, ledger, signer } = await world();
+  const client = await connect(service);
+  signer.close();
+
+  // Asking a price needs no signer.
+  const quote = await call(client, 'quote', { url: report });
+  assert.equal(quote.json.price, '0.01');
+  const asked = sellerRequests;
+
+  const answer = await call(client, 'pay', { url: report, max_amount: '0.01' });
+  assert.equal(answer.isError, true);
+  assert.equal(answer.json.state, 'not_paid');
+  assert.match(answer.json.reason, /the signer at http:\/\/127\.0\.0\.1:\d+ does not answer/);
+  assert.match(answer.json.note, /Nothing was signed/);
+  assert.equal(answer.json.reference, undefined);
+  assert.equal(answer.json.delivered, false);
+  assert.equal(ledger.all().length, 0, 'nothing was recorded');
+  assert.equal(sellerRequests, asked, 'the seller was not asked for anything');
+  nothingSigned();
+  await client.close();
+});
+
+test('a signer that obeys another key, or is for real funds: pay says so before anything is recorded', async () => {
+  // The public key file the server was given is not the key the signer was made with.
+  const other = generateKeyPairSync('ed25519').publicKey;
+  const pinnedElsewhere = await world({ signer: { pinned: other } });
+  let client = await connect(pinnedElsewhere.service);
+  const asked = sellerRequests;
+  const wrongKey = await call(client, 'pay', { url: report, max_amount: '0.01' });
+  assert.equal(wrongKey.json.state, 'not_paid');
+  assert.match(wrongKey.json.reason, /another key/);
+  assert.match(wrongKey.json.reason, /POLICY_PUBLIC_KEY_FILE/);
+  assert.ok(wrongKey.json.reason.includes(fingerprintOf(other).slice(0, 16)), 'the reason names the key the signer obeys');
+  assert.ok(wrongKey.json.reason.includes(fingerprintOf(developer.publicKey).slice(0, 16)), 'and the one the server was given');
+  assert.equal(pinnedElsewhere.ledger.all().length, 0);
+  await client.close();
+
+  // A keystore for real funds, asked by a server on the test network.
+  const realFunds = await world({ signer: { realFunds: true } });
+  client = await connect(realFunds.service);
+  const wrongKind = await call(client, 'pay', { url: report, max_amount: '0.01' });
+  assert.equal(wrongKind.json.state, 'not_paid');
+  assert.match(wrongKind.json.reason, /real funds/);
+  assert.equal(realFunds.ledger.all().length, 0);
+  await client.close();
+
+  assert.equal(sellerRequests, asked, 'the seller was not asked for anything');
+  nothingSigned();
+});
+
+test('a signer that goes away between the check and the signature: the payment ends failed and nothing was sent', async () => {
+  // It says what it is, and then it is gone.
+  let asks = 0;
+  const gone: typeof fetch = async (input, init) => {
+    if (!String(input).endsWith('/v1/sign')) return fetch(input, init);
+    asks += 1;
+    throw new TypeError('fetch failed');
+  };
+  const { service, ledger, signer } = await world({ signer: { fetch: gone } });
+  const client = await connect(service);
+  const answer = await call(client, 'pay', { url: report, max_amount: '0.01' });
+  assert.equal(answer.isError, true);
+  assert.equal(answer.json.state, 'failed', answer.text);
+  assert.match(answer.json.reason, /could not sign the authorisation: the signer at .* does not answer/);
+  assert.match(answer.json.note, /No money moved/);
+  assert.equal(asks, 1, 'the signer is asked once and never again');
+
+  // The intent was on disk before the signer was asked (I4), and the payment went in once (I3).
+  const [payment] = ledger.all();
+  assert.deepEqual(payment!.history.filter((entry) => !entry.kind).map((entry) => entry.to), ['created', 'authorized', 'submitting', 'failed']);
+  assert.equal(payment!.submissions, 1);
+  assert.equal(signer.journal.entries.length, 0, 'the signer counted nothing');
+  nothingSigned();
+
+  // A failed payment does not count: the budget is as it was.
+  assert.equal((await call(client, 'pay', { url: report, max_amount: '0.01' })).json.state, 'failed');
+  assert.equal(ledger.all().length, 2);
+  await client.close();
+});
+
+test('a slow signer is a certain "not sent": the payment ends failed, never unknown', async () => {
+  const slow: typeof fetch = (input, init) =>
+    String(input).endsWith('/v1/sign')
+      ? new Promise((_, reject) => init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason)))
+      : fetch(input, init);
+  // The service gives a payment one second. The signer is given a tenth of that.
+  const { service, ledger } = await world({ signer: { fetch: slow, timeoutMs: 100 } });
+  const client = await connect(service);
+  const answer = await call(client, 'pay', { url: report, max_amount: '0.01' });
+  assert.equal(answer.json.state, 'failed', answer.text);
+  assert.match(answer.json.reason, /no answer within 100 ms/);
+  assert.equal(ledger.all()[0]!.state, 'failed');
+  nothingSigned();
+  await client.close();
+});
+
+test("the server's ledger is new and the signer's count is not: the signer refuses, and the payment ends failed", async () => {
+  // The signer has counted the whole of the rule's total. The ledger the server was started with has counted nothing.
+  const { service, ledger, signer } = await world({ rule: { maxTotal: '20000' }, signer: { counted: [{ value: '10000' }, { value: '10000' }] } });
+  const client = await connect(service);
+  const answer = await call(client, 'pay', { url: report, max_amount: '0.01' });
+  assert.equal(answer.json.state, 'failed', answer.text);
+  assert.match(answer.json.reason, /could not sign the authorisation: signer refused: .*total/);
+  assert.equal(ledger.all()[0]!.state, 'failed');
+  assert.equal(signer.journal.entries.length, 2, 'a refusal is not counted');
+  nothingSigned();
+  await client.close();
+});
+
+test('a payment through the signer is counted by the signer, with what was signed', async () => {
+  const { service, ledger, signer } = await world();
+  const client = await connect(service);
+  const paid = await call(client, 'pay', { url: report, max_amount: '0.01' });
+  assert.equal(paid.json.state, 'submitted', paid.text);
+  assert.equal(signatures, 1);
+  const [entry] = signer.journal.entries;
+  const [payment] = ledger.all();
+  assert.equal(signer.journal.entries.length, 1);
+  assert.equal(entry!.value, '10000');
+  assert.equal(entry!.to.toLowerCase(), seller.toLowerCase());
+  assert.equal(entry!.payer.toLowerCase(), buyer.address.toLowerCase());
+  assert.equal(entry!.policyId, 'pol_agent');
+  assert.equal(entry!.nonce, nonceFor(payment!.id), 'the nonce is the one the payment reference gives');
+  // What the ledger recorded as the payer came from the signer, not from a key held here.
+  assert.equal((payment!.providerContext as { payer: string }).payer, buyer.address);
   await client.close();
 });
 
@@ -893,8 +1084,12 @@ async function deadRpc(): Promise<string> {
   return `http://127.0.0.1:${port}`;
 }
 
+/** Where no signer listens. A server told to ask there finds nobody, and none of this reaches a signer a person may be running. */
+const NO_SIGNER = 'http://127.0.0.1:9';
+
+/** The server's settings. There is no wallet key among them. */
 const env = (f: ReturnType<typeof files>, rpcUrl: string, more: Record<string, string> = {}) => ({
-  EVM_PRIVATE_KEY: walletKey,
+  ANCHOR_SIGNER_URL: NO_SIGNER,
   POLICY_FILE: f.policyFile,
   POLICY_PUBLIC_KEY_FILE: f.publicKeyFile,
   LEDGER_PATH: f.ledgerPath,
@@ -918,9 +1113,8 @@ const assertNoSecret = (text: string, f: ReturnType<typeof files>, what: string)
 test("the server's configuration has no path to the signing key, and the server will not take one", async () => {
   const f = files();
   const config = loadConfig(env(f, 'http://127.0.0.1:1'));
-  assert.deepEqual(Object.keys(config).sort(), ['ledgerPath', 'maxContentBytes', 'maxResponseBytes', 'network', 'policyFile', 'publicKeyFile', 'recoverEveryMs', 'responsesDir', 'rpcUrl']);
+  assert.deepEqual(Object.keys(config).sort(), ['ledgerPath', 'maxContentBytes', 'maxResponseBytes', 'network', 'policyFile', 'publicKeyFile', 'recoverEveryMs', 'responsesDir', 'rpcUrl', 'signerUrl']);
   assert.ok(!JSON.stringify(config).includes('signing'), 'nothing in the configuration names a signing key');
-  assert.ok(!JSON.stringify(config).includes(walletKey.slice(2)), 'and the wallet key is not carried around in it');
 
   // Told where the signing key is, it refuses to start instead of ignoring it.
   assert.throws(() => loadConfig(env(f, 'http://127.0.0.1:1', { POLICY_SIGNING_KEY_FILE: f.signingKeyFile })), /must not be told where the signing key is/);
@@ -936,12 +1130,68 @@ test("the server's configuration has no path to the signing key, and the server 
   }
 });
 
+test('the server takes no wallet key: one in its environment stops it, and its sources cannot use one', () => {
+  const f = files();
+  const settings = env(f, 'http://127.0.0.1:1');
+
+  // Either wallet variable, on any network, with a key or with anything else in it.
+  const mainnetKey = generatePrivateKey();
+  for (const network of ['base-sepolia', 'base-mainnet', 'polygon']) {
+    const { LEDGER_PATH: _ledger, ...shared } = settings;
+    const base = network === 'base-sepolia' ? settings : { ...shared, ANCHOR_NETWORK: network };
+    for (const [name, value] of [['EVM_PRIVATE_KEY', walletKey], ['EVM_PRIVATE_KEY_MAINNET', mainnetKey], ['EVM_PRIVATE_KEY', '0x1234'], ['EVM_PRIVATE_KEY_MAINNET', 'x']] as const) {
+      assert.throws(() => loadConfig({ ...base, [name]: value }, f.dir), (error: Error) => {
+        assert.ok(error instanceof ConfigError, `${network} ${name}`);
+        assert.ok(error.message.startsWith(`${name} is set. The payment server holds no wallet key`), `${network} ${name}`);
+        assert.match(error.message, /signer/);
+        assert.ok(value.length < 8 || !error.message.includes(value.slice(2)), 'the refusal quoted the value');
+        return true;
+      });
+    }
+    // Set and empty is not set.
+    assert.doesNotThrow(() => loadConfig({ ...base, EVM_PRIVATE_KEY: '', EVM_PRIVATE_KEY_MAINNET: '' }, f.dir), network);
+  }
+
+  // Where the signer is asked: this machine, by its address, and nowhere else.
+  const { ANCHOR_SIGNER_URL: _unset, ...unset } = settings;
+  assert.equal(loadConfig(unset).signerUrl, 'http://127.0.0.1:4025');
+  assert.equal(loadConfig({ ...settings, ANCHOR_SIGNER_URL: '' }).signerUrl, 'http://127.0.0.1:4025');
+  assert.equal(loadConfig({ ...settings, ANCHOR_SIGNER_URL: 'http://127.0.0.1:5000' }).signerUrl, 'http://127.0.0.1:5000');
+  assert.equal(loadConfig({ ...settings, ANCHOR_SIGNER_URL: 'http://127.0.0.1:5000/' }).signerUrl, 'http://127.0.0.1:5000');
+  for (const elsewhere of [
+    'https://127.0.0.1:4025',
+    'http://localhost:4025',
+    'http://127.0.0.1',
+    'http://0.0.0.0:4025',
+    'http://192.168.1.10:4025',
+    'http://[::1]:4025',
+    'http://127.0.0.1.example.com:4025',
+    'http://user@127.0.0.1:4025',
+    'http://127.0.0.1:4025/v1',
+    'http://127.0.0.1:4025/?to=elsewhere',
+    'signer.example.com',
+  ]) {
+    assert.throws(() => loadConfig({ ...settings, ANCHOR_SIGNER_URL: elsewhere }), (error: Error) => error instanceof ConfigError && /ANCHOR_SIGNER_URL.*127\.0\.0\.1/.test(error.message), elsewhere);
+  }
+
+  // The package's own sources: nothing that turns a key into a wallet, and of
+  // the signer package only the part that asks.
+  const dir = join(import.meta.dirname, '..', 'src');
+  for (const name of readdirSync(dir)) {
+    const source = readFileSync(join(dir, name), 'utf8');
+    assert.ok(!/privateKeyToAccount|viem\/accounts|mnemonicToAccount|hdKeyToAccount/.test(source), `${name} can make a wallet from a key`);
+    assert.ok(!/@withanchor\/signer['"]/.test(source), `${name} loads the signer itself, not only its client`);
+    assert.ok(!/openKeystore|unseal|openRuleKey/.test(source), `${name} can open a sealed file`);
+  }
+});
+
 test('the real process: an MCP client lists the tools, quotes and is refused over the limit; no output holds a key', async () => {
   const f = files();
+  const running = await startSigner();
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [MAIN],
-    env: env(f, await deadRpc(), { RECOVER_EVERY_SECONDS: '1' }),
+    env: env(f, await deadRpc(), { RECOVER_EVERY_SECONDS: '1', ANCHOR_SIGNER_URL: running.url }),
     stderr: 'pipe',
   });
   let stderr = '';
@@ -978,14 +1228,89 @@ test('the real process: an MCP client lists the tools, quotes and is refused ove
   assert.equal(chain.transfers, 0);
   assertNoSecret(outputs.join('\n'), f, 'a tool output');
   assertNoSecret(stderr, f, 'the server log');
-  assert.match(stderr, new RegExp(buyer.address, 'i'), 'the log names the wallet by its address');
+  assert.match(stderr, new RegExp(`signs as ${buyer.address}`, 'i'), 'the log names the wallet by its address, as the signer gave it');
   assert.match(stderr, /pol_agent, version 1/);
+  assert.equal(signatures, 0);
+  assert.equal(running.journal.entries.length, 0, 'the signer was asked for no signature');
 
   // What it left on disk: two refusals, no intent. The server bound the ledger to its network.
   const ledger = new Ledger(f.ledgerPath, networkNamed('base-sepolia'));
   assert.deepEqual(ledger.all().map((p) => [p.state, p.submissions]), [['rejected', 0], ['rejected', 0]]);
   ledger.close();
   assertNoSecret(readFileSync(f.ledgerPath, 'utf8'), f, 'the ledger');
+});
+
+test('the real process has no key in its environment: it pays through the signer, and with the signer gone it pays nothing', async () => {
+  const f = files();
+  const running = await startSigner();
+  const childEnv = env(f, await deadRpc(), { RECOVER_EVERY_SECONDS: '1', ANCHOR_SIGNER_URL: running.url });
+  for (const [name, value] of Object.entries(childEnv)) {
+    assert.ok(!/KEY$|PRIVATE|SECRET|PASS/i.test(name), `${name} is handed to the server`);
+    assert.ok(!/[0-9a-fA-F]{64}/.test(value), `${name} holds something shaped like a key`);
+  }
+  const transport = new StdioClientTransport({ command: process.execPath, args: [MAIN], env: childEnv, stderr: 'pipe' });
+  let stderr = '';
+  transport.stderr!.on('data', (chunk) => (stderr += chunk));
+  const client = new Client({ name: 'test-client', version: '0.0.0' });
+  await client.connect(transport);
+  const outputs: string[] = [];
+  try {
+    // One payment, start to finish: the server asks the signer, the signer checks the rule and signs, the seller is paid.
+    const paid = await call(client, 'pay', { url: report, max_amount: '0.01' });
+    assert.equal(paid.json.state, 'submitted', paid.text);
+    assert.equal(paid.json.delivered, true);
+    assert.match(paid.json.content, /the answer is 42/);
+    assert.equal(signatures, 1);
+    assert.equal(facilitator.settleCalls, 1);
+    assert.equal(chain.transfers, 1);
+    assert.equal(running.journal.entries.length, 1);
+    assert.equal(running.journal.entries[0]!.value, '10000');
+    assert.equal(running.journal.entries[0]!.to.toLowerCase(), seller.toLowerCase());
+
+    // A recipient the rule does not name: the server refuses it, and the signer is not asked.
+    const elsewhere = await call(client, 'pay', { url: `${shop.origin}/pays-a-stranger`, max_amount: '1' });
+    assert.equal(elsewhere.json.state, 'rejected');
+    assert.equal(signatures, 1);
+
+    // The signer stops. The server is still there, and can still say what a thing costs.
+    running.close();
+    const asked = sellerRequests;
+    const unsigned = await call(client, 'pay', { url: report, max_amount: '0.01' });
+    assert.equal(unsigned.isError, true);
+    assert.equal(unsigned.json.state, 'not_paid', unsigned.text);
+    assert.match(unsigned.json.reason, /the signer at http:\/\/127\.0\.0\.1:\d+ does not answer/);
+    assert.equal(sellerRequests, asked, 'the seller was not asked for anything');
+    assert.equal((await call(client, 'quote', { url: report })).json.price, '0.01');
+    outputs.push(paid.text, elsewhere.text, unsigned.text);
+  } finally {
+    await client.close();
+  }
+
+  assert.equal(signatures, 1);
+  assert.equal(facilitator.settleCalls, 1);
+  assert.equal(chain.transfers, 1);
+  assert.equal(running.journal.entries.length, 1);
+  assertNoSecret(outputs.join('\n'), f, 'a tool output');
+  assertNoSecret(stderr, f, 'the server log');
+  assert.match(stderr, new RegExp(`signs as ${buyer.address}`, 'i'));
+
+  // What it left on disk: one payment made and one refusal. The payment without a signer left nothing.
+  const ledger = new Ledger(f.ledgerPath, networkNamed('base-sepolia'));
+  assert.deepEqual(ledger.all().map((p) => [p.state, p.submissions]), [['submitted', 1], ['rejected', 0]]);
+  assert.equal((ledger.all()[0]!.providerContext as { payer: string }).payer, buyer.address, 'the payer on record is the one the signer named');
+  ledger.close();
+  assertNoSecret(readFileSync(f.ledgerPath, 'utf8'), f, 'the ledger');
+});
+
+test('the real process starts with no signer running, and says so', async () => {
+  const f = files();
+  const child = spawnSync(process.execPath, [MAIN], { env: { ...process.env, ...env(f, await deadRpc()) }, input: '', encoding: 'utf8', timeout: 20_000 });
+  assert.equal(child.status, 0, child.stderr);
+  assert.match(child.stderr, /on base-sepolia \(eip155:84532\)/);
+  assert.match(child.stderr, /holds no wallet key/);
+  assert.match(child.stderr, /signer: asked at http:\/\/127\.0\.0\.1:9 before every payment/);
+  assert.match(child.stderr, /serving the tools quote and pay/);
+  assertNoSecret(child.stderr, f, 'the server log');
 });
 
 test('the real process refuses to start with a rule or a key it should not use', async () => {
@@ -1004,14 +1329,19 @@ test('the real process refuses to start with a rule or a key it should not use',
   cases.push(['the signing key where the public key belongs', signingKeyAsPublic, { POLICY_PUBLIC_KEY_FILE: signingKeyAsPublic.signingKeyFile }, /holds a private key/]);
   const told = files();
   cases.push(['being told where the signing key is', told, { POLICY_SIGNING_KEY_FILE: told.signingKeyFile }, /must not be told where the signing key is/]);
-  cases.push(['no wallet key', files(), { EVM_PRIVATE_KEY: '' }, /EVM_PRIVATE_KEY/]);
-  cases.push(['a wallet key that is not a key', files(), { EVM_PRIVATE_KEY: '0x1234' }, /EVM_PRIVATE_KEY/]);
+  cases.push(['a wallet key in its environment', files(), { EVM_PRIVATE_KEY: walletKey }, /EVM_PRIVATE_KEY is set\. The payment server holds no wallet key/]);
+  cases.push(['a wallet key for real funds in its environment', files(), { EVM_PRIVATE_KEY_MAINNET: generatePrivateKey() }, /EVM_PRIVATE_KEY_MAINNET is set\. The payment server holds no wallet key/]);
+  cases.push(['a wallet variable that holds something else', files(), { EVM_PRIVATE_KEY: '0x1234' }, /EVM_PRIVATE_KEY is set/]);
+  cases.push(['a signer on another machine', files(), { ANCHOR_SIGNER_URL: 'http://192.168.1.10:4025' }, /ANCHOR_SIGNER_URL.*127\.0\.0\.1/]);
+  cases.push(['a signer asked for by name', files(), { ANCHOR_SIGNER_URL: 'http://localhost:4025' }, /ANCHOR_SIGNER_URL.*127\.0\.0\.1/]);
 
   for (const [name, f, more, message] of cases) {
     const child = start(f, more);
     assert.equal(child.status, 1, `${name}: ${child.stderr}`);
     assert.match(child.stderr, message, name);
     assert.equal(child.stdout, '', `${name}: nothing was served`);
+    // A setting that is refused is refused before any file is opened.
+    if (/wallet|signer/.test(name)) assert.equal(existsSync(f.ledgerPath), false, `${name}: no ledger was made`);
     assertNoSecret(child.stderr, f, name);
   }
 
@@ -1036,8 +1366,8 @@ test('the real process refuses to start with a rule or a key it should not use',
 test('the network setting: the test network unless mainnet is asked for by name', () => {
   const f = files();
   const { RPC_URL: _rpc, ...settings } = env(f, 'unused');
-  // Mainnet takes neither the test wallet's variable nor a ledger path.
-  const { EVM_PRIVATE_KEY: _key, LEDGER_PATH: _ledger, ...shared } = settings;
+  // Mainnet does not take a ledger path.
+  const { LEDGER_PATH: _ledger, ...shared } = settings;
 
   const testnet = loadConfig(settings);
   assert.equal(testnet.network, networkNamed('base-sepolia'));

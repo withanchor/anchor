@@ -19,7 +19,8 @@ import { join, posix, win32 } from 'node:path';
 import { decimalFromUnits, HARD_CAPS } from '@withanchor/core';
 import { DEFAULT_SIGNER_PORT, listen } from './http.ts';
 import { Journal, JournalError } from './journal.ts';
-import { createKeystore, openKeystore, openRuleKey, sealRuleKey, spaced, type OpenKeystore } from './keystore.ts';
+import { spaced } from './fingerprint.ts';
+import { createKeystore, openKeystore, openRuleKey, sealRuleKey, type OpenKeystore } from './keystore.ts';
 import { MIN_PASSPHRASE_LENGTH, readSealed, SealError, writeSealed } from './seal.ts';
 import { Signer } from './signer.ts';
 

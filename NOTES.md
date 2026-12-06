@@ -4722,3 +4722,170 @@ a design question that was not opened here.
 Not opened or used in this task: `.env`, `.env.mainnet`, `.env.first-run`,
 any ledger outside the system temp folder, any network. The run uses a
 throwaway key made in memory for the fake chain.
+
+## 2026-12-06 — Step 6.3: the payment server signs through the separate signer
+
+The payment server no longer holds a wallet key. It asks the signer of
+step 6.2 for each signature. The rule's signing key is no longer a plain
+file: `policy create` seals it under a passphrase typed at a terminal.
+Nothing changed in `packages/core` or `packages/x402`, as the design said.
+Nothing here touched a network.
+
+**What changed**
+
+| Where | What |
+|---|---|
+| `packages/mcp/src/config.ts` | A wallet key in the server's environment (`EVM_PRIVATE_KEY` or `EVM_PRIVATE_KEY_MAINNET`) stops it from starting, on every network. New setting `ANCHOR_SIGNER_URL`, which must be `http://127.0.0.1:<port>` and defaults to port 4025. The code that read a wallet key is gone |
+| `packages/mcp/src/signer.ts` | New. The link to the signer: a signer for the adapter, and a check asked before every payment |
+| `packages/mcp/src/service.ts` | `pay` asks that check first, before the price is asked and before anything is recorded |
+| `packages/mcp/src/serve.ts` | Builds the link, says in its log which signer it asks and that it holds no key |
+| `packages/signer/src/client.ts` | Its own entry, `@withanchor/signer/client`, so the server loads the client and none of the code that opens a keystore |
+| `packages/cli/src/policy.ts` | `policy create` needs a person at a terminal and a sealed rule key. `policy seal-key` seals a plain key left from before. A plain key is refused |
+
+**What the agent is told, and when**
+
+| What is wrong | Answer | What was done |
+|---|---|---|
+| No signer at the address | `not_paid` | Nothing asked of the seller, nothing recorded, nothing sent |
+| The signer obeys another key than the server's public key file | `not_paid` | The same |
+| The signer is for the other kind of network (test, real funds) | `not_paid` | The same |
+| The signer stops between that check and the signature | `failed` | Recorded. Nothing sent to the seller |
+| The signer does not answer within 5 seconds | `failed` | The same |
+| The signer refuses (recipient, amount, total, rule) | `failed`, with the signer's reason | The same |
+
+`not_paid` is a new answer of the `pay` tool, not a new state: no payment
+exists. `failed` is the engine's existing state, reached the existing way:
+the adapter could not sign, so it declines, and it is certain nothing
+moved because no signature left the signer. The engine was not changed.
+
+A signature the signer made and could not hand over (the 5 seconds passed,
+or the server went away) stays counted by the signer. The signer errs
+towards counting.
+
+**Tests first**
+
+The tests were changed before the code. On that first run 17 failed.
+Afterwards:
+
+| File | Tests before | Now |
+|---|---|---|
+| `packages/mcp/test/server.test.ts` | 25 | 34 |
+| `packages/mcp/test/mainnet-files.test.ts` | 12 | 12, most rewritten |
+| `packages/mcp/test/shared-total.test.ts` | 7 | 7, one rewritten |
+| `packages/cli/test/policy.test.ts` | 9 | 13, all rewritten |
+
+The plan's three, and where each is tested:
+
+| The plan's test | How |
+|---|---|
+| The full existing suite passes with the signer in place | Every payment in the server's main test file on a test network now goes through a real signer over HTTP: a keystore, a journal, the listener, the client. The tests that were there before pass unchanged in what they assert |
+| The payment server starts with no key in its environment | The real process is started with no wallet variable at all and pays through a signer in the test process. With a wallet variable set, on any of three networks, it does not start. Its sources are searched: no import of a key-holding library, no import of the signer package except its client, no call that opens a keystore |
+| Signer unreachable means the payment is rejected before anything is sent | In-process: `not_paid`, the seller's request counter does not move, no ledger line, no facilitator call. As a real process: a payment, then the signer is stopped, then `not_paid`. And the server starts with no signer running and says so in its log |
+
+Added beyond the plan: a signer that obeys another key; a signer for real
+funds asked by a test-network server; a signer that goes away after the
+check; a slow signer; a server with a new ledger against a signer whose
+count is full; that the signer's journal line matches the payment (the
+nonce derived from the payment's reference, the payer the signer's
+wallet); eleven signer addresses that are not this machine.
+
+**Where the old tests could not simply stay**
+
+- The tests on networks with real funds run in-process and keep a stand-in
+  signer that fails the test if it is asked to sign. They test refusals by
+  the caps, which happen before any signer is asked. No test makes a
+  keystore for real funds that signs.
+- The real-process test on a real-funds network runs a signer in the test
+  process whose signing function throws and counts. It asserts the count
+  is zero and the journal empty.
+- `responses.test.ts` keeps its in-memory signer. It tests how answers are
+  shaped, not who signs.
+
+**Mutations**
+
+The new tests passed once the code was there. Twelve lines of it were then
+changed one at a time, in a copy, and the tests run against each:
+
+| Change | Caught |
+|---|---|
+| A wallet key in the environment is not refused | yes |
+| The signer may be asked at any address | yes |
+| The signer is not asked before a payment | yes |
+| The key the signer obeys is not compared | yes |
+| A signer for the other kind of network is not noticed | yes |
+| A refusal by the signer is taken as a signature | yes |
+| The client waits for the signer for ever | yes |
+| `policy create` runs with nobody at a terminal | yes |
+| `policy seal-key` runs with nobody at a terminal | yes |
+| A plain signing key is used | yes |
+| A new passphrase is not asked for twice | yes |
+| The signing key is written in plain text | yes |
+
+**Where the code differs from the design**
+
+- The server starts without the signer, as designed. It also asks the
+  signer once as it starts, without waiting for the answer, only to say in
+  its log what it found. The check that counts is the one before each
+  payment.
+- The check before a payment is an option of the payment service, not of
+  the engine or the adapter. The adapter still takes something that signs
+  typed data and knows nothing of where it lives.
+- The fingerprint of a public key moved to a file of its own in the signer
+  package so that the client can show one without loading keystore code.
+- The design names the key file for a rule's signing key and not where it
+  goes when none is named. It goes in the signer's folder, outside the
+  project, beside the keystore.
+
+**What surprised me**
+
+- How many tests held a wallet key only because the server wanted one.
+  Removing the variable from the server removed it from most of them.
+- That the cheapest refusal is the best one. `not_paid` before the price
+  is asked means an agent with no signer learns that in one call, and the
+  seller never hears of it.
+- A closed port on Windows is slow to say it is closed. A check at start
+  that was waited for made every test that starts the server slower. It
+  is not waited for.
+
+**Limits, stated plainly**
+
+- **Nothing can be paid where funds are real at the moment.** The server
+  takes no key, and no keystore for real funds exists. Making one is a
+  step for the developer, by hand, outside this plan. The project's
+  instructions still describe the earlier arrangement, where the server
+  loads the real-funds key from its own file; they need rewording by the
+  developer.
+- **An env file with a wallet key no longer starts the server.** That
+  includes the `.env` the live scripts use, which still holds the test
+  buyer's key for `npm run pay` and the benchmark. The server needs a file
+  of its own with no wallet key in it; the README calls it `.env.server`.
+  An MCP client registered to start the server from `.env` will find it
+  does not start until that is changed.
+- **`npm run wallet:mainnet` still writes a key to a file.** A server no
+  longer starts from that file. The script's header says so; the script
+  was not otherwise changed.
+- **The live scripts still sign in their own process**, with the test
+  buyer's key from `.env`. Only the payment server uses the signer.
+- **An open payment from before, with no payer recorded, waits for the
+  signer.** Recovery needs the payer's address, which now comes from the
+  signer. Until the signer has answered once, such a payment stays open
+  and counted.
+- **The server trusts the signer's address as given.** It is on
+  127.0.0.1. Another process on this machine that took the port first
+  would be asked instead. It could refuse to sign, or sign with a wallet of
+  its own; it could not make the real signer sign anything.
+- **Typing a passphrase at a real terminal is still not tested**, for the
+  signer or for `policy create`. The suite stands in for the person.
+- **No live payment has gone through the signer.** That is task 6.5.
+
+**How the suite was run**
+
+On a copy: the last commit with this task's files over it, because other
+work was under way in the same folder when the run was started. Typecheck
+clean; 360 tests, 356 pass, none fail, 4 skipped. Three of the four need a
+git checkout, which the copy is not; the fourth was skipped before.
+
+Not opened or used in this task: `.env.mainnet`, `.env.first-run`, any
+ledger outside the system temp folder, any network. `.env` was read once,
+by a script that printed nothing of it, to check that none of its values
+is in the commit.

@@ -72,8 +72,8 @@ A new package, `packages/signer` (`@withanchor/signer`), depending on
 | `decide.ts` | The decision, as a function with no side effects: request, rule, pinned key, time and count in; allowed or a reason out |
 | `signer.ts` | Decide, write the count, sign. In that order |
 | `http.ts` | The listener on 127.0.0.1 |
-| `client.ts` | What the payment server uses: an object that satisfies the adapter's existing `TypedDataSigner` and asks the signer |
-| `main.ts` | The commands `init` and `start` |
+| `client.ts`, `fingerprint.ts` | What the payment server uses: an object that satisfies the adapter's existing `TypedDataSigner` and asks the signer. Exported on its own as `@withanchor/signer/client` |
+| `commands.ts`, `main.ts` | The commands `init` and `start`, and the few lines that hand them the real terminal |
 
 The signer is specific to EIP-3009, because what it signs is. `decide.ts` and
 `journal.ts` are not, and are kept apart so that a signer for another kind of
@@ -257,9 +257,12 @@ by a signal. That closes one easy way into its memory and no others.
 All of this is in `packages/mcp`. The engine and the adapter are not changed.
 
 - The adapter already takes its key as an object with an address and one
-  method (`TypedDataSigner`). `connectSigner(url, { network, signedPolicy })`
-  returns such an object. Its method sends the six values and the rule to
-  the signer, and checks that the address that signed is the one it expects.
+  method (`TypedDataSigner`). `remoteSigner({ url, network, rule })`, from
+  `@withanchor/signer/client`, returns such an object. Its method sends the
+  six values and the rule to the signer, and checks that the address that
+  signed is the one it expects. `packages/mcp/src/signer.ts` wraps it with
+  the check made before each payment. The server loads that one entry of
+  the signer package and none of the code that opens a sealed file.
 - A refusal, an unreachable signer or no answer in time makes that method
   throw. The adapter already turns that into `declined` ("could not sign the
   authorisation"), which is correct: the signature never reached this
@@ -397,7 +400,7 @@ exported and are what the signer needs.
 | Package | Change |
 |---|---|
 | `packages/signer` | New |
-| `packages/mcp` | `config.ts`: the two wallet variables stop the server; `walletFromEnv` and `forgetWalletKeys` removed; `ANCHOR_SIGNER_URL` added. `serve.ts`, `service.ts`: built with the client; the check before each payment |
+| `packages/mcp` | `config.ts`: the two wallet variables stop the server; `walletFromEnv` and `forgetWalletKeys` removed; `ANCHOR_SIGNER_URL` added. `signer.ts` (new), `serve.ts`, `service.ts`: built with the client; the check before each payment |
 | `packages/cli` | `policy create` needs a terminal and a sealed key, and becomes asynchronous; `policy seal-key` added; depends on `@withanchor/signer` |
 | `package.json` | `npm run signer`, with `--disable-sigusr1` |
 

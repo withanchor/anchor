@@ -3,8 +3,10 @@
  * pay for one under the developer's signed rule, and keep resolving whatever
  * is still open by asking the chain.
  *
- * It holds the wallet's signer and the signed rule. It holds no key that can
- * write a rule, and nothing here can change the rule it was given.
+ * It holds the signed rule and something to ask for signatures. In the
+ * payment server that is a link to the separate signer (signer.ts), so no
+ * wallet key is in this process. It holds no key that can write a rule, and
+ * nothing here can change the rule it was given.
  */
 import { randomUUID, type KeyObject } from 'node:crypto';
 import { decimalFromUnits, Engine, unitsFromDecimal, type Ledger, type Payment, type SignedPolicy } from '@withanchor/core';
@@ -12,7 +14,15 @@ import { X402Adapter, type ChainReader, type Offer, type TypedDataSigner } from 
 import { DEFAULT_CEILING_BYTES, DEFAULT_INLINE_BYTES, isText, keepResponse, previewOf, type KeptResponse } from './responses.ts';
 
 export interface PaymentServiceOptions {
+  /** What signs the payment authorisations. In the payment server: the link to the separate signer. */
   signer: TypedDataSigner;
+  /**
+   * Asked before every payment, before a price is asked for and before
+   * anything is recorded. A reason means the payment cannot be signed for
+   * now: `pay` answers `not_paid` with that reason, and nothing else
+   * happens. Left out, nothing is asked.
+   */
+  signerReady?: () => Promise<string | undefined>;
   chain: ChainReader;
   ledger: Ledger;
   /** The developer's PUBLIC key. */
@@ -149,6 +159,9 @@ function describe(kept: KeptResponse, inlineBytes: number, ceilingBytes: number)
   };
 }
 
+/** Said when the signer could not be asked, or is not the one this rule is for. */
+const NO_SIGNER = 'No payment was made: there is no signer to sign it. Nothing was signed, sent or recorded. A person has to start the signer; paying again before that will say the same.';
+
 const NOTES: Record<PayAnswer['state'], string> = {
   not_paid: 'No price could be had, so no payment was made. Nothing was signed.',
   created: 'The payment was recorded and nothing more happened. Nothing was signed.',
@@ -170,6 +183,7 @@ export class PaymentService {
   private readonly decimals: number;
   private readonly recoverEveryMs: number;
   private readonly log: (line: string) => void;
+  private readonly signerReady?: () => Promise<string | undefined>;
   /** What was kept of each paid response, by payment id, between the seller answering and `pay` returning. */
   private readonly deliveries = new Map<string, KeptResponse>();
   private readonly inlineBytes: number;
@@ -185,6 +199,7 @@ export class PaymentService {
     this.decimals = options.decimals;
     this.recoverEveryMs = options.recoverEveryMs ?? 15_000;
     this.log = options.log ?? ((line) => console.error(line));
+    this.signerReady = options.signerReady;
     this.adapter = new X402Adapter({
       signer: options.signer,
       chain: options.chain,
@@ -272,6 +287,21 @@ export class PaymentService {
    */
   async pay(url: string, maxAmount: string): Promise<PayAnswer> {
     const maxUnits = unitsFromDecimal(maxAmount, this.decimals);
+    // Is there a signer, and is it the one this rule is for? Asked first, so
+    // that a payment is not recorded and authorised with nothing to sign it.
+    // The signer can still go away after this; the payment then ends `failed`.
+    if (this.signerReady) {
+      let reason: string | undefined;
+      try {
+        reason = await this.signerReady();
+      } catch {
+        reason = 'the signer could not be asked';
+      }
+      if (reason !== undefined) {
+        this.log(`pay: not paid, ${reason}`);
+        return { state: 'not_paid', reason, note: NO_SIGNER, delivered: false };
+      }
+    }
     const result = await this.engine.payUpTo(
       { idempotencyKey: randomUUID(), agentId: this.signedPolicy.policy.agentId, asset: this.assetLabel, resource: url, maxAmount: maxUnits },
       this.signedPolicy,

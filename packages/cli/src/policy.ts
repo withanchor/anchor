@@ -1,24 +1,34 @@
 /**
- * `policy create` and `policy show`.
+ * `policy create`, `policy seal-key` and `policy show`.
  *
  * `create` writes three files:
  *
- *   the signing key   the developer's Ed25519 private key, in a file of its
- *                     own. Made the first time and never rewritten. Nothing
- *                     else is ever written beside it.
+ *   the signing key   the developer's Ed25519 private key, SEALED under a
+ *                     passphrase, in a file of its own. Made the first time
+ *                     and never rewritten. Nothing else is ever written
+ *                     beside it. By default it is kept outside the project,
+ *                     where the signer keeps its files.
  *   the public key    what a payment server checks signatures with
  *   the signed rule   a policy and its signature
  *
  * A payment server is configured with the last two only. This file is the
- * one place that reads the signing key, and it never prints it: not the key,
- * not a part of it, not on any error path.
+ * one place that opens the signing key, and it never prints it: not the key,
+ * not a part of it, not the passphrase, not on any error path.
+ *
+ * Signing a rule takes a person. `create` and `seal-key` refuse to run
+ * without a terminal, and the passphrase is typed there: no option, variable
+ * or file supplies one. A signing key in plain text is refused; `seal-key`
+ * seals one that an earlier version of this command left behind. An agent
+ * that can run this command and read every file it leaves can therefore not
+ * sign a rule. `show` signs nothing and needs nobody.
  *
  * Amounts are whole numbers of the asset's smallest unit, as everywhere else.
  */
 import { createPrivateKey, createPublicKey, generateKeyPairSync, verify, type KeyObject } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { canonical, decimalFromUnits, PolicyNotUsable, readPublicKey, readSignedPolicy, signPolicy, type Policy } from '@withanchor/core';
+import { fingerprintOf, MIN_PASSPHRASE_LENGTH, openRuleKey, readSealed, RULE_KEY_FILE, SealError, sealRuleKey, spaced, stateDir, writeSealed } from '@withanchor/signer';
 
 export interface Io {
   out: (line: string) => void;
@@ -26,24 +36,44 @@ export interface Io {
   now?: () => Date;
 }
 
+/** What signing needs on top of that: a person, and where their own files are. */
+export interface PolicyIo extends Io {
+  /** Whether there is a person at a terminal to ask. */
+  terminal: boolean;
+  /** Ask for something that must not be shown as it is typed. Only ever called when `terminal` is true. */
+  secret: (question: string) => Promise<string>;
+  /** Read for where the user's own state folder is, and for nothing else. */
+  env: Record<string, string | undefined>;
+}
+
 const USAGE = `usage:
   policy create --asset <label> --max-per-payment <units> --max-total <units>
                 --destination <address> [--destination <address> ...]
                 (--expires-in <30m|12h|7d> | --expires-at <ISO time>)
                 [--agent <id>] [--id <policy id>] [--version <n>] [--not-before <ISO time>]
-                [--signing-key <file>] [--public-key <file>] [--out <file>]
+                [--signing-key <sealed file>] [--public-key <file>] [--out <file>]
+  policy seal-key --from <signing key in PEM form> [--out <sealed file>]
   policy show   --policy <file> [--public-key <file>] [--decimals <n>]
 
 Amounts are whole numbers of the asset's smallest unit (USDC has six decimal
 places, so 0.01 USDC is 10000).
 
-Defaults: --signing-key .anchor/signing-key.pem, --public-key .anchor/public-key.pem,
---out .anchor/policy.json, --agent agent, --id pol_<agent>, --not-before now.
-The signing key is made the first time and reused after that. Keep it away
-from the agent and from the payment server, which needs only the other two files.`;
+Defaults: --public-key .anchor/public-key.pem, --out .anchor/policy.json,
+--agent agent, --id pol_<agent>, --not-before now.
+
+The signing key is sealed under a passphrase and kept, unless --signing-key
+says otherwise, in your own state folder outside the project. It is made the
+first time and reused after that. create and seal-key need a person at a
+terminal: the passphrase is typed there, and no option takes one. seal-key
+seals a signing key that was left in plain text; it does not remove the
+plain file.`;
 
 /** Bad input from whoever ran the command. The message is safe to print. */
 class Usage extends Error {}
+/** The command cannot go on. Exit code 1. The message is safe to print. */
+class Stop extends Error {}
+/** There is nobody to ask. Exit code 2, and no usage text: the input was not wrong. */
+class NoTerminal extends Error {}
 
 type Options = Map<string, string[]>;
 
@@ -91,7 +121,8 @@ function write(path: string, text: string, options: { mode?: number; flag?: stri
   writeFileSync(path, text, options);
 }
 
-function loadSigningKey(path: string): KeyObject {
+/** Read a signing key left in plain text, to seal it. */
+function loadPlainKey(path: string): KeyObject {
   let key: KeyObject;
   try {
     key = createPrivateKey(readFileSync(path, 'utf8'));
@@ -103,7 +134,50 @@ function loadSigningKey(path: string): KeyObject {
   return key;
 }
 
-function create(args: string[], io: Io): number {
+/** Whether a file is a private key in plain text. Says nothing of what is in it. */
+function isPlainKey(path: string): boolean {
+  try {
+    return /-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(readFileSync(path, 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
+/** Where the sealed signing key is kept unless `--signing-key` says otherwise: with the signer's files, outside the project. */
+const defaultSealedKey = (io: PolicyIo) => join(stateDir(io.env), RULE_KEY_FILE);
+
+function needPerson(io: PolicyIo, command: string): void {
+  if (!io.terminal) throw new NoTerminal(`policy ${command} needs a person at a terminal. The rule passphrase is typed there, and is taken from nowhere else`);
+}
+
+/** Ask for a new passphrase, twice. Nothing is made until both are in hand. */
+async function newPassphrase(io: PolicyIo): Promise<string> {
+  const first = await io.secret(`New rule passphrase (at least ${MIN_PASSPHRASE_LENGTH} characters, nothing is shown): `);
+  if ([...first.normalize('NFKC')].length < MIN_PASSPHRASE_LENGTH) throw new Stop(`a passphrase must be at least ${MIN_PASSPHRASE_LENGTH} characters. Nothing was made`);
+  const second = await io.secret('The rule passphrase again: ');
+  if (first !== second) throw new Stop('the two passphrases are not the same. Nothing was made');
+  return first;
+}
+
+async function sealKey(args: string[], io: PolicyIo): Promise<number> {
+  const options = parse(args, { '--from': 'one', '--out': 'one' });
+  if (!options.has('--from')) throw new Usage('missing --from');
+  const from = options.get('--from')![0]!;
+  const outPath = options.get('--out')?.[0] ?? defaultSealedKey(io);
+  if (from === outPath) throw new Usage('the plain key and the sealed key must be two different files');
+  needPerson(io, 'seal-key');
+  if (existsSync(outPath)) throw new Stop(`${outPath} is already there. A sealed key is never replaced; name another file with --out, or move the old one away yourself`);
+  const key = loadPlainKey(from);
+
+  writeSealed(outPath, sealRuleKey(key, await newPassphrase(io)));
+  io.out(`sealed key     ${outPath}`);
+  io.out(`rule key       ${spaced(fingerprintOf(createPublicKey(key)))}`);
+  io.out(`plain key      ${from} is still there, and whoever can read it can sign a rule. Delete it yourself once the sealed key has signed one.`);
+  io.out('               Nobody can recover a lost passphrase. Whoever can read the sealed file can guess at it for as long as they like; its length is what that costs.');
+  return 0;
+}
+
+async function create(args: string[], io: PolicyIo): Promise<number> {
   const options = parse(args, {
     '--signing-key': 'one',
     '--public-key': 'one',
@@ -128,7 +202,7 @@ function create(args: string[], io: Io): number {
   if (missing.length > 0) throw new Usage(`missing ${missing.join(', ')}`);
   if (options.has('--expires-in') && options.has('--expires-at')) throw new Usage('give --expires-in or --expires-at, not both');
 
-  const signingKeyPath = one('--signing-key', '.anchor/signing-key.pem');
+  const signingKeyPath = one('--signing-key', defaultSealedKey(io));
   const publicKeyPath = one('--public-key', '.anchor/public-key.pem');
   const outPath = one('--out', '.anchor/policy.json');
   if (new Set([signingKeyPath, publicKeyPath, outPath]).size < 3) throw new Usage('the signing key, the public key and the rule must be three different files');
@@ -171,22 +245,35 @@ function create(args: string[], io: Io): number {
     expiresAt: expiresAt.toISOString(),
   };
 
-  // ---- The signing key: read it, or make it once.
+  // ---- The signing key: open it with its passphrase, or make it once and seal it.
+  // Signing takes a person. Nothing is asked, and nothing below is written, without one.
+  needPerson(io, 'create');
   const madeKey = !existsSync(signingKeyPath);
   let signingKey: KeyObject;
   if (madeKey) {
+    const passphrase = await newPassphrase(io);
     signingKey = generateKeyPairSync('ed25519').privateKey;
-    write(signingKeyPath, signingKey.export({ type: 'pkcs8', format: 'pem' }) as string, { mode: 0o600, flag: 'wx' });
+    writeSealed(signingKeyPath, sealRuleKey(signingKey, passphrase));
   } else {
-    signingKey = loadSigningKey(signingKeyPath);
+    // A key in plain text is one the agent can sign with. It is not used, and not touched.
+    if (isPlainKey(signingKeyPath)) {
+      throw new Stop(
+        `${signingKeyPath} is a signing key in plain text. Whoever can read it can sign a rule, so rules are not signed with it. ` +
+          `Seal it under a passphrase with: policy seal-key --from ${signingKeyPath}`,
+      );
+    }
+    signingKey = openRuleKey(readSealed(signingKeyPath), await io.secret(`Rule passphrase, for ${signingKeyPath} (nothing is shown): `));
   }
 
-  write(publicKeyPath, createPublicKey(signingKey).export({ type: 'spki', format: 'pem' }) as string);
+  const publicKey = createPublicKey(signingKey);
+  write(publicKeyPath, publicKey.export({ type: 'spki', format: 'pem' }) as string);
   write(outPath, JSON.stringify(signPolicy(policy, signingKey), null, 2) + '\n');
 
   io.out(`signed rule    ${outPath}  (${id}, version ${version})`);
   io.out(`public key     ${publicKeyPath}`);
-  io.out(`signing key    ${signingKeyPath}  (${madeKey ? 'created now' : 'already there, reused'}; keep it away from the agent)`);
+  io.out(`signing key    ${signingKeyPath}  (${madeKey ? 'created now, sealed under the passphrase you typed' : 'already there, sealed, reused'})`);
+  io.out(`rule key       ${spaced(fingerprintOf(publicKey))}`);
+  io.out('               The signer shows the key it obeys when it starts. It signs under this rule only if the two are the same.');
   io.out('');
   describe(policy, io, now);
   io.out('');
@@ -253,13 +340,15 @@ function show(args: string[], io: Io): number {
 }
 
 /**
- * Run `policy <create|show> ...`. Returns the exit code: 0 done (for `show`:
- * the rule is usable now), 1 the rule or a file is not usable, 2 bad input.
+ * Run `policy <create|seal-key|show> ...`. Returns the exit code: 0 done (for
+ * `show`: the rule is usable now), 1 the rule, a key or a file is not usable,
+ * 2 bad input, or nobody at a terminal to ask.
  */
-export function runPolicy(args: string[], io: Io): number {
+export async function runPolicy(args: string[], io: PolicyIo): Promise<number> {
   try {
     const [command, ...rest] = args;
-    if (command === 'create') return create(rest, io);
+    if (command === 'create') return await create(rest, io);
+    if (command === 'seal-key') return await sealKey(rest, io);
     if (command === 'show') return show(rest, io);
     throw new Usage(command ? `unknown command ${command}` : 'missing command');
   } catch (error) {
@@ -268,7 +357,12 @@ export function runPolicy(args: string[], io: Io): number {
       io.err(USAGE);
       return 2;
     }
-    if (error instanceof PolicyNotUsable) {
+    if (error instanceof NoTerminal) {
+      io.err(`policy: ${error.message}`);
+      return 2;
+    }
+    // A sealed file that does not open says so in words of its own, which name the file and nothing from it.
+    if (error instanceof PolicyNotUsable || error instanceof Stop || error instanceof SealError) {
       io.err(`policy: ${error.message}`);
       return 1;
     }

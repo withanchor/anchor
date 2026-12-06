@@ -14,7 +14,7 @@ import { decimalFromUnits } from '@withanchor/core';
 import { AUTHORIZATION_TYPES, NETWORKS, type TypedDataSigner } from '@withanchor/x402';
 import { decide, parseRequest } from './decide.ts';
 import { JournalError, type Journal } from './journal.ts';
-import { fingerprintOf } from './keystore.ts';
+import { fingerprintOf } from './fingerprint.ts';
 
 type Hex = `0x${string}`;
 

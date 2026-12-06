@@ -8,6 +8,7 @@
   "engines": { "node": ">=22.18" },
   "exports": { ".": "./src/policy.ts" },
   "dependencies": {
-    "@withanchor/core": "0.0.1"
+    "@withanchor/core": "0.0.1",
+    "@withanchor/signer": "0.0.1"
   }
 }

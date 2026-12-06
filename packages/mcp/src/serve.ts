@@ -6,6 +6,12 @@
  * See config.ts for the settings. Standard output carries the protocol and
  * nothing else; everything a person might read goes to standard error.
  *
+ * It holds no wallet key. Each signature is asked of the separate signer
+ * (signer.ts), which a person starts and which checks the rule itself. The
+ * server starts whether or not the signer is running: a price can be asked
+ * and open payments resolved without one. A payment cannot be made without
+ * one, and `pay` says so.
+ *
  * On start it loads the signed rule and refuses to go on if the rule is not
  * usable, then asks the chain about every payment an earlier run left open,
  * and only then begins to serve. On a network with real funds it first makes
@@ -18,9 +24,10 @@
  */
 import { COUNTS_AS_SPENT, decimalFromUnits, hardCapFor, Ledger, LedgerNetworkMismatch, loadPolicyForStart, PolicyNotUsable } from '@withanchor/core';
 import { BlockNotReadable, chainReaderFor, WrongChain } from '@withanchor/x402';
-import { ConfigError, forgetWalletKeys, loadConfig, walletFromEnv } from './config.ts';
+import { ConfigError, loadConfig } from './config.ts';
 import { sharedTotal } from './ledgers.ts';
 import { PaymentService } from './service.ts';
+import { signerLink } from './signer.ts';
 import { runServer } from './stdio.ts';
 
 const log = (line: string) => console.error(`anchor payment server: ${line}`);
@@ -37,7 +44,7 @@ function leave(code: number): void {
 }
 
 export interface ServeOptions {
-  /** The settings. The wallet keys are removed from it once they have been read. */
+  /** The settings. A wallet key among them stops the server. */
   env: Record<string, string | undefined>;
   /** Where the ledgers of the networks with real funds are kept. Given in code by the entry point; no setting reaches it. */
   home: string;
@@ -64,8 +71,6 @@ export async function serve({ env, home }: ServeOptions): Promise<void> {
 async function run(env: ServeOptions['env'], home: string): Promise<void> {
   // Every setting is checked before anything is opened, so a refusal leaves no file behind.
   const config = loadConfig(env, home);
-  const wallet = walletFromEnv(env, config.network);
-  forgetWalletKeys(env); // the signer has it now; nothing else in this process should find it
 
   const { network } = config;
   const { token } = network;
@@ -87,9 +92,23 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
     throw new ConfigError(`the rule is for the asset ${policy.asset}, but this server pays in ${token.label}`);
   }
 
+  // In place of a wallet key: a link to the separate signer. It is asked
+  // before every payment; whatever is waiting on it is let go when the
+  // server closes.
+  const closing = new AbortController();
+  const link = signerLink({
+    url: config.signerUrl,
+    network,
+    signedPolicy,
+    publicKey,
+    signal: closing.signal,
+    onWallet: (address) => log(`signer: the signer at ${config.signerUrl} signs as ${address}`),
+  });
+
   const chain = chainReaderFor(network, config.rpcUrl);
   const service = new PaymentService({
-    signer: wallet,
+    signer: link.signer,
+    signerReady: link.ready,
     chain,
     ledger,
     developerPublicKey: publicKey,
@@ -107,7 +126,12 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
   });
 
   const amount = (units: string) => `${decimalFromUnits(units, token.decimals)} ${token.label}`;
-  log(`wallet ${wallet.address} on ${network.name} (${network.id})${network.realFunds ? ', REAL FUNDS' : ''}, ledger ${config.ledgerPath}`);
+  log(`on ${network.name} (${network.id})${network.realFunds ? ', REAL FUNDS' : ''}, ledger ${config.ledgerPath}`);
+  log(`signer: asked at ${config.signerUrl} before every payment. This server holds no wallet key`);
+  // Not waited for: the server starts with or without a signer. What it finds is said when it is found.
+  void link.ready().then((reason) => {
+    if (reason !== undefined && !closing.signal.aborted) log(`signer: ${reason}. A price can still be asked; nothing can be paid until a signer answers`);
+  });
   log(
     `rule ${policy.id}, version ${policy.version}: up to ${amount(policy.maxPerPayment)} per payment, ${amount(policy.maxTotal)} in total, ` +
       `to ${policy.allowedDestinations.join(', ')}, until ${policy.expiresAt}`,
@@ -130,6 +154,7 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
   const { closed } = await runServer(service, process.stdin, process.stdout, log);
   log('serving the tools quote and pay');
   await closed;
+  closing.abort();
   service.stop();
   ledger.close();
 }

@@ -1,8 +1,11 @@
 /**
  * The payment server's entry point.
  *
- *   node --env-file=.env packages/mcp/src/main.ts            the test network
- *   node --env-file=.env.mainnet packages/mcp/src/main.ts    mainnet, real funds
+ *   node --env-file=.env.server packages/mcp/src/main.ts
+ *
+ * The env file is the server's own and holds no key: the server does not
+ * start beside a wallet key. The wallet is held by the separate signer,
+ * which a person starts in a terminal of their own (`npm run signer`).
  *
  * Everything it does is in serve.ts, and the settings are in config.ts. All
  * this file adds is where the mainnet ledger is kept: the root of this

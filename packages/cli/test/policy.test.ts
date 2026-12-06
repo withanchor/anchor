@@ -1,40 +1,61 @@
 /**
- * `policy create` and `policy show`, and what a payment server does with the
- * files they leave behind.
+ * `policy create`, `policy seal-key` and `policy show`, and what a payment
+ * server does with the files they leave behind.
  *
- * The command is run in-process through `runPolicy`, and once as a real
- * process. The server side is `loadPolicyForStart` from `@withanchor/core`:
- * what a payment server calls before it serves anything.
+ * The command is run in-process through `runPolicy`, with the person at the
+ * terminal stood in for, and as a real process, where there is no terminal
+ * and so nothing is signed. The server side is `loadPolicyForStart` from
+ * `@withanchor/core`: what a payment server calls before it serves anything.
+ *
+ * The key that signs rules is sealed under a passphrase. Every passphrase
+ * here is made up for the test and opens nothing else.
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { createPrivateKey, randomUUID } from 'node:crypto';
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createPublicKey, generateKeyPairSync, randomUUID } from 'node:crypto';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { Engine, Ledger, loadPolicyForStart, MockProvider, PolicyNotUsable, readPublicKey, verifyPolicy, type SignedPolicy } from '@withanchor/core';
+import { fingerprintOf, openRuleKey, readSealed, RULE_KEY_FILE, spaced, stateDir } from '@withanchor/signer';
 import { runPolicy } from '../src/policy.ts';
 
 const DESTINATION = '0x5085249D9cf732f9B54cCd7991A5799Ef86F509e';
 const T0 = new Date('2026-12-05T12:00:00Z');
+const PASSPHRASE = 'a passphrase made up for this test';
 
 function workspace() {
   const dir = mkdtempSync(join(tmpdir(), 'policy-'));
   return {
     dir,
-    signingKey: join(dir, 'keys', 'signing-key.pem'),
+    signingKey: join(dir, 'keys', 'rule-key.sealed.json'),
     publicKey: join(dir, 'server', 'public-key.pem'),
     policy: join(dir, 'server', 'policy.json'),
   };
 }
 
-/** Run the command with its output captured. */
-function run(args: string[], now: Date = T0) {
+/**
+ * Run the command with its output captured and a person stood in for. The
+ * person types `PASSPHRASE` at every prompt unless `typed` says otherwise.
+ */
+async function run(args: string[], now: Date = T0, person: { terminal?: boolean; typed?: string[]; env?: Record<string, string> } = {}) {
   const out: string[] = [];
   const err: string[] = [];
-  const code = runPolicy(args, { out: (line) => out.push(line), err: (line) => err.push(line), now: () => now });
-  return { code, out: out.join('\n'), err: err.join('\n') };
+  const asked: string[] = [];
+  const typed = person.typed ? [...person.typed] : undefined;
+  const code = await runPolicy(args, {
+    out: (line) => out.push(line),
+    err: (line) => err.push(line),
+    now: () => now,
+    terminal: person.terminal ?? true,
+    secret: async (question) => {
+      asked.push(question);
+      return typed ? (typed.shift() ?? '') : PASSPHRASE;
+    },
+    env: person.env ?? {},
+  });
+  return { code, out: out.join('\n'), err: err.join('\n'), asked };
 }
 
 const createArgs = (w: ReturnType<typeof workspace>, extra: string[] = []) => [
@@ -51,22 +72,23 @@ const createArgs = (w: ReturnType<typeof workspace>, extra: string[] = []) => [
   ...extra,
 ];
 
-/** Everything that would give the signing key away if it appeared in an output. */
-function secretsOf(signingKeyPath: string): string[] {
-  const pem = readFileSync(signingKeyPath, 'utf8');
+/** Everything that would give the signing key away if it appeared in an output: the key in every form, and the passphrase. */
+function secretsOf(signingKeyPath: string, passphrase: string = PASSPHRASE): string[] {
+  const key = openRuleKey(readSealed(signingKeyPath), passphrase);
+  const pem = key.export({ type: 'pkcs8', format: 'pem' }) as string;
   const body = pem.replace(/-----[A-Z ]+-----/g, '').replace(/\s+/g, '');
-  const jwk = createPrivateKey(pem).export({ format: 'jwk' }) as { d: string };
+  const jwk = key.export({ format: 'jwk' }) as { d: string };
   const raw = Buffer.from(jwk.d, 'base64url');
-  return [body, jwk.d, raw.toString('base64'), raw.toString('hex')];
+  return [body, jwk.d, raw.toString('base64'), raw.toString('hex'), passphrase];
 }
 const assertNoSecret = (text: string, signingKeyPath: string) => {
-  for (const secret of secretsOf(signingKeyPath)) assert.ok(!text.includes(secret), 'the signing key appears in the output');
+  for (const secret of secretsOf(signingKeyPath)) assert.ok(!text.includes(secret), 'the signing key or its passphrase appears in the output');
   assert.ok(!text.includes('PRIVATE KEY'));
 };
 
-test('policy create: the rule it writes verifies against the public key it writes', () => {
+test('policy create: the rule it writes verifies against the public key it writes', async () => {
   const w = workspace();
-  const result = run(createArgs(w));
+  const result = await run(createArgs(w));
   assert.equal(result.code, 0, result.err);
 
   const signed = JSON.parse(readFileSync(w.policy, 'utf8')) as SignedPolicy;
@@ -87,28 +109,169 @@ test('policy create: the rule it writes verifies against the public key it write
   const loaded = loadPolicyForStart({ policyPath: w.policy, publicKeyPath: w.publicKey, now: T0 });
   assert.deepEqual(loaded.signedPolicy, signed);
   assert.equal(loaded.publicKey.asymmetricKeyType, 'ed25519');
+
+  // It says which key signed, as the signer says which key it obeys, so that a person can compare the two.
+  assert.ok(result.out.includes(spaced(fingerprintOf(readPublicKey(w.publicKey)))), 'the fingerprint of the rule key is shown');
 });
 
-test('policy create: the signing key lives in its own file and is made once', () => {
+test('policy create: the signing key is sealed in its own file, made once, and opened by its passphrase only', async () => {
   const w = workspace();
-  assert.equal(run(createArgs(w)).code, 0);
+  const first = await run(createArgs(w));
+  assert.equal(first.code, 0, first.err);
+  // Made now: a new passphrase, asked for twice.
+  assert.equal(first.asked.length, 2);
+  assert.match(first.asked[0]!, /New rule passphrase/);
+  assert.match(first.out, /created now, sealed/);
+
+  // On disk it is sealed. No form of the key is in the file, and nothing else is written beside it.
   const firstKey = readFileSync(w.signingKey, 'utf8');
   const firstPublic = readFileSync(w.publicKey, 'utf8');
-  assert.match(firstKey, /BEGIN PRIVATE KEY/);
+  assert.equal((JSON.parse(firstKey) as { anchor: string }).anchor, 'sealed/v1');
+  assert.ok(!firstKey.includes('PRIVATE KEY'));
+  for (const secret of secretsOf(w.signingKey)) assert.ok(!firstKey.includes(secret), 'the sealed file holds the key or the passphrase in the clear');
   assert.match(firstPublic, /BEGIN PUBLIC KEY/);
-  assert.deepEqual(readdirSync(join(w.dir, 'keys')), ['signing-key.pem'], 'nothing else is written beside the signing key');
+  assert.deepEqual(readdirSync(join(w.dir, 'keys')), ['rule-key.sealed.json'], 'nothing else is written beside the signing key');
+  assertNoSecret(first.out + first.err + first.asked.join('\n'), w.signingKey);
 
-  // A second rule is signed with the same key; the key file is never rewritten.
-  const again = run(createArgs(w, ['--max-total', '90000']));
+  // A second rule is signed with the same key, opened with the passphrase; the key file is never rewritten.
+  const again = await run(createArgs(w, ['--max-total', '90000']));
   assert.equal(again.code, 0, again.err);
+  assert.equal(again.asked.length, 1);
+  assert.match(again.asked[0]!, /^Rule passphrase/);
+  assert.match(again.out, /already there/);
   assert.equal(readFileSync(w.signingKey, 'utf8'), firstKey);
   assert.equal(readFileSync(w.publicKey, 'utf8'), firstPublic);
   assert.equal((JSON.parse(readFileSync(w.policy, 'utf8')) as SignedPolicy).policy.version, 2, 'the version moves up by itself');
+
+  // The wrong passphrase signs nothing and changes nothing.
+  const ruleBefore = readFileSync(w.policy, 'utf8');
+  const wrong = await run(createArgs(w, ['--max-total', '999999']), T0, { typed: ['not the passphrase, at all'] });
+  assert.equal(wrong.code, 1);
+  assert.match(wrong.err, /the passphrase is wrong, or the file has been changed/);
+  assert.equal(readFileSync(w.policy, 'utf8'), ruleBefore);
+  assert.equal(readFileSync(w.signingKey, 'utf8'), firstKey);
+  assert.ok(!(wrong.out + wrong.err).includes('not the passphrase, at all'), 'what was typed is shown');
+
+  // A sealed file edited by one character opens for nobody.
+  const edited = workspace();
+  mkdirSync(join(edited.dir, 'keys'));
+  const sealed = JSON.parse(firstKey) as { ciphertext: string };
+  sealed.ciphertext = (sealed.ciphertext[0] === 'A' ? 'B' : 'A') + sealed.ciphertext.slice(1);
+  writeFileSync(edited.signingKey, JSON.stringify(sealed));
+  const tampered = await run(createArgs(edited));
+  assert.equal(tampered.code, 1);
+  assert.match(tampered.err, /the passphrase is wrong, or the file has been changed/);
+  assert.ok(!existsSync(edited.policy));
+});
+
+test('policy create: a new passphrase must be long enough and typed the same twice', async () => {
+  const short = workspace();
+  const tooShort = await run(createArgs(short), T0, { typed: ['short', 'short'] });
+  assert.equal(tooShort.code, 1);
+  assert.match(tooShort.err, /at least 14 characters/);
+  assert.ok(!existsSync(short.signingKey) && !existsSync(short.policy) && !existsSync(short.publicKey), 'nothing was made');
+
+  const differ = workspace();
+  const mismatch = await run(createArgs(differ), T0, { typed: ['one passphrase long enough', 'another passphrase long enough'] });
+  assert.equal(mismatch.code, 1);
+  assert.match(mismatch.err, /not the same/);
+  assert.ok(!existsSync(differ.signingKey) && !existsSync(differ.policy) && !existsSync(differ.publicKey), 'nothing was made');
+  assert.ok(!(mismatch.out + mismatch.err).includes('one passphrase long enough'));
+});
+
+test('policy create needs a person at a terminal: without one nothing is asked, signed or written', async () => {
+  // No key yet.
+  const w = workspace();
+  const none = await run(createArgs(w), T0, { terminal: false });
+  assert.equal(none.code, 2);
+  assert.match(none.err, /needs a person at a terminal/);
+  assert.equal(none.asked.length, 0, 'a passphrase was asked for with nobody to ask');
+  assert.ok(!existsSync(w.signingKey) && !existsSync(w.policy) && !existsSync(w.publicKey));
+
+  // A sealed key already there: still nothing, and the rule in place is not replaced.
+  assert.equal((await run(createArgs(w))).code, 0);
+  const ruleBefore = readFileSync(w.policy, 'utf8');
+  const again = await run(createArgs(w, ['--max-total', '999999']), T0, { terminal: false });
+  assert.equal(again.code, 2);
+  assert.equal(again.asked.length, 0);
+  assert.equal(readFileSync(w.policy, 'utf8'), ruleBefore);
+
+  // Reading a rule needs nobody.
+  assert.equal((await run(['show', '--policy', w.policy, '--public-key', w.publicKey], T0, { terminal: false })).code, 0);
+});
+
+test('a signing key in plain text is refused, and policy seal-key seals it without changing it', async () => {
+  const w = workspace();
+  const plain = join(w.dir, 'keys', 'signing-key.pem');
+  const old = generateKeyPairSync('ed25519');
+  mkdirSync(join(w.dir, 'keys'));
+  writeFileSync(plain, old.privateKey.export({ type: 'pkcs8', format: 'pem' }));
+  const plainText = readFileSync(plain, 'utf8');
+
+  // The key as `policy create` used to leave it: refused, with the way out named. Nothing is asked.
+  const refused = await run([...createArgs(w).filter((arg) => arg !== w.signingKey && arg !== '--signing-key'), '--signing-key', plain]);
+  assert.equal(refused.code, 1);
+  assert.match(refused.err, /is a signing key in plain text/);
+  assert.match(refused.err, /policy seal-key --from/);
+  assert.equal(refused.asked.length, 0);
+  assert.ok(!existsSync(w.policy) && !existsSync(w.publicKey));
+  assert.equal(readFileSync(plain, 'utf8'), plainText);
+
+  // Sealing needs a person too.
+  const nobody = await run(['seal-key', '--from', plain, '--out', w.signingKey], T0, { terminal: false });
+  assert.equal(nobody.code, 2);
+  assert.match(nobody.err, /needs a person at a terminal/);
+  assert.ok(!existsSync(w.signingKey));
+
+  // Seal it. The plain file is read and left exactly as it was; removing it is the person's to do.
+  const sealed = await run(['seal-key', '--from', plain, '--out', w.signingKey]);
+  assert.equal(sealed.code, 0, sealed.err);
+  assert.equal(sealed.asked.length, 2);
+  assert.match(sealed.asked[0]!, /New rule passphrase/);
+  assert.equal(readFileSync(plain, 'utf8'), plainText);
+  assert.match(sealed.out, /still there.*Delete it yourself/s);
+  assert.ok(sealed.out.includes(spaced(fingerprintOf(old.publicKey))), 'the fingerprint of the key that was sealed is shown');
+  assertNoSecret(sealed.out + sealed.err + readFileSync(w.signingKey, 'utf8'), w.signingKey);
+
+  // What was sealed is that key: a rule signed with the sealed file verifies against the old public key.
+  const made = await run(createArgs(w));
+  assert.equal(made.code, 0, made.err);
+  assert.equal(readFileSync(w.publicKey, 'utf8'), createPublicKey(old.privateKey).export({ type: 'spki', format: 'pem' }));
+  const signed = JSON.parse(readFileSync(w.policy, 'utf8')) as SignedPolicy;
+  assert.deepEqual(verifyPolicy(signed, old.publicKey, T0, 0), { allowed: true });
+
+  // It never replaces a sealed key, and it seals keys and nothing else.
+  const twice = await run(['seal-key', '--from', plain, '--out', w.signingKey]);
+  assert.equal(twice.code, 1);
+  assert.match(twice.err, /already there/);
+  const notAKey = join(w.dir, 'notes.txt');
+  writeFileSync(notAKey, 'not a key');
+  const wrongFile = await run(['seal-key', '--from', notAKey, '--out', join(w.dir, 'keys', 'other.sealed.json')]);
+  assert.equal(wrongFile.code, 2);
+  assert.match(wrongFile.err, /not a private key in PEM form/);
+  assert.equal((await run(['seal-key', '--out', join(w.dir, 'x.sealed.json')])).code, 2, '--from is required');
+  const short = await run(['seal-key', '--from', plain, '--out', join(w.dir, 'keys', 'short.sealed.json')], T0, { typed: ['short', 'short'] });
+  assert.equal(short.code, 1);
+  assert.ok(!existsSync(join(w.dir, 'keys', 'short.sealed.json')));
+});
+
+test('the sealed signing key is kept outside the project unless told otherwise', async () => {
+  const w = workspace();
+  // The user's own state folder, stood in for: where the signer keeps its files too.
+  const env = { LOCALAPPDATA: join(w.dir, 'local'), XDG_STATE_HOME: join(w.dir, 'state') };
+  const expected = join(stateDir(env), RULE_KEY_FILE);
+  const args = createArgs(w).filter((arg) => arg !== w.signingKey && arg !== '--signing-key');
+  const made = await run(args, T0, { env });
+  assert.equal(made.code, 0, made.err);
+  assert.ok(existsSync(expected), 'the sealed key is in the state folder');
+  assert.ok(made.out.includes(expected));
+  assert.ok(!existsSync(w.signingKey));
+  assert.ok(!expected.startsWith(process.cwd()), 'the default is not inside the project');
 });
 
 test('a rule edited after signing is rejected, and the server refuses to start with it', async () => {
   const w = workspace();
-  run(createArgs(w));
+  await run(createArgs(w));
   const signed = JSON.parse(readFileSync(w.policy, 'utf8')) as SignedPolicy;
   signed.policy.maxTotal = '999999999';
   writeFileSync(w.policy, JSON.stringify(signed, null, 2));
@@ -134,7 +297,7 @@ test('a rule edited after signing is rejected, and the server refuses to start w
 
 test('an expired rule is rejected, and the server refuses to start with one', async () => {
   const w = workspace();
-  run(createArgs(w)); // signed at T0, good for one hour
+  await run(createArgs(w)); // signed at T0, good for one hour
   const later = new Date(T0.getTime() + 2 * 3_600_000);
 
   assert.doesNotThrow(() => loadPolicyForStart({ policyPath: w.policy, publicKeyPath: w.publicKey, now: new Date(T0.getTime() + 3_599_000) }));
@@ -152,20 +315,21 @@ test('an expired rule is rejected, and the server refuses to start with one', as
   assert.match(reason!, /expired/);
   ledger.close();
 
-  // The command will not write a rule that is already dead.
+  // The command will not write a rule that is already dead, and does not ask for a passphrase to find that out.
   const fresh = workspace();
-  const dead = run([...createArgs(fresh).filter((arg) => arg !== '--expires-in' && arg !== '1h'), '--expires-at', '2026-12-05T11:00:00Z']);
+  const dead = await run([...createArgs(fresh).filter((arg) => arg !== '--expires-in' && arg !== '1h'), '--expires-at', '2026-12-05T11:00:00Z']);
   assert.equal(dead.code, 2);
   assert.match(dead.err, /already in the past/);
+  assert.equal(dead.asked.length, 0);
   assert.ok(!existsSync(fresh.policy) && !existsSync(fresh.signingKey));
 });
 
 test('an older version is rejected once a newer one has been used', async () => {
   const w = workspace();
-  run(createArgs(w));
+  await run(createArgs(w));
   const older = join(w.dir, 'server', 'policy.v1.json');
   copyFileSync(w.policy, older); // someone keeps the looser, older rule around
-  run(createArgs(w, ['--max-total', '20000'])); // version 2, tighter
+  await run(createArgs(w, ['--max-total', '20000'])); // version 2, tighter
 
   const provider = new MockProvider();
   const ledger = new Ledger(join(w.dir, 'versions.ledger.jsonl'));
@@ -189,14 +353,14 @@ test('an older version is rejected once a newer one has been used', async () => 
   ledger.close();
 
   // The command refuses to write a version that is not above the one in the file.
-  const backwards = run(createArgs(w, ['--version', '2']));
+  const backwards = await run(createArgs(w, ['--version', '2']));
   assert.equal(backwards.code, 2);
   assert.match(backwards.err, /version must be above 2/);
 });
 
-test("the server's configuration contains no path to the signing key", () => {
+test("the server's configuration contains no path to the signing key", async () => {
   const w = workspace();
-  const result = run(createArgs(w));
+  const result = await run(createArgs(w));
   assert.equal(result.code, 0);
 
   // The command prints what the payment server needs: two files, neither of them the signing key.
@@ -206,13 +370,13 @@ test("the server's configuration contains no path to the signing key", () => {
   // Neither file the server reads says where the signing key is, or holds it.
   for (const file of [w.policy, w.publicKey]) {
     const text = readFileSync(file, 'utf8');
-    assert.ok(!text.includes(w.signingKey) && !text.includes('signing-key'), file);
+    assert.ok(!text.includes(w.signingKey) && !text.includes('rule-key'), file);
     assertNoSecret(text, w.signingKey);
   }
   assertNoSecret(result.out + result.err, w.signingKey);
 
-  // And if someone points the server at the signing key anyway, it refuses to use it.
-  assert.throws(() => readPublicKey(w.signingKey), /private key/);
+  // And if someone points the server at the sealed key anyway, it is not a public key and is not used.
+  assert.throws(() => readPublicKey(w.signingKey), PolicyNotUsable);
   assert.throws(() => loadPolicyForStart({ policyPath: w.policy, publicKeyPath: w.signingKey, now: T0 }), (error: Error) => {
     assert.ok(error instanceof PolicyNotUsable);
     assertNoSecret(error.message, w.signingKey);
@@ -220,12 +384,13 @@ test("the server's configuration contains no path to the signing key", () => {
   });
 });
 
-test('policy show prints limits and expiry, and never the signing key', () => {
+test('policy show prints limits and expiry, and never the signing key', async () => {
   const w = workspace();
-  run(createArgs(w, ['--destination', '0x000000000000000000000000000000000000dEaD']));
+  await run(createArgs(w, ['--destination', '0x000000000000000000000000000000000000dEaD']));
 
-  const shown = run(['show', '--policy', w.policy, '--public-key', w.publicKey, '--decimals', '6']);
+  const shown = await run(['show', '--policy', w.policy, '--public-key', w.publicKey, '--decimals', '6']);
   assert.equal(shown.code, 0, shown.err);
+  assert.equal(shown.asked.length, 0, 'show asks for nothing');
   assert.match(shown.out, /id\s+pol_research-agent/);
   assert.match(shown.out, /version\s+1/);
   assert.match(shown.out, /agent\s+research-agent/);
@@ -238,33 +403,35 @@ test('policy show prints limits and expiry, and never the signing key', () => {
   assert.ok(!shown.out.includes(w.signingKey));
 
   // Without the public key it still prints the limits, and says the signature was not checked.
-  const unchecked = run(['show', '--policy', w.policy]);
+  const unchecked = await run(['show', '--policy', w.policy]);
   assert.equal(unchecked.code, 0);
   assert.match(unchecked.out, /max per payment\s+10000\n/);
   assert.match(unchecked.out, /signature\s+not checked/);
 
   // An expired or edited rule is shown for what it is, with a failing exit code.
-  const expired = run(['show', '--policy', w.policy, '--public-key', w.publicKey], new Date('2026-12-06T00:00:00Z'));
+  const expired = await run(['show', '--policy', w.policy, '--public-key', w.publicKey], new Date('2026-12-06T00:00:00Z'));
   assert.equal(expired.code, 1);
   assert.match(expired.out, /expires\s+2026-12-05T13:00:00\.000Z \(EXPIRED\)/);
   const signed = JSON.parse(readFileSync(w.policy, 'utf8')) as SignedPolicy;
   signed.policy.maxPerPayment = '99999999';
   writeFileSync(w.policy, JSON.stringify(signed));
-  const edited = run(['show', '--policy', w.policy, '--public-key', w.publicKey]);
+  const edited = await run(['show', '--policy', w.policy, '--public-key', w.publicKey]);
   assert.equal(edited.code, 1);
   assert.match(edited.out, /signature\s+NOT VALID/);
 
   // `show` has no way to be handed the signing key.
-  const handed = run(['show', '--policy', w.policy, '--signing-key', w.signingKey]);
+  const handed = await run(['show', '--policy', w.policy, '--signing-key', w.signingKey]);
   assert.equal(handed.code, 2);
   assert.match(handed.err, /unknown option --signing-key/);
-  const wrongFile = run(['show', '--policy', w.policy, '--public-key', w.signingKey]);
+  const plain = join(w.dir, 'plain.pem');
+  writeFileSync(plain, generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }));
+  const wrongFile = await run(['show', '--policy', w.policy, '--public-key', plain]);
   assert.equal(wrongFile.code, 1);
   assert.match(wrongFile.err, /holds a private key/);
-  assertNoSecret(wrongFile.out + wrongFile.err, w.signingKey);
+  assert.ok(!(wrongFile.out + wrongFile.err).includes('PRIVATE KEY'));
 });
 
-test('policy create: bad input writes nothing', () => {
+test('policy create: bad input writes nothing and asks nothing', async () => {
   const cases: Array<[extra: string[], message: RegExp]> = [
     [['--max-per-payment', '0.01'], /--max-per-payment must be a whole number of smallest units/],
     [['--max-total', '-5'], /--max-total must be a whole number of smallest units/],
@@ -272,32 +439,49 @@ test('policy create: bad input writes nothing', () => {
     [['--expires-in', 'soon'], /--expires-in/],
     [['--version', '0'], /--version/],
     [['--surprise', 'x'], /unknown option --surprise/],
+    [['--passphrase', 'x'], /unknown option --passphrase/],
   ];
   for (const [extra, message] of cases) {
     const w = workspace();
-    const result = run(createArgs(w, extra));
+    const result = await run(createArgs(w, extra));
     assert.equal(result.code, 2, extra.join(' '));
     assert.match(result.err, message);
+    assert.equal(result.asked.length, 0, extra.join(' '));
     assert.ok(!existsSync(w.policy) && !existsSync(w.signingKey) && !existsSync(w.publicKey), extra.join(' '));
   }
   // Required options.
   const w = workspace();
-  const missing = run(['create', '--signing-key', w.signingKey, '--public-key', w.publicKey, '--out', w.policy]);
+  const missing = await run(['create', '--signing-key', w.signingKey, '--public-key', w.publicKey, '--out', w.policy]);
   assert.equal(missing.code, 2);
   assert.match(missing.err, /--asset/);
   assert.ok(!existsSync(w.signingKey));
-  assert.equal(run(['frobnicate']).code, 2);
-  assert.equal(run([]).code, 2);
+  assert.equal((await run(['frobnicate'])).code, 2);
+  assert.equal((await run([])).code, 2);
 });
 
-test('policy create and show as a real process: the key reaches no output', () => {
+test('as a real process with no terminal: create and seal-key sign and write nothing, and show still reads a rule', async () => {
   const w = workspace();
   const main = join(import.meta.dirname, '..', 'src', 'main.ts');
-  const create = spawnSync(process.execPath, [main, 'policy', ...createArgs(w)], { encoding: 'utf8' });
-  assert.equal(create.status, 0, create.stderr);
+
+  // Standard input is a pipe here, as it is for anything an agent starts. A passphrase offered on it is not taken.
+  const create = spawnSync(process.execPath, [main, 'policy', ...createArgs(w)], { encoding: 'utf8', input: `${PASSPHRASE}\n${PASSPHRASE}\n` });
+  assert.equal(create.status, 2, create.stderr);
+  assert.match(create.stderr, /needs a person at a terminal/);
+  assert.ok(!existsSync(w.signingKey) && !existsSync(w.policy) && !existsSync(w.publicKey));
+  assert.ok(!(create.stdout + create.stderr).includes(PASSPHRASE));
+
+  const plain = join(w.dir, 'signing-key.pem');
+  writeFileSync(plain, generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }));
+  const seal = spawnSync(process.execPath, [main, 'policy', 'seal-key', '--from', plain, '--out', w.signingKey], { encoding: 'utf8', input: `${PASSPHRASE}\n${PASSPHRASE}\n` });
+  assert.equal(seal.status, 2, seal.stderr);
+  assert.match(seal.stderr, /needs a person at a terminal/);
+  assert.ok(!existsSync(w.signingKey));
+
+  // A rule made by a person is read by anyone.
+  assert.equal((await run(createArgs(w), new Date())).code, 0);
   const show = spawnSync(process.execPath, [main, 'policy', 'show', '--policy', w.policy, '--public-key', w.publicKey], { encoding: 'utf8' });
   assert.equal(show.status, 0, show.stderr);
   assert.match(show.stdout, /signature\s+valid/);
-  assertNoSecret(create.stdout + create.stderr + show.stdout + show.stderr, w.signingKey);
+  assertNoSecret(create.stdout + create.stderr + seal.stdout + seal.stderr + show.stdout + show.stderr, w.signingKey);
   assert.doesNotThrow(() => loadPolicyForStart({ policyPath: w.policy, publicKeyPath: w.publicKey }));
 });
