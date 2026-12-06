@@ -161,7 +161,12 @@ export class Ledger {
   constructor(path: string, network?: Network, mode: 'write' | 'read' = 'write') {
     this.path = path;
     if (network) assertNetwork(network);
-    if (existsSync(path)) this.replay(readFileSync(path, 'utf8'));
+    if (mode === 'read') {
+      const text = Ledger.textOf(path);
+      if (text !== undefined) this.replay(text, true);
+    } else if (existsSync(path)) {
+      this.replay(readFileSync(path, 'utf8'), false);
+    }
 
     if (network) {
       if (this.boundTo === undefined && this.payments.size > 0 && network.realFunds) {
@@ -201,14 +206,38 @@ export class Ledger {
    * The same rules apply as when opening it: a file that belongs to another
    * network, or that holds payments and names no network where funds are
    * real, throws `LedgerNetworkMismatch`.
+   *
+   * Whoever reads a ledger this way is going to count what it holds, so
+   * nothing here is guessed. Only a file that is not there holds nothing: a
+   * path that cannot be examined throws. A line that cannot be read throws
+   * too, unless it is the last one, which is a line its writer has not
+   * finished: the payment it belongs to has gone no further than the lines
+   * before it say.
    */
   static read(path: string, network: Network): Payment[] {
     return new Ledger(path, network, 'read').all();
   }
 
-  /** Rebuild state from disk, re-checking every transition as it goes. */
-  private replay(text: string): void {
-    for (const line of text.split('\n')) {
+  /** The text of the file at `path`, for a reader. Undefined only when there is no such file. */
+  private static textOf(path: string): string | undefined {
+    try {
+      return readFileSync(path, 'utf8');
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT') return undefined;
+      throw new Error(`ledger ${path} could not be read: ${code ?? (error instanceof Error ? error.message : String(error))}`);
+    }
+  }
+
+  /**
+   * Rebuild state from disk, re-checking every transition as it goes.
+   * `strict` is for a reader, who must not pass over a line it cannot read.
+   */
+  private replay(text: string, strict: boolean): void {
+    const lines = text.split('\n');
+    let last = lines.length - 1;
+    while (last >= 0 && !lines[last]!.trim()) last -= 1;
+    for (const [index, line] of lines.entries()) {
       if (!line.trim()) continue;
       let event: LedgerEvent | LedgerBinding;
       try {
@@ -216,6 +245,8 @@ export class Ledger {
       } catch {
         // A torn final line means the process died mid-write. That event never
         // returned to the caller, so the action it guards never started.
+        // Anywhere else, a reader cannot know what the line said.
+        if (strict && index !== last) throw new Error(`ledger ${this.path}: line ${index + 1} cannot be read, so what the file holds cannot be counted`);
         continue;
       }
       if (typeof event === 'object' && event !== null && 'ledger' in event) {

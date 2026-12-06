@@ -9,9 +9,11 @@
  */
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { Engine, Ledger, LedgerNetworkMismatch, MockProvider, signPolicy, type EngineOptions, type Network, type Payment, type PaymentRequest, type Policy, type State } from '../src/index.ts';
 
@@ -264,4 +266,170 @@ test('the two together: an engine that reads the other ledger from disk before e
   assert.equal(provider.submitCalls, 1);
   assert.equal(readFileSync(otherPath, 'utf8'), before, 'the other ledger was only read');
   other.close();
+});
+
+// ---------- another ledger that is missing, unreadable, or being written ----------
+
+/** What a ledger's payments add up to, counted the way the hard caps count. */
+const counted = (payments: readonly Payment[]) =>
+  payments.filter((p) => ['authorized', 'submitting', 'submitted', 'unknown', 'completed'].includes(p.state)).reduce((sum, p) => sum + BigInt(p.request.amount), 0n);
+
+test('only a ledger that is not there holds nothing: one that cannot be examined is not taken to be missing', async () => {
+  // Not there: nothing, as before.
+  assert.deepEqual(Ledger.read(newPath(), OTHER_MAINNET), []);
+
+  // A name the file system will not even look up. Asked whether it exists,
+  // Node answers "no" for any path it cannot examine, and "no" must not be
+  // read as "holds no payments".
+  assert.throws(() => Ledger.read(`${newPath()}\0`, OTHER_MAINNET), /could not be read/);
+
+  // Something is there and it is not a file.
+  const folder = mkdtempSync(join(tmpdir(), 'caps-across-'));
+  assert.throws(() => Ledger.read(folder, OTHER_MAINNET), /could not be read/);
+
+  // The engine, given such a ledger to count, pays nothing.
+  for (const path of [folder, `${newPath()}\0`]) {
+    const { engine, provider } = setup(MAINNET, { countedElsewhere: () => Ledger.read(path, OTHER_MAINNET) });
+    const refused = await engine.pay(request('1'), generous());
+    assert.equal(refused.payment.state, 'rejected');
+    assert.match(refused.reason!, /the hard cap total could not be counted/);
+    assert.equal(provider.submitCalls, 0);
+  }
+});
+
+test(
+  'a ledger this process is not allowed to look at is not taken to be missing',
+  { skip: (process.platform === 'win32' || process.getuid?.() === 0) && 'needs file permissions that bind this user' },
+  () => {
+    const folder = mkdtempSync(join(tmpdir(), 'caps-across-'));
+    const path = join(folder, 'test.ledger.jsonl');
+    const ledger = new Ledger(path, OTHER_MAINNET);
+    for (let i = 0; i < 20; i++) record(ledger, '100000', 'completed');
+    ledger.close();
+    chmodSync(folder, 0o000);
+    try {
+      assert.throws(() => Ledger.read(path, OTHER_MAINNET), /could not be read/);
+    } finally {
+      chmodSync(folder, 0o700);
+    }
+    assert.equal(counted(Ledger.read(path, OTHER_MAINNET)), 2_000_000n);
+  },
+);
+
+test('a ledger with lines in the middle that cannot be read is not counted as if they were not there', async () => {
+  const path = newPath();
+  const ledger = new Ledger(path, OTHER_MAINNET);
+  for (let i = 0; i < 19; i++) record(ledger, '100000', 'completed');
+  const last = record(ledger, '100000', 'completed'); // 2.00 in all: nothing more fits
+  record(ledger, '5', 'rejected');
+  ledger.close();
+  assert.equal(counted(Ledger.read(path, OTHER_MAINNET)), 2_000_000n);
+
+  // Damage every line of the last paid payment after the one that created
+  // it. Read leniently, that payment is still `created` and counts for
+  // nothing, and 0.10 that was paid would fit again.
+  const lines = readFileSync(path, 'utf8').split('\n');
+  const damaged = lines.map((line) => (line.includes(last.id) && !line.includes('"to":"created"') ? '#'.repeat(line.length) : line));
+  assert.equal(damaged.filter((line) => line.startsWith('#')).length, 3);
+  writeFileSync(path, damaged.join('\n'));
+
+  assert.throws(() => Ledger.read(path, OTHER_MAINNET), /cannot be read/);
+  const { engine, provider } = setup(MAINNET, { countedElsewhere: () => Ledger.read(path, OTHER_MAINNET) });
+  const refused = await engine.pay(request('100000'), generous());
+  assert.equal(refused.payment.state, 'rejected');
+  assert.match(refused.reason!, /the hard cap total could not be counted/);
+  assert.equal(provider.submitCalls, 0);
+
+  // One damaged line is enough, wherever it is, unless it is the last.
+  const whole = lines.filter((line) => line !== '');
+  for (const index of [0, 1, 2, whole.length - 2]) {
+    writeFileSync(path, whole.map((line, i) => (i === index ? line.slice(0, line.length / 2) : line)).join('\n') + '\n');
+    assert.throws(() => Ledger.read(path, OTHER_MAINNET), `line ${index + 1} of ${whole.length}`);
+  }
+});
+
+test('a ledger read while its writer is part-way through a line gives what it held before that line', () => {
+  const path = newPath();
+  const ledger = new Ledger(path, OTHER_MAINNET);
+  record(ledger, '100000', 'completed');
+  record(ledger, '60000', 'unknown');
+  record(ledger, '40000', 'failed');
+  record(ledger, '30000', 'completed');
+  ledger.close();
+  const whole = readFileSync(path, 'utf8');
+  const lines = whole.split('\n').filter((line) => line !== '');
+  assert.equal(lines.length, 1 + 4 + 4 + 4 + 4, 'a binding and four payments of four lines each');
+
+  // What a reader may see is a prefix of the file: whole lines, and then
+  // perhaps part of the next. Every such prefix reads as the whole lines in
+  // it: never as less than they hold, and never as an error.
+  const snapshot = join(mkdtempSync(join(tmpdir(), 'caps-across-')), 'snapshot.ledger.jsonl');
+  let offset = 0;
+  let before = 0n;
+  for (const [index, line] of lines.entries()) {
+    for (const cut of [1, Math.floor(line.length / 2), line.length - 1]) {
+      writeFileSync(snapshot, whole.slice(0, offset + cut));
+      assert.equal(counted(Ledger.read(snapshot, OTHER_MAINNET)), before, `line ${index + 1} cut at ${cut} of ${line.length}`);
+    }
+    // With the line whole it is counted, whether or not its newline has landed yet.
+    writeFileSync(snapshot, whole.slice(0, offset + line.length + 1));
+    const after = counted(Ledger.read(snapshot, OTHER_MAINNET));
+    writeFileSync(snapshot, whole.slice(0, offset + line.length));
+    assert.equal(counted(Ledger.read(snapshot, OTHER_MAINNET)), after, `line ${index + 1} without its newline`);
+    assert.ok(after >= before || lines[index]!.includes('"to":"failed"'), 'only a confirmed failure takes anything out of the count');
+    offset += line.length + 1;
+    before = after;
+  }
+  assert.equal(before, 190_000n, 'completed 0.10, unknown 0.06 and completed 0.03 count; failed does not');
+});
+
+test('a ledger read over and over while another process writes it is never misread', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'caps-across-'));
+  const path = join(dir, 'busy.ledger.jsonl');
+  const script = join(dir, 'writer.ts');
+  const PAYMENTS = 120;
+  writeFileSync(
+    script,
+    [
+      `import { Ledger } from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, '..', 'src', 'index.ts')).href)};`,
+      `import { randomUUID } from 'node:crypto';`,
+      `const ledger = new Ledger(process.argv[2], { id: 'test:real-too', realFunds: true });`,
+      `console.log('writing');`,
+      `for (let i = 0; i < ${PAYMENTS}; i++) {`,
+      `  const id = randomUUID();`,
+      `  ledger.create(id, { idempotencyKey: randomUUID(), agentId: 'writer', destination: '0xServiceWallet', amount: '1000', asset: 'USDC' });`,
+      `  ledger.transition(id, 'authorized', 'reported', { policyId: 'pol_writer', policyVersion: 1 });`,
+      `  ledger.transition(id, 'submitting', 'reported', { provider: 'mock' });`,
+      `  ledger.transition(id, 'completed', 'reported', { providerRef: 'ref' });`,
+      `}`,
+      `ledger.close();`,
+      '',
+    ].join('\n'),
+  );
+  const child = spawn(process.execPath, [script, path], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let stderr = '';
+  child.stderr.on('data', (chunk) => (stderr += chunk));
+  let running = true;
+  const exited = new Promise<number | null>((resolve) =>
+    child.on('close', (code) => {
+      running = false;
+      resolve(code);
+    }),
+  );
+  await Promise.race([new Promise((resolve) => child.stdout.once('data', resolve)), exited]);
+
+  let reads = 0;
+  let seen = 0n;
+  while (running) {
+    // A payment is counted from `authorized` on and these never fail, so the count only grows.
+    const now = counted(Ledger.read(path, OTHER_MAINNET));
+    assert.ok(now >= seen, `the count went back from ${seen} to ${now}`);
+    assert.ok(now <= BigInt(PAYMENTS) * 1000n);
+    seen = now;
+    reads += 1;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.equal(await exited, 0, stderr);
+  assert.ok(reads > 10, `only ${reads} read(s) while it was being written`);
+  assert.equal(counted(Ledger.read(path, OTHER_MAINNET)), BigInt(PAYMENTS) * 1000n);
 });
