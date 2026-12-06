@@ -101,6 +101,6 @@ export function checkHardCaps(network: Network | undefined, request: PaymentRequ
 const UNCOUNTED = 'the hard cap total could not be counted, so nothing is paid on';
 
 /** The refusal for other ledgers that could not be read at all. */
-export function uncountedTotal(network: Network, why: string): Decision {
-  return deny(`${UNCOUNTED} ${network.id}: ${why}`);
+export function uncountedTotal(network: Network, why: string): Extract<Decision, { allowed: false }> {
+  return { allowed: false, reason: `${UNCOUNTED} ${network.id}: ${why}` };
 }

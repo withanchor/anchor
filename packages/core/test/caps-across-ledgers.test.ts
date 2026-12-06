@@ -433,3 +433,130 @@ test('a ledger read over and over while another process writes it is never misre
   assert.ok(reads > 10, `only ${reads} read(s) while it was being written`);
   assert.equal(counted(Ledger.read(path, OTHER_MAINNET)), BigInt(PAYMENTS) * 1000n);
 });
+
+// ---------- two engines that share a total, paying at the same moment ----------
+
+/** Lets one section run at a time and refuses a second while the first is in it, as a lock between processes would. */
+function oneAtATime() {
+  let held = false;
+  let refusals = 0;
+  const exclusive = <T>(section: () => T): T => {
+    if (held) {
+      refusals += 1;
+      throw new Error('another engine is counting the total');
+    }
+    held = true;
+    try {
+      return section();
+    } finally {
+      held = false;
+    }
+  };
+  return { exclusive, refusals: () => refusals };
+}
+
+test('two engines on two networks paying at the same moment cannot pass the total together', async () => {
+  // 1.90 already on this network. One more payment of 0.10 fits, on either network, and not on both.
+  const pathA = newPath();
+  const pathB = newPath();
+  const ledgerA = new Ledger(pathA, MAINNET);
+  for (let i = 0; i < 19; i++) record(ledgerA, '100000', 'completed');
+  const ledgerB = new Ledger(pathB, OTHER_MAINNET);
+  const lock = oneAtATime();
+
+  const providerB = new MockProvider();
+  const engineB = new Engine({
+    ledger: ledgerB,
+    provider: providerB,
+    developerPublicKey: developer.publicKey,
+    submitTimeoutMs: 30,
+    countedElsewhere: () => Ledger.read(pathA, MAINNET),
+    exclusive: lock.exclusive,
+  });
+
+  // The moment itself, made to happen every time: A has read B's ledger and
+  // found it empty, and before A authorises its own payment, B pays.
+  let other: Promise<{ payment: Payment; reason?: string }> | undefined;
+  const providerA = new MockProvider();
+  const engineA = new Engine({
+    ledger: ledgerA,
+    provider: providerA,
+    developerPublicKey: developer.publicKey,
+    submitTimeoutMs: 30,
+    countedElsewhere: () => {
+      const read = Ledger.read(pathB, OTHER_MAINNET);
+      other ??= engineB.pay(request('100000'), generous());
+      return read;
+    },
+    exclusive: lock.exclusive,
+  });
+
+  const a = await engineA.pay(request('100000'), generous());
+  const b = await other!;
+  const total = counted(Ledger.read(pathA, MAINNET)) + counted(Ledger.read(pathB, OTHER_MAINNET));
+  assert.ok(total <= 2_000_000n, `both were paid: ${Number(total) / 1e6} USDC is counted, and the cap is 2`);
+  assert.deepEqual([a.payment.state, b.payment.state], ['completed', 'rejected']);
+  assert.match(b.reason!, /the hard cap total could not be counted, so nothing is paid on test:real-too: another engine is counting the total/);
+  assert.equal(providerA.submitCalls + providerB.submitCalls, 1);
+  assert.equal(lock.refusals(), 1);
+
+  // Afterwards B counts A's payment like any other, and is refused by the cap itself.
+  const later = await engineB.pay(request('1'), generous());
+  assert.equal(later.payment.state, 'rejected');
+  assert.match(later.reason!, /would pass the hard cap of 2 USDC in total/);
+  ledgerA.close();
+  ledgerB.close();
+});
+
+test('the count and the authorisation are one step, taken alone', async () => {
+  // While the section runs, the payment goes from recorded to authorised, or
+  // stays recorded to be rejected: whoever counts next sees it either way.
+  const states: Array<[string, string]> = [];
+  let watched: Ledger;
+  const watching = <T>(section: () => T): T => {
+    const before = watched.all().at(-1)!.state;
+    const result = section();
+    states.push([before, watched.all().at(-1)!.state]);
+    return result;
+  };
+  const paid = setup(MAINNET, { exclusive: watching, countedElsewhere: () => [] });
+  watched = paid.ledger;
+  assert.equal((await paid.engine.pay(request('100000'), generous())).payment.state, 'completed');
+  assert.equal((await paid.engine.pay(request('100001'), generous())).payment.state, 'rejected');
+  assert.equal((await paid.engine.pay(request('1', { destination: '0xSomeoneElse' }), generous())).payment.state, 'rejected');
+  assert.deepEqual(states, [['created', 'authorized'], ['created', 'created'], ['created', 'created']]);
+
+  // If it cannot be taken alone, nothing is counted and nothing is paid.
+  let counts = 0;
+  const busy = setup(MAINNET, {
+    exclusive: () => {
+      throw new Error('held by another server');
+    },
+    countedElsewhere: () => {
+      counts += 1;
+      return [];
+    },
+  });
+  const refused = await busy.engine.pay(request('1'), generous());
+  assert.equal(refused.payment.state, 'rejected');
+  assert.match(refused.reason!, /the hard cap total could not be counted, so nothing is paid on test:real: held by another server/);
+  assert.equal(counts, 0);
+  assert.equal(busy.provider.submitCalls, 0);
+
+  // Something that claims to have run the section and did not is no better.
+  const idle = setup(MAINNET, { exclusive: (() => undefined) as EngineOptions['exclusive'] });
+  const skipped = await idle.engine.pay(request('1'), generous());
+  assert.equal(skipped.payment.state, 'rejected');
+  assert.match(skipped.reason!, /could not be counted/);
+  assert.equal(idle.provider.submitCalls, 0);
+
+  // Without real funds there is no total, and nothing to take alone.
+  for (const network of [TESTNET, undefined]) {
+    const free = setup(network, {
+      exclusive: () => {
+        throw new Error('must not be asked');
+      },
+    });
+    assert.equal((await free.engine.pay(request('5000000'), generous())).payment.state, 'completed');
+  }
+});

@@ -30,6 +30,20 @@ export interface EngineOptions {
    */
   countedElsewhere?: () => readonly Payment[];
   /**
+   * Runs a section while no other engine that shares this one's hard cap
+   * total runs its own. Without it, two engines on two ledgers can each
+   * count the other before either has recorded its payment, and pass the
+   * total together.
+   *
+   * On a network with real funds the engine puts one step inside it: count
+   * the other ledgers, check the caps and the policy, and record the payment
+   * as authorised. Never used on any other network. It must run the section
+   * once, there and then, and return what it returns; or throw without
+   * running it, and the payment is then rejected. It must not wait on
+   * anything but the other engines.
+   */
+  exclusive?: <T>(section: () => T) => T;
+  /**
    * TEST ONLY. Never set this in production.
    *
    * Called once the `submitting` event is on disk and before the provider is
@@ -76,6 +90,7 @@ export class Engine {
   private readonly submitTimeoutMs: number;
   private readonly now: () => Date;
   private readonly countedElsewhere?: () => readonly Payment[];
+  private readonly exclusive?: <T>(section: () => T) => T;
   private readonly testCrashAfterIntent?: (payment: Payment) => void;
   /** Payments whose reference lookup this process has already tried once. */
   private readonly settlementTried = new Set<string>();
@@ -119,6 +134,7 @@ export class Engine {
     this.submitTimeoutMs = options.submitTimeoutMs ?? 10_000;
     this.now = options.now ?? (() => new Date());
     this.countedElsewhere = options.countedElsewhere;
+    this.exclusive = options.exclusive;
     this.testCrashAfterIntent = options.testCrashAfterIntent;
   }
 
@@ -202,36 +218,64 @@ export class Engine {
     }
 
     const others = this.ledger.all().filter((p) => p.id !== id);
-
-    // The hard caps of a network with real funds come first and stand apart
-    // from the policy: whatever the policy allows, it allows within them.
-    // Their total takes in what other ledgers have counted, read now.
-    let capped: Decision;
-    try {
-      const elsewhere = this.network?.realFunds && this.countedElsewhere ? this.countedElsewhere() : [];
-      capped = checkHardCaps(this.network, request, others, elsewhere);
-    } catch (error) {
-      // Only the count of other ledgers can fail here, and it is only made where funds are real.
-      if (!this.network) throw error;
-      capped = uncountedTotal(this.network, error instanceof Error ? error.message : String(error));
-    }
-    if (!capped.allowed) {
-      return { payment: this.ledger.transition(id, 'rejected', 'reported', { note: capped.reason }), replayed: false, reason: capped.reason };
-    }
-
     const policy = signedPolicy.policy;
-    const valid = verifyPolicy(
-      signedPolicy,
-      this.developerPublicKey,
-      this.now(),
-      this.ledger.highestPolicyVersion(policy.id),
-    );
-    const decision = valid.allowed ? evaluate(policy, request, others) : valid;
-    if (!decision.allowed) {
-      const payment = this.ledger.transition(id, 'rejected', 'reported', { note: decision.reason });
-      return { payment, replayed: false, reason: decision.reason };
+
+    // One step, with nothing waited for inside it: count, check, and record
+    // the payment as authorised, which is the moment it starts to count
+    // against the total. It answers with the reason for a refusal, or with
+    // nothing once the payment is authorised.
+    const authorise = (): string | undefined => {
+      // The hard caps of a network with real funds come first and stand apart
+      // from the policy: whatever the policy allows, it allows within them.
+      // Their total takes in what other ledgers have counted, read now.
+      let capped: Decision;
+      try {
+        const elsewhere = this.network?.realFunds && this.countedElsewhere ? this.countedElsewhere() : [];
+        capped = checkHardCaps(this.network, request, others, elsewhere);
+      } catch (error) {
+        // Only the count of other ledgers can fail here, and it is only made where funds are real.
+        if (!this.network) throw error;
+        capped = uncountedTotal(this.network, error instanceof Error ? error.message : String(error));
+      }
+      if (!capped.allowed) return capped.reason;
+
+      const valid = verifyPolicy(
+        signedPolicy,
+        this.developerPublicKey,
+        this.now(),
+        this.ledger.highestPolicyVersion(policy.id),
+      );
+      const decision = valid.allowed ? evaluate(policy, request, others) : valid;
+      if (!decision.allowed) return decision.reason;
+      this.ledger.transition(id, 'authorized', 'reported', { policyId: policy.id, policyVersion: policy.version });
+      return undefined;
+    };
+
+    // Where funds are real and other ledgers share the total, that step is
+    // taken alone: no other engine counts between this one's count and its
+    // authorisation. If it cannot be taken alone, the total cannot be
+    // counted, and the payment is rejected like any other that cannot be.
+    let refused: string | undefined;
+    if (this.network?.realFunds && this.exclusive) {
+      let ran = false;
+      try {
+        this.exclusive(() => {
+          if (ran) throw new Error('engine: the exclusive section was run twice');
+          ran = true;
+          refused = authorise();
+        });
+      } catch (error) {
+        // Once the section has started, an error is its own and goes to the caller as it always did.
+        if (ran) throw error;
+        refused = uncountedTotal(this.network, error instanceof Error ? error.message : String(error)).reason;
+      }
+      if (!ran) refused ??= uncountedTotal(this.network, 'the count was not made').reason;
+    } else {
+      refused = authorise();
     }
-    this.ledger.transition(id, 'authorized', 'reported', { policyId: policy.id, policyVersion: policy.version });
+    if (refused !== undefined) {
+      return { payment: this.ledger.transition(id, 'rejected', 'reported', { note: refused }), replayed: false, reason: refused };
+    }
 
     // I4: this line is on disk before the provider hears anything. It carries
     // whatever the adapter will need to see again if this process dies.
