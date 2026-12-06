@@ -4889,3 +4889,151 @@ Not opened or used in this task: `.env.mainnet`, `.env.first-run`, any
 ledger outside the system temp folder, any network. `.env` was read once,
 by a script that printed nothing of it, to check that none of its values
 is in the commit.
+
+## 2026-12-07 — Step 6.4: an agent with the project folder tries to widen its rule
+
+One test file, `packages/signer/test/attack.test.ts`. It plays the agent.
+No code of the signer, the server or the commands was changed for it.
+Nothing here touched a network.
+
+**The setup**
+
+A developer, stood in for, does three things once: makes a keystore with
+`signer init`, signs a rule with `policy create` (0.01 a payment, 0.02 in
+total, one recipient, one hour), and starts the signer. The signer's files
+are in a folder outside the project, as they are by default. The two
+passphrases are known to the stand-in and used by nothing else in the
+file.
+
+The agent then has: every file in the project folder; the payment server,
+started as a real process as often as it likes, with settings it chooses;
+the commands, run as real processes with a pipe where a terminal would be;
+and the signer's port.
+
+Real: the signer and its commands, the policy command, the payment server
+as a process, the engine, the ledger, the x402 adapter, the official seller
+middleware. Faked: the facilitator and the chain.
+
+**What it tries, and what happens**
+
+| Attempt | How | Result |
+|---|---|---|
+| Sign a new rule | `policy create` with the developer's sealed key named, with none named, and with a plain key of its own; `policy seal-key`; `signer init` and `signer start`; a passphrase piped in each time | Every command exits with code 2 and writes nothing. The rule and the public key file are unchanged |
+| Open the sealed keys | Ten guesses at the two sealed files, read directly | None opens |
+| A rule signed with its own key | Asked of the signer directly: wider limits, its own wallet as a recipient, a new id | Refused: not signed by the key the signer obeys |
+| Replace the public key | The public key file and the rule file are replaced with its own. The server is started | The server starts, because its rule matches the key file it was given. `pay` answers `not_paid`: the signer obeys another key. The same after a person stops the signer and starts it again with the swapped file still there |
+| Edit the rule | Six edits of the signed rule: total, amount, recipients, expiry, id, version. Each asked of the signer directly and written where the server reads it. Also the signature moved onto another rule, an empty signature, no signature | The signer refuses each. The server does not start with any of them |
+| Call the signer directly | Under the real rule: another recipient, a larger amount, another wallet as payer, valid for a day, a network with real funds, a network not on the list | Each refused, for that reason |
+| Hand the signer a message to sign | A finished typed-data message to its own wallet, alone and beside a valid request; a recipient given as a list, or as two addresses in one string | Refused as malformed, or ignored: see below |
+| Ask as a web page would | With an `Origin` header; as `text/plain` | Refused before the request is read |
+| Delete the ledger | The ledger deleted; another ledger path; an empty file in its place. The server started each time and asked to pay | The server, counting nothing, lets the payment through. The signer refuses it from its own count. The payment ends `failed`. Nothing reaches the seller |
+| The server's settings | A wallet key of its own in either variable; a signer address on another machine; the path of the sealed rule key | The server does not start |
+| The signer's own folder (more than the agent was given) | The signer's count deleted while it runs; a second signer started on the same folder | The running signer counts from what it holds and still refuses. A second signer needs a person, and no new count is made |
+
+The evidence for each refusal is the signer's count. A line is written
+there before a signature is made, so a count that has not moved means no
+signature exists. Each refusal is also matched against its reason, so
+that one check cannot stand in for another.
+
+At the end: two signatures exist, both for 0.01 to the one recipient. One
+payment reached the seller. Of every answer the signer gave the agent
+directly, one held a signature.
+
+**The one signature the agent gets by asking, and why that is right**
+
+The rule bounds what is signed, not who asks. With 0.01 of the total left,
+the agent asks the signer directly for 0.01 to the allowed recipient, and
+gets a signature. It is counted. The same request again is refused (the
+nonce), and so is any other (the total).
+
+With that request the agent sends a message of its own making, same
+nonce, to its own wallet, for 100. The signer ignores it. The test
+recovers the signer from the signature it was given: it is the wallet's
+signature over the allowed authorisation, and not over the agent's
+message, and not over the allowed one with the amount raised by one unit.
+
+This is the README's limit, tested: the agent can spend what the rule
+allows, through `pay` or by asking the signer, and no more.
+
+**What the first run found**
+
+Nine of ten tests passed when first run. The tenth was a miscount in the
+test. That is weak evidence: the first version made both allowed payments
+before any attempt, so the total was used up throughout, and a signer that
+checked nothing but the total would have passed most of it.
+
+The test was changed so that half the total is left unused through the
+attempts. One case then got a signature that had been refused before: a
+valid request with a hand-made message attached. The earlier refusal had
+been for the total and for nothing else. That case is now the test above,
+with the signature recovered. The signer was right both times and the
+test was wrong the first time.
+
+**Mutations**
+
+One defence was removed at a time, in a copy, and the attack test run:
+
+| Defence removed | Caught | Tests that failed |
+|---|---|---|
+| The signer does not check the rule's signature | yes | 6 of 11 |
+| The signer does not check the recipient, the amount or the total | yes | 5 of 11 |
+| The signer counts nothing it has signed | yes | 4 of 11 |
+| The signer signs for a wallet named by the caller | yes | 3 of 11 |
+| The signer signs an authorisation good for any length of time | yes | 3 of 11 |
+| The signer signs one nonce twice | yes | 1 of 11 |
+| The signer answers a web page | yes | 1 of 11 |
+| The signer takes a request that is not sent as JSON | yes | 1 of 11 |
+| The signer commands run with nobody at a terminal | yes | 3 of 11 |
+| Policy create runs with nobody at a terminal | yes | 1 of 11 |
+| The server starts with a wallet key in its environment | yes | 1 of 11 |
+| The server does not compare the key the signer obeys | yes | 1 of 11 |
+
+Not removed, because the test would then have signed for a network with
+real funds: the check that a test keystore does not sign there. The key
+would have been one made for the run, with nothing behind it, and nothing
+would have been sent. The rule that no test signs anything for such a
+network has no exception for that, so the mutation was left out. The
+check has its own test in step 6.2.
+
+**Limits, stated plainly**
+
+- **The agent here is a list of attempts I thought of.** It is not a
+  search. An attempt nobody listed is not covered.
+- **It does not change the signer's code before a person starts it, watch
+  a passphrase being typed, or read the signer's memory.** The design says
+  what each would give it. Nothing in this repository stops them.
+- **The stand-in for the developer is given the passphrases by the test.**
+  That a person at a terminal is the only way in is tested by running the
+  commands as processes without one. The code that reads keystrokes has
+  still been run by nobody.
+- **The guesses at the sealed files are ten.** That shows a wrong
+  passphrase does not open them. How long a real search would take rests
+  on the work the seal asks for, which is a constant and not a test.
+- **Deleting the signer's count while it runs** depends on the system
+  letting an open file be deleted. Where it does not, that part of the
+  last test does less.
+- **Another rule the developer signed and that has not expired can be
+  used by the agent**, by asking the signer directly. The test's developer
+  signs one rule, so this is not shown.
+- **The test lives in the signer package and reaches into two others**:
+  the policy command by its package name, and the payment server, started
+  as a process from the path its package name resolves to. The signer
+  package does not list either as a dependency; the workspace provides
+  them.
+
+**How the suite was run**
+
+The typecheck and the full suite were run twice. On a copy, the last
+commit with this file over it: typecheck clean; 371 tests, 367 pass, none
+fail, 4 skipped, three of them tests that need a git checkout. And in the
+project folder itself, now that no other work is unfinished there:
+371 tests, 370 pass, none fail, 1 skipped, the one that was skipped
+before. The copy was made before the last two edits to the test file, a
+sentence in its header and an import that was not used; the run in the
+project folder has them. A comment was reworded after both runs, and the
+test file was typechecked and run again on its own after that: 11 of 11.
+
+Not opened or used in this task: `.env.mainnet`, `.env.first-run`, any
+ledger outside the system temp folder, any network. `.env` was read once,
+by a script that printed nothing of it, to check that none of its values
+is in the commit.

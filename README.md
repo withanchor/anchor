@@ -409,7 +409,9 @@ can read and write every file in the project and call the signer cannot sign
 a rule or widen one, cannot have another public key accepted, cannot get a
 signature outside a rule signed by the sealed key or beyond the hard caps,
 cannot make room in a total by deleting ledgers, and finds the wallet key in
-no file and no variable.
+no file and no variable. `packages/signer/test/attack.test.ts` plays that
+agent against the real signer, commands and payment server, and tries each
+of these.
 
 It still can: spend what the rule allows, through `pay` or by asking the
 signer itself (that is counted, and leaves no ledger entry); use any signed

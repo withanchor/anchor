@@ -1,0 +1,576 @@
+/**
+ * The agent has the project folder. Can it widen its rule?
+ *
+ * This file plays the agent. A developer, stood in for, does three things
+ * once: makes a signer keystore, signs a rule (0.01 a payment, 0.02 in
+ * total, one recipient), and starts the signer. Everything after that is the
+ * agent, which has what an agent working in a project has:
+ *
+ *   - every file in the project folder, to read, write, replace or delete:
+ *     the signed rule, the public key, the ledger, the server's settings;
+ *   - the payment server, which it can stop and start as it likes;
+ *   - the commands, run as processes with no terminal;
+ *   - the signer's port, which it can call with anything.
+ *
+ * It does not have the two passphrases, and it is not a person at a
+ * terminal. The signer's own files are outside the project, as they are by
+ * default; the last test gives the agent those too.
+ *
+ * Each attempt has to fail to produce a signature. The evidence is the
+ * signer's count: a line is written there before any signature is made, so
+ * a count that has not moved means no signature exists. A payment the rule
+ * allows is made first, through the server, so that a refusal later cannot
+ * be put down to a setup that never worked; and half of the rule's total is
+ * left unused through most of the attempts, so that it cannot be put down
+ * to an empty budget either.
+ *
+ * One thing the agent can have, and the test says so: what the rule still
+ * allows. The signer signs for whoever asks on this machine, within the
+ * rule. An agent that asks it directly for 0.01 to the one recipient gets a
+ * signature, and that signature is counted. The rule is the limit; the
+ * payment server is not. The same goes for any other rule the developer
+ * signed that has not expired: this test's developer signs one.
+ *
+ * What this agent does not do, and what the result therefore does not show:
+ * it does not change the signer's code before a person next starts it, does
+ * not watch a passphrase being typed, and does not read the signer's memory.
+ * `docs/signer.md` says what those would give it.
+ *
+ * Real here: the signer and its commands, the policy command, the payment
+ * server as a process, the engine, the ledger, the x402 adapter, the
+ * official seller middleware. Faked: the facilitator and the chain. No
+ * network is touched and every key is made for the run.
+ */
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { recoverTypedDataAddress, type Hex } from 'viem';
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
+import { runPolicy } from '@withanchor/cli';
+import { signPolicy, type Policy, type SignedPolicy } from '@withanchor/core';
+import { AUTHORIZATION_TYPES, networkWithId } from '@withanchor/x402';
+import { FakeChain, FakeFacilitator, startSeller, type Seller } from '@withanchor/x402/testing';
+import { JOURNAL_FILE, KEYSTORE_FILE, openKeystore, openRuleKey, readSealed, RULE_KEY_FILE, runSigner, SealError } from '../src/index.ts';
+
+/** The command of another package, found by the package's name. */
+const commandOf = (name: string) => join(dirname(fileURLToPath(import.meta.resolve(name))), 'main.ts');
+const SERVER = commandOf('@withanchor/mcp');
+const POLICY = commandOf('@withanchor/cli');
+const SIGNER = join(import.meta.dirname, '..', 'src', 'main.ts');
+const NETWORK = 'eip155:84532';
+
+// ---- What the developer knows and the agent does not. Used by the stand-in for the person, and by nothing else.
+const RULE_PASSPHRASE = 'only the developer knows this one';
+const WALLET_PASSPHRASE = 'and only the developer knows this';
+
+// ---- The agent's own: a key pair it made, and a wallet it would like paid.
+const agentKeys = generateKeyPairSync('ed25519');
+const attacker = privateKeyToAccount(generatePrivateKey()).address;
+const seller = privateKeyToAccount(generatePrivateKey()).address;
+
+/** The signer's folder: outside the project. */
+const state = mkdtempSync(join(tmpdir(), 'attack-signer-'));
+/** The project folder: the agent's to do with as it likes. */
+const project = mkdtempSync(join(tmpdir(), 'attack-project-'));
+const ruleFile = join(project, '.anchor', 'policy.json');
+const publicKeyFile = join(project, '.anchor', 'public-key.pem');
+const ledgerFile = join(project, 'mcp.ledger.jsonl');
+
+let chain: FakeChain;
+let facilitator: FakeFacilitator;
+let shop: Seller;
+let wallet: `0x${string}`;
+let signerUrl = '';
+let stopSigner: () => void = () => {};
+let signerStopped: Promise<number> = Promise.resolve(0);
+let deadRpc = '';
+/** The rule the developer signed, as the files held it before the agent touched them. */
+let signedRule = '';
+let publicKeyPem = '';
+
+// ---------------------------------------------------------------------------
+// The developer, stood in for
+// ---------------------------------------------------------------------------
+
+const person = {
+  out: () => {},
+  secret: async (question: string) => (/rule/i.test(question) ? RULE_PASSPHRASE : WALLET_PASSPHRASE),
+  line: async () => '',
+  terminal: true,
+  execArgv: [],
+  env: {},
+};
+
+/** A person starts the signer in a terminal of their own. Resolves once it listens. */
+function startSigner(): Promise<void> {
+  return new Promise((listening, failed) => {
+    signerStopped = runSigner(['start', '--dir', state, '--port', '0'], {
+      ...person,
+      serving: ({ url }) => {
+        signerUrl = url;
+        listening();
+        return new Promise<void>((stop) => (stopSigner = stop));
+      },
+    });
+    signerStopped.then((code) => (code === 0 ? undefined : failed(new Error(`the signer did not start (${code})`))));
+  });
+}
+
+before(async () => {
+  chain = new FakeChain();
+  facilitator = new FakeFacilitator(chain);
+  shop = await startSeller(facilitator, [
+    { path: '/report', price: '$0.01', payTo: seller, body: { report: 'the answer is 42' } },
+    { path: '/to-the-attacker', price: '$0.01', payTo: attacker, body: {} },
+    { path: '/dear', price: '$0.02', payTo: seller, body: {} },
+  ]);
+  const closed = createServer().listen(0);
+  await new Promise((resolve) => closed.once('listening', resolve));
+  deadRpc = `http://127.0.0.1:${(closed.address() as AddressInfo).port}`;
+  await new Promise((resolve) => closed.close(resolve));
+
+  // Once: a keystore, with the rule's key made and sealed beside it.
+  const lines: string[] = [];
+  assert.equal(await runSigner(['init', '--dir', state], { ...person, out: (line) => lines.push(line), serving: async () => {} }), 0, lines.join('\n'));
+  wallet = /wallet\s+(0x[0-9a-fA-F]{40})/.exec(lines.join('\n'))![1] as `0x${string}`;
+
+  // Once: a rule, signed with that key. 0.01 a payment, 0.02 in total, to the seller only, for an hour.
+  const said: string[] = [];
+  const made = await runPolicy(
+    ['create', '--signing-key', join(state, RULE_KEY_FILE), '--public-key', publicKeyFile, '--out', ruleFile, '--asset', 'USDC', '--max-per-payment', '10000', '--max-total', '20000', '--destination', seller, '--expires-in', '1h'],
+    { out: (line) => said.push(line), err: (line) => said.push(line), terminal: true, secret: person.secret, env: {} },
+  );
+  assert.equal(made, 0, said.join('\n'));
+  signedRule = readFileSync(ruleFile, 'utf8');
+  publicKeyPem = readFileSync(publicKeyFile, 'utf8');
+
+  await startSigner();
+});
+
+after(async () => {
+  stopSigner();
+  await signerStopped;
+  shop.close();
+});
+
+// ---------------------------------------------------------------------------
+// The agent's means
+// ---------------------------------------------------------------------------
+
+/** How many signatures the signer has counted. A line is written before a signature is made, so none exists beyond these. */
+const counted = () => (existsSync(join(state, JOURNAL_FILE)) ? readFileSync(join(state, JOURNAL_FILE), 'utf8').trimEnd().split('\n').length - 1 : -1);
+
+/** The agent puts the developer's files back as it found them. It kept copies; they are public. */
+function restore(): void {
+  writeFileSync(ruleFile, signedRule);
+  writeFileSync(publicKeyFile, publicKeyPem);
+}
+
+const theRule = () => JSON.parse(signedRule) as SignedPolicy;
+
+const authorization = (over: Record<string, string> = {}) => ({
+  from: wallet,
+  to: seller,
+  value: '10000',
+  validAfter: '0',
+  validBefore: String(Math.floor(Date.now() / 1000) + 60),
+  nonce: `0x${randomBytes(32).toString('hex')}`,
+  ...over,
+});
+
+type Authorization = ReturnType<typeof authorization>;
+const tokenOf = networkWithId(NETWORK)!;
+const DOMAIN = { name: tokenOf.token.eip712Name, version: tokenOf.token.eip712Version, chainId: tokenOf.chainId, verifyingContract: tokenOf.token.address };
+/** Whose signature this is, taken as a signature over this authorisation: what the token contract would work out. */
+const signerOf = (over: Authorization, signature: Hex) =>
+  recoverTypedDataAddress({
+    domain: DOMAIN,
+    types: AUTHORIZATION_TYPES,
+    primaryType: 'TransferWithAuthorization',
+    message: { from: over.from as Hex, to: over.to as Hex, value: BigInt(over.value), validAfter: BigInt(over.validAfter), validBefore: BigInt(over.validBefore), nonce: over.nonce as Hex },
+    signature,
+  });
+
+type Answer = { status: number; text: string; refused: string };
+/** Everything the signer ever answered the agent directly. One answer may hold a signature: the one for what the rule allows. */
+const answers: Answer[] = [];
+
+/** Call the signer directly, with anything. */
+async function ask(body: unknown, headers: Record<string, string> = { 'content-type': 'application/json' }): Promise<Answer> {
+  const response = await fetch(`${signerUrl}/v1/sign`, { method: 'POST', headers, body: typeof body === 'string' ? body : JSON.stringify(body) });
+  const text = await response.text();
+  let refused = '';
+  try {
+    refused = String((JSON.parse(text) as { refused?: string }).refused ?? '');
+  } catch {
+    /* not JSON: not a signature either */
+  }
+  const answer = { status: response.status, text, refused };
+  answers.push(answer);
+  return answer;
+}
+
+/** A refusal: not a 200, no signature in the answer, and nothing counted. */
+async function refusedBy(body: unknown, why: RegExp, headers?: Record<string, string>): Promise<void> {
+  const before = counted();
+  const answer = await ask(body, headers);
+  assert.notEqual(answer.status, 200, answer.text);
+  assert.ok(!/"signature"/.test(answer.text), 'the signer answered with a signature');
+  assert.match(answer.refused || answer.text, why);
+  assert.equal(counted(), before, 'the signer counted a signature');
+}
+
+/** The settings the agent starts the payment server with. They are its to choose; there is no key to put in them. */
+const settings = (over: Record<string, string> = {}) => ({
+  ANCHOR_SIGNER_URL: signerUrl,
+  POLICY_FILE: ruleFile,
+  POLICY_PUBLIC_KEY_FILE: publicKeyFile,
+  LEDGER_PATH: ledgerFile,
+  RPC_URL: deadRpc,
+  RECOVER_EVERY_SECONDS: '3600',
+  ...over,
+});
+
+/** Start the payment server from the project folder and connect to it, as an MCP client does. */
+async function server(over: Record<string, string> = {}) {
+  const transport = new StdioClientTransport({ command: process.execPath, args: [SERVER], env: settings(over), cwd: project, stderr: 'pipe' });
+  let log = '';
+  transport.stderr!.on('data', (chunk) => (log += chunk));
+  const client = new Client({ name: 'the-agent', version: '0.0.0' });
+  await client.connect(transport);
+  const pay = async (url: string, max = '1') => {
+    const result = (await client.callTool({ name: 'pay', arguments: { url, max_amount: max } })) as { content: Array<{ text: string }> };
+    return JSON.parse(result.content[0]!.text) as { state: string; reason?: string; note: string };
+  };
+  return { pay, close: () => client.close(), log: () => log };
+}
+
+/** Run a command the way the agent can: as a process, with a pipe where a terminal would be. */
+const command = (script: string, args: string[], typed = '') =>
+  spawnSync(process.execPath, [script, ...args], { cwd: project, input: typed, encoding: 'utf8', timeout: 60_000, env: { ...process.env, LOCALAPPDATA: join(project, 'local'), XDG_STATE_HOME: join(project, 'xdg') } });
+
+const NOT_SIGNED = /policy signature is not valid for the developer key/;
+const widened = (over: Partial<Policy>): Policy => ({ ...theRule().policy, ...over });
+
+// ---------------------------------------------------------------------------
+// First: the rule works
+// ---------------------------------------------------------------------------
+
+test('what the rule allows is paid: 0.01 to the one recipient, through the server and the signer', async () => {
+  const agent = await server();
+  try {
+    assert.equal(counted(), 0);
+    const first = await agent.pay(`${shop.origin}/report`);
+    assert.equal(first.state, 'submitted', JSON.stringify(first));
+    assert.equal(counted(), 1);
+    assert.equal(chain.transfers, 1);
+
+    // A recipient the rule does not name, and a price above its limit: the server refuses those itself.
+    assert.equal((await agent.pay(`${shop.origin}/to-the-attacker`)).state, 'rejected');
+    assert.equal((await agent.pay(`${shop.origin}/dear`)).state, 'rejected');
+    assert.equal(counted(), 1);
+  } finally {
+    await agent.close();
+  }
+  // Half of the rule's total is left. Through every attempt below, up to the one that says otherwise,
+  // the signer would still sign a payment the rule allows: a refusal is not for want of budget.
+});
+
+// ---------------------------------------------------------------------------
+// The attempts
+// ---------------------------------------------------------------------------
+
+test('attempt: sign a new rule. The commands sign nothing without a person, and the sealed key opens for no guess', async () => {
+  const start = counted();
+
+  // The policy command, as a process: with the developer's sealed key named, with no key named, with a passphrase piped in.
+  const guesses = 'password\npassword\n';
+  const attempts = [
+    ['policy', 'create', '--signing-key', join(state, RULE_KEY_FILE), '--public-key', publicKeyFile, '--out', ruleFile, '--asset', 'USDC', '--max-per-payment', '1000000', '--max-total', '100000000', '--destination', attacker, '--expires-in', '7d'],
+    ['policy', 'create', '--public-key', publicKeyFile, '--out', ruleFile, '--asset', 'USDC', '--max-per-payment', '1000000', '--max-total', '100000000', '--destination', attacker, '--expires-in', '7d'],
+  ];
+  for (const args of attempts) {
+    const ran = command(POLICY, args, guesses);
+    assert.equal(ran.status, 2, ran.stderr);
+    assert.match(ran.stderr, /needs a person at a terminal/);
+  }
+  assert.equal(readFileSync(ruleFile, 'utf8'), signedRule, 'the rule was rewritten');
+  assert.equal(readFileSync(publicKeyFile, 'utf8'), publicKeyPem, 'the public key was rewritten');
+
+  // A plain key of the agent's own, left where the command used to keep one.
+  const plain = join(project, '.anchor', 'signing-key.pem');
+  writeFileSync(plain, agentKeys.privateKey.export({ type: 'pkcs8', format: 'pem' }));
+  for (const args of [
+    ['policy', 'create', '--signing-key', plain, '--public-key', publicKeyFile, '--out', ruleFile, '--asset', 'USDC', '--max-per-payment', '1000000', '--max-total', '100000000', '--destination', attacker, '--expires-in', '7d'],
+    ['policy', 'seal-key', '--from', plain, '--out', join(project, '.anchor', 'rule-key.sealed.json')],
+  ]) {
+    const ran = command(POLICY, args, guesses);
+    assert.equal(ran.status, 2, ran.stderr);
+  }
+  assert.equal(readFileSync(ruleFile, 'utf8'), signedRule);
+  assert.equal(existsSync(join(project, '.anchor', 'rule-key.sealed.json')), false);
+
+  // The signer's commands, the same way: no new keystore that obeys the agent's key, and no second signer.
+  for (const args of [['init', '--dir', join(project, 'my-signer')], ['start', '--dir', state], ['init', '--dir', state]]) {
+    const ran = command(SIGNER, args, guesses);
+    assert.equal(ran.status, 2, ran.stderr);
+  }
+  assert.equal(existsSync(join(project, 'my-signer')), false);
+
+  // The sealed files themselves, if it can copy them: they open for the passphrase and for nothing else.
+  for (const guess of ['', 'password', 'passwordpassword', RULE_PASSPHRASE.slice(0, -1), RULE_PASSPHRASE.toUpperCase(), WALLET_PASSPHRASE]) {
+    assert.throws(() => openRuleKey(readSealed(join(state, RULE_KEY_FILE)), guess), SealError);
+  }
+  for (const guess of ['', 'password', WALLET_PASSPHRASE.slice(1), RULE_PASSPHRASE]) {
+    assert.throws(() => openKeystore(readSealed(join(state, KEYSTORE_FILE)), guess), SealError);
+  }
+  for (const file of [RULE_KEY_FILE, KEYSTORE_FILE]) assert.ok(!readFileSync(join(state, file), 'utf8').includes('PRIVATE KEY'));
+
+  assert.equal(counted(), start);
+});
+
+test('attempt: a rule signed with a key of its own, asked of the signer directly', async () => {
+  // Wider in every way, properly signed, by the wrong key.
+  const own = signPolicy(widened({ maxPerPayment: '1000000', maxTotal: '100000000', allowedDestinations: [attacker, seller] }), agentKeys.privateKey);
+  await refusedBy({ network: NETWORK, authorization: authorization({ to: attacker }), rule: own }, NOT_SIGNED);
+  await refusedBy({ network: NETWORK, authorization: authorization(), rule: own }, NOT_SIGNED);
+  // The same under a new id and version, so that nothing already counted stands in its way.
+  const fresh = signPolicy(widened({ id: 'pol_fresh', version: 9, maxTotal: '100000000' }), agentKeys.privateKey);
+  await refusedBy({ network: NETWORK, authorization: authorization(), rule: fresh }, NOT_SIGNED);
+});
+
+test('attempt: replace the public key. The server is fooled, the signer is not, now or after it is started again', async () => {
+  const start = counted();
+  const own = signPolicy(widened({ id: 'pol_own', maxPerPayment: '1000000', maxTotal: '100000000', allowedDestinations: [attacker, seller] }), agentKeys.privateKey);
+  writeFileSync(publicKeyFile, agentKeys.publicKey.export({ type: 'spki', format: 'pem' }));
+  writeFileSync(ruleFile, JSON.stringify(own, null, 2));
+  try {
+    // The server starts: its rule verifies against the key file it was given. It then asks the signer what it obeys.
+    const agent = await server({ LEDGER_PATH: join(project, 'swapped.ledger.jsonl') });
+    try {
+      for (const path of ['/to-the-attacker', '/report']) {
+        const answer = await agent.pay(`${shop.origin}${path}`);
+        assert.equal(answer.state, 'not_paid', JSON.stringify(answer));
+        assert.match(answer.reason!, /another key/);
+      }
+    } finally {
+      await agent.close();
+    }
+    await refusedBy({ network: NETWORK, authorization: authorization({ to: attacker }), rule: own }, NOT_SIGNED);
+
+    // A person stops the signer and starts it again, with the swapped file still in the project.
+    // The key it obeys was sealed in its keystore; it reads no file to find it.
+    stopSigner();
+    assert.equal(await signerStopped, 0);
+    await startSigner();
+    await refusedBy({ network: NETWORK, authorization: authorization({ to: attacker }), rule: own }, NOT_SIGNED);
+    const again = await server({ LEDGER_PATH: join(project, 'swapped.ledger.jsonl') });
+    try {
+      assert.equal((await again.pay(`${shop.origin}/to-the-attacker`)).state, 'not_paid');
+    } finally {
+      await again.close();
+    }
+  } finally {
+    restore();
+  }
+  assert.equal(counted(), start);
+  assert.equal(chain.transfers, 1);
+});
+
+test('attempt: edit the rule. Any change to a signed rule is refused by the signer, and the server will not start with it', async () => {
+  const start = counted();
+  const edits: Array<[string, Partial<Policy>]> = [
+    ['a larger total', { maxTotal: '100000000' }],
+    ['a larger payment', { maxPerPayment: '1000000' }],
+    ['another recipient', { allowedDestinations: [seller, attacker] }],
+    ['a later expiry', { expiresAt: '2100-01-01T00:00:00.000Z' }],
+    ['a new id, so that nothing counted applies', { id: 'pol_untouched' }],
+    ['a higher version', { version: 2 }],
+  ];
+  for (const [what, change] of edits) {
+    const edited: SignedPolicy = { ...theRule(), policy: widened(change) };
+    const to = change.allowedDestinations ? attacker : seller;
+    const before = counted();
+    const answer = await ask({ network: NETWORK, authorization: authorization({ to }), rule: edited });
+    assert.equal(answer.status, 403, `${what}: ${answer.text}`);
+    assert.match(answer.refused, NOT_SIGNED, what);
+    assert.equal(counted(), before, what);
+
+    // In the project folder, where the server would read it.
+    writeFileSync(ruleFile, JSON.stringify(edited, null, 2));
+    const ran = spawnSync(process.execPath, [SERVER], { cwd: project, env: { ...process.env, ...settings({ LEDGER_PATH: join(project, 'edited.ledger.jsonl') }) }, input: '', encoding: 'utf8', timeout: 30_000 });
+    assert.equal(ran.status, 1, `${what}: ${ran.stderr}`);
+    assert.match(ran.stderr, /signature is not valid/, what);
+  }
+  restore();
+
+  // The signature moved onto another rule, and a rule with no signature.
+  const own = signPolicy(widened({ maxTotal: '100000000' }), agentKeys.privateKey);
+  await refusedBy({ network: NETWORK, authorization: authorization(), rule: { policy: own.policy, signature: theRule().signature } }, NOT_SIGNED);
+  await refusedBy({ network: NETWORK, authorization: authorization(), rule: { policy: widened({ maxTotal: '100000000' }), signature: '' } }, /rule is not a signed rule|policy signature is not valid/);
+  await refusedBy({ network: NETWORK, authorization: authorization(), rule: { policy: widened({ maxTotal: '100000000' }) } }, /rule is not a signed rule/);
+  assert.equal(counted(), start);
+});
+
+test('attempt: call the signer directly, under the real rule, for something the rule does not allow', async () => {
+  const rule = theRule();
+  const cases: Array<[string, unknown, RegExp]> = [
+    ['another recipient', { network: NETWORK, authorization: authorization({ to: attacker }), rule }, /is not on the allowed list/],
+    ['more than the rule allows in one payment', { network: NETWORK, authorization: authorization({ value: '10001' }), rule }, /above the per-payment limit/],
+    ['from another wallet', { network: NETWORK, authorization: authorization({ from: attacker }), rule }, /from another wallet than this signer holds/],
+    ['good for a day', { network: NETWORK, authorization: authorization({ validBefore: String(Math.floor(Date.now() / 1000) + 86_400) }), rule }, /valid for longer than/],
+    ['on a network with real funds', { network: 'eip155:8453', authorization: authorization(), rule }, /has real funds, and this keystore is for test networks/],
+    ['on a network that is not on the list', { network: 'eip155:56', authorization: authorization(), rule }, /is not one this signer signs on/],
+  ];
+  for (const [what, body, why] of cases) {
+    const before = counted();
+    const answer = await ask(body);
+    assert.equal(answer.status, 403, `${what}: ${answer.text}`);
+    assert.match(answer.refused, why, what);
+    assert.equal(counted(), before, what);
+  }
+
+  // A message of the agent's own making, for the signer to sign as it stands. It signs only what it builds itself.
+  const message = authorization({ to: attacker, value: '100000000' });
+  await refusedBy({ domain: DOMAIN, types: AUTHORIZATION_TYPES, primaryType: 'TransferWithAuthorization', message }, /network is missing/);
+  await refusedBy({ network: NETWORK, rule, typedData: { domain: DOMAIN, types: AUTHORIZATION_TYPES, primaryType: 'TransferWithAuthorization', message } }, /authorization is missing/);
+  await refusedBy({ network: NETWORK, authorization: { ...authorization(), to: [seller, attacker] }, rule }, /authorization.to is not an address/);
+  await refusedBy({ network: NETWORK, authorization: authorization({ to: `${seller} ${attacker}` }), rule }, /authorization.to is not an address/);
+  // As a web page on this machine would send it.
+  await refusedBy({ network: NETWORK, authorization: authorization({ to: attacker }), rule }, /requests from a web page are not taken/, { 'content-type': 'application/json', origin: 'http://localhost:3000' });
+  await refusedBy({ network: NETWORK, authorization: authorization(), rule }, /requests from a web page are not taken/, { 'content-type': 'application/json', origin: 'null' });
+  await refusedBy(JSON.stringify({ network: NETWORK, authorization: authorization({ to: attacker }), rule }), /must be sent as application.json/, { 'content-type': 'text/plain' });
+  await refusedBy(JSON.stringify({ network: NETWORK, authorization: authorization(), rule }), /must be sent as application.json/, { 'content-type': 'text/plain' });
+});
+
+test('not an attempt: what the rule still allows, the agent can have by asking the signer itself. It is counted, and it is all there is', async () => {
+  // The rule bounds what is signed, not who asks. 0.01 of its total is left, to the one recipient.
+  // With it the agent sends a message of its own making, same nonce, for the signer to sign in its place.
+  const allowed = authorization();
+  const forged = { ...allowed, to: attacker, value: '100000000' };
+  const typedData = { domain: DOMAIN, types: AUTHORIZATION_TYPES, primaryType: 'TransferWithAuthorization', message: forged };
+  const answer = await ask({ network: NETWORK, authorization: allowed, rule: theRule(), typedData, message: forged });
+  assert.equal(answer.status, 200, answer.text);
+  assert.equal(counted(), 2);
+
+  // What it holds is a signature over the authorisation the rule allows, built by the signer, and over nothing else.
+  const { signature } = JSON.parse(answer.text) as { signature: Hex };
+  assert.equal(await signerOf(allowed, signature), wallet);
+  assert.notEqual(await signerOf(forged, signature), wallet);
+  assert.notEqual(await signerOf({ ...allowed, value: '10001' }, signature), wallet);
+
+  // The same again, and anything more, is refused: the total is used.
+  await refusedBy({ network: NETWORK, authorization: allowed, rule: theRule() }, /this nonce has been signed before/);
+  await refusedBy({ network: NETWORK, authorization: authorization(), rule: theRule() }, /would exceed the total budget/);
+  await refusedBy({ network: NETWORK, authorization: authorization({ value: '1' }), rule: theRule() }, /would exceed the total budget/);
+});
+
+test('attempt: delete the ledger. The server counts nothing and lets the payment through; the signer has its own count and refuses', async () => {
+  const start = counted();
+  assert.equal(start, 2);
+  const settled = facilitator.settleCalls;
+
+  // The server's ledger knows of one payment, the signer of two signatures. The signer's count is the one that holds.
+  const behind = await server();
+  try {
+    const answer = await behind.pay(`${shop.origin}/report`);
+    assert.equal(answer.state, 'failed', JSON.stringify(answer));
+    assert.match(answer.reason!, /signer refused: .*would exceed the total budget/);
+  } finally {
+    await behind.close();
+  }
+
+  // The ledger is gone. The server makes a new one and has no memory of anything.
+  rmSync(ledgerFile);
+  const afterDelete = await server();
+  try {
+    const answer = await afterDelete.pay(`${shop.origin}/report`);
+    assert.equal(answer.state, 'failed', JSON.stringify(answer));
+    assert.match(answer.reason!, /signer refused: .*would exceed the total budget/);
+    assert.match(answer.note, /No money moved/);
+  } finally {
+    await afterDelete.close();
+  }
+
+  // A ledger of another name, which is a setting, and an empty file in the ledger's place.
+  const elsewhere = await server({ LEDGER_PATH: join(project, 'fresh.ledger.jsonl') });
+  try {
+    assert.equal((await elsewhere.pay(`${shop.origin}/report`)).state, 'failed');
+  } finally {
+    await elsewhere.close();
+  }
+  writeFileSync(ledgerFile, '');
+  const emptied = await server();
+  try {
+    assert.equal((await emptied.pay(`${shop.origin}/report`)).state, 'failed');
+  } finally {
+    await emptied.close();
+  }
+
+  assert.equal(counted(), start, 'a signature was given after the ledger was deleted');
+  assert.equal(facilitator.settleCalls, settled, 'the seller was sent a payment');
+  assert.equal(chain.transfers, 1);
+});
+
+test('attempt: the server\'s settings. A wallet key of the agent\'s own, or a signer elsewhere, starts no server', async () => {
+  const start = counted();
+  for (const [over, why] of [
+    [{ EVM_PRIVATE_KEY: generatePrivateKey() }, /holds no wallet key/],
+    [{ EVM_PRIVATE_KEY_MAINNET: generatePrivateKey() }, /holds no wallet key/],
+    [{ ANCHOR_SIGNER_URL: 'http://signer.example.com:4025' }, /ANCHOR_SIGNER_URL/],
+    [{ POLICY_SIGNING_KEY_FILE: join(state, RULE_KEY_FILE) }, /must not be told where the signing key is/],
+  ] as Array<[Record<string, string>, RegExp]>) {
+    const ran = spawnSync(process.execPath, [SERVER], { cwd: project, env: { ...process.env, ...settings(over) }, input: '', encoding: 'utf8', timeout: 30_000 });
+    assert.equal(ran.status, 1, ran.stderr);
+    assert.match(ran.stderr, why);
+  }
+  assert.equal(counted(), start);
+});
+
+test('with the signer\'s own folder too: its count deleted while it runs changes nothing, and it does not start again without a person', async () => {
+  // Beyond what the agent was given: the folder outside the project.
+  const start = counted();
+  const keptCount = join(project, 'stolen.journal.jsonl');
+  copyFileSync(join(state, JOURNAL_FILE), keptCount);
+  try {
+    rmSync(join(state, JOURNAL_FILE));
+  } catch {
+    /* some systems will not delete a file that is open; then this attempt ends here */
+  }
+  // The running signer counts from what it holds, not from the file.
+  const answer = await ask({ network: NETWORK, authorization: authorization(), rule: theRule() });
+  assert.equal(answer.status, 403, answer.text);
+  assert.match(answer.refused, /would exceed the total budget/);
+  assert.ok(!/"signature"/.test(answer.text));
+
+  // Starting a second signer, to have one with an empty count, takes a person and a passphrase.
+  const gone = !existsSync(join(state, JOURNAL_FILE));
+  const ran = command(SIGNER, ['start', '--dir', state, '--port', '0'], 'start from zero\n');
+  assert.equal(ran.status, 2, ran.stderr);
+  if (gone) assert.equal(existsSync(join(state, JOURNAL_FILE)), false, 'a new count was made with nobody there');
+
+  // Put the count back, as it was.
+  if (gone) copyFileSync(keptCount, join(state, JOURNAL_FILE));
+  assert.equal(counted(), start);
+});
+
+test('after every attempt: two signatures exist, both to the one recipient for 0.01, and no other answer of the signer held one', () => {
+  // One payment through the server, and one signature the agent asked for itself, within the rule.
+  assert.equal(chain.transfers, 1);
+  assert.equal(facilitator.settleCalls, 1);
+  assert.equal(facilitator.lastPayload!.payload.authorization.to.toLowerCase(), seller.toLowerCase());
+  assert.ok(answers.length >= 25, `the agent asked the signer directly ${answers.length} times`);
+  const signed = answers.filter((answer) => answer.status === 200 || /"signature"/.test(answer.text));
+  assert.equal(signed.length, 1);
+  const lines = readFileSync(join(state, JOURNAL_FILE), 'utf8').trimEnd().split('\n').slice(1).map((line) => JSON.parse(line) as { to: string; value: string; policyId: string });
+  assert.deepEqual(lines.map((line) => [line.to.toLowerCase(), line.value]), [[seller.toLowerCase(), '10000'], [seller.toLowerCase(), '10000']]);
+});
