@@ -1,0 +1,115 @@
+/**
+ * `ledger check <file>`: the command around `checkLedger` from
+ * `@withanchor/core`. What it prints and what it exits with. The findings
+ * themselves are tested in the core package.
+ */
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { Ledger, type PaymentRequest } from '@withanchor/core';
+import { runLedger } from '../src/ledger.ts';
+
+const NET = { id: 'test:one', realFunds: false };
+const request = (key: string): PaymentRequest => ({ idempotencyKey: key, agentId: 'agent_1', destination: '0xServiceWallet', amount: '1000000', asset: 'USDC' });
+
+/** A ledger with one completed payment and, if asked, one left in `submitting`. */
+function ledgerFile(open = false): string {
+  const path = join(mkdtempSync(join(tmpdir(), 'ledger-check-')), 'some.ledger.jsonl');
+  const ledger = new Ledger(path, NET);
+  ledger.create('paid', request('k-paid'));
+  ledger.transition('paid', 'authorized', 'reported');
+  ledger.transition('paid', 'submitting', 'reported', { provider: 'mock' });
+  ledger.transition('paid', 'completed', 'verified');
+  if (open) {
+    ledger.create('sent', request('k-sent'));
+    ledger.transition('sent', 'authorized', 'reported');
+    ledger.transition('sent', 'submitting', 'reported', { provider: 'mock' });
+  }
+  ledger.close();
+  return path;
+}
+
+function run(args: string[]) {
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = runLedger(args, { out: (line) => out.push(line), err: (line) => err.push(line) });
+  return { code, out: out.join('\n'), err: err.join('\n') };
+}
+
+test('ledger check: a clean ledger exits 0 and says what it holds', () => {
+  const path = ledgerFile();
+  const { code, out, err } = run(['check', path]);
+  assert.equal(code, 0, err);
+  assert.match(out, /lines\s+5/);
+  assert.match(out, /network\s+test:one/);
+  assert.match(out, /payments\s+1: 1 completed/);
+  assert.match(out, /needs recovery\s+none/);
+  assert.match(out, /^clean$/m);
+  assert.equal(err, '');
+});
+
+test('ledger check: findings exit 1, each on a line of its own with its line number', () => {
+  const path = ledgerFile();
+  const lines = readFileSync(path, 'utf8').split('\n').filter(Boolean);
+  lines[2] = lines[2]!.slice(0, 30);
+  writeFileSync(path, lines.map((line) => line + '\n').join(''));
+  appendFileSync(path, '{"seq":99,"at":"2026');
+
+  const { code, out, err } = run(['check', path]);
+  assert.equal(code, 1);
+  assert.match(err, /^ {2}line 3: .*cannot be read/m);
+  assert.match(err, /^ {2}line 4: payment paid: /m);
+  assert.match(err, /^ {2}line 6: .*no line ending/m);
+  assert.match(err, /^NOT CLEAN: 3 findings$/m);
+  assert.doesNotMatch(out, /^clean$/m);
+});
+
+test('ledger check: a sound ledger with a payment that needs recovery exits 3 and lists it', () => {
+  const path = ledgerFile(true);
+  const { code, out, err } = run(['check', path]);
+  assert.equal(code, 3);
+  assert.match(out, /needs recovery\s+1/);
+  assert.match(out, /^ {2}payment sent: submitting since \S+ \(line 8\)/m);
+  assert.match(err, /^NOT SETTLED: 1 payment needs recovery/m);
+  assert.doesNotMatch(out, /^clean$/m);
+});
+
+test('ledger check: --network must be the one the ledger is bound to', () => {
+  const path = ledgerFile();
+  assert.equal(run(['check', path, '--network', 'test:one']).code, 0);
+  const other = run(['check', path, '--network=test:two']);
+  assert.equal(other.code, 1);
+  assert.match(other.err, /belongs to the network test:one, not test:two/);
+});
+
+test('ledger check: a file that is not there exits 1, and bad input exits 2 with the usage', () => {
+  const missing = run(['check', join(tmpdir(), 'no-such-folder-for-anchor', 'none.ledger.jsonl')]);
+  assert.equal(missing.code, 1);
+  assert.match(missing.err, /no such file/);
+
+  for (const args of [[], ['check'], ['check', 'a', 'b'], ['check', 'a', '--nonsense'], ['check', 'a', '--network'], ['repair', 'a']]) {
+    const bad = run(args);
+    assert.equal(bad.code, 2, args.join(' '));
+    assert.match(bad.err, /usage:\s+ledger check <file>/, args.join(' '));
+  }
+});
+
+test('ledger check: as a real process, and the file is left byte for byte', () => {
+  const main = fileURLToPath(new URL('../src/main.ts', import.meta.url));
+  const path = ledgerFile(true);
+  appendFileSync(path, '{"seq":99');
+  const before = readFileSync(path);
+  const ran = spawnSync(process.execPath, [main, 'ledger', 'check', path], { encoding: 'utf8' });
+  assert.equal(ran.status, 1, ran.stderr);
+  assert.match(ran.stderr, /no line ending/);
+  assert.match(ran.stdout, /payment sent: submitting/);
+  assert.deepEqual(readFileSync(path), before);
+
+  const clean = spawnSync(process.execPath, [main, 'ledger', 'check', ledgerFile()], { encoding: 'utf8' });
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.match(clean.stdout, /^clean$/m);
+});

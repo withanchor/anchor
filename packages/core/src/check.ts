@@ -1,0 +1,283 @@
+/**
+ * Checking a ledger file without being its writer.
+ *
+ * `Ledger` refuses to open a file with something wrong in it, and says the
+ * first thing it met. That is right for something about to pay. `checkLedger`
+ * is for a person, or a script, that wants to know what state a file is in:
+ * it reads the whole file, goes on past each problem, and reports all of
+ * them, with line numbers.
+ *
+ * It reads the file and does nothing else. It does not open it for writing,
+ * does not bind it to a network, and does not move an unfinished last line
+ * aside: that belongs to the ledger's one writer.
+ *
+ * What it reports:
+ *
+ *   unreadable-line       a line that is not JSON, or not an event or a
+ *                         binding, and is not an unfinished last line
+ *   illegal-event         an event the ledger would not have written: a
+ *                         transition that is not listed (I1), one out of a
+ *                         final state (I2), a second `submitting` (I3), an
+ *                         `unknown` resolved without evidence (I5), a second
+ *                         payment under a key already used (I6), an event
+ *                         that starts from a state the payment is not in, a
+ *                         fact that is not a fact
+ *   unfinished-last-line  bytes after the last line ending: a line whose
+ *                         writer died, or has not finished yet
+ *   network               the file is bound to two networks, has a binding
+ *                         that names none, or does not belong to the network
+ *                         it was asked about
+ *   file                  the file is not there or cannot be read
+ *
+ * and, apart from the findings, which payments need recovery: the ones left
+ * in `submitting`, `submitted` or `unknown`. Those are not damage. They are
+ * what recovery is for.
+ *
+ * The rules here are the ledger's own, said a second time, because the
+ * ledger stops at the first problem and this must not. A test changes a
+ * sound ledger in several hundred ways and holds the two together: whatever
+ * `Ledger.read` refuses, this reports.
+ *
+ * Not checked: sequence numbers, time order, signatures or policies, and
+ * whether anything in the file is true of the world. A sound ledger is one
+ * its writer could have written, no more.
+ */
+import { readFileSync } from 'node:fs';
+import { assertTransition, NEEDS_RECOVERY, TRANSITIONS, type State } from './state.ts';
+
+export type LedgerFindingKind = 'unreadable-line' | 'illegal-event' | 'unfinished-last-line' | 'network' | 'file';
+
+export interface LedgerFinding {
+  kind: LedgerFindingKind;
+  /** The line of the file, counted from 1. Absent when the finding is about the file as a whole. */
+  line?: number;
+  /** The payment the line is about, when it names one. */
+  paymentId?: string;
+  message: string;
+}
+
+/** A payment left in a state that recovery must resolve. */
+export interface OpenPayment {
+  paymentId: string;
+  state: State;
+  /** The line that put it in that state, and when that line says it was written. */
+  line: number;
+  at: string;
+}
+
+export interface LedgerCheck {
+  path: string;
+  /** Whole lines that are not blank. An unfinished last line is not one of them. */
+  lines: number;
+  /** Payments the file creates, sound or not. */
+  payments: number;
+  /** How many payments are in each state. A payment with a finding has no state to count. */
+  states: Partial<Record<State, number>>;
+  /** The network the file is bound to, if it has a binding. */
+  network?: string;
+  /** Everything wrong with the file. Empty for a file its writer could have written. */
+  findings: LedgerFinding[];
+  /** Payments left in `submitting`, `submitted` or `unknown`, in the order the file creates them. */
+  needsRecovery: OpenPayment[];
+  /** Lines about a payment that already has a finding. They are counted and not judged. */
+  linesNotJudged: number;
+}
+
+export interface LedgerCheckOptions {
+  /** The id of the network the ledger should belong to. When given, a ledger bound to another, or to none, is a finding. */
+  network?: string;
+}
+
+/** As much of a payment as the check has to follow. */
+interface Followed {
+  state: State;
+  submissions: number;
+  line: number;
+  at: string;
+  /** Set once a line about this payment was a finding: what state it is in is then not known. */
+  lost: boolean;
+}
+
+const isState = (value: unknown): value is State => typeof value === 'string' && Object.hasOwn(TRANSITIONS, value);
+
+function isDeliveryRecord(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false;
+  const { bytes, sha256, complete } = value as Record<string, unknown>;
+  return Number.isSafeInteger(bytes) && (bytes as number) >= 0 && typeof sha256 === 'string' && /^[0-9a-f]{64}$/.test(sha256) && typeof complete === 'boolean';
+}
+
+/** Why a fact is not one the ledger would have written, or undefined if it is. The ledger's `assertFact`, said again. */
+function whyNotAFact(payment: Followed | undefined, id: string, event: Record<string, unknown>): string | undefined {
+  const kind = String(event.kind);
+  if (!payment) return `a ${kind} event for a payment the file has not created`;
+  if (event.from !== payment.state || event.to !== payment.state) {
+    return `a ${kind} event cannot move payment ${id} (${String(event.from)} -> ${String(event.to)}, state is ${payment.state})`;
+  }
+  if (event.kind === 'reference') {
+    if (event.source !== 'verified') return 'a reference must be verified by the provider or chain';
+    if (typeof event.providerRef !== 'string' || event.providerRef === '') return 'a reference event needs a providerRef';
+    if (event.delivery !== undefined) return 'a delivery record belongs on a delivery event';
+    return undefined;
+  }
+  if (event.kind === 'delivery') {
+    if (event.source !== 'reported') return 'delivery is reported by the SDK that saw it, not verified by a provider';
+    if (event.delivery !== undefined && !isDeliveryRecord(event.delivery)) return 'a delivery record is a whole number of bytes, a sha256 in lower-case hex and whether it was complete';
+    return undefined;
+  }
+  return `unknown event kind ${kind}`;
+}
+
+/**
+ * Read the ledger at `path` and report what is wrong with it and which of its
+ * payments need recovery. Nothing is written, moved or created, and nothing
+ * is thrown for what the file holds: a file that is not there is a finding.
+ */
+export function checkLedger(path: string, options: LedgerCheckOptions = {}): LedgerCheck {
+  const check: LedgerCheck = { path, lines: 0, payments: 0, states: {}, findings: [], needsRecovery: [], linesNotJudged: 0 };
+  let data: Buffer;
+  try {
+    data = readFileSync(path);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    check.findings.push({ kind: 'file', message: code === 'ENOENT' ? `no such file: ${path}` : `${path} could not be read: ${code ?? (error instanceof Error ? error.message : String(error))}` });
+    return check;
+  }
+
+  // Everything up to the last line ending is whole lines. What follows it is not a line.
+  const whole = data.lastIndexOf(0x0a) + 1;
+  const lines = data.subarray(0, whole).toString('utf8').split('\n');
+  const payments = new Map<string, Followed>();
+  const keys = new Map<string, string>();
+  let bound: string | undefined;
+
+  for (const [index, line] of lines.entries()) {
+    if (!line.trim()) continue;
+    const number = index + 1;
+    check.lines += 1;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      check.findings.push({ kind: 'unreadable-line', line: number, message: 'cannot be read as JSON, and it is not a line left unfinished at the end. What it held is not known' });
+      continue;
+    }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      check.findings.push({ kind: 'unreadable-line', line: number, message: 'is JSON and is neither an event nor a binding' });
+      continue;
+    }
+    const event = parsed as Record<string, unknown>;
+
+    if ('ledger' in event) {
+      const id = (event.ledger as { network?: unknown } | null)?.network;
+      if (typeof id !== 'string' || id.length === 0) {
+        check.findings.push({ kind: 'network', line: number, message: 'is a binding that names no network' });
+      } else if (bound !== undefined && bound !== id) {
+        check.findings.push({ kind: 'network', line: number, message: `the file is bound to two networks, ${bound} and ${id}` });
+      } else {
+        bound = id;
+      }
+      continue;
+    }
+
+    const id = event.paymentId;
+    if (typeof id !== 'string' || id === '') {
+      check.findings.push({ kind: 'unreadable-line', line: number, message: 'is JSON and is neither an event nor a binding: it names no payment' });
+      continue;
+    }
+    const payment = payments.get(id);
+    if (payment?.lost) {
+      check.linesNotJudged += 1;
+      continue;
+    }
+    const illegal = (message: string) => {
+      check.findings.push({ kind: 'illegal-event', line: number, paymentId: id, message: `payment ${id}: ${message}` });
+      // What state the payment is in is no longer known, so what follows cannot be judged.
+      if (payment) payment.lost = true;
+    };
+
+    if (event.kind !== undefined) {
+      const why = whyNotAFact(payment, id, event);
+      if (why !== undefined) illegal(why);
+      continue;
+    }
+    if (!isState(event.to) || (event.from !== null && !isState(event.from))) {
+      illegal(`${String(event.from)} -> ${String(event.to)} names a state that does not exist`);
+      continue;
+    }
+    const at = typeof event.at === 'string' ? event.at : '';
+    if (!payment) {
+      const key = (event.request as { idempotencyKey?: unknown } | undefined)?.idempotencyKey;
+      if (event.from !== null || event.to !== 'created' || typeof key !== 'string') {
+        illegal('the first event of a payment must create it');
+        // The file has not created this payment, so it is not counted as one.
+        continue;
+      }
+      const holder = keys.get(key);
+      if (holder !== undefined) {
+        illegal(`idempotency key ${key} already belongs to payment ${holder} (I6)`);
+        continue;
+      }
+      keys.set(key, id);
+      payments.set(id, { state: 'created', submissions: 0, line: number, at, lost: false });
+      continue;
+    }
+    if (event.from === null) {
+      illegal(`created a second time; it is ${payment.state}`);
+      continue;
+    }
+    // Said before the transition is judged: a line that starts from the wrong state usually means one before it is missing.
+    if (event.from !== payment.state) {
+      illegal(`the event expects ${event.from} but the payment is ${payment.state}`);
+      continue;
+    }
+    try {
+      assertTransition(id, payment.state, event.to, event.source === 'verified' ? 'verified' : 'reported');
+    } catch (error) {
+      illegal((error instanceof Error ? error.message : String(error)).replace(`payment ${id}: `, ''));
+      continue;
+    }
+    if (event.to === 'submitting' && payment.submissions >= 1) {
+      illegal('submitted twice (I3)');
+      continue;
+    }
+    if (event.to === 'submitting') payment.submissions += 1;
+    payment.state = event.to;
+    payment.line = number;
+    payment.at = at;
+  }
+
+  if (whole < data.length) {
+    const tail = data.subarray(whole);
+    let all = false;
+    try {
+      JSON.parse(tail.toString('utf8'));
+      all = true;
+    } catch {
+      // part of a line
+    }
+    check.findings.push({
+      kind: 'unfinished-last-line',
+      line: lines.length,
+      message:
+        `${tail.length} bytes with no line ending after them: a line its writer did not finish, or has not finished yet. ` +
+        (all ? 'All of it is there but the ending. ' : '') +
+        'It is not an event. The writer moves it aside when it next opens the ledger',
+    });
+  }
+
+  check.network = bound;
+  if (options.network !== undefined && bound !== options.network) {
+    check.findings.push({
+      kind: 'network',
+      message: bound === undefined ? `the file does not say which network it belongs to; it was checked as the ledger of ${options.network}` : `the file belongs to the network ${bound}, not ${options.network}`,
+    });
+  }
+
+  check.payments = payments.size;
+  for (const [paymentId, payment] of payments) {
+    if (payment.lost) continue;
+    check.states[payment.state] = (check.states[payment.state] ?? 0) + 1;
+    if (NEEDS_RECOVERY.has(payment.state)) check.needsRecovery.push({ paymentId, state: payment.state, line: payment.line, at: payment.at });
+  }
+  return check;
+}

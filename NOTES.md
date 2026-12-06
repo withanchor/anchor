@@ -4149,3 +4149,172 @@ says `docs`; the commit also holds the runner that produced the results.
 - **The naive payer is one simple loop.**
 - **Anchor's result rests on its ledger file surviving the kill.**
 - **Nothing here was run on a network where money is real.**
+
+## 2026-12-06 — Step 5.4: a command that checks a ledger file
+
+A ledger refuses to open when something in the file is wrong, and it says
+the first thing it met. That is right for something about to pay. It is not
+much help to a person who wants to know what state a file is in. This entry
+is a command for that person:
+
+```
+npm run ledger -- check <file> [--network <id>]
+```
+
+It reads the file and reports everything it finds, with line numbers. It
+opens nothing for writing.
+
+**What it reports**
+
+| Finding | What it is |
+|---|---|
+| A line that cannot be read | Not JSON, or JSON that is neither an event nor a binding, anywhere but an unfinished last line |
+| An illegal event | A transition that is not listed (I1), one out of a final state (I2), a second `submitting` (I3), an `unknown` resolved without evidence (I5), a second payment under a key already used (I6), an event that starts from a state the payment is not in, a fact that is not a fact |
+| An unfinished last line | Bytes after the last line ending. The writer died there, or is writing now |
+| The network | The file is bound to two networks, has a binding that names none, or is not bound to the network given with `--network` |
+| The file | It is not there, or cannot be read |
+
+Apart from the findings it lists the payments that need recovery: the ones
+left in `submitting`, `submitted` or `unknown`, each with the line that put
+it there. The plan asked for `submitting`; the other two are listed because
+recovery treats all three alike.
+
+**Exit codes**
+
+| Code | Meaning |
+|---|---|
+| 0 | Clean: no finding, and no payment waiting for recovery |
+| 1 | Something is wrong with the file. Each finding is printed |
+| 2 | Bad input |
+| 3 | The file is sound, and payments in it need recovery |
+
+The plan says "exit code 0 only when clean" and does not say whether a
+payment waiting for recovery is unclean. I chose that it is, and gave it a
+code of its own, so that a script can tell a damaged file from one that is
+only waiting. That is my reading and is easy to change.
+
+**Tests first**
+
+Twelve tests in `packages/core/test/check.test.ts` and six in
+`packages/cli/test/ledger.test.ts`. On the first run neither file could
+load: there was no `checkLedger` and no command.
+
+| Test | After |
+|---|---|
+| A ledger as its writer left it is clean, and the check says what it holds | passes |
+| A line that does not parse is reported with its number, and the lines after it are still checked | passes |
+| A line that parses and is not an event is reported | passes |
+| An illegal transition is reported with its line and its payment: seven cases, among them I1, I2 and I6 | passes |
+| A second `submitting` (I3), and an `unknown` resolved by a reported event (I5) | passes |
+| After a finding, the later lines of that payment are counted and not judged; other payments are | passes |
+| An unfinished last line is reported; the file is byte for byte the same and no side file appears | passes |
+| A payment left in `submitting` is listed as needing recovery, and one with a later state is not | passes |
+| The network: bound to another, to two, to none it names, and a ledger from before bindings | passes |
+| A file that is not there is a finding, not an empty ledger, and is not created | passes |
+| The ledger is never opened for writing: every write call of the file system is made to throw during the check | passes |
+| It never calls sound a file the ledger itself refuses to open | passes |
+| Command: clean exits 0; findings exit 1, one to a line; needs recovery exits 3; `--network`; a missing file exits 1 and bad input 2; once as a real process | pass |
+
+The numbers in three of the core tests were wrong on their first run with
+the code in place. The sample ledger has twenty lines and I had counted
+nineteen. The tests were corrected, not the code.
+
+**The checker says the ledger's rules a second time**
+
+The ledger's own replay stops at the first problem, so the checker cannot
+use it and has the same rules written again in `packages/core/src/check.ts`.
+Two copies of a rule can drift apart. One test is there to hold them
+together: it takes a sound ledger of twenty lines and changes it in 478
+ways (a line removed, doubled or cut in half, every state put in `from` and
+in `to`, the source flipped, the payment renamed, a fact made of a
+transition), and for every changed file that `Ledger.read` refuses, the
+checker must report a finding. The ledger refuses 392 of them and the
+checker reports every one. Another 85 are sound to both, such as a last
+line removed or a fact written twice. The one left is the binding line
+removed: the ledger opens that file on a test network, and the checker,
+asked about a network, reports that the file does not name it.
+
+The checker is stricter than the ledger in two places, on purpose. A first
+event must enter `created`, where the ledger takes whatever state the line
+names. And a second payment under a used idempotency key is a finding,
+where the ledger's replay lets the later one take the key. The ledger's
+writer never produces either.
+
+It also judges an event's starting state before the transition itself, the
+other way round from the ledger. The set of files refused is the same. The
+message is better: "expects submitted but the payment is submitting" points
+at a missing line.
+
+**The guard that had no test**
+
+On 6 Dec one guard in the ledger was left untested: before it cuts an
+unfinished last line off the file, it checks that the file is still the
+size it read, and refuses if not, because that means another writer. The
+note said nothing in a test could change the file in that instant.
+
+Something can. The ledger opens the side file between its read and its cut,
+so the test replaces the file system's open call, and when the side file is
+opened it appends another writer's bytes to the ledger first. The ledger
+then refuses with "it has another writer", and the file holds everything:
+what was read and what the other writer added. The copy in the side file
+stays, which is harmless.
+
+The guard was already there, so this test passed on its first run. To see
+that it tests something I took the guard out: the test failed with "missing
+expected exception". The guard was put back and the file is unchanged.
+
+**Run on the ledgers in this repository**
+
+Every test-network ledger in the working folder, twelve files from the
+demo, the live runs, the chaos runs and today's benchmark: all exit 0, and
+each file is byte for byte what it was. The ledger of the network with real
+funds was not opened.
+
+**Changed**
+
+| File | Change |
+|---|---|
+| `packages/core/src/check.ts` | New. `checkLedger` and its result types |
+| `packages/core/src/index.ts` | Exports it |
+| `packages/core/test/check.test.ts` | New. Twelve tests |
+| `packages/core/test/engine.test.ts` | The test for the size guard |
+| `packages/cli/src/ledger.ts` | New. `ledger check` |
+| `packages/cli/src/main.ts` | Knows the `ledger` command beside `policy` |
+| `packages/cli/test/ledger.test.ts` | New. Six tests |
+| `packages/cli/package.json`, `package.json` | The description, and `npm run ledger` |
+| `README.md` | A paragraph under "Run it" and two layout rows |
+
+`packages/core` gains exports: `checkLedger`, `LedgerCheck`,
+`LedgerFinding`, `LedgerFindingKind`, `OpenPayment`, `LedgerCheckOptions`.
+No exported type or option that was already there changed, and
+`ledger.ts`, `state.ts` and the engine are untouched.
+
+**What surprised me**
+
+- How little of a ledger's soundness the file can show. The checker can say
+  a file is one its writer could have written. It cannot say that anything
+  in it is true.
+- The untested guard needed no new machinery. The way an earlier test makes
+  a short write happen was enough.
+- All twelve ledgers were clean, the three chaos ledgers among them, which
+  were written by processes killed at random moments.
+
+**Limits, stated plainly**
+
+- **Sound is not true.** Nothing is compared with a chain or a provider,
+  and no signature or policy is checked.
+- **Sequence numbers and times are not checked.** Two writers taking turns
+  on one file could leave repeated sequence numbers and every line legal.
+  The checker would call that clean.
+- **One finding for each payment.** After the first, the later lines of
+  that payment are counted and not judged, so a payment with two problems
+  shows one until it is fixed.
+- **An unfinished last line is a finding even when the writer is alive**
+  and part-way through a line. Running it again tells the two apart. The
+  command cannot.
+- **There is no `anchor` program yet.** The plan writes `anchor ledger
+  check`. Today it is `npm run ledger -- check`, beside `npm run policy`.
+- **`--network` takes the network's id as the ledger records it**, such as
+  `eip155:84532`, not a name such as `base-sepolia`. The command line
+  package does not know the x402 package's names.
+- **The whole file is read into memory.**

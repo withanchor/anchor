@@ -17,7 +17,8 @@
     "bench:live": "node --env-file=.env bench/live.ts",
     "find": "node examples/live/find.ts",
     "wallet:mainnet": "node examples/live/new-mainnet-wallet.ts",
-    "policy": "node packages/cli/src/main.ts policy"
+    "policy": "node packages/cli/src/main.ts policy",
+    "ledger": "node packages/cli/src/main.ts ledger"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

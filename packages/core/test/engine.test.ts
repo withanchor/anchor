@@ -649,6 +649,43 @@ test('ledger: an open that is refused removes nothing, even with an unfinished l
   assert.equal(existsSync(path + TORN_SUFFIX), false);
 });
 
+test('ledger: a file that grew between being read and having its unfinished line cut is not cut, because it has another writer', () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'engine-')), 'two-writers.ledger.jsonl');
+  const ledger = new Ledger(path);
+  ledger.create('p1', request());
+  ledger.close();
+  const unfinished = '{"seq":2,"at":"2026-12-06T00:00:00Z","paymentId":"p1","from":"cre';
+  appendFileSync(path, unfinished);
+  const read = readFileSync(path, 'utf8');
+  // What another writer puts on the end of the file in the moment after this one has read it and before it cuts it.
+  const theirs = 'ated","to":"authorized","source":"reported"}\n';
+
+  // That moment cannot be hit from outside. The ledger opens the side file
+  // between its read and its cut, so the other writer is made to write just
+  // as that file is opened.
+  const fs = createRequire(import.meta.url)('node:fs') as typeof import('node:fs');
+  const real = fs.openSync;
+  let wrote = false;
+  fs.openSync = ((...args: Parameters<typeof fs.openSync>) => {
+    if (!wrote && String(args[0]) === path + TORN_SUFFIX) {
+      wrote = true;
+      appendFileSync(path, theirs);
+    }
+    return real(...args);
+  }) as typeof fs.openSync;
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => new Ledger(path), /changed while it was being opened: it has another writer/);
+  } finally {
+    fs.openSync = real;
+    syncBuiltinESMExports();
+  }
+  assert.equal(wrote, true, 'the file never changed under the ledger: the test did not test anything');
+  assert.equal(readFileSync(path, 'utf8'), read + theirs, 'bytes were cut from a file that has another writer');
+  // The copy made before the cut stays in the side file. It is what this writer read, and it is harmless there.
+  assert.deepEqual(keptAside(path).map((kept) => kept.text), [unfinished]);
+});
+
 /**
  * Run `body` with a disk that takes only the first half of the line that
  * records the intent, and says so only by the count it returns, as a write

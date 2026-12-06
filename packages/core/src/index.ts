@@ -1,6 +1,7 @@
 export * from './state.ts';
 export * from './network.ts';
 export * from './ledger.ts';
+export * from './check.ts';
 export * from './policy.ts';
 export * from './caps.ts';
 export * from './policyfile.ts';

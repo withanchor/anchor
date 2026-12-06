@@ -36,6 +36,13 @@ npm run bench    # the double-payment benchmark below: offline, several minutes
 `npm run bench:live` is the same benchmark on Base Sepolia. It needs `.env`
 with a funded test wallet, and network access, and takes about 25 minutes.
 
+`npm run ledger -- check <file>` reads a ledger file and says whether it is
+sound: every line reads, every event is one the ledger would have written,
+the last line is finished, and which payments are waiting for recovery. It
+changes nothing. It exits 0 only when the file is clean; 1 means something is
+wrong with the file, and 3 means the file is sound and payments in it need
+recovery.
+
 `@withanchor/core` has no runtime dependencies. `@withanchor/x402` depends on
 `viem` for signing and chain reads. The official x402 and Express packages are
 dev dependencies, used by the tests and the local seller.
@@ -109,6 +116,7 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 |---|---|
 | `packages/core/src/state.ts` | States, transitions, invariants. No knowledge of any provider |
 | `packages/core/src/ledger.ts` | Append-only operational ledger (JSON lines, fsync on every write, replay on start). Holds state transitions and facts that do not move a payment. Bound to one network. An append returns only when its whole line is on disk. A last line a crash left unfinished is moved to `<ledger>.torn` on the next start; any other line that cannot be read stops the ledger from opening |
+| `packages/core/src/check.ts` | `checkLedger`: reads a ledger file without being its writer and reports everything wrong with it, by line, and which payments need recovery. It writes nothing |
 | `packages/core/src/network.ts` | What the core knows of a network: an identifier, and whether its money is real |
 | `packages/core/src/caps.ts` | Hard spending caps on a network with real funds. Constants, not settings |
 | `packages/core/src/policy.ts` | Ed25519-signed policies: signature, version, expiry, limits, allowed destinations |
@@ -122,6 +130,7 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 | `packages/x402/src/networks.ts` | The networks the adapter pays on: chain ID, token contract and its signing domain, public endpoint. A fixed list |
 | `packages/x402/src/chain.ts` | Reads nonce state and block time over JSON-RPC, after checking the endpoint is the right chain. At the finalised block where funds are real |
 | `packages/cli/src/policy.ts` | `policy create` and `policy show`. The only code that reads the signing key |
+| `packages/cli/src/ledger.ts` | `ledger check <file>`: the command around `checkLedger` |
 | `packages/mcp/src/service.ts` | The payment server's work: quote, pay under the signed rule, recover on start and on a timer |
 | `packages/mcp/src/tools.ts` | The two tools, `quote` and `pay`, and the checks on their input |
 | `packages/mcp/src/stdio.ts` | MCP over standard input and output, written out by hand for two tools |

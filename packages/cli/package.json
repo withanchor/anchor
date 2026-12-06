@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "description": "Anchor command line: create and inspect signed spending rules.",
+  "description": "Anchor command line: create and inspect signed spending rules, and check a ledger file.",
   "license": "Apache-2.0",
   "engines": { "node": ">=22.18" },
   "exports": { ".": "./src/policy.ts" },
