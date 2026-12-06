@@ -6,7 +6,9 @@
  *   npm run find -- --max 0.01                only those listed at 0.01 USDC or less
  *   npm run find -- --quote                   also ask each seller, unpaid, what it wants now
  *   npm run find -- --limit 5                 no more than five
- *   npm run find -- --network base-mainnet    look on Base mainnet instead
+ *   npm run find -- --network base-mainnet    look on Base mainnet instead, or on any
+ *                                             other listed network: arbitrum-one,
+ *                                             optimism, avalanche, polygon, ethereum
  *
  * It needs no key and no `.env`, and it will not run with one: if either
  * wallet variable is set in its environment it stops before asking anybody

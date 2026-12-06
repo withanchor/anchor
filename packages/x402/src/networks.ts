@@ -3,13 +3,21 @@
  * name from this list; anything else is refused when the program starts.
  *
  * Every value here was looked up, not remembered. Where each came from, and
- * how to check it again by hand, is written down in NOTES.md under "Step 3.1":
+ * how to check it again by hand, is written down in NOTES.md, under "Step
+ * 3.1" for the two Base networks and under "More networks with real funds"
+ * for the rest:
  *
- *   chain IDs and RPC endpoints   Base's documentation, "Connect to Base"
+ *   chain IDs and RPC endpoints   each network's own documentation
  *   token contract addresses      Circle's documentation, "USDC contract addresses"
  *   token signing domain          read from each token contract (`name()`,
  *   and decimals                  `version()`, `decimals()`), and checked
  *                                 against the contract's own DOMAIN_SEPARATOR()
+ *   log span                      asked of each public endpoint
+ *
+ * The token is USDC as Circle issues it on that network, and no other token
+ * of that name. A network is listed only if that contract takes a signed
+ * authorisation (EIP-3009), which is how this adapter pays; BNB Smart Chain
+ * is not listed because the USDC there does not.
  *
  * The list is frozen. Code that holds a setting cannot change it, and nothing
  * in the environment adds to it.
@@ -44,16 +52,23 @@ export interface X402Network extends Network {
   /** True for a network whose money is real. */
   readonly realFunds: boolean;
   readonly token: Token;
-  /** The public endpoint the network's own documentation gives. Rate-limited; any other can be set in its place. */
+  /**
+   * A public endpoint, the one the network's own documentation gives where
+   * it gives one. Rate-limited, and run by somebody else; any other endpoint
+   * of the same network can be set in its place.
+   */
   readonly rpcUrl: string;
+  /** Most blocks one `eth_getLogs` call may span on that endpoint. Never more than 200. */
+  readonly logRange: number;
   /** Where a person can look a transaction up. */
   readonly explorerUrl: string;
   /**
    * The block the chain is read at when a payment's outcome is decided.
    * `finalized` where funds are real: a recent block can still be
    * reorganised, and neither "it settled" nor "it expired unused" may rest
-   * on a block that could disappear. It costs time: on Base the finalised
-   * block trails the head by about a quarter of an hour.
+   * on a block that could disappear. It costs time, and how much depends on
+   * the network: about a quarter of an hour on Base, Arbitrum, Optimism and
+   * Ethereum, a few seconds on Avalanche and Polygon.
    */
   readonly readAt: 'latest' | 'finalized';
 }
@@ -72,6 +87,7 @@ export const NETWORKS: Readonly<Record<string, X402Network>> = Object.freeze(
       realFunds: false,
       token: { address: '0x036CbD53842c5426634e7929541eC2318f3dCF7e', label: 'USDC', decimals: 6, eip712Name: 'USDC', eip712Version: '2' },
       rpcUrl: 'https://sepolia.base.org',
+      logRange: 200,
       explorerUrl: 'https://sepolia.basescan.org',
       readAt: 'latest',
     }),
@@ -82,7 +98,68 @@ export const NETWORKS: Readonly<Record<string, X402Network>> = Object.freeze(
       realFunds: true,
       token: { address: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', label: 'USDC', decimals: 6, eip712Name: 'USD Coin', eip712Version: '2' },
       rpcUrl: 'https://mainnet.base.org',
+      logRange: 200,
       explorerUrl: 'https://basescan.org',
+      readAt: 'finalized',
+    }),
+    'arbitrum-one': frozen({
+      name: 'arbitrum-one',
+      id: 'eip155:42161',
+      chainId: 42161,
+      realFunds: true,
+      token: { address: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831', label: 'USDC', decimals: 6, eip712Name: 'USD Coin', eip712Version: '2' },
+      rpcUrl: 'https://arb1.arbitrum.io/rpc',
+      logRange: 200,
+      explorerUrl: 'https://arbiscan.io',
+      readAt: 'finalized',
+    }),
+    optimism: frozen({
+      name: 'optimism',
+      id: 'eip155:10',
+      chainId: 10,
+      realFunds: true,
+      token: { address: '0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85', label: 'USDC', decimals: 6, eip712Name: 'USD Coin', eip712Version: '2' },
+      rpcUrl: 'https://mainnet.optimism.io',
+      logRange: 200,
+      explorerUrl: 'https://optimistic.etherscan.io',
+      readAt: 'finalized',
+    }),
+    avalanche: frozen({
+      name: 'avalanche',
+      id: 'eip155:43114',
+      chainId: 43114,
+      realFunds: true,
+      token: { address: '0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E', label: 'USDC', decimals: 6, eip712Name: 'USD Coin', eip712Version: '2' },
+      rpcUrl: 'https://api.avax.network/ext/bc/C/rpc',
+      // This endpoint refuses a span of more than 100 blocks.
+      logRange: 100,
+      explorerUrl: 'https://snowtrace.io',
+      readAt: 'finalized',
+    }),
+    polygon: frozen({
+      name: 'polygon',
+      id: 'eip155:137',
+      chainId: 137,
+      realFunds: true,
+      // Polygon PoS. USDC as Circle issues it there, not the older bridged USDC.e.
+      token: { address: '0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359', label: 'USDC', decimals: 6, eip712Name: 'USD Coin', eip712Version: '2' },
+      rpcUrl: 'https://polygon.drpc.org',
+      // This endpoint refuses a span of more than 100 blocks without a paid plan.
+      logRange: 100,
+      explorerUrl: 'https://polygonscan.com',
+      readAt: 'finalized',
+    }),
+    ethereum: frozen({
+      name: 'ethereum',
+      id: 'eip155:1',
+      chainId: 1,
+      realFunds: true,
+      token: { address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', label: 'USDC', decimals: 6, eip712Name: 'USD Coin', eip712Version: '2' },
+      // Ethereum's documentation names no public endpoint of its own. This one
+      // is a third party's. Its chain ID is checked like any other's.
+      rpcUrl: 'https://ethereum-rpc.publicnode.com',
+      logRange: 200,
+      explorerUrl: 'https://etherscan.io',
       readAt: 'finalized',
     }),
   }),

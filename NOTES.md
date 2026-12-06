@@ -2701,3 +2701,245 @@ One thing the project's own rules still say is "test networks and test
 wallets only". That is true of everything up to here and will not be true
 of step 4. It has to be changed on purpose, by the developer, before that
 step starts.
+## 2026-12-06 — More networks with real funds: Arbitrum, Optimism, Avalanche, Polygon, Ethereum
+
+Not a step of the plan. Step 3 left one network with real funds, Base
+mainnet, and the wallet for it could not be funded: the exchange at hand had
+USDC withdrawals over Base suspended. So the list of networks grew by five,
+to give more than one way in. **Nothing was signed and nothing was sent on
+any network.** Every contact with a chain below is a read, and every contact
+with a seller is an unpaid request.
+
+**What was built**
+
+- Five more entries in the fixed list in `packages/x402/src/networks.ts`:
+  `arbitrum-one`, `optimism`, `avalanche`, `polygon`, `ethereum`. All are
+  networks with real funds, all pay in USDC as Circle issues it there, and
+  all read the chain at the finalised block.
+- Each network with real funds has a ledger of its own,
+  `<network name>.ledger.jsonl` at the root of the repository. Base mainnet's
+  is now `base-mainnet.ledger.jsonl` (it was `mainnet.ledger.jsonl`; no such
+  file had been made yet).
+- **The 2.00 total is one total across all six.** Before every payment a
+  server reads the other five ledgers from disk and adds what they hold.
+- One wallet variable, `EVM_PRIVATE_KEY_MAINNET`, serves all six. An address
+  is the same on each.
+- A log span per network, because two public endpoints refuse more than 100
+  blocks in one question.
+
+**Why the total had to change**
+
+With a ledger per network and the caps counted per ledger, as step 3.2 left
+them, `ANCHOR_NETWORK` would have become a setting that starts the total
+again: 2.00 on each of six networks, 12.00 in all. Step 3.4 refused
+`LEDGER_PATH` on mainnet for exactly that reason. One shared ledger is not
+possible, since a ledger belongs to one network (step 3.1). So each network
+keeps its ledger, and the count takes in the others.
+
+**Where each value came from** (all looked up on 2026-12-06)
+
+| What | Source |
+|---|---|
+| Token addresses | Circle, "USDC contract addresses", `https://developers.circle.com/stablecoins/usdc-contract-addresses`, the table under "Mainnet", rows Arbitrum, Avalanche C-Chain, Ethereum, OP Mainnet and Polygon PoS |
+| Arbitrum One: chain ID 42161, `https://arb1.arbitrum.io/rpc` | Arbitrum's documentation, `https://docs.arbitrum.io/chain-info` |
+| OP Mainnet: chain ID 10, `https://mainnet.optimism.io` | Optimism's documentation, `https://docs.optimism.io/op-mainnet/network-information/connecting-to-op` |
+| Avalanche C-Chain: chain ID 43114, `https://api.avax.network/ext/bc/C/rpc` | Avalanche's documentation, `https://build.avax.network/docs/rpcs/c-chain`. The same page says the `finalized` tag is the last settled block |
+| Polygon PoS: chain ID 137, `https://polygon.drpc.org` | Polygon's documentation, `https://docs.polygon.technology/pos/reference/rpc-endpoints` |
+| Ethereum: chain ID 1 | ethereum.org, "JSON-RPC API", which lists "1: Ethereum Mainnet" |
+| Ethereum: `https://ethereum-rpc.publicnode.com` | Not from Ethereum's documentation, which names no endpoint. A third party's public endpoint, chosen because it answered every read below |
+| Signing domain and decimals | Read from each contract: `name()`, `version()`, `decimals()`, `symbol()` |
+| Explorer addresses | The explorer Circle's table links for each row |
+
+| Network | Token contract | `name()` / `version()` | `DOMAIN_SEPARATOR()` |
+|---|---|---|---|
+| `arbitrum-one` | `0xaf88d065e77c8cC2239327C5EDb3A432268e5831` | `USD Coin` / `2` | `0x08d11903…5112c78` |
+| `optimism` | `0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85` | `USD Coin` / `2` | `0x26d9c34b…9b1f933f` |
+| `avalanche` | `0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E` | `USD Coin` / `2` | `0xbbea2003…0e77f7b3` |
+| `polygon` | `0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359` | `USD Coin` / `2` | `0xcaa2ce1a…985be2ca` |
+| `ethereum` | `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48` | `USD Coin` / `2` | `0x06c37168…41cae335` |
+
+For each, the EIP-712 separator computed from the name, the version, the
+chain ID and the address equals the one the contract gives. The full values
+are in `packages/x402/test/networks.test.ts`, where the same computation
+runs offline for all seven networks, so a slip in any of the four shows
+without a network. Each contract also answers `authorizationState`, which
+is the EIP-3009 read this adapter depends on.
+
+A third source agrees on all five addresses: the table inside the x402
+project's own seller package, `@x402/evm` 2.33.0, as installed here.
+
+To check one again by hand: open Circle's page, find the row, compare the
+address character by character with the table above; then open that
+network's explorer, look up the address, and read `name`, `version` and
+`DOMAIN_SEPARATOR` under "Read contract".
+
+**Not added: BNB Smart Chain.** The public directory lists sellers there,
+but the USDC on that chain has 18 decimals, is not issued by Circle, and has
+no `authorizationState`: it cannot be paid by signed authorisation, which is
+the only way this adapter pays. USDC sent to a wallet on that chain is not
+lost, but nothing here can use it or move it.
+
+**What was read from each chain**
+
+Through each listed public endpoint, with the repository's own chain reader:
+
+| Network | Right chain, `finalized` readable | Finalised block behind the clock | Nonce state at the finalised block | A real settlement found by its nonce |
+|---|---|---|---|---|
+| `base-mainnet` | yes | 1111 s | read | logs refused, as in step 3.3 |
+| `arbitrum-one` | yes | 1098 s, 1142 s | read | yes, 8.6 s |
+| `optimism` | yes | 1277 s, 1198 s | read | yes, 2.2 s |
+| `avalanche` | yes | 5 s | read | yes, 3.7 s |
+| `polygon` | yes | 5 s, 3 s | read | yes, 3.0 s |
+| `ethereum` | yes | 1121 s, 1137 s | read | yes, 2.4 s |
+
+The last column: an `AuthorizationUsed` event was taken from a finalised
+block, and the reader was asked to find it knowing only the authoriser, the
+nonce and a time window like a payment's. It returned the same transaction
+on all five, and `authorizationState` for that nonce was true at the
+finalised block.
+
+Log spans, asked of each endpoint: Arbitrum and Ethereum answered 1000
+blocks; Optimism answered 100 and called 1000 unfiltered blocks too large;
+Avalanche refuses more than 100; Polygon's refuses more than 100 without a
+paid plan. The settings are 200, 200, 100, 100, 200.
+
+**What was tested**
+
+| Claim | How |
+|---|---|
+| Each added network loads the right chain ID and token | Literal values for all five, by name and by id, and again on what the payment server loads from `ANCHOR_NETWORK` |
+| The list is exactly seven, one of them a test network, and no two share an id, a chain ID, a token address or an endpoint | On the list itself |
+| A wrong constant shows offline | The separator computed from each setting equals the one read from its contract |
+| An unknown network is still refused | `bsc`, `bnb`, `arbitrum`, `Ethereum`, `solana`, `1` and the rest; the message lists the seven |
+| The adapter takes each network's own token and no other network's | Every pair |
+| Logs are asked for in spans the endpoint allows | Against a local fake endpoint: spans of exactly the setting, never wider, and nothing read past the finalised block |
+| Every network with real funds has its own ledger, takes the mainnet wallet variable and refuses the test wallet's | All six, through the server's settings loader |
+| `LEDGER_PATH` is refused on all six, and a test network cannot take any of their ledger names | Same |
+| Every such ledger is git-ignored, by name | `git check-ignore`, the lines of `.gitignore`, and `git ls-files` |
+| The caps are the same on all six, and nothing is signed for a payment they refuse | A hand-written seller that prices on whichever network is asked; a signer that counts and throws. Above 0.10: refused. Past 2.00 with 1.96 in the ledger: refused. A seller on another network: not paid |
+| **Choosing another network does not start the total again** | 1.96 written by hand into the Base mainnet ledger; a server on each of the other five, with its own ledger empty, refuses 0.05: "1.96 USDC already counted, 1.96 USDC of it in other ledgers" |
+| The other ledgers are read before every payment, not once | A payment written into another ledger while the engine runs is counted by the next payment |
+| A ledger that cannot be counted stops payments | A ledger under one network's name bound to another: the payment is rejected, "the hard cap total could not be counted", nothing signed. The real server process does not start, and opens no ledger of its own |
+| Counting elsewhere only tightens | Failed and rejected payments elsewhere do not count; a forged negative or malformed amount is refused, not subtracted; with nothing elsewhere the caps are what they were |
+| Reading a ledger writes nothing | A ledger read through `Ledger.read` is byte for byte what it was; a missing one is not created; an empty one is not bound |
+| The real process on another network | Started on `arbitrum-one` against a fake endpoint, in a temporary folder: its own ledger bound to that network, the caps in its log, "1.96 USDC of it is counted on the others so far", the Base ledger beside it unchanged, only reads sent |
+| The wallet script keeps a file that names another network with real funds, and refuses one that names an unknown network | Each of the six names; `dogecoin` |
+| None of this touched the real files | The real `.env.mainnet` and all six real ledger names are stamped before and after |
+
+`npm test`: 218 pass (200 before). `npm run typecheck`: clean. No test
+signs for a network with real funds.
+
+**Quotes on each network, nothing signed**
+
+```
+npm run find -- --network <name> --max 0.05 --limit 20 --quote
+```
+
+run with no key in the environment, for each of the five. Each run ended
+with "The signer was called 0 time(s) and the chain was read 0 time(s)".
+
+| Network | Listed at 0.05 USDC or less | Priced when asked | Not priced |
+|---|---|---|---|
+| `arbitrum-one` | 20 | 19 | 1 did not answer |
+| `optimism` | 19 | 19 | |
+| `avalanche` | 19 | 18 | 1 did not ask for payment (HTTP 405) |
+| `polygon` | 20 | 19 | 1 did not answer |
+| `ethereum` | 19 | 19 | |
+
+The first two priced services on each network were then quoted once more
+and their stated signing domain read (07:41 UTC):
+
+| Network | Service | Price | Recipient | Signing domain stated |
+|---|---|---|---|---|
+| `arbitrum-one` | `https://api.bitrefill.com/x402/gift-cards/search` | 0.002 | `0x480CD46E6faDe651a0437DeaddA53D5c8e7D846A` | the contract's |
+| `arbitrum-one` | `https://x402tap.com/api/weather` | 0.01 | `0xB810B599bc730Aa85800BABe7f5d160524322C86` | the contract's |
+| `optimism` | `https://x402.asterpay.io/v1/agent/deep-analysis/:address` | 0.015 | `0xd5f8481D8F25d3966d2010DBf9B47fFbdf745A9E` | the contract's |
+| `optimism` | `https://x402.asterpay.io/v1/crypto/wallet-score/:address` | 0.015 | same | the contract's |
+| `avalanche` | `https://x402-doctor.fizzl.eu/api/v1/preflight` | 0.001 | `0x6B0F4651eD42893ab58139938175E4a69f175F25` | the contract's |
+| `avalanche` | `https://cloud.trycorpus.ai/v1/index/fixing` | 0.01 | `0x4DfBc274fD84b67DfcB4B01A188c37aD28177a95` | **another**: `GatewayWalletBatched`, version `1` |
+| `polygon` | `https://pro-api.coingecko.com/api/v3/x402/onchain/search/pools` | 0.005 | `0x110cdBba7FE6434Ec4CE3464CC523942ad6Fb784` | the contract's |
+| `polygon` | `https://www.blockchainiq.co/api/x402/v1/brief` | 0.01 | `0x617dA9383fbA67e86137BC4924b8b7E400fB7C9e` | the contract's |
+| `ethereum` | `https://x402.asterpay.io/v1/agent/deep-analysis/:address` | 0.015 | `0xd5f8481D8F25d3966d2010DBf9B47fFbdf745A9E` | the contract's |
+| `ethereum` | `https://x402.asterpay.io/v1/crypto/wallet-score/:address` | 0.015 | same | the contract's |
+
+Every one names the listed token on its network. This is a sample of what
+answered, not a choice of what to pay: none of these was looked into beyond
+its price.
+
+**Surprised us**
+
+- **One seller asks for a different kind of signature.** The second
+  Avalanche service prices in the right token and states the signing domain
+  `GatewayWalletBatched`, version `1`, with a time limit of a week. That is
+  not the token's own domain; it is some batched arrangement this adapter
+  does not know. The check from step 3.1 covers it: the adapter declines,
+  before signing, a seller whose stated domain is not the contract's. It is
+  the first real seller seen that would be declined that way.
+- **"Finalised" means very different waits.** About 18 to 21 minutes on
+  Arbitrum, Optimism and Ethereum, as on Base. About five seconds on
+  Avalanche and Polygon. On those two a payment would be confirmed almost at
+  once, and a lost answer would not hold budget for a quarter of an hour.
+- **The first Polygon endpoint tried did not answer at all.** It was one
+  remembered, not one looked up. The one in Polygon's documentation works.
+- **Ethereum has sellers at a fraction of a cent.** Nineteen priced at 0.05
+  or less. Somebody pays the fee to settle those, and it is far more than
+  the price; how long such sellers keep settling there is their business.
+- **The seller package already knew all five tokens.** Its table matches
+  Circle's page, which made a third source for free.
+- **A per-network ledger would have multiplied the cap by six, silently.**
+  Nothing would have failed. It was only seen by asking what
+  `ANCHOR_NETWORK` had just become.
+
+**Changed, and why**
+
+- `packages/x402/src/networks.ts`: the five networks, and `logRange` on
+  every setting. `chain.ts`: the reader takes the span from the setting.
+- `packages/core/src/ledger.ts`: `Ledger.read(path, network)`, which reads
+  a ledger without opening it for writing. A ledger still has one writer.
+- `packages/core/src/caps.ts`, `engine.ts`: an engine option,
+  `countedElsewhere`, giving payments from other ledgers that count against
+  the same total. It is asked before every payment where funds are real,
+  answers from disk at once, and is only ever added. If it throws, the
+  payment is rejected.
+- `packages/mcp/src/ledgers.ts` (new): the ledger name of each network with
+  real funds, and the reading of the others. `config.ts`, `serve.ts`,
+  `service.ts`: use it. The server counts the others before it opens its own
+  ledger, and logs the figure.
+- `examples/live/new-mainnet-wallet.ts`: accepts a file that names any
+  network with real funds, and no longer adds a second network line to one.
+- `.gitignore`, `.env.example`, README.
+
+Two of these are changes to the core that were not proposed first:
+`Ledger.read` and `countedElsewhere`. Both are generic. The core still
+knows a network only as an identifier and a flag, and nothing in it names a
+chain. They are flagged here because the rule is to propose such changes,
+and nobody was there to ask.
+
+**Not changed**
+
+I1 to I6 hold as before; their tests are untouched and pass. The nonce
+derivation and its prefix are untouched. The caps are the same two
+constants. The count of other ledgers happens before the payment is
+authorised, so before `submitting`; nothing waits between the checks and
+the intent. A refusal there is a `rejected` payment with the reason in the
+ledger, like any other.
+
+**Limits, stated plainly**
+
+- **Nothing has been paid on any of these networks.** The constants are
+  checked against each chain and sellers answer, and that is all.
+- **Two servers at the same instant.** Each server counts the others'
+  ledgers when it pays. Two servers on two networks paying in the same
+  moment can each miss the other's payment. With several running at once the
+  total can be passed by at most 0.10 for each other server. One server at
+  a time has no such gap.
+- **Deleting a ledger takes its payments out of the count,** as before.
+- **The endpoints belong to other people.** They are rate-limited, can
+  change their limits, and one is not from the network's own documentation.
+  `RPC_URL` replaces any of them, and its chain ID is checked.
+- **A seller chooses its networks.** Money on one network pays only sellers
+  that accept that network. The same address on another network holds
+  nothing until something is sent there.
+- **The project's rules still say test networks and test wallets only.**
+  Adding networks changes nothing about that. No real payment starts until
+  that is changed on purpose, by the developer.

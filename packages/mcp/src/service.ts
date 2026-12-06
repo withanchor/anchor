@@ -32,6 +32,12 @@ export interface PaymentServiceOptions {
   recoverEveryMs?: number;
   /** The most of a paid response that is handed back to the caller. Default 16 KiB. */
   maxContentBytes?: number;
+  /**
+   * What other ledgers hold that counts against the same hard cap total, for
+   * a wallet that pays on several networks with real funds. Passed to the
+   * engine as it is. See `countedOnOtherNetworks`.
+   */
+  countedElsewhere?: () => readonly Payment[];
   /** Where log lines go. Never the protocol stream, and never a key. */
   log?: (line: string) => void;
 }
@@ -151,6 +157,7 @@ export class PaymentService {
       provider: this.adapter,
       developerPublicKey: options.developerPublicKey,
       submitTimeoutMs: options.submitTimeoutMs ?? 60_000,
+      ...(options.countedElsewhere ? { countedElsewhere: options.countedElsewhere } : {}),
     });
   }
 

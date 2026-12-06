@@ -26,9 +26,9 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { Ledger, signPolicy, type Policy, type SignedPolicy } from '@withanchor/core';
-import { networkNamed, nonceFor, type TypedDataSigner } from '@withanchor/x402';
+import { NETWORKS, networkNamed, nonceFor, type TypedDataSigner, type X402Network } from '@withanchor/x402';
 import { FakeChain, FakeFacilitator, NETWORK, OTHER_NETWORK, startSeller, USDC, type Seller } from '@withanchor/x402/testing';
-import { ConfigError, loadConfig, PaymentService, runServer, type PaymentServiceOptions } from '../src/index.ts';
+import { ConfigError, countedOnOtherNetworks, ledgerNameFor, loadConfig, PaymentService, runServer, type PaymentServiceOptions } from '../src/index.ts';
 
 const walletKey = generatePrivateKey();
 const buyer = privateKeyToAccount(walletKey);
@@ -574,10 +574,10 @@ const mustNotSign: TypedDataSigner = {
   },
 };
 
-/** A payment service on Base mainnet, with a rule far looser than the caps: 5 USDC per payment, 100 in total. */
-function mainnetWorld(over: Partial<Policy> = {}) {
-  const ledgerPath = newLedgerPath();
-  const ledger = new Ledger(ledgerPath, MAINNET);
+/** A payment service on a network with real funds (Base mainnet unless another is named), with a rule far looser than the caps: 5 USDC per payment, 100 in total. */
+function mainnetWorld(over: Partial<Policy> = {}, network: X402Network = MAINNET, more: Partial<PaymentServiceOptions> = {}) {
+  const ledgerPath = more.ledger?.path ?? newLedgerPath();
+  const ledger = more.ledger ?? new Ledger(ledgerPath, network);
   const signedPolicy = rule({ maxPerPayment: '5000000', maxTotal: '100000000', ...over });
   const service = new PaymentService({
     signer: mustNotSign,
@@ -585,16 +585,66 @@ function mainnetWorld(over: Partial<Policy> = {}) {
     ledger,
     developerPublicKey: developer.publicKey,
     signedPolicy,
-    network: MAINNET.id,
-    asset: MAINNET.token.address,
-    assetLabel: MAINNET.token.label,
-    decimals: MAINNET.token.decimals,
+    network: network.id,
+    asset: network.token.address,
+    assetLabel: network.token.label,
+    decimals: network.token.decimals,
     httpTimeoutMs: 5000,
     submitTimeoutMs: 5000,
     recoverEveryMs: 0,
     log: () => {},
+    ...more,
   });
   return { ledger, ledgerPath, service };
+}
+
+/** Every network with real funds, Base mainnet among them. */
+const REAL_FUNDS = Object.values(NETWORKS).filter((network) => network.realFunds);
+
+/**
+ * A seller written by hand that prices in USDC on whichever listed network
+ * the path names: `/on/<network name>/cheap` for 0.05 and `/dear` for 0.50.
+ * It only ever answers 402. Nothing in this file signs for one of its offers.
+ */
+async function sellerOnAnyNetwork(): Promise<{ origin: string; close(): void }> {
+  const server = createServer((req, res) => {
+    const [, on, name, what] = (req.url ?? '').split('/');
+    const network = on === 'on' && name && Object.hasOwn(NETWORKS, name) ? NETWORKS[name] : undefined;
+    const amount = what === 'cheap' ? '50000' : what === 'dear' ? '500000' : undefined;
+    if (!network || !amount) return void res.writeHead(404).end();
+    const required = {
+      x402Version: 2,
+      accepts: [
+        {
+          scheme: 'exact',
+          network: network.id,
+          amount,
+          asset: network.token.address,
+          payTo: seller,
+          maxTimeoutSeconds: 300,
+          extra: { name: network.token.eip712Name, version: network.token.eip712Version },
+        },
+      ],
+    };
+    res.writeHead(402, { 'PAYMENT-REQUIRED': Buffer.from(JSON.stringify(required)).toString('base64') }).end('{}');
+  }).listen(0);
+  await new Promise((resolve) => server.once('listening', resolve));
+  return {
+    origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    close: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
+
+/** Write a finished payment into a ledger by hand. This file makes no payment of its own where funds are real. */
+function recordPaid(ledger: Ledger, amount: string): void {
+  const id = randomUUID();
+  ledger.create(id, { idempotencyKey: randomUUID(), agentId: 'someone-else', destination: seller, amount, asset: 'USDC' });
+  ledger.transition(id, 'authorized', 'reported', { policyId: 'pol_earlier', policyVersion: 1 });
+  ledger.transition(id, 'submitting', 'reported', { provider: 'x402' });
+  ledger.transition(id, 'completed', 'reported', { providerRef: '0xearlier' });
 }
 
 const nothingSignedOnMainnet = () => {
@@ -644,6 +694,100 @@ test('on mainnet, the payment that would pass 2.00 in total is refused, and noth
   nothingSignedOnMainnet();
   assert.equal(ledger.all().filter((p) => p.state === 'rejected').length, 1);
   await client.close();
+});
+
+test('on every network with real funds the caps are the same, and nothing is signed for a payment they refuse', async () => {
+  mainnetSignatures = 0;
+  const anywhere = await sellerOnAnyNetwork();
+  try {
+    for (const network of REAL_FUNDS) {
+      const { service, ledger } = mainnetWorld({}, network);
+      const client = await connect(service);
+
+      // Quoting works as anywhere, commits to nothing, and names this network's own token.
+      const quote = await call(client, 'quote', { url: `${anywhere.origin}/on/${network.name}/dear` });
+      assert.equal(quote.json.price, '0.5', `${network.name}: ${quote.text}`);
+      assert.equal(quote.json.network, network.id);
+      assert.equal(quote.json.token, network.token.address);
+
+      // Above 0.10 in one payment, though the rule allows 5.
+      const dear = await call(client, 'pay', { url: `${anywhere.origin}/on/${network.name}/dear`, max_amount: '1' });
+      assert.equal(dear.json.state, 'rejected', network.name);
+      assert.ok(dear.json.reason.includes(`above the hard cap of 0.1 USDC per payment on ${network.id}`), dear.json.reason);
+
+      // Past 2.00 in total, with 1.96 already in this network's ledger.
+      for (const amount of ['60000', ...Array<string>(19).fill('100000')]) recordPaid(ledger, amount);
+      const over = await call(client, 'pay', { url: `${anywhere.origin}/on/${network.name}/cheap`, max_amount: '0.05' });
+      assert.equal(over.json.state, 'rejected', network.name);
+      assert.ok(over.json.reason.includes(`would pass the hard cap of 2 USDC in total on ${network.id} (1.96 USDC already counted)`), over.json.reason);
+
+      // A seller on another network is not paid from this one, whatever it asks.
+      const other = REAL_FUNDS.find((n) => n !== network)!;
+      const foreign = await call(client, 'pay', { url: `${anywhere.origin}/on/${other.name}/cheap`, max_amount: '0.05' });
+      assert.equal(foreign.json.state, 'not_paid', `${network.name}: ${foreign.text}`);
+
+      // Nothing this service was asked for got as far as being sent.
+      assert.equal(ledger.all().filter((p) => p.request.agentId !== 'someone-else' && p.submissions > 0).length, 0);
+      await client.close();
+      nothingSignedOnMainnet();
+    }
+  } finally {
+    anywhere.close();
+  }
+});
+
+test('the 2.00 total is one total: choosing another network does not start it again', async () => {
+  mainnetSignatures = 0;
+  const anywhere = await sellerOnAnyNetwork();
+  try {
+    // One home, as the repository is one folder, with 1.96 already counted on Base mainnet.
+    const home = mkdtempSync(join(tmpdir(), 'mcp-home-'));
+    const onBase = new Ledger(join(home, ledgerNameFor(MAINNET)), MAINNET);
+    for (const amount of ['60000', ...Array<string>(19).fill('100000')]) recordPaid(onBase, amount);
+
+    for (const network of REAL_FUNDS.filter((n) => n !== MAINNET)) {
+      // The server's own configuration for that network, in that home, with nothing in its own ledger.
+      const f = files();
+      const config = loadConfig({ POLICY_FILE: f.policyFile, POLICY_PUBLIC_KEY_FILE: f.publicKeyFile, ANCHOR_NETWORK: network.name }, home);
+      assert.equal(config.ledgerPath, join(home, ledgerNameFor(network)));
+      const ledger = new Ledger(config.ledgerPath, network);
+      const { service } = mainnetWorld({}, network, { ledger, countedElsewhere: countedOnOtherNetworks(network, home) });
+      const client = await connect(service);
+
+      const refused = await call(client, 'pay', { url: `${anywhere.origin}/on/${network.name}/cheap`, max_amount: '0.05' });
+      assert.equal(refused.isError, true);
+      assert.equal(refused.json.state, 'rejected', `${network.name}: ${refused.text}`);
+      assert.ok(
+        refused.json.reason.includes(`would pass the hard cap of 2 USDC in total on ${network.id} (1.96 USDC already counted, 1.96 USDC of it in other ledgers)`),
+        refused.json.reason,
+      );
+      assert.match(refused.json.note, /Nothing was paid/);
+      assert.deepEqual(ledger.all().map((p) => [p.state, p.submissions]), [['rejected', 0]]);
+      await client.close();
+      ledger.close();
+      nothingSignedOnMainnet();
+    }
+
+    // And back on Base mainnet, what the others hold counts there. None of them holds anything that counts: only refusals.
+    const { service: baseService } = mainnetWorld({}, MAINNET, { ledger: onBase, countedElsewhere: countedOnOtherNetworks(MAINNET, home) });
+    const again = await baseService.pay(`${shop.origin}/mainnet-cheap`, '0.05');
+    assert.equal(again.state, 'rejected');
+    assert.match(again.reason!, /\(1\.96 USDC already counted\)$/);
+    onBase.close();
+
+    // A ledger of another network that cannot be read stops every payment. Nothing is assumed to be zero.
+    const broken = mkdtempSync(join(tmpdir(), 'mcp-home-'));
+    writeFileSync(join(broken, ledgerNameFor(networkNamed('polygon'))), '{"seq":1,"at":"2026-01-01T00:00:00Z","ledger":{"network":"eip155:8453"}}\n');
+    const ARBITRUM = networkNamed('arbitrum-one');
+    const { service: blind, ledger: blindLedger } = mainnetWorld({}, ARBITRUM, { countedElsewhere: countedOnOtherNetworks(ARBITRUM, broken) });
+    const unsure = await blind.pay(`${anywhere.origin}/on/arbitrum-one/cheap`, '0.05');
+    assert.equal(unsure.state, 'rejected');
+    assert.match(unsure.reason!, /the hard cap total could not be counted, so nothing is paid on eip155:42161/);
+    assert.deepEqual(blindLedger.all().map((p) => [p.state, p.submissions]), [['rejected', 0]]);
+    nothingSignedOnMainnet();
+  } finally {
+    anywhere.close();
+  }
 });
 
 test('no tool input, setting or environment variable changes the caps', async () => {
@@ -902,14 +1046,33 @@ test('the network setting: the test network unless mainnet is asked for by name'
   const custom = loadConfig({ ...shared, ANCHOR_NETWORK: 'base-mainnet', RPC_URL: 'https://rpc.example/key' }, f.dir);
   assert.equal(custom.rpcUrl, 'https://rpc.example/key');
   assert.equal(custom.network.chainId, 8453);
+
+  // Each of the other networks, by its name and by nothing else.
+  const others: Array<[string, number, string]> = [
+    ['arbitrum-one', 42161, '0xaf88d065e77c8cC2239327C5EDb3A432268e5831'],
+    ['optimism', 10, '0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85'],
+    ['avalanche', 43114, '0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E'],
+    ['polygon', 137, '0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359'],
+    ['ethereum', 1, '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48'],
+  ];
+  for (const [name, chainId, token] of others) {
+    const config = loadConfig({ ...shared, ANCHOR_NETWORK: name }, f.dir);
+    assert.equal(config.network, networkNamed(name));
+    assert.equal(config.network.chainId, chainId);
+    assert.equal(config.network.token.address, token);
+    assert.equal(config.network.realFunds, true, name);
+    assert.equal(config.rpcUrl, config.network.rpcUrl);
+    assert.equal(config.ledgerPath, join(f.dir, `${name}.ledger.jsonl`));
+  }
+  assert.equal(others.length + 1, REAL_FUNDS.length, 'every network with real funds is covered here');
 });
 
 test('an unknown network is rejected at start', async () => {
   const f = files();
   const rpc = await deadRpc();
-  for (const name of ['base', 'mainnet', 'Base-Mainnet', 'polygon', 'eip155:8453', '8453', ' base-mainnet']) {
+  for (const name of ['base', 'mainnet', 'Base-Mainnet', 'bsc', 'arbitrum', 'Polygon', 'eip155:8453', '8453', ' base-mainnet']) {
     assert.throws(() => loadConfig(env(f, rpc, { ANCHOR_NETWORK: name })), ConfigError, name);
-    assert.throws(() => loadConfig(env(f, rpc, { ANCHOR_NETWORK: name })), /unknown network.*base-mainnet, base-sepolia/, name);
+    assert.throws(() => loadConfig(env(f, rpc, { ANCHOR_NETWORK: name })), /unknown network.*arbitrum-one, avalanche, base-mainnet, base-sepolia, ethereum, optimism, polygon/, name);
   }
 
   // The real process: it says so and serves nothing. It has not touched the ledger either.

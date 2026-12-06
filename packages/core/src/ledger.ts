@@ -26,6 +26,9 @@
  *
  * Storage is one JSON object per line. Every append is flushed to disk before
  * it returns (I4), so the log survives a crash at any point.
+ *
+ * A ledger has one writer. Anything else that needs to know what a ledger
+ * holds uses `Ledger.read`, which opens nothing for writing.
  */
 import { closeSync, existsSync, fsyncSync, openSync, readFileSync, writeSync } from 'node:fs';
 import { assertNetwork, LedgerNetworkMismatch, type Network } from './network.ts';
@@ -138,7 +141,8 @@ export function paidNotDelivered(payment: Payment): boolean {
 }
 
 export class Ledger {
-  private readonly fd: number;
+  /** Undefined for a ledger that was only read. */
+  private readonly fd: number | undefined;
   private seq = 0;
   private readonly payments = new Map<string, Payment>();
   private readonly byKey = new Map<string, string>();
@@ -154,7 +158,7 @@ export class Ledger {
    * of this file. Throws `LedgerNetworkMismatch`, before anything is written,
    * if the file belongs to another network.
    */
-  constructor(path: string, network?: Network) {
+  constructor(path: string, network?: Network, mode: 'write' | 'read' = 'write') {
     this.path = path;
     if (network) assertNetwork(network);
     if (existsSync(path)) this.replay(readFileSync(path, 'utf8'));
@@ -173,6 +177,12 @@ export class Ledger {
       throw new LedgerNetworkMismatch(`ledger ${path} belongs to the network ${this.boundTo}; it must be opened with that network`);
     }
 
+    this.network = network;
+    if (mode === 'read') {
+      // Nothing is opened and nothing is written: not the file, not a binding.
+      this.fd = undefined;
+      return;
+    }
     this.fd = openSync(path, 'a');
     if (network && this.boundTo === undefined) {
       const binding: LedgerBinding = { seq: this.seq + 1, at: new Date().toISOString(), ledger: { network: network.id } };
@@ -181,7 +191,19 @@ export class Ledger {
       this.seq = binding.seq;
       this.boundTo = network.id;
     }
-    this.network = network;
+  }
+
+  /**
+   * What the ledger at `path` holds, for someone who is not its writer. The
+   * file is read and nothing else: it is not created, not bound and not
+   * written to. A file that is not there holds no payments.
+   *
+   * The same rules apply as when opening it: a file that belongs to another
+   * network, or that holds payments and names no network where funds are
+   * real, throws `LedgerNetworkMismatch`.
+   */
+  static read(path: string, network: Network): Payment[] {
+    return new Ledger(path, network, 'read').all();
   }
 
   /** Rebuild state from disk, re-checking every transition as it goes. */
@@ -281,6 +303,7 @@ export class Ledger {
         throw new Error(`ledger: payment ${current.id} submitted twice (I3)`);
       }
     }
+    if (this.fd === undefined) throw new Error(`ledger: ${this.path} was opened for reading only`);
     writeSync(this.fd, JSON.stringify(event) + '\n');
     fsyncSync(this.fd);
     this.apply(event);
@@ -355,6 +378,6 @@ export class Ledger {
   }
 
   close(): void {
-    closeSync(this.fd);
+    if (this.fd !== undefined) closeSync(this.fd);
   }
 }

@@ -79,12 +79,13 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 | `packages/mcp/src/service.ts` | The payment server's work: quote, pay under the signed rule, recover on start and on a timer |
 | `packages/mcp/src/tools.ts` | The two tools, `quote` and `pay`, and the checks on their input |
 | `packages/mcp/src/stdio.ts` | MCP over standard input and output, written out by hand for two tools |
-| `packages/mcp/src/config.ts` | Settings from the environment. Mainnet has a wallet variable of its own and one fixed ledger |
-| `packages/mcp/src/serve.ts`, `main.ts` | The server from start to end, and the entry point that says where the mainnet ledger is kept |
+| `packages/mcp/src/config.ts` | Settings from the environment. Networks with real funds have a wallet variable of their own and a fixed ledger each |
+| `packages/mcp/src/ledgers.ts` | The ledger of each network with real funds, and the reading of the others' so that the hard cap total is one total |
+| `packages/mcp/src/serve.ts`, `main.ts` | The server from start to end, and the entry point that says where those ledgers are kept |
 | `examples/demo.ts` | The end-to-end story against the mock |
 | `examples/live/seller.ts`, `examples/live/pay.ts` | The live run on Base Sepolia (see `NOTES.md`) |
 | `examples/live/chaos.ts` | Many live payments, each with the buyer or the seller killed at a random moment, then checked against the chain |
-| `examples/live/new-mainnet-wallet.ts` | Makes a new mainnet wallet in `.env.mainnet` and prints only its address |
+| `examples/live/new-mainnet-wallet.ts` | Makes a new wallet for the networks with real funds in `.env.mainnet` and prints only its address |
 
 ## Design choices worth knowing
 
@@ -188,12 +189,12 @@ Settings, from the environment (`.env.example` lists them):
 
 | Variable | Meaning |
 |---|---|
-| `ANCHOR_NETWORK` | The network, by name: `base-sepolia` (the default) or `base-mainnet`. Anything else is refused at start |
+| `ANCHOR_NETWORK` | The network, by name: `base-sepolia` (the default), or one with real funds from the list under "Networks". Anything else is refused at start |
 | `EVM_PRIVATE_KEY` | The paying wallet on the test network. A test wallet only |
-| `EVM_PRIVATE_KEY_MAINNET` | The paying wallet on mainnet, and only there. See "Mainnet has its own files" |
+| `EVM_PRIVATE_KEY_MAINNET` | The paying wallet on a network with real funds, and only there. See "Real funds have their own files" |
 | `POLICY_FILE` | The signed rule |
 | `POLICY_PUBLIC_KEY_FILE` | The developer's public key |
-| `LEDGER_PATH` | The ledger file on the test network. Default `mcp.ledger.jsonl`. Refused on mainnet, where the ledger is not a setting |
+| `LEDGER_PATH` | The ledger file on the test network. Default `mcp.ledger.jsonl`. Refused where funds are real: there the ledger is not a setting |
 | `RPC_URL` | Chain RPC. Default the network's public endpoint. Its chain ID is checked before anything is read from it |
 | `RECOVER_EVERY_SECONDS` | How often open payments are checked. Default 15 |
 | `MAX_CONTENT_BYTES` | The most of a paid response handed back. Default 16384 |
@@ -211,25 +212,54 @@ client SDK, which is a dev dependency.
 
 ## Networks
 
-The network is a setting. `packages/x402/src/networks.ts` lists the two the
-adapter pays on, and nothing in the environment can add a third or change one:
+The network is a setting. `packages/x402/src/networks.ts` lists the seven the
+adapter pays on, and nothing in the environment can add one or change one:
 
 | Name | Chain ID | USDC contract | Signing domain | Funds |
 |---|---|---|---|---|
 | `base-sepolia` | 84532 | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` | `USDC`, version `2` | test |
 | `base-mainnet` | 8453 | `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` | `USD Coin`, version `2` | real |
+| `arbitrum-one` | 42161 | `0xaf88d065e77c8cC2239327C5EDb3A432268e5831` | `USD Coin`, version `2` | real |
+| `optimism` | 10 | `0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85` | `USD Coin`, version `2` | real |
+| `avalanche` | 43114 | `0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E` | `USD Coin`, version `2` | real |
+| `polygon` | 137 | `0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359` | `USD Coin`, version `2` | real |
+| `ethereum` | 1 | `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48` | `USD Coin`, version `2` | real |
 
 Where each value was looked up, and how to check it again by hand, is in
-`NOTES.md` under step 3.1. The payment server takes the name from
-`ANCHOR_NETWORK` and pays on `base-sepolia` when none is given, so real funds
-have to be asked for by name. An unknown name stops the server at start.
+`NOTES.md`: under step 3.1 for the two Base networks, and under "More
+networks with real funds" for the other five. The payment server takes the
+name from `ANCHOR_NETWORK` and pays on `base-sepolia` when none is given, so
+real funds have to be asked for by name. An unknown name stops the server at
+start.
+
+Three things about the list are worth knowing before sending money anywhere:
+
+- **The token is USDC as Circle issues it on that network**, at the address
+  in the table, and no other token called USDC. A bridged or wrapped USDC at
+  another address is not paid with and is not seen. Compare the address with
+  Circle's own page before funding a wallet.
+- **A network is listed only if its USDC takes a signed authorisation**
+  (EIP-3009), because that is how this adapter pays. BNB Smart Chain is not
+  listed: the USDC there does not have it. USDC sent to the wallet on a
+  network that is not in the table stays where it was sent; nothing here can
+  spend it or move it.
+- **The same wallet address exists on every one of these networks**, with a
+  separate balance on each. Funds sent on one network pay only on that one.
+
+Each setting also names a public RPC endpoint. They are run by other people
+and rate-limited. Ethereum's documentation names no endpoint of its own, so
+the one listed for `ethereum` is a third party's; any endpoint of the same
+network can be set with `RPC_URL`, and whichever is used has its chain ID
+checked. Paying on `ethereum` also costs the seller's side far more in fees
+than on the others, so few sellers settle there for small amounts.
 
 Three checks follow from the setting:
 
 - **A ledger belongs to one network.** A ledger opened with a network has
   that network written into it, and from then on opens only on that network,
   and never without naming one. A ledger made on the test network cannot be
-  continued, recovered or budgeted on mainnet, or the other way round. The
+  continued, recovered or budgeted on mainnet, or the other way round, and a
+  ledger made on one network with real funds does not open on another. The
   engine also refuses an adapter whose network is not its ledger's.
 - **A ledger from before this existed**, which holds payments and names no
   network, is taken to be a test ledger, because until now every payment was
@@ -248,8 +278,8 @@ declines, before signing, a seller that states a different one.
 
 Recovery decides a payment's outcome by reading the chain: is the nonce
 used, and has the expiry passed. On `base-sepolia` it reads the latest
-block. On `base-mainnet` it reads the **finalised** block and nothing newer,
-because a recent block can still be reorganised:
+block. On every network with real funds it reads the **finalised** block and
+nothing newer, because a recent block can still be reorganised:
 
 - A transfer that only a newer block has seen is not `completed` yet. The
   payment stays `unknown` until the transfer's block is final.
@@ -265,12 +295,26 @@ endpoint that cannot give a finalised block decides nothing: the read fails
 and the payment stays `unknown`. On a network with real funds the payment
 server makes this check before it serves and does not start if it fails.
 
-The price is time. On Base mainnet the finalised block trailed the head by
-about 16 minutes when measured (see `NOTES.md`, step 3.3). A payment the
-seller answered normally is `submitted` at once and its content is
-delivered; the move to `completed`, which is the chain's confirmation, comes
-that much later. A payment whose answer was lost stays `unknown` for as
-long, and counts against the budget and the hard caps meanwhile.
+The price is time, and how much depends on the network. Measured through
+each public endpoint (see `NOTES.md`), the finalised block trailed the clock
+by:
+
+| Network | Finalised block behind |
+|---|---|
+| `base-mainnet`, `arbitrum-one`, `optimism`, `ethereum` | 16 to 21 minutes |
+| `avalanche`, `polygon` | about 5 seconds |
+
+A payment the seller answered normally is `submitted` at once and its
+content is delivered; the move to `completed`, which is the chain's
+confirmation, comes that much later. A payment whose answer was lost stays
+`unknown` for as long, and counts against the budget and the hard caps
+meanwhile.
+
+The transaction hash is found by searching the token's logs, in spans the
+endpoint allows (100 blocks on the public Avalanche and Polygon endpoints,
+200 elsewhere). The public Base mainnet endpoint refuses that search
+altogether; there a payment is still confirmed from the nonce, and the hash
+is recorded only if `RPC_URL` names an endpoint that serves logs.
 
 ### Hard caps where funds are real
 
@@ -280,7 +324,7 @@ settings. They are constants in `packages/core/src/caps.ts`:
 | | USDC |
 |---|---|
 | One payment | at most 0.10 |
-| All payments in the ledger | at most 2.00 |
+| All payments, on every network with real funds together | at most 2.00 |
 
 They are checked before the signed rule, so a rule can allow less and never
 more. No environment variable, option, rule or tool input raises them or
@@ -290,38 +334,58 @@ it, and a payment whose outcome is unknown counts until the chain says it
 failed. An asset with no cap listed cannot be paid on such a network at all.
 On a test network none of this applies and the rule alone decides.
 
-The total is counted from the ledger file, so it is only as lasting as the
-file. That is why the payment server has exactly one ledger on mainnet and
-takes no setting for it (next section). Deleting that file starts the count
-again; nothing in the code can prevent that.
+**The total is one total.** Each network with real funds has a ledger of
+its own, because a ledger belongs to one network. The 2.00 is still counted
+across all of them: before every payment the payment server reads the
+ledgers of the other networks with real funds, from disk, and adds what they
+hold. So `ANCHOR_NETWORK` chooses where a payment is made and never how much
+may be spent, and the most that can be paid across all six networks is 2.00,
+not 2.00 on each. The other ledgers are only read; each still has one
+writer. If one of them cannot be read, or holds another network's payments,
+nothing is paid until that is put right: a total that cannot be counted is
+not taken to be zero.
 
-### Mainnet has its own files
+The total is counted from the ledger files, so it is only as lasting as the
+files. That is why the payment server has exactly one ledger for each such
+network and takes no setting for it (next section). Deleting a file takes
+its payments out of the count; nothing in the code can prevent that. And the
+count is made by each server for itself, at the moment it pays: two servers
+on two networks that pay in the same instant can each miss the other's
+payment, so with several running at once the total can be passed by at most
+one payment (0.10) for each other server. Run one at a time if that matters.
 
-The test network's files must not be able to start a mainnet server, and a
-mainnet key must never sit in a test process. So mainnet has its own:
+### Real funds have their own files
 
-| | Test network | Mainnet |
+The test network's files must not be able to start a server where funds are
+real, and a key that holds real funds must never sit in a test process. So
+the networks with real funds have their own:
+
+| | Test network | Networks with real funds |
 |---|---|---|
 | Env file | `.env` | `.env.mainnet` |
 | Wallet variable | `EVM_PRIVATE_KEY` | `EVM_PRIVATE_KEY_MAINNET` |
-| Ledger | `LEDGER_PATH`, default `mcp.ledger.jsonl` | always `mainnet.ledger.jsonl` at the root of this repository |
+| Ledger | `LEDGER_PATH`, default `mcp.ledger.jsonl` | always `<network name>.ledger.jsonl` at the root of this repository, for example `arbitrum-one.ledger.jsonl` |
 
-- A server asked for mainnet with `EVM_PRIVATE_KEY` set does not start: that
-  is the test env file. A server on the test network with
-  `EVM_PRIVATE_KEY_MAINNET` set does not start either. Loading both files
-  at once is refused on both networks.
-- On mainnet `LEDGER_PATH` is refused. The ledger's place is fixed in code
-  by the entry point, so no setting can point the server at an empty ledger
-  and start the 2.00 total again. On the test network a ledger may not be
-  named `mainnet.ledger.jsonl`.
-- `.env.mainnet` and `mainnet.ledger.jsonl` are git-ignored, by name as well
+- A server asked for a network with real funds with `EVM_PRIVATE_KEY` set
+  does not start: that is the test env file. A server on the test network
+  with `EVM_PRIVATE_KEY_MAINNET` set does not start either. Loading both
+  files at once is refused on every network.
+- Where funds are real `LEDGER_PATH` is refused. The ledger's name and place
+  are fixed in code, so no setting can point the server at an empty ledger
+  and start the 2.00 total again. On the test network a ledger may not take
+  one of those names.
+- One wallet variable serves all six networks, because an address is the
+  same on each. `ANCHOR_NETWORK` in `.env.mainnet` says which one a server
+  pays on; change that line, or name the network when starting the server,
+  to pay on another. Nothing else in the file changes.
+- `.env.mainnet` and each of those ledgers are git-ignored, by name as well
   as by pattern, and a test checks it.
 
 `npm run wallet:mainnet` makes the wallet: it generates a key, writes it to
 `.env.mainnet` under `EVM_PRIVATE_KEY_MAINNET`, and prints the address and
 nothing else. It will not replace a wallet that is already there, write into
 a test env file, or write into a file git is not ignoring. There is no other
-copy of the key. Start the server on mainnet with:
+copy of the key. Start the server where funds are real with:
 
 ```
 node --env-file=.env.mainnet packages/mcp/src/main.ts
@@ -374,8 +438,8 @@ Other behaviour to know:
   which paid HTTP services exist and keeps those this adapter could pay: the
   `exact` scheme, on that network, in that asset, listed at or below the
   maximum. `npm run find` prints them for Base Sepolia; add `--quote` to ask
-  each seller its price now, and `--network base-mainnet` to look on
-  mainnet. The script holds no key and will not run with a wallet variable
+  each seller its price now, and `--network <name>` to look on any other
+  listed network. The script holds no key and will not run with a wallet variable
   set; it quotes through an adapter whose signer only counts its calls and
   throws, and prints the count, which is zero. A listing is a lead, not a
   price: it is what a
@@ -486,15 +550,20 @@ anything is signed.
   only, not in a live run.
 - **GET requests only** in the x402 adapter, and only the `exact` scheme with
   EIP-3009. No Permit2, no Solana.
-- **The transaction hash may never be recorded on mainnet through the
+- **The transaction hash may never be recorded on Base mainnet through the
   public endpoint.** `https://mainnet.base.org` refused every `eth_getLogs`
   call we made, whatever its size, while answering the other reads. A
   payment is still confirmed `completed` from the nonce's state; only the
   hash lookup needs logs. An endpoint that serves logs can be named in
   `RPC_URL`.
 - **Finalised reads have never decided a real payment.** They are tested
-  against a local fake endpoint, and the real one has been read but no
-  mainnet payment has been made.
+  against a local fake endpoint, and the real endpoints have been read, but
+  no payment has been made on any network with real funds.
+- **Five of the six networks with real funds were added in one sitting.**
+  Their constants were looked up and checked against each chain, their
+  endpoints were read and sellers on each were asked for a price, but
+  nothing has been signed or paid on any of them. The public endpoints
+  belong to other people and can change their limits or go away.
 - **The engine process holds the wallet key** for x402. The agent must run in a
   different process and only ask the engine to pay. The payment server
   (`@withanchor/mcp`) is that process.
@@ -508,9 +577,9 @@ anything is signed.
   reference, no warning. The restarted server resolves the payment from the
   chain, but there is no tool for asking what became of it, so the agent
   cannot tell a payment that went through from one that did not.
-- **The payment server is a prototype.** Standard input and output only, two
-  networks (Base Sepolia by default; nothing has been paid on mainnet), one
-  asset (USDC), a wallet key in an
+- **The payment server is a prototype.** Standard input and output only,
+  networks from a fixed list (Base Sepolia by default; nothing has been paid
+  where funds are real), one asset (USDC), a wallet key in an
   environment file, and no authentication of whoever is on the other end of
   the pipe. It fetches whatever URL it is given, and what it hands back is
   the seller's text, untrusted.

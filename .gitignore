@@ -6,6 +6,12 @@ NOTES.private.md
 !.env.example
 .anchor/
 *signing-key*
-# Mainnet: the env file that holds the wallet key, and the one ledger. Named outright as well as matched above.
+# Real funds: the env file that holds the wallet key, and the ledger of each network. Named outright as well as matched above.
 .env.mainnet
 mainnet.ledger.jsonl
+base-mainnet.ledger.jsonl
+arbitrum-one.ledger.jsonl
+optimism.ledger.jsonl
+avalanche.ledger.jsonl
+polygon.ledger.jsonl
+ethereum.ledger.jsonl

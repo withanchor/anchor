@@ -10,12 +10,15 @@
  * usable, then asks the chain about every payment an earlier run left open,
  * and only then begins to serve. On a network with real funds it first makes
  * sure the RPC endpoint is that network and can be read at a finalised block,
- * and does not start if it cannot. It keeps asking on a timer. It ends when
- * its input ends.
+ * and does not start if it cannot. There it also reads the ledgers of the
+ * other networks with real funds, at start and before every payment: the
+ * hard cap total is one total across all of them. It keeps asking the chain
+ * on a timer. It ends when its input ends.
  */
-import { decimalFromUnits, hardCapFor, Ledger, LedgerNetworkMismatch, loadPolicyForStart, PolicyNotUsable } from '@withanchor/core';
+import { COUNTS_AS_SPENT, decimalFromUnits, hardCapFor, Ledger, LedgerNetworkMismatch, loadPolicyForStart, PolicyNotUsable } from '@withanchor/core';
 import { BlockNotReadable, chainReaderFor, WrongChain } from '@withanchor/x402';
 import { ConfigError, forgetWalletKeys, loadConfig, walletFromEnv } from './config.ts';
+import { countedOnOtherNetworks } from './ledgers.ts';
 import { PaymentService } from './service.ts';
 import { runServer } from './stdio.ts';
 
@@ -35,7 +38,7 @@ function leave(code: number): void {
 export interface ServeOptions {
   /** The settings. The wallet keys are removed from it once they have been read. */
   env: Record<string, string | undefined>;
-  /** Where the mainnet ledger is kept. Given in code by the entry point; no setting reaches it. */
+  /** Where the ledgers of the networks with real funds are kept. Given in code by the entry point; no setting reaches it. */
   home: string;
 }
 
@@ -66,6 +69,14 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
   const { network } = config;
   const { token } = network;
 
+  // What the other networks with real funds have counted against the one
+  // total. Read now, before this network's own ledger is opened, so that a
+  // ledger that cannot be counted stops the server and leaves no file behind.
+  const countedElsewhere = countedOnOtherNetworks(network, home);
+  const elsewhere = countedElsewhere()
+    .filter((payment) => payment.request.asset === token.label && COUNTS_AS_SPENT.has(payment.state))
+    .reduce((sum, payment) => sum + BigInt(payment.request.amount), 0n);
+
   // The ledger is bound to the network. One that belongs to another network
   // is refused here, before anything is served.
   const ledger = new Ledger(config.ledgerPath, network);
@@ -88,6 +99,7 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
     decimals: token.decimals,
     recoverEveryMs: config.recoverEveryMs,
     maxContentBytes: config.maxContentBytes,
+    countedElsewhere,
     log,
   });
 
@@ -102,6 +114,7 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
     const cap = hardCapFor(network, token.label);
     if (!cap) throw new ConfigError(`no hard cap is set for ${token.label}, so nothing can be paid on ${network.name}`);
     log(`hard caps on ${network.name}: ${amount(cap.maxPerPayment)} per payment, ${amount(cap.maxTotal)} in total. No rule or setting raises them`);
+    log(`that total is one total across every network with real funds; ${amount(elsewhere.toString())} of it is counted on the others so far`);
     // Every outcome here is decided by reading the chain at a finalised
     // block. Find out now whether the endpoint can do that, not after a
     // payment has been sent and is waiting on it.

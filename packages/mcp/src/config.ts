@@ -2,13 +2,15 @@
  * What the payment server is configured with, read from the environment.
  *
  *   ANCHOR_NETWORK          the network to pay on, by name: `base-sepolia` (the
- *                           default) or `base-mainnet`. Anything else is refused.
+ *                           default), or one with real funds: `base-mainnet`,
+ *                           `arbitrum-one`, `optimism`, `avalanche`, `polygon`,
+ *                           `ethereum`. Anything else is refused.
  *   EVM_PRIVATE_KEY         the paying wallet's key on a test network. A TEST wallet only.
- *   EVM_PRIVATE_KEY_MAINNET the paying wallet's key on mainnet, and only there.
+ *   EVM_PRIVATE_KEY_MAINNET the paying wallet's key on a network with real funds, and only there.
  *   POLICY_FILE             the signed spending rule
  *   POLICY_PUBLIC_KEY_FILE  the developer's public key, to check the rule with
  *   LEDGER_PATH             the ledger file on a test network (default mcp.ledger.jsonl).
- *                           Not a setting on mainnet: see below.
+ *                           Not a setting where funds are real: see below.
  *   RPC_URL                 chain RPC (default: the network's public endpoint). It must
  *                           be an endpoint of that network: the chain ID is checked.
  *   RECOVER_EVERY_SECONDS   how often to ask the chain about open payments (default 15)
@@ -18,28 +20,30 @@
  * the public key and the signed rule, and refuses to start if it is told
  * where the signing key is.
  *
- * Mainnet has files of its own, so that the test network's cannot start it:
+ * A network with real funds has files of its own, so that the test
+ * network's cannot start it:
  *
  *   - Its wallet is read from EVM_PRIVATE_KEY_MAINNET, which belongs in an
  *     env file of its own (`.env.mainnet`). With EVM_PRIVATE_KEY set, which
- *     is what the test env file sets, a mainnet server does not start. With
- *     EVM_PRIVATE_KEY_MAINNET set, a test-network server does not start.
- *   - Its ledger is always `mainnet.ledger.jsonl` at the root of this
- *     repository. LEDGER_PATH is refused there. The hard caps count that
- *     file, and a setting that could name a new one would start the total
- *     again from zero.
+ *     is what the test env file sets, a server on such a network does not
+ *     start. With EVM_PRIVATE_KEY_MAINNET set, a test-network server does
+ *     not start. The one variable serves every network with real funds: an
+ *     address is the same on all of them.
+ *   - Its ledger is always `<network name>.ledger.jsonl` at the root of this
+ *     repository, one file for each such network. LEDGER_PATH is refused
+ *     there. The hard caps count those files, and a setting that could name
+ *     a new one would start the total again from zero. See ledgers.ts.
  */
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
 import { networkNamed, UnknownNetwork, type X402Network } from '@withanchor/x402';
+import { ledgerNameFor, OLD_MAINNET_LEDGER, realFundsLedgers } from './ledgers.ts';
 
-/** The network paid on when none is named. Never one with real funds: mainnet has to be asked for. */
+/** The network paid on when none is named. Never one with real funds: those have to be asked for. */
 export const DEFAULT_NETWORK = 'base-sepolia';
 
-/** The mainnet ledger's file name. Fixed, and git-ignored by name. */
-export const MAINNET_LEDGER = 'mainnet.ledger.jsonl';
-/** Where the mainnet ledger is kept: the root of this repository, wherever the server is started from. */
+/** Where the ledgers of the networks with real funds are kept: the root of this repository, wherever the server is started from. */
 export const HOME = fileURLToPath(new URL('../../../', import.meta.url));
 
 const TEST_WALLET = 'EVM_PRIVATE_KEY';
@@ -72,22 +76,22 @@ function wholeNumber(env: Env, name: string, fallback: number, min: number, max:
 function refuseOtherWallet(env: Env, network: X402Network): void {
   if (network.realFunds && env[TEST_WALLET]) {
     throw new ConfigError(
-      `${TEST_WALLET} is set. That is the test wallet's variable, so this is the test network's env file. On ${network.name} the wallet is read ` +
-        `from ${MAINNET_WALLET}, kept in an env file of its own (.env.mainnet), and the server does not start with the test one loaded`,
+      `${TEST_WALLET} is set. That is the test wallet's variable, so this is the test network's env file. On ${network.name}, where funds are real, ` +
+        `the wallet is read from ${MAINNET_WALLET}, kept in an env file of its own (.env.mainnet), and the server does not start with the test one loaded`,
     );
   }
   if (!network.realFunds && env[MAINNET_WALLET]) {
     throw new ConfigError(
-      `${MAINNET_WALLET} is set. That is the mainnet wallet's variable, and ${network.name} is a test network. ` +
+      `${MAINNET_WALLET} is set. That is the variable of the wallet that holds real funds, and ${network.name} is a test network. ` +
         `The server does not start with the mainnet env file loaded; a test network takes its wallet from ${TEST_WALLET}`,
     );
   }
 }
 
 /**
- * `home` is where the mainnet ledger is kept. It is an argument, not a
- * setting: the entry point passes the root of the repository, and nothing in
- * the environment reaches it.
+ * `home` is where the ledgers of the networks with real funds are kept. It
+ * is an argument, not a setting: the entry point passes the root of the
+ * repository, and nothing in the environment reaches it.
  */
 export function loadConfig(env: Env, home: string = HOME): ServerConfig {
   // Being handed the signing key is a mistake worth stopping for: a server
@@ -109,15 +113,17 @@ export function loadConfig(env: Env, home: string = HOME): ServerConfig {
   if (network.realFunds) {
     if (env.LEDGER_PATH) {
       throw new ConfigError(
-        `LEDGER_PATH is set. On ${network.name} the ledger is not a setting: it is always ${MAINNET_LEDGER} at the root of the repository, ` +
+        `LEDGER_PATH is set. On ${network.name} the ledger is not a setting: it is always ${ledgerNameFor(network)} at the root of the repository, ` +
           'so that the total the hard caps count cannot start again in a new file',
       );
     }
-    ledgerPath = join(home, MAINNET_LEDGER);
+    ledgerPath = join(home, ledgerNameFor(network));
   } else {
     ledgerPath = env.LEDGER_PATH || 'mcp.ledger.jsonl';
-    if (basename(ledgerPath).toLowerCase() === MAINNET_LEDGER) {
-      throw new ConfigError(`LEDGER_PATH names ${MAINNET_LEDGER}, which is the mainnet ledger. A server on ${network.name} keeps its payments in another file`);
+    const name = basename(ledgerPath).toLowerCase();
+    const taken = [OLD_MAINNET_LEDGER, ...realFundsLedgers(home).map((entry) => basename(entry.path))];
+    if (taken.includes(name)) {
+      throw new ConfigError(`LEDGER_PATH names ${name}, which is the ledger of a network with real funds. A server on ${network.name} keeps its payments in another file`);
     }
   }
 

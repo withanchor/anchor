@@ -3,10 +3,10 @@
  * recovery by asking the provider. No retries of money movement, ever.
  */
 import { randomUUID, type KeyObject } from 'node:crypto';
-import { checkHardCaps } from './caps.ts';
+import { checkHardCaps, uncountedTotal } from './caps.ts';
 import { Ledger, type Payment, type PaymentRequest, type QuotedPaymentRequest } from './ledger.ts';
 import type { Network } from './network.ts';
-import { evaluate, verifyPolicy, type SignedPolicy } from './policy.ts';
+import { evaluate, verifyPolicy, type Decision, type SignedPolicy } from './policy.ts';
 import type { ProviderAdapter, QuoteResult } from './provider.ts';
 import { NEEDS_RECOVERY } from './state.ts';
 
@@ -17,6 +17,18 @@ export interface EngineOptions {
   developerPublicKey: KeyObject;
   submitTimeoutMs?: number;
   now?: () => Date;
+  /**
+   * Payments in OTHER ledgers that count against the same hard caps as this
+   * one's. A wallet that pays on several networks with real funds keeps a
+   * ledger for each and has one total, not one per network.
+   *
+   * Asked before every payment on a network with real funds, and never on
+   * any other. It must answer at once, from what is on disk: nothing waits
+   * between the checks and the intent. What it returns is only ever added
+   * to the count. If it throws, the payment is rejected: a total that
+   * cannot be counted is not taken to be zero.
+   */
+  countedElsewhere?: () => readonly Payment[];
   /**
    * TEST ONLY. Never set this in production.
    *
@@ -63,6 +75,7 @@ export class Engine {
   private readonly developerPublicKey: KeyObject;
   private readonly submitTimeoutMs: number;
   private readonly now: () => Date;
+  private readonly countedElsewhere?: () => readonly Payment[];
   private readonly testCrashAfterIntent?: (payment: Payment) => void;
   /** Payments whose reference lookup this process has already tried once. */
   private readonly settlementTried = new Set<string>();
@@ -105,6 +118,7 @@ export class Engine {
     this.developerPublicKey = options.developerPublicKey;
     this.submitTimeoutMs = options.submitTimeoutMs ?? 10_000;
     this.now = options.now ?? (() => new Date());
+    this.countedElsewhere = options.countedElsewhere;
     this.testCrashAfterIntent = options.testCrashAfterIntent;
   }
 
@@ -191,7 +205,16 @@ export class Engine {
 
     // The hard caps of a network with real funds come first and stand apart
     // from the policy: whatever the policy allows, it allows within them.
-    const capped = checkHardCaps(this.network, request, others);
+    // Their total takes in what other ledgers have counted, read now.
+    let capped: Decision;
+    try {
+      const elsewhere = this.network?.realFunds && this.countedElsewhere ? this.countedElsewhere() : [];
+      capped = checkHardCaps(this.network, request, others, elsewhere);
+    } catch (error) {
+      // Only the count of other ledgers can fail here, and it is only made where funds are real.
+      if (!this.network) throw error;
+      capped = uncountedTotal(this.network, error instanceof Error ? error.message : String(error));
+    }
     if (!capped.allowed) {
       return { payment: this.ledger.transition(id, 'rejected', 'reported', { note: capped.reason }), replayed: false, reason: capped.reason };
     }

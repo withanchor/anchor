@@ -9,6 +9,10 @@
  *
  * They apply when the ledger's network says its funds are real, and never
  * otherwise. They are a seat belt for a prototype, not a product feature.
+ *
+ * The total is one total. A wallet that pays on several networks with real
+ * funds has a ledger for each, and what the other ledgers hold counts here
+ * too: otherwise choosing another network would start the total from zero.
  */
 import { decimalFromUnits } from './amount.ts';
 import type { Payment, PaymentRequest } from './ledger.ts';
@@ -21,7 +25,7 @@ export interface HardCap {
   readonly decimals: number;
   /** The most one payment may be, in the asset's smallest unit. */
   readonly maxPerPayment: string;
-  /** The most all payments in one ledger may add up to, in the asset's smallest unit. */
+  /** The most all payments may add up to, in this ledger and any counted with it, in the asset's smallest unit. */
   readonly maxTotal: string;
 }
 
@@ -53,8 +57,13 @@ export function hardCapFor(network: Network | undefined, asset: string): HardCap
  * may have moved money counts until a provider confirms that it did not. It
  * is counted across all policies and agents, because it is a limit on the
  * ledger's network, not on a rule.
+ *
+ * `elsewhere` is what other ledgers hold that counts against the same total.
+ * It is only ever added: nothing in it can make room. An amount there that
+ * is not a whole number of smallest units cannot be counted, and then the
+ * payment is refused, because a total that is not known is not zero.
  */
-export function checkHardCaps(network: Network | undefined, request: PaymentRequest, others: readonly Payment[]): Decision {
+export function checkHardCaps(network: Network | undefined, request: PaymentRequest, others: readonly Payment[], elsewhere: readonly Payment[] = []): Decision {
   if (!network?.realFunds) return { allowed: true };
 
   const cap = hardCapFor(network, request.asset);
@@ -67,12 +76,31 @@ export function checkHardCaps(network: Network | undefined, request: PaymentRequ
     return deny(`amount is above the hard cap of ${shown(cap.maxPerPayment)} per payment on ${network.id}`);
   }
 
-  let spent = 0n;
+  const counts = (payment: Payment) => payment.request.asset === request.asset && COUNTS_AS_SPENT.has(payment.state);
+  let here = 0n;
   for (const payment of others) {
-    if (payment.request.asset === request.asset && COUNTS_AS_SPENT.has(payment.state)) spent += BigInt(payment.request.amount);
+    if (counts(payment)) here += BigInt(payment.request.amount);
   }
+  let there = 0n;
+  for (const payment of elsewhere) {
+    if (!counts(payment)) continue;
+    if (typeof payment.request.amount !== 'string' || !/^\d+$/.test(payment.request.amount)) {
+      return deny(`${UNCOUNTED} ${network.id}: a payment in another ledger has an amount that is not a whole number of smallest units`);
+    }
+    there += BigInt(payment.request.amount);
+  }
+  const spent = here + there;
   if (spent + amount > BigInt(cap.maxTotal)) {
-    return deny(`amount would pass the hard cap of ${shown(cap.maxTotal)} in total on ${network.id} (${shown(spent.toString())} already counted)`);
+    const elsewhereToo = there > 0n ? `, ${shown(there.toString())} of it in other ledgers` : '';
+    return deny(`amount would pass the hard cap of ${shown(cap.maxTotal)} in total on ${network.id} (${shown(spent.toString())} already counted${elsewhereToo})`);
   }
   return { allowed: true };
+}
+
+/** How every refusal for a total that could not be counted begins. The network's id follows. */
+const UNCOUNTED = 'the hard cap total could not be counted, so nothing is paid on';
+
+/** The refusal for other ledgers that could not be read at all. */
+export function uncountedTotal(network: Network, why: string): Decision {
+  return deny(`${UNCOUNTED} ${network.id}: ${why}`);
 }

@@ -4,7 +4,8 @@
  * Written from the EIP-3009 interface: `authorizationState(address,bytes32)
  * returns (bool)` and the event `AuthorizationUsed(address indexed authorizer,
  * bytes32 indexed nonce)`. It has been run by hand against test USDC on Base
- * Sepolia (see NOTES.md) and has no automated test against a real network.
+ * Sepolia and, reading only, against USDC on each listed network with real
+ * funds (see NOTES.md). It has no automated test against a real network.
  *
  * Which block it reads is the network's setting. On a test network it is
  * the `latest` block. On a network with real funds it is the `finalized`
@@ -33,7 +34,7 @@ const AUTHORIZATION_USED = parseAbiItem('event AuthorizationUsed(address indexed
 export interface RpcChainReaderOptions {
   /**
    * Most blocks one `eth_getLogs` call may span. Public endpoints cap this;
-   * the Base Sepolia one allows 200.
+   * the Base Sepolia one allows 200, and some allow 100. Default 200.
    */
   logRange?: number;
   /**
@@ -72,10 +73,11 @@ export class WrongChain extends Error {}
 /**
  * A reader for one of the listed networks. It checks that the endpoint is
  * that network, and it reads at the block the network's setting names. The
- * caller chooses neither.
+ * caller chooses neither. Logs are asked for in spans the network's public
+ * endpoint allows, unless another span is given for another endpoint.
  */
 export function chainReaderFor(network: X402Network, rpcUrl: string = network.rpcUrl, options: Pick<RpcChainReaderOptions, 'logRange'> = {}): RpcChainReader {
-  return rpcChainReader(rpcUrl, { logRange: options.logRange, chainId: network.chainId, chainName: network.name, blockTag: network.readAt });
+  return rpcChainReader(rpcUrl, { logRange: options.logRange ?? network.logRange, chainId: network.chainId, chainName: network.name, blockTag: network.readAt });
 }
 
 export function rpcChainReader(rpcUrl: string, options: RpcChainReaderOptions = {}): RpcChainReader {
