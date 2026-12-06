@@ -33,6 +33,9 @@ npm run typecheck
 npm run bench    # the double-payment benchmark below: offline, several minutes
 ```
 
+`npm run bench:live` is the same benchmark on Base Sepolia. It needs `.env`
+with a funded test wallet, and network access, and takes about 25 minutes.
+
 `@withanchor/core` has no runtime dependencies. `@withanchor/x402` depends on
 `viem` for signing and chain reads. The official x402 and Express packages are
 dev dependencies, used by the tests and the local seller.
@@ -62,6 +65,22 @@ the naive payer is one simple loop, not the best a careful client could do.
 Anchor's 57 payments with no transfer are the ones killed before they were
 sent and the ones the facilitator did not broadcast: the ledger has them as
 `failed`, on the chain's evidence.
+
+The same comparison has been run once on Base Sepolia, with the real x402.org
+test facilitator, a seller that is a process of its own and 30 payments for
+each payer (`npm run bench:live`, test wallets and test USDC only). The
+transfers were counted from the token contract's logs:
+
+| Payer | Payments intended | Transfers on chain | Duplicates | Paid but not recorded | Unknowns resolved | Unknowns left |
+|---|---|---|---|---|---|---|
+| Anchor | 30 | 23 | 0 | 0 | 24 | 0 |
+| Naive payer | 30 | 41 | 11 | 6 | 0 | 24 |
+
+`bench/live-results.md` has the table by fault and the limits. It is a small
+run, made once, and it does not come out the same twice: the facilitator and
+the network failed a few times by themselves, which spared the naive payer
+one duplicate and cost Anchor one payment that was never made. Only five of
+the seven faults can be made against a real facilitator.
 
 ## The invariants
 
@@ -116,6 +135,7 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 | `bench/run.ts`, `bench/benchmark.ts`, `bench/schedule.ts` | `npm run bench`: both payers through one seeded fault schedule, and the two results files |
 | `bench/anchor.ts`, `bench/naive.ts` | The two payers, each a process that makes one payment. The naive one is a baseline for comparison only and no package exports it |
 | `bench/world.ts`, `bench/supervisor.ts` | The local seller with its fake facilitator and fake chain, the faults, and the supervisor that kills a payer and starts it again |
+| `bench/live.ts`, `bench/live-count.ts` | `npm run bench:live`: the same two payers on Base Sepolia against the real test facilitator, and the counting of their transfers from the chain's logs. Test network only |
 | `examples/live/new-mainnet-wallet.ts` | Makes a new wallet for the networks with real funds in `.env.mainnet` and prints only its address |
 
 ## Design choices worth knowing

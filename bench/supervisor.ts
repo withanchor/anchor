@@ -13,8 +13,12 @@
  *                    every death in the benchmark is a kill from outside.
  *   result <words>   its last word on the payment, before it exits by itself.
  */
-import { spawn } from 'node:child_process';
-import type { Lane } from './world.ts';
+import { spawn, type ChildProcess } from 'node:child_process';
+
+/** Whatever a payer runs against. It is told which process the payer is, so that a fault can kill it. */
+export interface Target {
+  payer?: ChildProcess;
+}
 
 export interface LifeSpec {
   /** The payer's entry file. */
@@ -58,7 +62,7 @@ function onLines(stream: NodeJS.ReadableStream, handle: (line: string) => void):
 }
 
 /** One life of a payer process on a lane: from its start to its exit or its kill. */
-export function runLife(lane: Lane, spec: LifeSpec): Promise<Life> {
+export function runLife(lane: Target, spec: LifeSpec): Promise<Life> {
   // The payer gets this process's environment and what the spec adds. A wallet
   // for a network with real funds is never passed on, whatever this process holds.
   const { EVM_PRIVATE_KEY_MAINNET: _never, ...inherited } = process.env;
@@ -97,7 +101,7 @@ export function runLife(lane: Lane, spec: LifeSpec): Promise<Life> {
  * One intended payment: run the payer, and run it again for as long as it
  * keeps dying. `next` is asked for each life in turn, counting from 1.
  */
-export async function runPayment(lane: Lane, next: (life: number) => LifeSpec): Promise<Outcome> {
+export async function runPayment(lane: Target, next: (life: number) => LifeSpec): Promise<Outcome> {
   const lives: Life[] = [];
   for (let n = 1; n <= MOST_LIVES; n += 1) {
     const life = await runLife(lane, next(n));

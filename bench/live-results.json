@@ -1,0 +1,174 @@
+{
+  "date": "2026-12-06",
+  "network": "Base Sepolia",
+  "facilitator": "x402.org",
+  "seed": "1",
+  "payments": 30,
+  "payers": {
+    "anchor": {
+      "paymentsIntended": 30,
+      "transfersOnChain": 23,
+      "duplicates": 0,
+      "paidNotRecorded": 0,
+      "unknownsResolved": 24,
+      "unknownsLeft": 0,
+      "recordedPaidNothingOnChain": 0
+    },
+    "naive": {
+      "paymentsIntended": 30,
+      "transfersOnChain": 41,
+      "duplicates": 11,
+      "paidNotRecorded": 6,
+      "unknownsResolved": 0,
+      "unknownsLeft": 24,
+      "recordedPaidNothingOnChain": 0
+    }
+  },
+  "byFault": [
+    {
+      "fault": "none",
+      "payments": 6,
+      "anchor": {
+        "transfers": 6,
+        "duplicates": 0,
+        "paidNotRecorded": 0,
+        "recordedPaidNothingOnChain": 0,
+        "landed": 6
+      },
+      "naive": {
+        "transfers": 6,
+        "duplicates": 0,
+        "paidNotRecorded": 0,
+        "recordedPaidNothingOnChain": 0,
+        "landed": 6
+      }
+    },
+    {
+      "fault": "kill-before-send",
+      "payments": 6,
+      "anchor": {
+        "transfers": 0,
+        "duplicates": 0,
+        "paidNotRecorded": 0,
+        "recordedPaidNothingOnChain": 0,
+        "landed": 6
+      },
+      "naive": {
+        "transfers": 6,
+        "duplicates": 0,
+        "paidNotRecorded": 0,
+        "recordedPaidNothingOnChain": 0,
+        "landed": 6
+      }
+    },
+    {
+      "fault": "kill-after-send",
+      "payments": 6,
+      "anchor": {
+        "transfers": 6,
+        "duplicates": 0,
+        "paidNotRecorded": 0,
+        "recordedPaidNothingOnChain": 0,
+        "landed": 6
+      },
+      "naive": {
+        "transfers": 11,
+        "duplicates": 5,
+        "paidNotRecorded": 0,
+        "recordedPaidNothingOnChain": 0,
+        "landed": 6
+      }
+    },
+    {
+      "fault": "seller-dies-after-settlement",
+      "payments": 6,
+      "anchor": {
+        "transfers": 5,
+        "duplicates": 0,
+        "paidNotRecorded": 0,
+        "recordedPaidNothingOnChain": 0,
+        "landed": 5
+      },
+      "naive": {
+        "transfers": 6,
+        "duplicates": 0,
+        "paidNotRecorded": 6,
+        "recordedPaidNothingOnChain": 0,
+        "landed": 6
+      }
+    },
+    {
+      "fault": "restart-during-recovery",
+      "payments": 6,
+      "anchor": {
+        "transfers": 6,
+        "duplicates": 0,
+        "paidNotRecorded": 0,
+        "recordedPaidNothingOnChain": 0,
+        "landed": 6
+      },
+      "naive": {
+        "transfers": 12,
+        "duplicates": 6,
+        "paidNotRecorded": 0,
+        "recordedPaidNothingOnChain": 0,
+        "landed": 6
+      }
+    }
+  ],
+  "checks": {
+    "faultsThatDidNotLand": {
+      "anchor": 1,
+      "naive": 0
+    },
+    "transfersNoPaymentAccountsFor": {
+      "anchor": 0,
+      "naive": 0
+    },
+    "transfersToAnotherAddressOrOfAnotherAmount": 0,
+    "walletSpentWhatTheTransfersAddUpTo": true,
+    "anchorCompletedPaymentsWhoseRecordedHashIsOnChain": "23 of 23"
+  },
+  "notInTheSchedule": {
+    "facilitatorCallsWithNoAnswer": {
+      "anchor": 1,
+      "naive": 3
+    },
+    "facilitatorCallsAnsweredWithAFailure": {
+      "anchor": 0,
+      "naive": 3
+    }
+  },
+  "schedule": [
+    "kill-before-send",
+    "none",
+    "kill-after-send",
+    "kill-after-send",
+    "restart-during-recovery",
+    "none",
+    "seller-dies-after-settlement",
+    "restart-during-recovery",
+    "none",
+    "kill-before-send",
+    "none",
+    "kill-before-send",
+    "kill-before-send",
+    "restart-during-recovery",
+    "restart-during-recovery",
+    "kill-after-send",
+    "none",
+    "restart-during-recovery",
+    "kill-after-send",
+    "seller-dies-after-settlement",
+    "restart-during-recovery",
+    "none",
+    "kill-after-send",
+    "seller-dies-after-settlement",
+    "kill-before-send",
+    "seller-dies-after-settlement",
+    "seller-dies-after-settlement",
+    "kill-before-send",
+    "seller-dies-after-settlement",
+    "kill-after-send"
+  ]
+}

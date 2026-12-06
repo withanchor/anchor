@@ -81,7 +81,7 @@ const IN_THE_WORLD: Record<Fault, WorldFault> = {
 };
 
 /** How many lives of the payer each fault ends with a kill. Checked, so a fault that did not land is never counted. */
-const KILLS: Record<Fault, number> = {
+export const KILLS: Record<Fault, number> = {
   none: 0,
   'kill-before-send': 1,
   'kill-after-send': 1,
@@ -99,14 +99,14 @@ const KILLS: Record<Fault, number> = {
  * signed and not sent, both times: the kindest place for it, since a kill
  * any later would cost it one more transfer.
  */
-function pauseFor(payer: Payer, fault: Fault, life: number): string | undefined {
+export function pauseFor(payer: Payer, fault: Fault, life: number): string | undefined {
   if (fault === 'kill-before-send' && life === 1) return payer === 'anchor' ? 'intent' : 'before-send';
   if (fault === 'restart-during-recovery' && life === 2) return payer === 'anchor' ? 'recovery' : 'before-send';
   return undefined;
 }
 
 /** One intended payment, as it ended. */
-interface Entry {
+export interface Entry {
   fault: Fault;
   transfers: number;
   recordedPaid: boolean;
@@ -214,7 +214,7 @@ function defaultLanes(): number {
   return Math.max(1, Math.min(4, availableParallelism() - 2));
 }
 
-function cost(entries: Entry[]): FaultCost {
+export function cost(entries: Entry[]): FaultCost {
   return {
     transfers: entries.reduce((sum, entry) => sum + entry.transfers, 0),
     duplicates: entries.reduce((sum, entry) => sum + Math.max(0, entry.transfers - 1), 0),
@@ -223,24 +223,26 @@ function cost(entries: Entry[]): FaultCost {
   };
 }
 
+/** A payer's totals. `onChain` is the chain's count of its transfers. */
+export function totalsOf(entries: Entry[], onChain: number): Totals {
+  const { duplicates, paidNotRecorded, recordedPaidNothingOnChain } = cost(entries);
+  return {
+    paymentsIntended: entries.length,
+    transfersOnChain: onChain,
+    duplicates,
+    paidNotRecorded,
+    unknownsResolved: entries.filter((entry) => entry.unknown && entry.resolved).length,
+    unknownsLeft: entries.filter((entry) => entry.unknown && !entry.resolved).length,
+    recordedPaidNothingOnChain,
+  };
+}
+
 export async function runBenchmark(options: BenchmarkOptions): Promise<Results> {
   const faults = schedule(options.seed, options.payments);
   const ran = {} as Record<Payer, { entries: Entry[]; onChain: number }>;
   for (const payer of PAYERS) ran[payer] = await runPayer(payer, faults, options);
 
-  const totals = (payer: Payer): Totals => {
-    const { entries, onChain } = ran[payer];
-    const { duplicates, paidNotRecorded, recordedPaidNothingOnChain } = cost(entries);
-    return {
-      paymentsIntended: entries.length,
-      transfersOnChain: onChain,
-      duplicates,
-      paidNotRecorded,
-      unknownsResolved: entries.filter((entry) => entry.unknown && entry.resolved).length,
-      unknownsLeft: entries.filter((entry) => entry.unknown && !entry.resolved).length,
-      recordedPaidNothingOnChain,
-    };
-  };
+  const totals = (payer: Payer): Totals => totalsOf(ran[payer].entries, ran[payer].onChain);
   const of = (payer: Payer, fault: Fault) => cost(ran[payer].entries.filter((entry) => entry.fault === fault));
   return {
     seed: options.seed,

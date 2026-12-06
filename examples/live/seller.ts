@@ -8,6 +8,7 @@
  *
  * Run:  npm run seller      (needs PAY_TO in .env)
  */
+import { writeSync } from 'node:fs';
 import { HTTPFacilitatorClient, x402ResourceServer } from '@x402/core/server';
 import { ExactEvmScheme } from '@x402/evm/exact/server';
 import { paymentMiddleware } from '@x402/express';
@@ -38,6 +39,13 @@ globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters
       .then((text) => text.replace(/\s+/g, ' ').slice(0, 4000))
       .catch(() => '<body could not be read>');
     console.log(`facilitator: ${new Date().toISOString()} ${call} -> ${response.status} in ${Date.now() - started} ms ${body}`);
+    // TEST ONLY, for the live benchmark's "seller dies after settlement": with
+    // SELLER_HOLD_AFTER_SETTLE=1 the seller says the settle call has been
+    // answered and then waits, for ever, to be killed. It never answers the buyer.
+    if (call === 'settle' && process.env.SELLER_HOLD_AFTER_SETTLE === '1') {
+      writeSync(1, `seller: holding after settle ${response.status}\n`);
+      for (;;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+    }
     return response;
   } catch (error) {
     console.log(`facilitator: ${new Date().toISOString()} ${call} error after ${Date.now() - started} ms: ${(error as Error).message}`);

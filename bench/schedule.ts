@@ -31,6 +31,13 @@ export const FAULTS = [
 
 export type Fault = (typeof FAULTS)[number];
 
+/**
+ * The faults that can be made against a real facilitator. The other two need
+ * a facilitator that can be told to lie and a connection that can be cut
+ * with nobody killed, which only the local world has.
+ */
+export const LIVE_FAULTS = ['none', 'kill-before-send', 'kill-after-send', 'seller-dies-after-settlement', 'restart-during-recovery'] as const satisfies readonly Fault[];
+
 /** A small seeded generator (mulberry32 over an FNV-1a hash of the seed). Not for anything secret. */
 function generator(seed: string): () => number {
   let state = 0x811c9dc5;
@@ -49,12 +56,13 @@ function generator(seed: string): () => number {
 /**
  * `count` faults in the order the payments meet them. Every fault comes up
  * as often as every other, give or take one, and the seed decides the order.
+ * `from` narrows the faults drawn on; the default is all of them.
  */
-export function schedule(seed: string, count: number): Fault[] {
+export function schedule(seed: string, count: number, from: readonly Fault[] = FAULTS): Fault[] {
   if (!Number.isInteger(count) || count < 1) throw new Error(`the number of payments must be a whole number above zero, got ${count}`);
   const random = generator(seed);
   // Which faults get the odd ones out when the count does not divide evenly is the seed's choice too.
-  const kinds = [...FAULTS];
+  const kinds = [...from];
   const shuffle = <T>(items: T[]) => {
     for (let i = items.length - 1; i > 0; i -= 1) {
       const j = Math.floor(random() * (i + 1));

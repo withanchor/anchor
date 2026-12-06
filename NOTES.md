@@ -3914,3 +3914,238 @@ The full run was made twice, with six lanes and with four. The two
   received what it paid for. The ledger records that; nothing fetches it.
 - **Anchor's result rests on its ledger file surviving the kill.** Every
   kill here leaves the file alone.
+
+## 2026-12-06 — Step 5.3: the benchmark, live on Base Sepolia
+
+The benchmark of step 5.2 ran against a fake facilitator and a fake chain.
+This entry is the same comparison made once against real ones: Base Sepolia,
+the x402.org test facilitator, a seller that is a process of its own, and
+30 payments of 0.01 test USDC for each payer. Test network, test wallets and
+test USDC only. The developer gave the go-ahead for this run in the session.
+
+**The result, seed 1, 30 payments each**
+
+| Payer | Payments intended | Transfers on chain | Duplicates | Paid but not recorded | Unknowns resolved | Unknowns left |
+|---|---|---|---|---|---|---|
+| Anchor | 30 | 23 | 0 | 0 | 24 | 0 |
+| Naive payer | 30 | 41 | 11 | 6 | 0 | 24 |
+
+Anchor: no duplicate, nothing paid that its ledger does not show as paid,
+no unknown left. The naive payer: 11 second transfers, 6 payments it had
+made and reported as failed, and 24 payments whose outcome it never learned.
+
+By fault, from the same run:
+
+| Fault | Payments | Anchor: transfers | Anchor: duplicates | Anchor: paid, not recorded | Naive: transfers | Naive: duplicates | Naive: paid, not recorded |
+|---|---|---|---|---|---|---|---|
+| none | 6 | 6 | 0 | 0 | 6 | 0 | 0 |
+| kill before send | 6 | 0 | 0 | 0 | 6 | 0 | 0 |
+| kill after send | 6 | 6 | 0 | 0 | 11 | 5 | 0 |
+| seller dies after settlement | 6 | 5 | 0 | 0 | 6 | 0 | 6 |
+| restart during recovery | 6 | 6 | 0 | 0 | 12 | 6 | 0 |
+
+The files are `bench/live-results.md` and `bench/live-results.json`. They
+hold counts only.
+
+**Counted from the chain, not from either payer**
+
+After the run the token contract's logs were read: every `Transfer` out of
+the buyer's wallet since the run began, and every `AuthorizationUsed` by it.
+There were 64 transfers. All went to the one recipient, all were of 0.01,
+and the wallet's balance fell by exactly 0.64.
+
+The two payers cannot be counted the same way, and the results file says so.
+
+- Anchor's nonce is derived from the payment's reference, so the chain says
+  of each payment whether it was paid. A payment counts as paid if its
+  nonce was used. Any other transfer out of the wallet while Anchor was
+  paying would have counted as a duplicate. There was none. The 23
+  completed payments each record the transaction hash the chain has.
+- The naive payer's nonces are random and it keeps none. A transfer is put
+  down to the payment in whose block window it landed. The payments were
+  made one at a time, and a window was closed only once the seller had
+  nothing in hand with the facilitator and the chain had moved on ten
+  blocks. No transfer landed outside a window.
+
+**Tests first**
+
+Four tests in `bench/test/live.test.ts`, all offline: they hand the counting
+made-up chain logs. On the first run the file could not load, because the
+counting did not exist.
+
+| Test | After |
+|---|---|
+| A live schedule holds only the five faults that can be made against a real facilitator, six of each in thirty | passes |
+| Anchor: a payment is paid if its nonce was used, and any other transfer in its phase is an extra | passes |
+| Anchor: a nonce used after the phase ended still counts for its payment | passes |
+| Naive payer: transfers go to the payment in whose block window they landed; a boundary block belongs to the payment that ended there | passes |
+
+The live run itself has no automated test. It needs a network, a funded
+test wallet and a real facilitator.
+
+**How the live run is made**
+
+`npm run bench:live` (`bench/live.ts`). It uses the payers and the
+supervisor of step 5.2 unchanged. What differs is the world around them.
+
+- The seller is `examples/live/seller.ts`, started as a child process and
+  never given the buyer's key.
+- Five of the seven faults can be made. A facilitator that answers 200 with
+  no transfer needs a facilitator that can be told to lie, and a connection
+  cut with nobody killed needs a hand on the socket. Only the local world
+  has those.
+- "Kill after send" and the first kill of "restart during recovery" fall
+  the moment the seller starts the facilitator's settle call, read from the
+  seller's own log. "Kill before send" and the second kill fall where the
+  payer says it is waiting, as in step 5.2.
+- "Seller dies after settlement" needed a hook in the seller. With
+  `SELLER_HOLD_AFTER_SETTLE=1` it says that the settle call has been
+  answered and then waits to be killed, without answering the buyer. The
+  runner kills it there and starts a new seller only once the payer has
+  given up. The hook is marked test only and does nothing without the
+  variable.
+- When both payers are done, the seller is stopped and Anchor's ledger is
+  recovered until nothing in it is open. One pass was enough.
+- The runner refuses to start beside a wallet for real funds, on any
+  network setting other than Base Sepolia, and against an RPC endpoint that
+  does not report Base Sepolia's chain id. Both payers know that one
+  network only.
+
+**What happened that the schedule did not ask for**
+
+The counts above are short of what the faults alone would give in two
+places, and both come from the facilitator or the network failing by
+itself.
+
+- **Anchor made 23 transfers, where 24 were expected.** For one "seller
+  dies after settlement" payment the seller's verify call to the
+  facilitator got no answer, so nothing was settled and the seller was
+  never killed. The seller answered 402 with the reason "fetch failed".
+  Anchor recorded `unknown`, because it had sent a signed authorisation
+  and could not be certain. About 100 seconds after intent, with the
+  authorisation expired and its nonce unused on the chain, recovery
+  recorded `failed`. That payment was not made. Anchor does not try again
+  by itself: the caller would have to ask for a new payment.
+- **The naive payer made 11 duplicates, where 12 were expected.** In one
+  "kill after send" payment the facilitator refused one of the two settle
+  calls, so only one transfer was made. The refusal was the facilitator's
+  own: its transaction clashed with the one it had just sent for the other
+  attempt ("nonce lower than the current nonce of the account"; in the
+  smoke runs, "replacement transaction underpriced"). The payer was spared
+  by an accident on the facilitator's side, not by anything it did.
+
+In all, the seller's calls to the facilitator got no answer four times
+(once under Anchor, three times under the naive payer) and were answered
+with a failure three times (all under the naive payer). The naive payer got
+through the other five by trying again, which is the same habit that pays
+twice. The results files carry these two counts. The runner did not write
+them at the time of the run: I added the lines to the two files afterwards
+from the run's record, and the runner writes them from now on.
+
+**How long recovery took**
+
+Times from the `submitting` event to the final state, in Anchor's ledger.
+They say more about this runner than about the engine: a payment is
+resolved when the next payer process opens the ledger, and here that was
+the next payment.
+
+| Fault | Final state | Shortest | Median | Longest |
+|---|---|---|---|---|
+| none | completed | 9 s | 19 s | 27 s |
+| kill after send | completed | 5 s | 8 s | 13 s |
+| restart during recovery | completed | 5 s | 7 s | 53 s |
+| seller dies after settlement | completed, one failed | 13 s | 22 s | 103 s |
+| kill before send | failed | 94 s | 103 s | 497 s |
+
+A payment killed before it was sent cannot be called `failed` until its
+authorisation has expired, which is 60 seconds and a margin after intent.
+The longest one was the last of its kind, resolved by the recovery at the
+end of the run.
+
+**The runs it took**
+
+The table is from one run. Three others were made before it, all on the
+test network with the same test wallet, and the developer's go-ahead named
+only the run of 30.
+
+1. A smoke run of five payments for each payer. The first payment was
+   lost to the seller's start: a new seller took up to half a minute over
+   its first answer, and the payer gave up waiting. Fixed by asking a new
+   seller for its price once, unpaid, before any payment is made.
+2. A second smoke run of five. Every fault landed.
+3. A run of 30 that stopped after eight of Anchor's payments. The machine's
+   network dropped for about two minutes: the names of the RPC endpoint and
+   the facilitator stopped resolving, two payments were answered "fetch
+   failed", and the runner gave up on a read of the block number. Its
+   ledger was recovered afterwards and nothing in it is open. Fixed by
+   waiting up to ten minutes for the RPC endpoint, and by not starting a
+   payment until the facilitator and the endpoint both answer. In the run
+   that counted, that wait was taken once.
+
+Together the four runs moved 0.89 test USDC in 89 transfers: 0.10, 0.10,
+0.05 and 0.64.
+
+**Changed**
+
+| File | Change |
+|---|---|
+| `bench/live.ts` | New. The live runner |
+| `bench/live-count.ts` | New. Puts the chain's transfers down to intended payments |
+| `bench/test/live.test.ts` | New. Four tests |
+| `bench/live-results.md`, `bench/live-results.json` | New. This run |
+| `bench/schedule.ts` | `LIVE_FAULTS`, and `schedule` takes the faults to draw on |
+| `bench/supervisor.ts` | Takes anything that can be told which process the payer is, not only a lane of the local world |
+| `bench/benchmark.ts` | Exports the totals and the kill table for the live runner. No change to what it does |
+| `examples/live/seller.ts` | The test-only hold after settlement |
+| `package.json` | `bench:live` |
+| `README.md` | The live table beside the local one, with its limits |
+
+Nothing in `packages/` changed. The plan's commit message for this task
+says `docs`; the commit also holds the runner that produced the results.
+
+**What surprised me**
+
+- Base Sepolia makes a block every 200 milliseconds. My first reading of
+  the smoke run was that the RPC endpoint was answering from nodes with
+  different heads, because the block number had moved by 191 in under a
+  minute. It had not: 1,102 blocks in 220 seconds. The windows were first
+  closed after two blocks, which is less than half a second, and are now
+  closed after ten.
+- A seller that has just started took from 6 seconds to more than 30 over
+  its first answer. My reading is that it asks the facilitator what it
+  supports before it can name a price.
+- The test facilitator can fail a settle call that comes close behind
+  another one. By its error text, its own transaction clashes with the
+  one it sent just before. A buyer never sees why: it gets a 402.
+- In a payment with no fault, Anchor's payer process ends at `submitted`.
+  It is the next process to open the ledger that reads the chain and
+  records `completed`. Every one of the six was completed that way.
+- The naive payer under "seller dies after settlement" reports "failed
+  after 3 attempts" for a payment that was made on its first attempt. All
+  six did.
+
+**Limits, stated plainly**
+
+- **It is small.** 30 payments for each payer, once, on one day, one at a
+  time, through one facilitator and one public RPC endpoint.
+- **It does not come out the same twice.** The seed fixes the faults, not
+  what a real facilitator and a real network do around them. Two counts in
+  this run were moved by that.
+- **One of Anchor's faults did not land.** The "seller dies after
+  settlement" row holds five payments that met the fault and one that met
+  a facilitator that did not answer.
+- **The naive payer's count rests on block windows.** It is the only way
+  to count a payer that keeps no nonce. A transfer that landed late would
+  be put down to the next payment. None was left outside a window, the
+  total matches the wallet's balance, and for all 60 payments the count
+  from the chain is the number of settlements the seller's log shows, but
+  it is a weaker count than Anchor's.
+- **Every fault is placed**, as in step 5.2. This is what a fault costs,
+  not how often it happens.
+- **Two faults are missing**: the facilitator's empty success and the lost
+  answer with nobody killed.
+- **The seller's hold is a hook in the seller.** The process is really
+  killed, but it is the seller that chooses the moment to wait.
+- **The naive payer is one simple loop.**
+- **Anchor's result rests on its ledger file surviving the kill.**
+- **Nothing here was run on a network where money is real.**
