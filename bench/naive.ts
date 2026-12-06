@@ -55,6 +55,8 @@ const client = new x402HTTPClient(new x402Client().register(TEST_NETWORK, new Ex
 let why = 'no attempt was made';
 let paidWith: string | undefined;
 for (let attempt = 1; attempt <= ATTEMPTS && paidWith === undefined; attempt += 1) {
+  let sent = false;
+  let answered = false;
   try {
     const asked = await fetch(url, { signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) });
     void asked.body?.cancel().catch(() => {});
@@ -64,7 +66,9 @@ for (let attempt = 1; attempt <= ATTEMPTS && paidWith === undefined; attempt += 
     const payment = await client.createPaymentPayload(required);
     if (pauseAt === 'before-send') pause('before-send');
 
+    sent = true;
     const paid = await fetch(url, { headers: client.encodePaymentSignatureHeader(payment), signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) });
+    answered = true;
     if (!paid.ok) throw new Error(`the seller answered HTTP ${paid.status}`);
     await paid.arrayBuffer();
     const settled = client.getPaymentSettleResponse((name) => paid.headers.get(name));
@@ -73,6 +77,8 @@ for (let attempt = 1; attempt <= ATTEMPTS && paidWith === undefined; attempt += 
     // No answer, or not the one hoped for. It does not ask what happened to
     // the payment it sent. It goes round again.
     why = error instanceof Error ? error.message : String(error);
+    // For the benchmark's count only: a payment went out and no answer came back.
+    if (sent && !answered) say('unanswered');
   }
 }
 say(paidWith !== undefined ? `result paid ${paidWith}` : `result failed after ${ATTEMPTS} attempts: ${why.replace(/\s+/g, ' ').slice(0, 200)}`);

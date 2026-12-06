@@ -3752,3 +3752,165 @@ clean.
   x402.org facilitator does with two payments in a row.
 - **Three attempts and no pause between them** is one choice of simple
   loop among many. A loop with more attempts pays more often, not less.
+
+## 2026-12-06 — Step 5.2: the double-payment benchmark, naive against Anchor
+
+`npm run bench` gives Anchor's payer and the naive payer the same 200
+payments to make. Each payment meets one fault from a seeded schedule, the
+same fault for both. Afterwards the transfers are counted from the fake
+chain's own record. The result is in `bench/results.md` and
+`bench/results.json`.
+
+**The result, seed 1, 200 payments each**
+
+| Payer | Payments intended | Transfers on chain | Duplicates | Paid but not recorded | Unknowns resolved | Unknowns left |
+|---|---|---|---|---|---|---|
+| Anchor | 200 | 143 | 0 | 0 | 144 | 0 |
+| Naive payer | 200 | 258 | 86 | 29 | 0 | 144 |
+
+Anchor: no duplicate, nothing paid that its ledger does not show as paid,
+no unknown left. The naive payer: 86 second transfers, 29
+payments it had made and reported as failed, and 144 payments whose
+outcome it never learned. It also reported 28 payments, each with a
+transaction hash, for which the chain shows nothing.
+
+By fault, from the same run:
+
+| Fault | Payments | Anchor: transfers | Anchor: duplicates | Anchor: paid, not recorded | Naive: transfers | Naive: duplicates | Naive: paid, not recorded |
+|---|---|---|---|---|---|---|---|
+| none | 28 | 28 | 0 | 0 | 28 | 0 | 0 |
+| kill before send | 29 | 0 | 0 | 0 | 29 | 0 | 0 |
+| kill after send | 29 | 29 | 0 | 0 | 58 | 29 | 0 |
+| seller dies after settlement | 29 | 29 | 0 | 0 | 29 | 0 | 29 |
+| facilitator returns 200 with no transfer | 28 | 0 | 0 | 0 | 0 | 0 | 0 |
+| response lost | 28 | 28 | 0 | 0 | 56 | 28 | 0 |
+| restart during recovery | 29 | 29 | 0 | 0 | 58 | 29 | 0 |
+
+**Tests first**
+
+Seven tests in `bench/test/benchmark.test.ts`. On the first run the file
+could not load: the runner and the schedule did not exist.
+
+| Test | After |
+|---|---|
+| The same seed gives the same schedule; another seed gives another | passes |
+| A schedule holds every fault, as evenly as the count allows | passes |
+| The same seed gives the same table: two runs of seven payments, one for each fault and one with none, with two lanes and with three | passes |
+| Anchor: 0 duplicates, 0 paid but not recorded, 5 unknowns resolved, 0 left, 5 transfers for 7 intended payments | passes |
+| Naive payer: more than 0 duplicates and more than 0 paid but not recorded; exactly 3 and 1, with 9 transfers for 7 intended payments | passes |
+| Each fault costs each payer what the table says, payment by payment | passes |
+| The two files are written, hold the table, and are the same bytes for the same seed; no address, hash or date is in them | passes |
+
+Once the code was there the seven passed the first time, so the suite was
+then broken on purpose to see it fail: Anchor's payer was given a new
+idempotency key in each life, which is the naive payer's mistake. Every
+test that needs a run failed, stopped by the runner's own check that each
+fault landed where it was aimed. The file was put back.
+
+**How it works**
+
+- **Both payers are real processes and every kill is a real kill.** A payer
+  never ends itself. Where a fault kills it at a point inside the payer
+  (its intent on disk and nothing sent; in the middle of asking the chain),
+  the payer says where it is and waits there, and the runner kills it. Where
+  a fault kills it after the payment has gone out, the fake facilitator
+  settles the payment and kills the payer before it answers the seller.
+  Nothing is timed, which is what makes the table the same every run.
+- **The seller's side is in the runner's process**: the official seller
+  middleware, one seller for each lane, a fake facilitator for each seller,
+  one fake chain. Anchor's payer reads that chain over JSON-RPC with the
+  adapter's real chain reader, as it would read Base Sepolia.
+- **A payer that dies is started again for the same payment**, by a
+  supervisor that hands nothing from one life to the next. Anchor's payer
+  recovers first, then pays under the payment's idempotency key.
+- **Transfers are put down to payments by the lane they settled on**, not by
+  asking the payer. For Anchor each one is also checked against the nonce
+  its payment must carry, and the run stops if one does not match.
+- **Each fault is checked to have landed**: the number of kills and the
+  world's part of the fault. A payment whose fault did not land stops the
+  run. It is never counted as a payment that came through.
+- **At the end the fake chain's clock is moved on an hour** and each ledger
+  is recovered once more. That stands in for waiting out the 60-second
+  authorisations. In a run of 200 it changes little: the run is longer than
+  90 seconds, so most payments that were never sent had already been
+  confirmed `failed` by the time it ended.
+
+**The faults, and one choice in each that could have gone another way**
+
+| Fault | What it is here | The choice |
+|---|---|---|
+| kill before send | Killed with the payment decided and nothing sent | The naive payer is stopped with a payment signed and not sent |
+| kill after send | Killed once the payment has settled, before the answer | The kill waits for settlement, so the money has always moved |
+| seller dies after settlement | Settles, cuts the connection, then cuts every new connection until the payer gives up | The seller is not a process here; its death is its connections being cut. It stays down for the rest of that payment |
+| facilitator returns 200 with no transfer | The settle call is answered with a success and a transaction hash, and nothing is transferred | The live run that showed a 200 with no transfer did not keep the body. This is the hardest reading of it: everyone is told it worked |
+| response lost | Settles, then the connection is cut before the answer; the seller stays up | A cut connection, not a timeout. A timeout would have had to be short to keep the run quick, and short timeouts are what made the suite flaky on 5 Dec |
+| restart during recovery | Killed after sending, then killed again just after starting again | Anchor's payer is killed while it is asking the chain about that payment. The naive payer recovers nothing, so its second kill is placed before it sends, where it costs it least |
+
+**Changed**
+
+- `bench/schedule.ts`: the seeded schedule.
+- `bench/anchor.ts`: Anchor's payer as a process: recover, then pay once
+  under a key.
+- `bench/benchmark.ts`: the runner, the counting and the two files.
+- `bench/run.ts`: `npm run bench`, with `--seed`, `--payments`, `--lanes`
+  and `--out`. It exits with 1 if Anchor shows a duplicate, a payment paid
+  and not recorded, or an unknown left.
+- `bench/world.ts`: three more faults on the seller's side.
+- `bench/naive.ts`: says when a payment it sent got no answer, for the
+  count of unknowns only.
+- `bench/results.md`, `bench/results.json`: the run above.
+- `README.md`: how to run it, and the table.
+
+Nothing in `packages/` changed. No exported type or option of
+`packages/core` was touched.
+
+`npm test`: 275 tests, 274 pass, one skipped as before. The typecheck is
+clean. The suite takes about 90 seconds now, up from about 70: the new file
+starts some fifty payer processes.
+
+The full run was made twice, with six lanes and with four. The two
+`results.json` files are the same bytes.
+
+**What surprised me**
+
+- Two of the seven kinds of payment end with Anchor having paid nothing:
+  the one killed before it was sent and the one the facilitator did not
+  broadcast. That is right, and the ledger says `failed` on the chain's
+  evidence, but it means "transfers on chain" is lower for Anchor than
+  "payments intended", and a reader of the table has to be told why. The
+  naive payer, started again after the first of those, simply pays and
+  gets what it wanted. Anchor never sends the same payment a second time,
+  so getting it is the caller's move: a new payment under a new key, once
+  the first is known to have failed.
+- The naive payer's worst result is not the duplicate. After a seller dies
+  it has paid, holds nothing that says so, and reports a failure. After
+  the facilitator's empty success it reports a payment, with a hash, that
+  never happened. Neither shows up in a count of duplicates.
+- A run of 200 is long enough for authorisations to expire by themselves.
+  The first full run showed `unknown -> failed, authorisation expired
+  without being used` in a ledger while payments were still being made,
+  from the recovery every new life of the payer does first.
+- A payer process takes about a second to start alone and three to four
+  with six running side by side, on eight logical processors. More lanes
+  stop helping early. For 28 payments, two lanes took 77 s and four
+  and six both took 56 s, so the default is four. The full run of 200 for
+  each payer takes six to eight minutes here. Node's compile cache made no
+  difference to the start.
+
+**Limits, stated plainly**
+
+- **Every fault is placed.** This measures what each fault costs when it
+  happens. It says nothing about how often it happens. The live chaos run
+  of 5 Dec, with kills at random moments, is the evidence for that, and it
+  had no naive payer beside it.
+- **The facilitator and the chain are fakes.** Task 5.3 is the same
+  comparison against x402.org on Base Sepolia. It has not been run.
+- **The naive payer is one simple loop.** Three attempts, no pause, no
+  record, and a supervisor that starts it again when it dies. A client
+  that kept its nonces and asked the chain first would do better, by doing
+  part of what the engine does.
+- **The seller does not really die.** Its process is the runner's.
+- **Money only.** After four of the faults Anchor has paid once and not
+  received what it paid for. The ledger records that; nothing fetches it.
+- **Anchor's result rests on its ledger file surviving the kill.** Every
+  kill here leaves the file alone.

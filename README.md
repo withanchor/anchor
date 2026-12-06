@@ -30,11 +30,38 @@ npm install
 npm test         # all offline
 npm run demo     # the full flow against the mock provider, with a timeout and a restart
 npm run typecheck
+npm run bench    # the double-payment benchmark below: offline, several minutes
 ```
 
 `@withanchor/core` has no runtime dependencies. `@withanchor/x402` depends on
 `viem` for signing and chain reads. The official x402 and Express packages are
 dev dependencies, used by the tests and the local seller.
+
+## Does it pay twice? A benchmark
+
+`npm run bench` gives two payers the same 200 payments to make: Anchor's,
+and a naive one, which is the official x402 client in a retry loop with no
+record of what it has done. Each payment meets one fault from a seeded
+schedule, the same fault for both: the payer killed before or after it sends,
+the seller dying after it has settled, the facilitator answering 200 with no
+transfer behind it, the answer lost, a second kill during recovery. Every
+payer is a separate process and every kill is a real kill. The transfers are
+then counted from the chain's record, not from either payer's.
+
+| Payer | Payments intended | Transfers on chain | Duplicates | Paid but not recorded | Unknowns resolved | Unknowns left |
+|---|---|---|---|---|---|---|
+| Anchor | 200 | 143 | 0 | 0 | 144 | 0 |
+| Naive payer | 200 | 258 | 86 | 29 | 0 | 144 |
+
+That is seed 1, as `bench/results.md` has it, with the table by fault, what
+each column means and what the run does not show. The same seed gives the
+same file. Three limits belong beside the table and not only in that file:
+the facilitator and the chain are fakes; every fault is placed where it does
+its damage, so this is what a fault costs and not how often it happens; and
+the naive payer is one simple loop, not the best a careful client could do.
+Anchor's 57 payments with no transfer are the ones killed before they were
+sent and the ones the facilitator did not broadcast: the ledger has them as
+`failed`, on the chain's evidence.
 
 ## The invariants
 
@@ -86,6 +113,9 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 | `examples/demo.ts` | The end-to-end story against the mock |
 | `examples/live/seller.ts`, `examples/live/pay.ts` | The live run on Base Sepolia (see `NOTES.md`) |
 | `examples/live/chaos.ts` | Many live payments, each with the buyer or the seller killed at a random moment, then checked against the chain |
+| `bench/run.ts`, `bench/benchmark.ts`, `bench/schedule.ts` | `npm run bench`: both payers through one seeded fault schedule, and the two results files |
+| `bench/anchor.ts`, `bench/naive.ts` | The two payers, each a process that makes one payment. The naive one is a baseline for comparison only and no package exports it |
+| `bench/world.ts`, `bench/supervisor.ts` | The local seller with its fake facilitator and fake chain, the faults, and the supervisor that kills a payer and starts it again |
 | `examples/live/new-mainnet-wallet.ts` | Makes a new wallet for the networks with real funds in `.env.mainnet` and prints only its address |
 
 ## Design choices worth knowing

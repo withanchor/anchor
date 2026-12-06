@@ -15,7 +15,7 @@
  */
 import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { FakeChain, FakeFacilitator, FakeRpc, startSeller, type Auth, type Seller } from '@withanchor/x402/testing';
+import { FakeChain, FakeFacilitator, FakeRpc, NETWORK, startSeller, type Auth, type Seller } from '@withanchor/x402/testing';
 
 /** What the seller charges, in the token's smallest unit: 0.01 USDC. */
 export const PRICE = '10000';
@@ -27,8 +27,14 @@ const PRICE_AS_THE_SELLER_WRITES_IT = '$0.01';
  *
  *   kill-after-send  the payer process is killed once its payment has
  *                    settled, before the seller answers it
+ *   response-lost    the payment settles and the connection is dropped
+ *                    before the seller answers; the seller stays up
+ *   seller-dies      the same, and the seller then drops every connection
+ *                    made to it until the next payment begins
+ *   no-transfer      the facilitator answers the settle call with a success
+ *                    and a transaction hash, and makes no transfer
  */
-export type WorldFault = 'none' | 'kill-after-send';
+export type WorldFault = 'none' | 'kill-after-send' | 'response-lost' | 'seller-dies' | 'no-transfer';
 
 /** One transfer the chain made. */
 export interface Transfer {
@@ -96,10 +102,16 @@ class LaneFacilitator extends FakeFacilitator {
 
   override async settle(payload: any) {
     const fault = this.lane.takeFault();
+    if (fault === 'no-transfer') {
+      // Everything about the answer says the payment was made. The chain was never asked to make it.
+      this.settleCalls += 1;
+      return { success: true, transaction: `0x${'0'.repeat(64)}`, network: NETWORK, payer: payload.payload.authorization.from };
+    }
     const before = this.lane.chain.log.length;
     const answer = await super.settle(payload);
     this.lane.transfers.push(...this.lane.chain.log.slice(before));
     if (fault === 'kill-after-send') await this.lane.killPayer();
+    if (fault === 'response-lost' || fault === 'seller-dies') this.lane.dropConnections(fault === 'seller-dies');
     return answer;
   }
 }
@@ -113,6 +125,7 @@ export class Lane {
   /** Transfers settled through this lane since `begin` was last called. */
   transfers: Transfer[] = [];
   private armed: WorldFault = 'none';
+  private down = false;
   private seller?: Seller;
 
   constructor(chain: BenchChain) {
@@ -123,13 +136,29 @@ export class Lane {
     const facilitator = new LaneFacilitator(this.chain, this);
     this.seller = await startSeller(facilitator, [{ path: '/report', price: PRICE_AS_THE_SELLER_WRITES_IT, payTo, body: { report: 'paid content' } }]);
     this.url = `${this.seller.origin}/report`;
+    // A seller that is down takes no request: whoever connects is cut off at once.
+    this.seller.server.on('connection', (socket) => {
+      if (this.down) socket.destroy();
+    });
     return this;
   }
 
-  /** Start a new intended payment on this lane, with the fault it is to meet. */
+  /** Start a new intended payment on this lane, with the fault it is to meet. The seller is up again if it was down. */
   begin(fault: WorldFault): void {
     this.transfers = [];
     this.armed = fault;
+    this.down = false;
+  }
+
+  /** The fault armed for this payment and not yet met. `none` once it has taken effect. */
+  get pending(): WorldFault {
+    return this.armed;
+  }
+
+  /** Cut every connection to the seller, answered or not. With `stayDown`, keep cutting new ones. */
+  dropConnections(stayDown: boolean): void {
+    this.down = stayDown;
+    this.seller?.server.closeAllConnections();
   }
 
   takeFault(): WorldFault {
