@@ -78,6 +78,11 @@ export class BenchChain extends FakeChain {
     this.tick();
   }
 
+  /** How far chain time has been moved ahead of this machine's clock, in seconds. */
+  get ahead(): number {
+    return this.skipped;
+  }
+
   /** Throws, as the contract reverts, for a used nonce or an expired authorisation. */
   override execute(auth: Auth): string {
     this.tick();

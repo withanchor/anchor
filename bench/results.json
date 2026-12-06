@@ -5,12 +5,14 @@
   "payers": {
     "anchor": {
       "paymentsIntended": 200,
-      "transfersOnChain": 143,
+      "transfersOnChain": 200,
       "duplicates": 0,
       "paidNotRecorded": 0,
       "unknownsResolved": 144,
       "unknownsLeft": 0,
-      "recordedPaidNothingOnChain": 0
+      "recordedPaidNothingOnChain": 0,
+      "intentsCompleted": 200,
+      "delivered": 85
     },
     "naive": {
       "paymentsIntended": 200,
@@ -19,7 +21,9 @@
       "paidNotRecorded": 29,
       "unknownsResolved": 0,
       "unknownsLeft": 144,
-      "recordedPaidNothingOnChain": 28
+      "recordedPaidNothingOnChain": 28,
+      "intentsCompleted": 86,
+      "delivered": 171
     }
   },
   "byFault": [
@@ -30,29 +34,37 @@
         "transfers": 28,
         "duplicates": 0,
         "paidNotRecorded": 0,
-        "recordedPaidNothingOnChain": 0
+        "recordedPaidNothingOnChain": 0,
+        "completed": 28,
+        "delivered": 28
       },
       "naive": {
         "transfers": 28,
         "duplicates": 0,
         "paidNotRecorded": 0,
-        "recordedPaidNothingOnChain": 0
+        "recordedPaidNothingOnChain": 0,
+        "completed": 28,
+        "delivered": 28
       }
     },
     {
       "fault": "kill-before-send",
       "payments": 29,
       "anchor": {
-        "transfers": 0,
+        "transfers": 29,
         "duplicates": 0,
         "paidNotRecorded": 0,
-        "recordedPaidNothingOnChain": 0
+        "recordedPaidNothingOnChain": 0,
+        "completed": 29,
+        "delivered": 29
       },
       "naive": {
         "transfers": 29,
         "duplicates": 0,
         "paidNotRecorded": 0,
-        "recordedPaidNothingOnChain": 0
+        "recordedPaidNothingOnChain": 0,
+        "completed": 29,
+        "delivered": 29
       }
     },
     {
@@ -62,13 +74,17 @@
         "transfers": 29,
         "duplicates": 0,
         "paidNotRecorded": 0,
-        "recordedPaidNothingOnChain": 0
+        "recordedPaidNothingOnChain": 0,
+        "completed": 29,
+        "delivered": 0
       },
       "naive": {
         "transfers": 58,
         "duplicates": 29,
         "paidNotRecorded": 0,
-        "recordedPaidNothingOnChain": 0
+        "recordedPaidNothingOnChain": 0,
+        "completed": 0,
+        "delivered": 29
       }
     },
     {
@@ -78,29 +94,37 @@
         "transfers": 29,
         "duplicates": 0,
         "paidNotRecorded": 0,
-        "recordedPaidNothingOnChain": 0
+        "recordedPaidNothingOnChain": 0,
+        "completed": 29,
+        "delivered": 0
       },
       "naive": {
         "transfers": 29,
         "duplicates": 0,
         "paidNotRecorded": 29,
-        "recordedPaidNothingOnChain": 0
+        "recordedPaidNothingOnChain": 0,
+        "completed": 29,
+        "delivered": 0
       }
     },
     {
       "fault": "settle-200-no-transfer",
       "payments": 28,
       "anchor": {
-        "transfers": 0,
+        "transfers": 28,
         "duplicates": 0,
         "paidNotRecorded": 0,
-        "recordedPaidNothingOnChain": 0
+        "recordedPaidNothingOnChain": 0,
+        "completed": 28,
+        "delivered": 28
       },
       "naive": {
         "transfers": 0,
         "duplicates": 0,
         "paidNotRecorded": 0,
-        "recordedPaidNothingOnChain": 28
+        "recordedPaidNothingOnChain": 28,
+        "completed": 0,
+        "delivered": 28
       }
     },
     {
@@ -110,13 +134,17 @@
         "transfers": 28,
         "duplicates": 0,
         "paidNotRecorded": 0,
-        "recordedPaidNothingOnChain": 0
+        "recordedPaidNothingOnChain": 0,
+        "completed": 28,
+        "delivered": 0
       },
       "naive": {
         "transfers": 56,
         "duplicates": 28,
         "paidNotRecorded": 0,
-        "recordedPaidNothingOnChain": 0
+        "recordedPaidNothingOnChain": 0,
+        "completed": 0,
+        "delivered": 28
       }
     },
     {
@@ -126,16 +154,24 @@
         "transfers": 29,
         "duplicates": 0,
         "paidNotRecorded": 0,
-        "recordedPaidNothingOnChain": 0
+        "recordedPaidNothingOnChain": 0,
+        "completed": 29,
+        "delivered": 0
       },
       "naive": {
         "transfers": 58,
         "duplicates": 29,
         "paidNotRecorded": 0,
-        "recordedPaidNothingOnChain": 0
+        "recordedPaidNothingOnChain": 0,
+        "completed": 0,
+        "delivered": 29
       }
     }
   ],
+  "anchorMadeAgain": {
+    "intents": 57,
+    "payments": 57
+  },
   "schedule": [
     "kill-before-send",
     "kill-after-send",

@@ -58,10 +58,10 @@ transfer behind it, the answer lost, a second kill during recovery. Every
 payer is a separate process and every kill is a real kill. The transfers are
 then counted from the chain's record, not from either payer's.
 
-| Payer | Payments intended | Transfers on chain | Duplicates | Paid but not recorded | Unknowns resolved | Unknowns left |
-|---|---|---|---|---|---|---|
-| Anchor | 200 | 143 | 0 | 0 | 144 | 0 |
-| Naive payer | 200 | 258 | 86 | 29 | 0 | 144 |
+| Payer | Payments intended | Transfers on chain | Duplicates | Paid but not recorded | Unknowns resolved | Unknowns left | Intents completed | Delivered |
+|---|---|---|---|---|---|---|---|---|
+| Anchor | 200 | 200 | 0 | 0 | 144 | 0 | 200 | 85 |
+| Naive payer | 200 | 258 | 86 | 29 | 0 | 144 | 86 | 171 |
 
 That is seed 1, as `bench/results.md` has it, with the table by fault, what
 each column means and what the run does not show. The same seed gives the
@@ -69,9 +69,23 @@ same file. Three limits belong beside the table and not only in that file:
 the facilitator and the chain are fakes; every fault is placed where it does
 its damage, so this is what a fault costs and not how often it happens; and
 the naive payer is one simple loop, not the best a careful client could do.
-Anchor's 57 payments with no transfer are the ones killed before they were
-sent and the ones the facilitator did not broadcast: the ledger has them as
-`failed`, on the chain's evidence.
+
+**Intents completed** is paid exactly once. Anchor paid all 200, and 57 of
+them at a second try: the ones killed before they were sent and the ones the
+facilitator did not broadcast. Its ledger had each of those as `failed`, on
+the chain's evidence that the authorisation had expired unused, and only then
+did the payer make a new payment for the same purpose, under a new key. A
+payment whose outcome is not known is never made again. The second try waits
+for the first to expire: a minute and a half on a real chain, a moved clock
+here. The retry is the benchmark payer's, in `bench/anchor.ts`; the engine
+does not make a payment again by itself.
+
+**Delivered** is the other side, and there Anchor's figure is the lower one.
+For 115 payments the answer was lost after the money had moved. Anchor paid
+once, did not receive what it paid for, and says so in its ledger. It does
+not pay a second time to get it. The naive payer did get it for 86 of them,
+by paying twice. One more limit belongs here: Anchor's result rests on its
+ledger file surviving the kill.
 
 The same comparison has been run once on Base Sepolia, with the real x402.org
 test facilitator, a seller that is a process of its own and 30 payments for
@@ -87,7 +101,9 @@ transfers were counted from the token contract's logs:
 run, made once, and it does not come out the same twice: the facilitator and
 the network failed a few times by themselves, which spared the naive payer
 one duplicate and cost Anchor one payment that was never made. Only five of
-the seven faults can be made against a real facilitator.
+the seven faults can be made against a real facilitator. That run was made
+before the payer made a failed payment again, so its seven payments with no
+transfer stayed unpaid, and it was not counted for the last two columns.
 
 ## The invariants
 

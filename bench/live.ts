@@ -383,6 +383,7 @@ const entries: Record<Payer, Entry[]> = {
       recordedPaid: payment?.state === 'completed',
       unknown,
       resolved: unknown && payment !== undefined && TERMINAL.has(payment.state),
+      delivered: payment?.delivered ?? false,
     };
   }),
   naive: ran.naive.made.map(({ fault, outcome }, index) => ({
@@ -391,6 +392,7 @@ const entries: Record<Payer, Entry[]> = {
     recordedPaid: outcome.result.startsWith('paid'),
     unknown: outcome.lives.some((life) => life.killed || life.lines.includes('unanswered')),
     resolved: false,
+    delivered: outcome.result.startsWith('paid'),
   })),
 };
 

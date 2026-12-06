@@ -43,15 +43,20 @@ const results = await runBenchmark({
     shown = done === of ? 0 : tenth;
     console.error(`${payer}: ${done} of ${of} payments`);
   },
+  onAskAgain: (ask, count) => console.error(`anchor: ask ${ask}, for the ${count} payments it has not said it completed`),
 });
 writeResults(out, results);
 
 console.log(render(results).split('\n').slice(0, 10).join('\n'));
 console.log(`\n${Math.round((Date.now() - started) / 1000)} s. Written to ${out}`);
 
-const { anchor } = results.payers;
+const { anchor, naive } = results.payers;
 const clean = anchor.duplicates === 0 && anchor.paidNotRecorded === 0 && anchor.recordedPaidNothingOnChain === 0 && anchor.unknownsLeft === 0;
 if (!clean) {
   console.error('\nMISMATCH: Anchor paid twice, lost track of a payment, or left one unresolved. See the table.');
+  process.exitCode = 1;
+}
+if (anchor.intentsCompleted < naive.intentsCompleted) {
+  console.error('\nMISMATCH: Anchor completed fewer intended payments than the naive payer. See the table.');
   process.exitCode = 1;
 }

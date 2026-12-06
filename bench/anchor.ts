@@ -6,6 +6,15 @@
  * the idempotency key it was given. If the ledger already holds a payment
  * for that key it sends nothing.
  *
+ * With one exception, which is the safe way to try again. If the payment the
+ * ledger holds for that key ended as `failed` on the chain's evidence (a
+ * verified event: the authorisation expired and the chain shows its nonce
+ * was never used), the money did not move and never can under that
+ * authorisation. The payer then makes a new payment for the same purpose,
+ * under the key with `#2` added, and after that one `#3`. Three attempts in
+ * all. A payment in any other state is never made again: not one whose
+ * outcome is unknown, not one the adapter only reported as failed.
+ *
  *   node bench/anchor.ts --ledger <file> --url <paid URL> --pay-to <address> --amount <units>
  *                        --key <idempotency key> --budget <units> [--pause-at intent|recovery]
  *   node bench/anchor.ts --ledger <file> --recover
@@ -19,7 +28,7 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { writeSync } from 'node:fs';
 import { privateKeyToAccount } from 'viem/accounts';
-import { Engine, Ledger, signPolicy, TERMINAL } from '@withanchor/core';
+import { Engine, Ledger, signPolicy, TERMINAL, type Payment } from '@withanchor/core';
 import { chainReaderFor, networkNamed, nonceFor, X402Adapter, type ChainReader } from '@withanchor/x402';
 
 const TESTNET = networkNamed('base-sepolia'); // Not a setting.
@@ -44,6 +53,25 @@ const pause = (point: string): never => {
   say(`at ${point}`);
   for (;;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
 };
+
+// TEST ONLY. The benchmark stands in for waiting by moving its fake chain's
+// clock on. A payer started after that lives in the same later time, so its
+// own clock is moved on by as much: what it signs is then valid on that
+// chain. Never against a real chain, where it would sign the wrong times.
+const aheadMs = Number(process.env.BENCH_CLOCK_AHEAD_S ?? 0) * 1000;
+if (aheadMs !== 0) {
+  if (!Number.isFinite(aheadMs) || aheadMs < 0) throw new Error('BENCH_CLOCK_AHEAD_S must be a number of seconds, zero or more');
+  if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(process.env.RPC_URL ?? '')) throw new Error("the payer's clock is moved only against the benchmark's fake chain on this machine");
+  const Real = Date;
+  globalThis.Date = new Proxy(Real, {
+    construct: (target, given) => (given.length === 0 ? new target(target.now() + aheadMs) : Reflect.construct(target, given)),
+    get: (target, name, receiver) => (name === 'now' ? () => target.now() + aheadMs : Reflect.get(target, name, receiver)),
+  });
+}
+
+/** How many payments are made for one purpose at most: the first, and one more after each that the chain shows failed. */
+const ATTEMPTS = 3;
+const provenFailed = (payment: Payment) => payment.state === 'failed' && payment.history.some((event) => event.kind === undefined && event.to === 'failed' && event.source === 'verified');
 
 const ledger = new Ledger(needed('--ledger'), TESTNET);
 const idempotencyKey = option('--key');
@@ -105,10 +133,24 @@ if (args.includes('--recover')) {
     },
     developer.privateKey,
   );
+  // Which attempt this is. Recovery has just run, so the ledger says of every
+  // earlier attempt what the chain says. Only one the chain shows failed is
+  // passed over; at any other, this stops, and the engine sends nothing.
+  const first = needed('--key');
+  const keyOf = (attempt: number) => (attempt === 1 ? first : `${first}#${attempt}`);
+  let attempt = 1;
+  while (attempt < ATTEMPTS) {
+    const made = ledger.findByKey(keyOf(attempt));
+    if (!made || !provenFailed(made)) break;
+    attempt += 1;
+  }
   const { payment, replayed } = await engine.pay(
-    { idempotencyKey: needed('--key'), agentId: 'bench', destination: payTo, amount, asset: 'USDC', resource: needed('--url') },
+    { idempotencyKey: keyOf(attempt), agentId: 'bench', destination: payTo, amount, asset: 'USDC', resource: needed('--url') },
     policy,
   );
-  say(`result ${payment.state}${replayed ? ', nothing sent: the ledger already had this payment' : ''}`);
+  const said: string[] = [payment.state];
+  if (attempt > 1) said.push(`attempt ${attempt}`);
+  if (replayed) said.push('nothing sent: the ledger already had this payment');
+  say(`result ${said.join(', ')}`);
 }
 ledger.close();

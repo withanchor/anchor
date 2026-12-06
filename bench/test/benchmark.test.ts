@@ -64,8 +64,21 @@ test('Anchor shows no duplicate and nothing paid but not recorded', () => {
   assert.equal(anchor.unknownsResolved, 5);
   assert.equal(anchor.unknownsLeft, 0);
   // The payment killed before it was sent and the one the facilitator did
-  // not broadcast moved no money, and the ledger says so.
-  assert.equal(anchor.transfersOnChain, 5);
+  // not broadcast moved no money, and the ledger says so. Each was made
+  // again once the chain had shown that, so all seven were paid, once.
+  assert.equal(anchor.transfersOnChain, 7);
+  assert.equal(anchor.intentsCompleted, 7);
+  // What was paid for arrived for the payment that met no fault and for the
+  // two made again. The other four were paid for and never answered.
+  assert.equal(anchor.delivered, 3);
+  assert.deepEqual(first.anchorMadeAgain, { intents: 2, payments: 2 });
+});
+
+test('Anchor completes as many intended payments as the naive payer or more, with no duplicate', () => {
+  const { anchor, naive } = first.payers;
+  assert.ok(anchor.intentsCompleted >= naive.intentsCompleted, `Anchor completed ${anchor.intentsCompleted}, the naive payer ${naive.intentsCompleted}`);
+  assert.equal(anchor.duplicates, 0);
+  assert.equal(anchor.intentsCompleted, anchor.paymentsIntended, 'every intended payment was paid exactly once');
 });
 
 test('the naive payer shows duplicates and payments it paid and did not record', () => {
@@ -82,21 +95,26 @@ test('the naive payer shows duplicates and payments it paid and did not record',
   assert.equal(naive.recordedPaidNothingOnChain, 1);
   assert.equal(naive.unknownsResolved, 0);
   assert.equal(naive.unknownsLeft, 5);
+  // Paid exactly once: no fault, killed before sending, and the seller that died.
+  assert.equal(naive.intentsCompleted, 3);
+  // It got what it was after every time but when the seller died. Three of those it paid for twice, and one not at all.
+  assert.equal(naive.delivered, 6);
 });
 
 test('each fault costs each payer what the table says, payment by payment', () => {
   const row = (payer: 'anchor' | 'naive', fault: string) => {
-    const { transfers, duplicates, paidNotRecorded } = first.byFault.find((entry) => entry.fault === fault)![payer];
-    return [transfers, duplicates, paidNotRecorded];
+    const { transfers, duplicates, paidNotRecorded, completed, delivered } = first.byFault.find((entry) => entry.fault === fault)![payer];
+    return [transfers, duplicates, paidNotRecorded, completed, delivered];
   };
+  // For each payer: transfers, duplicates, paid and not recorded, completed (paid exactly once), delivered.
   for (const [fault, anchor, naive] of [
-    ['none', [1, 0, 0], [1, 0, 0]],
-    ['kill-before-send', [0, 0, 0], [1, 0, 0]],
-    ['kill-after-send', [1, 0, 0], [2, 1, 0]],
-    ['seller-dies-after-settlement', [1, 0, 0], [1, 0, 1]],
-    ['settle-200-no-transfer', [0, 0, 0], [0, 0, 0]],
-    ['response-lost', [1, 0, 0], [2, 1, 0]],
-    ['restart-during-recovery', [1, 0, 0], [2, 1, 0]],
+    ['none', [1, 0, 0, 1, 1], [1, 0, 0, 1, 1]],
+    ['kill-before-send', [1, 0, 0, 1, 1], [1, 0, 0, 1, 1]],
+    ['kill-after-send', [1, 0, 0, 1, 0], [2, 1, 0, 0, 1]],
+    ['seller-dies-after-settlement', [1, 0, 0, 1, 0], [1, 0, 1, 1, 0]],
+    ['settle-200-no-transfer', [1, 0, 0, 1, 1], [0, 0, 0, 0, 1]],
+    ['response-lost', [1, 0, 0, 1, 0], [2, 1, 0, 0, 1]],
+    ['restart-during-recovery', [1, 0, 0, 1, 0], [2, 1, 0, 0, 1]],
   ] as const) {
     assert.deepEqual(row('anchor', fault), anchor, `Anchor, ${fault}`);
     assert.deepEqual(row('naive', fault), naive, `naive payer, ${fault}`);
@@ -110,9 +128,9 @@ test('the results are written as a table and as JSON, and hold nothing that chan
   writeResults(again, second);
 
   const table = readFileSync(join(folder, 'results.md'), 'utf8');
-  assert.match(table, /\| Payer \| Payments intended \| Transfers on chain \| Duplicates \| Paid but not recorded \| Unknowns resolved \| Unknowns left \|/);
-  assert.match(table, /\| Anchor \| 7 \| 5 \| 0 \| 0 \| 5 \| 0 \|/);
-  assert.match(table, /\| Naive payer \| 7 \| 9 \| 3 \| 1 \| 0 \| 5 \|/);
+  assert.match(table, /\| Payer \| Payments intended \| Transfers on chain \| Duplicates \| Paid but not recorded \| Unknowns resolved \| Unknowns left \| Intents completed \| Delivered \|/);
+  assert.match(table, /\| Anchor \| 7 \| 7 \| 0 \| 0 \| 5 \| 0 \| 7 \| 3 \|/);
+  assert.match(table, /\| Naive payer \| 7 \| 9 \| 3 \| 1 \| 0 \| 5 \| 3 \| 6 \|/);
   assert.deepEqual(JSON.parse(readFileSync(join(folder, 'results.json'), 'utf8')), first);
 
   for (const name of ['results.md', 'results.json']) {

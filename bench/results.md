@@ -4,10 +4,10 @@ Anchor, the open-source payments engine, and a naive x402 payer are each
 given the same 200 payments to make. Each payment meets the same fault for
 both. The table is what the chain showed afterwards.
 
-| Payer | Payments intended | Transfers on chain | Duplicates | Paid but not recorded | Unknowns resolved | Unknowns left |
-|---|---|---|---|---|---|---|
-| Anchor | 200 | 143 | 0 | 0 | 144 | 0 |
-| Naive payer | 200 | 258 | 86 | 29 | 0 | 144 |
+| Payer | Payments intended | Transfers on chain | Duplicates | Paid but not recorded | Unknowns resolved | Unknowns left | Intents completed | Delivered |
+|---|---|---|---|---|---|---|---|---|
+| Anchor | 200 | 200 | 0 | 0 | 144 | 0 | 200 | 85 |
+| Naive payer | 200 | 258 | 86 | 29 | 0 | 144 | 86 | 171 |
 
 Seed `1`, 200 payments for each payer. Made by `npm run bench`. The same
 seed and the same number of payments give this file again, byte for byte.
@@ -25,6 +25,14 @@ seed and the same number of payments give this file again, byte for byte.
   no answer: the payer was killed, or a request it had sent was never
   answered. **Resolved** means the payer later learned from the chain
   whether the money had moved. **Left** means it never did.
+- **Intents completed** counts intended payments the chain shows as paid
+  exactly once: not twice, and not never.
+- **Delivered** counts intended payments for which the payer received what
+  it was paying for. The chain cannot say, so this is each payer's own
+  account: for Anchor, that its ledger records the seller's answer as read
+  to the end; for the naive payer, that its process reported it had paid,
+  which it does only after reading the answer. It says nothing of how
+  often the payer paid for it.
 
 ## What ran
 
@@ -43,6 +51,22 @@ seed and the same number of payments give this file again, byte for byte.
   payments are over, the fake chain's clock is moved on an hour, which
   stands in for waiting out the 60-second authorisations, and each ledger
   is recovered once more.
+- Anchor's payer is then asked again for every payment it has not said it
+  completed, as a caller would ask. It makes a new payment, under a new
+  key, only where its ledger shows the last one as `failed` on the chain's
+  evidence: the authorisation has expired and the chain shows it was never
+  used. In every other case it sends nothing. Then the wait and the
+  recovery again, and one more round of asking: three asks at most, as the
+  naive payer has three tries. No fault is placed on the later asks. A
+  payer started after the clock was moved has its own clock moved by as
+  much, so that what it signs is valid on that chain.
+- 57 of Anchor's 200 intended payments were made again, in 57 new
+  payments. The engine did not make them: the payer did, by calling the
+  engine with a new idempotency key. The first payment stays in the ledger
+  as `failed`.
+- The naive payer is not asked again. Its three tries are inside its one
+  ask, and it keeps nothing that could tell a second ask what the first
+  one did.
 - The seller is the official x402 seller middleware on localhost. The
   facilitator and the chain are fakes. No network was touched.
 
@@ -51,12 +75,22 @@ seed and the same number of payments give this file again, byte for byte.
 | Fault | Payments | Anchor: transfers | Anchor: duplicates | Anchor: paid, not recorded | Naive: transfers | Naive: duplicates | Naive: paid, not recorded |
 |---|---|---|---|---|---|---|---|
 | `none` | 28 | 28 | 0 | 0 | 28 | 0 | 0 |
-| `kill-before-send` | 29 | 0 | 0 | 0 | 29 | 0 | 0 |
+| `kill-before-send` | 29 | 29 | 0 | 0 | 29 | 0 | 0 |
 | `kill-after-send` | 29 | 29 | 0 | 0 | 58 | 29 | 0 |
 | `seller-dies-after-settlement` | 29 | 29 | 0 | 0 | 29 | 0 | 29 |
-| `settle-200-no-transfer` | 28 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `settle-200-no-transfer` | 28 | 28 | 0 | 0 | 0 | 0 | 0 |
 | `response-lost` | 28 | 28 | 0 | 0 | 56 | 28 | 0 |
 | `restart-during-recovery` | 29 | 29 | 0 | 0 | 58 | 29 | 0 |
+
+| Fault | Payments | Anchor: completed | Anchor: delivered | Naive: completed | Naive: delivered |
+|---|---|---|---|---|---|
+| `none` | 28 | 28 | 28 | 28 | 28 |
+| `kill-before-send` | 29 | 29 | 29 | 29 | 29 |
+| `kill-after-send` | 29 | 29 | 0 | 0 | 29 |
+| `seller-dies-after-settlement` | 29 | 29 | 0 | 29 | 0 |
+| `settle-200-no-transfer` | 28 | 28 | 28 | 0 | 28 |
+| `response-lost` | 28 | 28 | 0 | 0 | 28 |
+| `restart-during-recovery` | 29 | 29 | 0 | 0 | 29 |
 
 - `none`: Nothing goes wrong.
 - `kill-before-send`: The payer is killed once it has decided to pay and before it has sent anything.
@@ -66,20 +100,27 @@ seed and the same number of payments give this file again, byte for byte.
 - `response-lost`: The payment settles and the connection drops before the answer. The seller stays up.
 - `restart-during-recovery`: Killed after sending, as above, and killed once more just after it has started again.
 
-Three things the tables do not say by themselves:
+Four things the tables do not say by themselves:
 
-- After `kill-before-send` and `settle-200-no-transfer` Anchor has made no
-  transfer, and its ledger says so: the payment is `failed`, on the chain's
-  evidence, once the authorisation has expired. That is a payment known
-  not to have been made, which the caller can make again under a new key.
-  The benchmark does not make it again.
+- After `kill-before-send` and `settle-200-no-transfer` Anchor's first
+  payment moved no money, and its ledger says so: `failed`, on the chain's
+  evidence, once the authorisation has expired. Each was made again as a
+  new payment, and that one was paid. The price is the wait. A payment is
+  made again only once the first can no longer be paid, which on a real
+  chain is a minute and a half after it was decided on. Here the wait is
+  a moved clock.
+- **Delivered** is low for Anchor, and that is the other half of the
+  result. After `kill-after-send`, `seller-dies-after-settlement`,
+  `response-lost` and `restart-during-recovery` Anchor has paid once and
+  has not received what it paid for. Its ledger says that too. It does
+  not pay a second time to get it. The naive payer did get it in three of
+  those four cases, by paying twice.
+- After `settle-200-no-transfer` both payers were handed what they asked
+  for with no money moved. Anchor found that out from the chain and paid,
+  once.
 - Recorded as paid with nothing on the chain: Anchor 0, naive payer 28. After
   `settle-200-no-transfer` the naive payer holds a transaction hash for a
   transfer that was never made.
-- The count is of money only. After `kill-after-send`,
-  `seller-dies-after-settlement`, `response-lost` and
-  `restart-during-recovery` Anchor has paid once and has not received what
-  it paid for. Its ledger says that too. It does not fetch it again.
 
 ## What this does not show
 
@@ -90,6 +131,11 @@ Three things the tables do not say by themselves:
 - **A careful client without Anchor.** The naive payer is one simple loop
   with no record. A client that kept its nonces on disk and asked the
   chain before paying again would be doing part of what Anchor does.
+- **A second fault on a payment made again.** The later asks meet no
+  fault. What the payer does when one fails is covered by tests
+  (`bench/test/retry.test.ts`), not by this table.
+- **A naive payer that is asked again.** It is asked once. Asked again
+  after giving up, it would start from the top and sign a new payment.
 - **A seller process that really dies.** The seller runs inside the
   benchmark; its death is every connection to it being cut.
 - **A lost ledger.** Anchor's result rests on its ledger file surviving

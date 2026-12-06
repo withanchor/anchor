@@ -4567,3 +4567,158 @@ the full suite were run on a copy: the last commit with this task's files
 over it. Typecheck clean; 342 tests, 338 pass, none fail, 4 skipped. Three
 of the four are tests that need a git checkout, which the copy is not; they
 pass in the real folder. The fourth is the one that was skipped before.
+
+## 2026-12-06 — Step 5.5: a payment proven failed is made again, and two more columns
+
+The table from step 5.2 had a gap a critic would find at once. Anchor made
+143 transfers for 200 intended payments. The other 57 ended as `failed` and
+stayed there. "Of course it has no duplicates, it gives up." This entry
+closes that gap and measures what closing it shows. It was added to the
+plan after step 5 was reported.
+
+**What changed**
+
+- **The benchmark's Anchor payer makes a payment again, in one case only.**
+  When its ledger holds the payment as `failed` and the event that ended it
+  is `verified` (the authorisation expired and the chain shows its nonce was
+  never used), the money did not move and can no longer move under that
+  authorisation. Asked for the same payment again, the payer then makes a
+  new one for the same purpose, under the idempotency key with `#2` added,
+  and after that `#3`. Three attempts at most. In every other state it calls
+  the engine under the key it already used, and the engine sends nothing.
+- **The runner asks again.** After the payments, the wait and the recovery,
+  it asks Anchor's payer again for every payment the payer has not said it
+  completed, as a caller would. Then the wait and the recovery again, and
+  one more round: three asks at most. The runner does not read the ledger
+  to choose what to ask for. What an ask does is the payer's decision.
+- **Two columns for both payers.** "Intents completed" is intended payments
+  the chain shows as paid exactly once. "Delivered" is intended payments
+  for which the payer received what it was paying for, by its own account:
+  the chain cannot say.
+- `npm run bench` now also exits with an error if Anchor completes fewer
+  intended payments than the naive payer.
+
+**The result, seed 1, 200 payments each, offline**
+
+| Payer | Payments intended | Transfers on chain | Duplicates | Paid but not recorded | Unknowns resolved | Unknowns left | Intents completed | Delivered |
+|---|---|---|---|---|---|---|---|---|
+| Anchor | 200 | 200 | 0 | 0 | 144 | 0 | 200 | 85 |
+| Naive payer | 200 | 258 | 86 | 29 | 0 | 144 | 86 | 171 |
+
+Before this entry Anchor's row read 200, 143, 0, 0, 144, 0. The naive
+payer's first six figures are unchanged, as they should be: nothing about it
+changed.
+
+| Fault | Payments | Anchor: completed | Anchor: delivered | Naive: completed | Naive: delivered |
+|---|---|---|---|---|---|
+| `none` | 28 | 28 | 28 | 28 | 28 |
+| `kill-before-send` | 29 | 29 | 29 | 29 | 29 |
+| `kill-after-send` | 29 | 29 | 0 | 0 | 29 |
+| `seller-dies-after-settlement` | 29 | 29 | 0 | 29 | 0 |
+| `settle-200-no-transfer` | 28 | 28 | 28 | 0 | 28 |
+| `response-lost` | 28 | 28 | 0 | 0 | 28 |
+| `restart-during-recovery` | 29 | 29 | 0 | 0 | 29 |
+
+57 intended payments were made again, in 57 new payments: the 29 killed
+before they were sent and the 28 the facilitator did not broadcast. None
+needed a third attempt, because no fault is placed on the later asks. The
+second ask went to 142 payments: 57 were made again, and for the other 85
+nothing was sent. The third ask went to those 57, and nothing was sent.
+
+The claim that was to be tested holds: Anchor completes as many intended
+payments as the naive payer or more (200 against 86), with no duplicate.
+
+**The tests, written first**
+
+- `bench/test/retry.test.ts`, four tests on the payer alone, each with a
+  real process, a real ledger file and real kills: a payment the chain has
+  not ruled on is not made again however often it is asked for; once the
+  chain shows it failed, asking again makes one new payment under a new
+  key, and asking after that sends nothing; three attempts are made and no
+  more, and all three fit a budget of one payment; a payment that completed
+  is never made again. Three of the four failed before the payer changed.
+  The fourth, the completed payment, passed from the start: the ledger
+  already saw to that.
+- `bench/test/benchmark.test.ts`: the small run of seven payments now
+  expects seven transfers, seven completed and three delivered for Anchor,
+  three completed and six delivered for the naive payer, the two columns in
+  the written table, and a test for the claim itself. These did not compile
+  until the runner had the new figures.
+
+**What surprised me**
+
+- **Delivered is where Anchor is behind, and by a lot: 85 against 171.**
+  For 115 payments the answer was lost after the money had moved. Anchor
+  paid once and does not have what it paid for. The naive payer has it for
+  86 of them, because it paid twice. So the new table answers "it gives
+  up" and raises the next question in the same row: what does a payer do
+  that has paid and received nothing? Anchor's answer today is to say so in
+  the ledger and stop. Fetching it without paying again needs something
+  from the seller, and is not built.
+- **Waiting is not only the chain's clock.** The benchmark waits by moving
+  the fake chain's clock on an hour. A payer started after that and signing
+  by its own clock signs an authorisation the fake chain sees as long
+  expired, and the second attempt can never be paid. The payer's clock has
+  to move with the chain's. The payer now takes `BENCH_CLOCK_AHEAD_S` and
+  shifts its own clock by that much, and refuses to unless the chain it
+  reads is on this machine. It is a test device and is written as one.
+- **A caller cannot tell from "submitted" that it need not ask again.**
+  A payment with no fault is reported as `submitted` and becomes
+  `completed` only when the chain has confirmed it. A payment the
+  facilitator never broadcast is also reported as `submitted`. So the
+  runner asks again for all of them, 142 of 200. That is cheap, since an
+  ask for a completed payment sends nothing, but it is the caller's work.
+- **After `settle-200-no-transfer` Anchor had the content without having
+  paid.** The seller handed it over on the facilitator's word. Anchor
+  learned from the chain that no money had moved, and then paid for it,
+  once. The naive payer has the content, a transaction hash for a transfer
+  that was never made, and no way to find out.
+- **Three attempts fit a budget of one payment.** A payment the chain shows
+  failed does not count against the rule's total, so the payments made
+  again needed no larger budget. That was the engine's behaviour already;
+  the test pins it.
+
+**No change to `packages/core` or `packages/x402`**
+
+The retry is in `bench/anchor.ts` and nowhere else. It is a second call to
+the engine with a new idempotency key, made by the caller after reading its
+own ledger. The engine still never sends a payment twice (I3) and one key
+is still one payment (I6). Whether the engine should offer this itself is
+a design question that was not opened here.
+
+**Limits, stated plainly**
+
+- **The engine does not do this.** A developer using Anchor today gets
+  `failed` and has to make the new payment themselves. The benchmark shows
+  that doing so is safe and what it achieves, not that it is built in.
+- **Nothing in the ledger ties the attempts together.** That `k#2` is for
+  the same purpose as `k` is known only from the key's name, which is this
+  payer's convention.
+- **Only a failure the chain has shown counts.** A payment an adapter
+  declined, with no word from the chain, is `failed` by a reported event.
+  This payer does not make it again, though the rules for adapters say a
+  decline means no money moved. It is the stricter choice and it means
+  such a payment stays unmade.
+- **The retry costs the wait.** The second attempt is made only when the
+  first can no longer be paid: by default 60 seconds of validity and a
+  margin of 30, by the chain's clock. Here that wait is a moved clock.
+- **No fault is placed on a later ask.** The table does not show a payment
+  failing twice. The test with three attempts does, for the facilitator
+  that does not broadcast.
+- **The naive payer is asked once.** Its three tries are inside that ask.
+  Asked again after giving up, it would start from the top and sign a new
+  payment.
+- **Delivered is each payer's own account**, not the chain's: for Anchor
+  the ledger's record that the seller's answer was read to the end, for
+  the naive payer that it reported it had paid.
+- **The live run was not made again.** The table from Base Sepolia in
+  step 5.3 was made before this change. Its seven payments with no
+  transfer stayed unpaid, and it has no figures for the two new columns.
+  The live runner does not ask again.
+- **Anchor's result still rests on its ledger file surviving the kill.**
+  With the ledger gone the payer cannot know which attempt it is on, or
+  that there was one.
+
+Not opened or used in this task: `.env`, `.env.mainnet`, `.env.first-run`,
+any ledger outside the system temp folder, any network. The run uses a
+throwaway key made in memory for the fake chain.
