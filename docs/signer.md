@@ -1,0 +1,494 @@
+# The separate signer: design proposal
+
+Status: **approved as written on 2026-12-06.** This is task 6.1. The
+decisions in section 11 were all taken as recommended. Where the code that
+follows differs from this document, the notebook says so.
+
+Anchor, the open-source payments engine, checks a signed spending rule before
+every payment. Today that check is a record of intent and not a control,
+because everything needed to get round it sits where the agent works. This
+document proposes a second process, the signer, that makes it a control, and
+says plainly where the control stops.
+
+## 1. Where things stand
+
+What an agent with the project folder and a shell can do today, from the code
+as it is:
+
+| What | Where | Consequence |
+|---|---|---|
+| The wallet key is plain text | `.env` and `.env.mainnet`, read by `walletFromEnv` in `packages/mcp/src/config.ts` | The agent can read it and sign any transfer itself. No rule is involved |
+| The rule's signing key is plain text | `.anchor/signing-key.pem`, written by `policy create` in `packages/cli/src/policy.ts` | The agent can sign a rule of its own with the developer's key |
+| The public key is a file the server is pointed at | `POLICY_PUBLIC_KEY_FILE`, read by `readPublicKey` in `packages/core/src/policyfile.ts` | The agent can make a key pair, replace the file, and sign any rule |
+| The totals are counted from ledger files | `evaluate` in `packages/core/src/policy.ts`, `checkHardCaps` in `packages/core/src/caps.ts` | Deleting a ledger, or naming a new one with `LEDGER_PATH` on a test network, starts the rule's total again. Deleting a real-funds ledger starts the hard cap total again |
+| The payment server holds the key | `serve.ts` builds a `PrivateKeyAccount` and hands it to `X402Adapter` as its `signer` | Whoever runs the server process can sign |
+
+The engine's own check is sound. What is missing is a place to stand that
+the agent cannot reach.
+
+## 2. The plan's starting point, evaluated
+
+| Starting point | Verdict | What changes |
+|---|---|---|
+| A separate signer process holds the wallet key, stored encrypted, unlocked by a passphrase typed when it starts. It refuses to start without a terminal | Keep | The terminal check is a tripwire, not the control: a program with a shell can make a pseudo-terminal. **The passphrase is the control.** So the design never takes it from an argument, a variable or a file, and the cost of guessing it offline has to be stated (section 4) |
+| The rule's public key is pinned when the signer starts | **Change** | Pinned when the keystore is made, and sealed inside it with the wallet key. A key read from a file at each start is only as good as that file at that moment, and the agent can end the signer to force a new start. Sealed, a swapped file has no effect on a running signer **or on the next one** |
+| The rule's private key is passphrase-protected; signing a rule needs a person at a terminal | Keep | Same sealed format as the wallet key. Node's own encrypted PEM is not used: it derives the key with PBKDF2 at 2048 rounds (measured on this machine), which is too cheap for a file the agent can read |
+| The signer does one thing: checks the rule's signature, expiry, recipient, limits, total and hard caps, then signs | Keep, and tighten | It does not sign what it is sent. It is sent six values and **builds** the one message it ever signs, with the token's signing domain taken from its own copy of the network list. It also checks the paying address, the network, how long the authorisation lives, and that the nonce is new |
+| The signer keeps its own append-only count, so the total holds even if the agent deletes every ledger | Keep, with a limit stated | It counts signatures, before it makes them. Deleting ledgers changes nothing. Deleting the **count** changes nothing for a running signer, and is caught at the next start only if the person looks (section 6) |
+| The payment server asks over localhost and holds no key | Keep | No shared secret between server and signer: the agent could read any secret the server holds. The signer trusts nothing it is sent, so a direct call gets exactly what the rule allows and no more |
+
+Four things the starting point does not mention, each in its own section
+below: the signer's own code sits in the folder the agent can write (7); a
+wallet whose key is also in a plain file is not protected by any of this
+(7); a direct call to the signer pays within the rule and leaves no ledger
+entry (7); and moving the real-funds wallet behind the signer is a step for
+the developer, outside this plan (9).
+
+## 3. The parts
+
+```
+ person at a terminal                      where the agent works
+ ────────────────────                      ─────────────────────
+ signer init      makes ─┐
+ policy create    signs ─┼─ passphrases    agent ── quote / pay ──▶ payment server
+ signer           runs  ─┘                                           │  no key
+                                                                      │  ledger, engine, x402 adapter
+   wallet keystore (sealed)                                           │
+   rule signing key (sealed)       ◀── POST /v1/sign, 127.0.0.1 ──────┘
+   signature journal                    six values + the signed rule
+        │                           ──▶ a signature, or a refusal with the reason
+        └─ signer: check, count, then sign
+```
+
+A new package, `packages/signer` (`@withanchor/signer`), depending on
+`@withanchor/core`, `@withanchor/x402` and `viem`.
+
+| File | What it is |
+|---|---|
+| `seal.ts` | A sealed file: scrypt and AES-256-GCM from `node:crypto`. Used for the wallet keystore and for the rule's signing key |
+| `prompt.ts` | Reads a passphrase from a terminal with nothing echoed. Refuses when there is no terminal |
+| `keystore.ts` | Makes and opens the wallet keystore |
+| `journal.ts` | The append-only count of signatures |
+| `decide.ts` | The decision, as a function with no side effects: request, rule, pinned key, time and count in; allowed or a reason out |
+| `signer.ts` | Decide, write the count, sign. In that order |
+| `http.ts` | The listener on 127.0.0.1 |
+| `client.ts` | What the payment server uses: an object that satisfies the adapter's existing `TypedDataSigner` and asks the signer |
+| `main.ts` | The commands `init` and `start` |
+
+The signer is specific to EIP-3009, because what it signs is. `decide.ts` and
+`journal.ts` are not, and are kept apart so that a signer for another kind of
+credential could use them.
+
+### What is sealed, and where it lives
+
+| File | Holds | Opened by |
+|---|---|---|
+| `wallet.keystore.json` | The wallet key, **the rule's public key**, a random key for the journal, an id, and whether the wallet is for real funds | `signer` at start, with the wallet passphrase |
+| `rule-key.sealed.json` | The rule's Ed25519 signing key | `policy create`, with the rule passphrase |
+| `signatures.journal.jsonl` | One line for each signature given | The signer. Each line is authenticated with the journal key |
+
+By default these live **outside the project folder**, in a per-user state
+folder (`%LOCALAPPDATA%\Anchor\signer` on Windows, `$XDG_STATE_HOME/anchor/signer`
+or `~/.local/state/anchor/signer` elsewhere), and `--dir` moves them. Outside
+the project they cannot be committed, are not carried along when the project
+is copied or synced, and are out of reach of anything confined to the project
+folder. They are not out of reach of a shell that runs as the same user;
+section 7 says what that means.
+
+The signed rule stays in the project (`.anchor/policy.json`): it is public,
+and the server needs it. The public key file stays too, for `policy show` and
+for the engine's own early check. Neither is read by the signer.
+
+Two passphrases, on purpose. A running signer cannot sign a rule, and
+whoever can sign a rule cannot thereby sign a payment.
+
+### Making the keystore
+
+`signer init`, at a terminal:
+
+- makes the wallet key inside the process and seals it. The key is never
+  written in plain text and never shown; the address is printed. `--import`
+  takes an existing key from a prompt with nothing echoed, never from an
+  argument or a variable;
+- takes the public key to pin **from the sealed rule key**, opened with the
+  rule passphrase, or makes the rule key pair there and then. It never takes
+  it from a public key file: a file could have been swapped a moment before,
+  and the pin would then be the agent's key for good;
+- is for a test network unless asked otherwise, and never writes over a
+  keystore that exists.
+
+The pin is changed only by making a new keystore.
+
+## 4. Sealing
+
+- scrypt with N = 2^17, r = 8, p = 1 (about 130 MB and 0.3 s a guess on this
+  machine), a random 16-byte salt, then AES-256-GCM with a random nonce. The
+  file's public part (kind, wallet address, creation time) is authenticated
+  with it, so it cannot be edited without the passphrase.
+- The parameters are written in the file and bounded when read: a file asking
+  for less work than the constant, or absurdly more, is refused.
+- A passphrase is at least 14 characters. The agent can copy a sealed file
+  and guess for as long as it likes; length is what that costs. This is a
+  floor, not a promise. `init` says so.
+- A passphrase comes from the terminal and from nowhere else. There is no
+  option, variable or file that supplies one, and none will be added for
+  convenience.
+- A wrong passphrase and a damaged file give the same message, which names
+  the file and nothing from it.
+- The sealed keystore can be copied as a backup. That is an improvement on
+  today, when the only copy of a wallet key is a line in an env file.
+
+`policy create` changes with it (in `packages/cli`, which gains a dependency
+on `@withanchor/signer`): it refuses to run without a terminal, asks for the
+rule passphrase, and refuses a signing key in plain text, naming the command
+that seals an existing one (`policy seal-key`). The existing plain keys under
+`.anchor/` are not touched by any code in this step; sealing them is the
+developer's to do.
+
+## 5. What the signer signs
+
+### The request
+
+```
+POST /v1/sign
+{
+  "network": "eip155:84532",
+  "authorization": { "from", "to", "value", "validAfter", "validBefore", "nonce" },
+  "rule": { "policy": { ... }, "signature": "..." }
+}
+```
+
+The answer is a signature and the wallet's address, or a refusal with a
+reason. `GET /v1/info` gives the wallet's address, the network ids it serves,
+the pinned key's fingerprint and whether the wallet is for real funds. No
+answer of any kind contains key material.
+
+The request carries no signing domain, no type list and no primary type. The
+signer signs one thing: `TransferWithAuthorization` on the token contract of
+a network in `packages/x402/src/networks.ts`, with that list's own name,
+version, chain id and contract. It cannot be asked to sign a permit, a
+message, a transaction or anything for another contract.
+
+### The checks, in order
+
+Every one must pass. The first that fails is the reason given.
+
+1. The request is well formed and small.
+2. The network is on the fixed list, and is of the keystore's kind: a test
+   keystore never signs on a network with real funds, nor the other way
+   round. (This carries over what `refuseOtherWallet` does today.)
+3. `from` is this wallet.
+4. The rule is signed by the **sealed** public key, is not older than a
+   version this signer has already signed under for that rule id, and is in
+   its validity window by the signer's clock. This is `verifyPolicy` from
+   `@withanchor/core`, unchanged.
+5. The rule's asset is the network's token.
+6. `validBefore` is in the future and at most 600 seconds away. A signature
+   is a cheque; this bounds how long one can be held. The constant is in the
+   signer and is not a setting. An authorisation can outlive its rule by at
+   most this long.
+7. The nonce is 32 bytes and this signer has not signed it before. A nonce is
+   signed once, as a payment is sent once (I3).
+8. The hard caps, where funds are real: `checkHardCaps` from
+   `@withanchor/core`, unchanged, counted from the journal.
+9. The rule's limits: `evaluate` from `@withanchor/core`, unchanged, counted
+   from the journal. The recipient is the checksummed form of `to`, compared
+   as exact text, as the engine compares it.
+10. A line for this signature is appended to the journal and flushed to disk.
+    If that fails, nothing is signed.
+11. The signature is made and returned.
+
+Steps 4, 8 and 9 call the same three functions the engine calls. The rule
+and the caps keep one meaning, written once.
+
+Requests are handled one at a time from step 7 to step 10, so two requests
+cannot both pass a total.
+
+### The count
+
+- It counts **signatures given**, not payments completed. A signature that
+  may exist is money that may move.
+- The rule's total is counted by rule id across versions, as the engine
+  counts it. The hard cap total is counted by asset across every network
+  with real funds that the keystore has signed on: one wallet, one total.
+- **A signature is never taken off the count** in this design. A payment
+  that fails after it was signed (the seller did not settle, the
+  authorisation expired unused) stays counted. The signer is therefore
+  stricter than the ledger, never looser. A rule whose total is used up by
+  failures is replaced by signing a rule with a new id. Open decision 2 is
+  whether that is acceptable.
+- Each journal line carries a MAC chained to the line before it, under the
+  key sealed in the keystore. A line that was edited, added or reordered
+  fails the check and the signer does not start. An unfinished last line is
+  a signature that was never given, and is set aside as the ledger sets one
+  aside.
+- One signer process for each keystore, serving every network of its kind.
+  One writer, one count in memory, no lock between processes.
+
+### Start
+
+`signer` asks for the passphrase, opens the keystore, checks the journal, and
+shows what it will hold to: the wallet address, the pinned key's fingerprint,
+the hard caps, and what the journal counts (how many signatures, how much
+under each rule id, when the last was). A journal that is missing where the
+keystore has signed before is said in so many words, and the person must
+confirm before it starts from zero. It then listens and stays in that
+terminal, logging each decision. It is not a service and nothing restarts it:
+a restart needs the person.
+
+It refuses to start under a debugger flag, and its start command passes
+`--disable-sigusr1` so that the inspector cannot be switched on from outside
+by a signal. That closes one easy way into its memory and no others.
+
+### The listener
+
+- Bound to the literal `127.0.0.1`. Not a name, not every interface, not a
+  setting. The port is a setting; the default is 4025.
+- No authentication, by design (section 2).
+- A request with an `Origin` header, a `Host` other than the literal address
+  and port, or a content type other than `application/json` is refused. A
+  web page in the developer's browser can therefore not reach it, by a
+  cross-site request or by DNS rebinding.
+- Another program that takes the port first can only refuse to sign. It has
+  no key.
+
+## 6. How the payment server uses it
+
+All of this is in `packages/mcp`. The engine and the adapter are not changed.
+
+- The adapter already takes its key as an object with an address and one
+  method (`TypedDataSigner`). `connectSigner(url, { network, signedPolicy })`
+  returns such an object. Its method sends the six values and the rule to
+  the signer, and checks that the address that signed is the one it expects.
+- A refusal, an unreachable signer or no answer in time makes that method
+  throw. The adapter already turns that into `declined` ("could not sign the
+  authorisation"), which is correct: the signature never reached this
+  process, so nothing was sent and no money moved. The payment ends
+  `failed`, with the signer's reason. The client gives up on the signer
+  after 5 seconds, well inside the engine's own timeout, so a slow signer is
+  a certain "not sent" and never an `unknown`.
+- Before each payment the server asks the signer for `/v1/info`. If there is
+  no answer, `pay` says `not_paid` with the reason and records nothing. If
+  the fingerprint is not that of `POLICY_PUBLIC_KEY_FILE`, it says so and
+  records nothing. This is what keeps a payment from being authorised and
+  then left without a signer.
+- The server starts without the signer. `quote` needs none. Recovery needs
+  none: it reads the chain, and the paying address is in the ledger.
+- `EVM_PRIVATE_KEY` or `EVM_PRIVATE_KEY_MAINNET` in the server's environment
+  stops it from starting, as being told where the signing key is does today.
+  `walletFromEnv` and `forgetWalletKeys` go. A new setting,
+  `ANCHOR_SIGNER_URL`, must name `127.0.0.1`.
+- The engine still checks the rule against `POLICY_PUBLIC_KEY_FILE`. That
+  check is now an early, readable refusal and nothing more. If the agent
+  swaps the file and signs its own rule, the engine is fooled and the signer
+  is not.
+
+The scripts under `examples/` and `bench/` keep building the adapter with a
+key from `.env`. They show the engine and recovery on a test wallet that no
+rule protects, and say so.
+
+### Invariants
+
+None is touched. I1, I2: a signer refusal is `submitting → failed`, an edge
+that exists. I3: the engine still sends once, and the signer signs a nonce
+once. I4: the intent is on disk before the adapter asks for a signature, as
+it is before the key is used today. I5: recovery is unchanged and does not
+use the signer. I6: unchanged. The nonce prefix is not touched; the signer
+never computes a nonce, it is given one.
+
+## 7. What an agent with the project folder and a shell can still do
+
+Assume the agent runs as the same operating-system user as the developer,
+can read and write the project folder, and can run any command.
+
+**It cannot**, once this is built and the wallet's key exists only in the
+keystore:
+
+- sign a rule, or widen, extend or edit one;
+- have a replaced public key accepted, now or after a restart;
+- get a signature for a recipient, an amount or a total outside a rule
+  signed by the pinned key, or beyond the hard caps;
+- make room in a total by deleting or replacing ledgers;
+- find the wallet key in a file or a variable.
+
+**It still can:**
+
+1. **Spend what the rule allows.** That is what a rule is. It can do so
+   through the `pay` tool or by calling the signer itself and taking the
+   signature to a seller. A direct call is within the rule and is counted,
+   but **leaves no entry in the ledger**: no record of what was bought, no
+   recovery, no delivery. The signer's journal is then the only record.
+2. **Use any rule that is signed and not expired**, not only the one the
+   server was started with. Every such file under `.anchor/` is a live
+   grant. There is no revocation; a rule ends by expiring. On a test network
+   the exposure is the sum of those rules' totals; where funds are real the
+   hard caps bound it.
+3. **Use up the budget or stop payments.** Ask for signatures and throw them
+   away, end the signer, take its port, delete its files. None of this moves
+   money beyond the rule.
+4. **Guess the passphrase offline.** It can read the sealed files. scrypt
+   and the passphrase's length are all that stand in the way.
+5. **Change the code.** The signer's source, `caps.ts`, the network list and
+   `node_modules` are in the project folder. A running signer is not
+   affected. **The next one a person starts from that folder runs whatever
+   is there**, and is handed the passphrase. The same holds for `policy
+   create`. Nothing inside the program can prove the program is unaltered.
+6. **Watch the passphrase being typed**, or arrange to: a keystroke logger,
+   a changed shell profile, a look-alike prompt.
+7. **Read the signer's memory**, where the operating system lets one process
+   of a user read another's.
+8. **Set the count back at the next start.** It can delete the journal, or
+   put back an older copy, which still passes the check. A running signer
+   does not notice or care. The next start shows the count and asks; a
+   person who confirms without reading has reset it.
+9. **Use any other copy of a key.** A wallet whose key is also in `.env` or
+   `.env.mainnet` is not protected by a signer at all.
+10. **Mislead the payment server**: edit its ledger, its settings, the
+    endpoint it reads the chain from. That corrupts the record. It does not
+    produce a signature.
+
+Items 5 to 8 have one answer, and it is not in this package: **run the
+signer as another user, or on another machine, or confine the agent** to a
+container or an account that can reach the signer's port and not its files
+or its process. Then the code the signer starts from, its memory, its
+journal and the terminal it is typed into are out of the agent's reach, and
+what is left is items 1 to 3. On one account, the honest statement is this:
+
+> The rule holds from the moment a person starts the signer until it stops,
+> provided the code it started from was the code they meant and the
+> passphrase was not observed.
+
+That is a real improvement on today, where the rule does not hold at all. It
+is not the same as a control against a hostile program with the developer's
+own account, and the README must not say it is.
+
+## 8. Interface changes
+
+### `packages/core`: none
+
+No exported type, option or function changes. The signer calls
+`verifyPolicy`, `evaluate`, `checkHardCaps` and `canonical` as they are. The
+engine is not changed.
+
+Considered and not proposed:
+
+- *Narrowing the `existing` parameter of `evaluate` and `checkHardCaps`* to
+  the three fields they read. It would spare the signer from filling in
+  four fields of `Payment` that mean nothing in a journal. Type only, but a
+  change to an exported signature, and the shim is ten lines.
+- *A hook for the engine to ask the signer before it authorises*, so that an
+  unreachable signer gives the state `rejected`. The engine's authorisation
+  step is deliberately one step with nothing waited for inside it. The
+  server's own check before the payment gives `not_paid` without touching
+  that. Open decision 5.
+- *A `network` field on `Policy`.* A rule does not say which network or
+  wallet it is for. Sealing the rule's public key with the wallet key
+  answers this without a change: a rule signed by that key is for that
+  wallet. One rule key for each keystore is what `init` sets up.
+
+### `packages/x402`: none
+
+`TypedDataSigner` was written so that the key need not be in the process,
+and it is enough. `networkWithId` and `AUTHORIZATION_TYPES` are already
+exported and are what the signer needs.
+
+### Elsewhere, for completeness
+
+| Package | Change |
+|---|---|
+| `packages/signer` | New |
+| `packages/mcp` | `config.ts`: the two wallet variables stop the server; `walletFromEnv` and `forgetWalletKeys` removed; `ANCHOR_SIGNER_URL` added. `serve.ts`, `service.ts`: built with the client; the check before each payment |
+| `packages/cli` | `policy create` needs a terminal and a sealed key, and becomes asynchronous; `policy seal-key` added; depends on `@withanchor/signer` |
+| `package.json` | `npm run signer`, with `--disable-sigusr1` |
+
+## 9. Out of scope
+
+- **An agent that can read the signer's memory**, or that has administrator
+  or root rights, or that has altered the developer's shell or keyboard.
+- **Proving the signer's code is unaltered.** No signed releases, no
+  self-check. The answer is where it runs (section 7).
+- **Setting up another user, a container or a second machine.** Described,
+  not automated.
+- **Hardware wallets, an operating-system keychain, a TPM, a remote key
+  service.** The keystore is a file and a passphrase.
+- **Moving the real-funds wallet behind the signer.** This plan uses no real
+  funds and does not open `.env.mainnet`. After 6.3 the server holds no key
+  on any network, so a real-funds payment needs that key sealed in a
+  keystore first. That is the developer's to do by hand, with a backup
+  made first, and the project's standing rule that names the one place the
+  real-funds key is loaded would need rewording. Open decision 3.
+- **Taking a failed payment off the count.** It needs the signer to read the
+  chain, which means a network connection and an endpoint to trust in the
+  process that holds the key.
+- **Rebuilding the count from the chain** after a journal is lost. The chain
+  is the one record nobody can delete, and this is the right long-term
+  answer to item 8. Not in this step.
+- **Comparing the journal with a ledger**, to list signatures that no
+  payment accounts for.
+- **Revoking a rule**, and rule fields for a network, a wallet or a
+  resource.
+- **Authentication or encryption between server and signer**, and a signer
+  on another host.
+- **Approving single payments at the terminal.** Task 8.4 (`approveAbove`)
+  needs a person at a terminal, and the signer's terminal is the natural
+  place. Not here.
+- **More than one wallet for each signer, and anything but EIP-3009.**
+
+## 10. Tests
+
+The plan's list for 6.2, and what each rests on:
+
+| Test | Rests on |
+|---|---|
+| Wrong recipient refused | Check 9 |
+| Amount above the rule refused | Check 9 |
+| Expired rule refused | Check 4 |
+| Rule signed by another key refused | Check 4, against the sealed key |
+| Swapped public key file has no effect on a running signer | The signer reads no public key file. Tested running **and after a restart** |
+| Total holds after the ledger is deleted | The journal; the signer never reads a ledger |
+| Hard caps hold whatever the rule says | Check 8. Refusals only: no test signs anything on a network with real funds. That the caps allow a small payment there is tested on `decide`, which signs nothing |
+| No terminal means no start | `main.ts` run as a real process with its input piped |
+| The key never appears in logs or errors | Every output, answer and journal line of a run through each refusal and a forced internal error is searched for the key and the passphrase |
+
+Added: an authorisation valid for too long; a network not on the list; a
+test keystore asked for a real-funds network; `from` that is not the wallet;
+a nonce asked for twice; a request with an `Origin` or a foreign `Host`; the
+count is on disk before the signature exists (the process is ended between
+the two); an edited journal line stops the start; a wrong passphrase; a
+sealed file asking for too little work.
+
+What tests cannot cover: typing a passphrase at a real terminal with nothing
+echoed. Tests inject the prompt. The real one is exercised by hand in 6.5.
+
+**6.5 needs the developer at the keyboard.** The signer's wallet must be
+made, its passphrases chosen and the signer started by a person. If the
+agent doing the work chose the passphrase, the run would show nothing. The
+new wallet also needs test USDC on Base Sepolia before it can pay.
+
+## 11. Decisions
+
+These were the open questions. Each was approved as recommended.
+
+1. **Interface changes: none in `packages/core`, none in `packages/x402`.**
+   None of the three considered in section 8 is taken up.
+2. **A signature is counted for ever**, including one whose payment failed.
+   Recommended: yes for this step. The other way is a signer that reads the
+   chain.
+3. **After 6.3 the payment server holds no key on any network.** Until the
+   developer seals the real-funds key in a keystore by hand, no real-funds
+   payment can be made. Recommended: yes. The other way keeps the key in
+   the server's environment for those networks, which leaves the larger
+   risk on the unprotected path.
+4. **A wallet key in the payment server's environment stops it from
+   starting.** The server then needs an env file without the key, and the
+   repository's own live scripts keep theirs in `.env`. Recommended: yes.
+   The other way is to ignore the variable.
+5. **An unreachable signer gives `not_paid`** (nothing recorded) or, if it
+   goes away between the check and the signature, `failed`. The plan's test
+   says "rejected". Recommended: read that as "refused before anything is
+   sent" and keep the engine unchanged.
+6. **The signer's files live outside the project folder by default.**
+   Recommended: yes.
+7. **Passphrase floor of 14 characters, authorisations at most 600 seconds,
+   port 4025, HTTP on 127.0.0.1** and not a named pipe or socket. These are
+   choices made here and easy to change now.

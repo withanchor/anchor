@@ -4318,3 +4318,104 @@ No exported type or option that was already there changed, and
   `eip155:84532`, not a name such as `base-sepolia`. The command line
   package does not know the x402 package's names.
 - **The whole file is read into memory.**
+
+## 2026-12-06 — Step 6.1: the design of a separate signer
+
+Until now the signed rule has been a record of intent and not a control.
+The wallet key, the rule's signing key and the public key the rule is
+checked against all sit in the folder the agent works in, and the totals
+are counted from ledger files it can delete. Step 6 changes that. This
+entry is its first task: a design, written down and approved before any
+code. Nothing was built.
+
+The design is `docs/signer.md`. The developer approved it as written, with
+every open decision taken as recommended.
+
+**What it proposes, in short**
+
+A second process, the signer, holds the wallet key. A person starts it at a
+terminal and types a passphrase. The payment server holds no key and asks
+the signer for each signature over 127.0.0.1. The signer is sent six values
+and the signed rule. It checks the rule against a public key sealed in its
+keystore, checks the recipient, the limits, the totals and the hard caps,
+writes the signature to its own count, and only then signs.
+
+**Where the plan's starting point was changed**
+
+| Starting point | Change |
+|---|---|
+| The rule's public key is pinned when the signer starts | Pinned when the keystore is made, and sealed inside it. A key read from a file at each start is only as good as the file at that moment, and the agent can end the signer to force a start |
+| The signer checks the payment's details and signs | It does not sign what it is sent. It builds the one message it ever signs, with the token's signing domain from its own network list. It also checks the paying address, the network, how long the authorisation lives and that the nonce is new |
+| The keys are passphrase-protected | With scrypt and AES-256-GCM, not Node's encrypted PEM |
+| It refuses to start without a terminal | Kept, and described as what it is: a tripwire. A program with a shell can make a pseudo-terminal. The passphrase is the control |
+| It keeps its own append-only count | It counts signatures, before it makes them, and each line is authenticated. What deleting the count does is stated: nothing to a running signer, and at the next start a person has to notice |
+
+**Three things checked before writing it down**
+
+- Node's encrypted PEM (`export` with a `cipher` and a `passphrase`) derives
+  its key with PBKDF2 at 2048 rounds. An exported test key was parsed to see
+  it. That is too cheap for a file the agent can read.
+- scrypt at N = 2^17, r = 8, p = 1 takes about 0.3 s on this machine and
+  needs the memory limit raised above Node's default.
+- Node has `--disable-sigusr1`, which stops the inspector from being
+  switched on in a running process by a signal.
+
+**No interface changes**
+
+The plan asks for every interface change in `packages/core` and
+`packages/x402`. There are none. The adapter has always taken its key as an
+object with an address and one method, so that the key need not be in the
+process, and an object that asks the signer fits it. The signer calls
+`verifyPolicy`, `evaluate` and `checkHardCaps` as they are, so the rule and
+the caps keep one meaning, written once. Three changes were considered and
+left out; the document says which and why.
+
+**What it does not do, which the document says at length**
+
+- The signer's own code is in the folder the agent can write. A running
+  signer is not affected. The next one a person starts runs whatever is
+  there, and is handed the passphrase.
+- On one user account the agent can still watch the passphrase being typed,
+  read the signer's memory where the operating system allows it, and put an
+  old count back before the next start. The answer to all of these is where
+  the signer runs: another user, another machine, or a confined agent. That
+  is described and not built.
+- A direct call to the signer stays within the rule and is counted, and
+  leaves no entry in the ledger.
+- Any rule that is signed and not expired is a live grant, not only the one
+  the server was started with.
+- A wallet whose key is also in a plain file is not protected at all.
+
+The sentence the README will have to carry: the rule holds from the moment
+a person starts the signer until it stops, provided the code it started
+from was the code they meant and the passphrase was not observed.
+
+**Decisions taken**
+
+| Question | Decision |
+|---|---|
+| Interface changes in the core and the adapter | None |
+| A signature whose payment failed | Stays counted for ever. The signer is stricter than the ledger, never looser |
+| Real funds | After 6.3 the payment server holds no key on any network. No real-funds payment is possible until the developer seals that key in a keystore by hand, outside this plan |
+| A wallet key in the payment server's environment | Stops it from starting |
+| An unreachable signer | `not_paid`, nothing recorded; `failed` if it goes away between the check and the signature. The engine is not changed to make it `rejected` |
+| The signer's files | Outside the project folder by default |
+| Constants | A passphrase of at least 14 characters, an authorisation of at most 600 seconds, port 4025, HTTP on 127.0.0.1 |
+
+**What surprised me**
+
+- That nothing in the core or the adapter has to change. The seam was
+  already there.
+- How much of the protection is not cryptography. The sealed files and the
+  checks are the easy part. Whether the agent can change the program before
+  a person runs it is decided by where the program lives.
+- That pinning a key "at start" is weaker than it sounds when the other
+  side can cause a start.
+
+**Limits, stated plainly**
+
+- **A design, not a result.** Nothing here has been built or run.
+- **The live run in 6.5 needs the developer at the keyboard.** If the agent
+  doing the work chose the passphrase, the run would show nothing.
+- **Typing a passphrase at a real terminal cannot be tested by the suite.**
+  Tests will inject the prompt.
