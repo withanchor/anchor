@@ -28,7 +28,10 @@
  * it returns (I4), so the log survives a crash at any point.
  *
  * A line and its line ending are written together, and an append returns
- * only after both are flushed. So the only thing a crash can leave behind is
+ * only after every byte of both is written and flushed: a write the disk
+ * took only part of is carried on until it is whole, and if it cannot be,
+ * the append throws and this ledger object writes nothing more. So the only
+ * thing a crash or a failed write can leave behind is
  * a last line with no line ending, and such a line is one whose append never
  * returned: whatever that event guards never started. The provider is called
  * only after the `submitting` line and its ending are on disk (I4), so no
@@ -176,6 +179,12 @@ export class Ledger {
   readonly network?: Network;
   /** The network id found in the file, if the file has a binding. */
   private boundTo?: string;
+  /**
+   * Set when a write to the file failed part-way. What the file holds is
+   * then no longer what this object holds, and it writes nothing more. The
+   * way out is to open the ledger again, which reads the file as it is.
+   */
+  private broken?: string;
 
   /**
    * Open the ledger at `path`, creating it if need be. Give the `network` the
@@ -223,8 +232,7 @@ export class Ledger {
     this.fd = openSync(path, 'a');
     if (network && this.boundTo === undefined) {
       const binding: LedgerBinding = { seq: this.seq + 1, at: new Date().toISOString(), ledger: { network: network.id } };
-      writeSync(this.fd, JSON.stringify(binding) + '\n');
-      fsyncSync(this.fd);
+      this.writeLine(this.fd, JSON.stringify(binding));
       this.seq = binding.seq;
       this.boundTo = network.id;
     }
@@ -399,6 +407,31 @@ export class Ledger {
     payment.history.push(event);
   }
 
+  /**
+   * Put one line and its line ending on disk, all of it, and flush it. It
+   * returns only when that is done (I4). A write may take fewer bytes than
+   * it was given and say so only in the count it returns, so the count is
+   * checked and the rest written. If any of it fails, part of a line may be
+   * on disk: this object is marked broken, and the error goes to the caller.
+   */
+  private writeLine(fd: number, line: string): void {
+    if (this.broken !== undefined) throw new Error(this.broken);
+    const data = Buffer.from(line + '\n', 'utf8');
+    try {
+      let done = 0;
+      while (done < data.length) {
+        const wrote = writeSync(fd, data, done, data.length - done);
+        if (!(wrote > 0)) throw new Error('the disk took none of it');
+        done += wrote;
+      }
+      fsyncSync(fd);
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      this.broken = `ledger ${this.path}: an earlier write failed part-way (${why}). This process writes nothing more to it; open the ledger again`;
+      throw error;
+    }
+  }
+
   /** Validate, write, flush, then update memory. Returns only once durable. */
   private append(partial: Omit<LedgerEvent, 'seq' | 'at'>): LedgerEvent {
     const event: LedgerEvent = { seq: this.seq + 1, at: new Date().toISOString(), ...partial };
@@ -413,8 +446,7 @@ export class Ledger {
       }
     }
     if (this.fd === undefined) throw new Error(`ledger: ${this.path} was opened for reading only`);
-    writeSync(this.fd, JSON.stringify(event) + '\n');
-    fsyncSync(this.fd);
+    this.writeLine(this.fd, JSON.stringify(event));
     this.apply(event);
     this.seq = event.seq;
     return event;

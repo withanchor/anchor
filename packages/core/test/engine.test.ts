@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -581,6 +582,81 @@ test('ledger: an open that is refused removes nothing, even with an unfinished l
   assert.throws(() => new Ledger(path), /must be opened with that network/);
   assert.equal(readFileSync(path, 'utf8'), before);
   assert.equal(existsSync(path + TORN_SUFFIX), false);
+});
+
+/**
+ * Run `body` with a disk that takes only the first half of the line that
+ * records the intent, and says so only by the count it returns, as a write
+ * may. With `thenFull`, every write after that fails: the disk is full.
+ */
+async function withShortWrite(thenFull: boolean, body: () => Promise<void>): Promise<void> {
+  const fs = createRequire(import.meta.url)('node:fs') as typeof import('node:fs');
+  const real = fs.writeSync;
+  let shortened = false;
+  const short = (fd: number, data: string | Uint8Array, offset?: number, length?: number): number => {
+    const all = typeof data === 'string' ? Buffer.from(data, 'utf8') : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+    const from = typeof data === 'string' ? 0 : (offset ?? 0);
+    const chunk = all.subarray(from, typeof data === 'string' || length === undefined ? all.length : from + length);
+    if (shortened && thenFull) throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+    if (!shortened && chunk.includes('"to":"submitting"')) {
+      shortened = true;
+      return real(fd, chunk, 0, Math.floor(chunk.length / 2));
+    }
+    return real(fd, chunk, 0, chunk.length);
+  };
+  fs.writeSync = short as typeof fs.writeSync;
+  syncBuiltinESMExports();
+  try {
+    await body();
+  } finally {
+    fs.writeSync = real;
+    syncBuiltinESMExports();
+  }
+  assert.equal(shortened, true, 'the short write never happened: the test did not test anything');
+}
+
+test('ledger: a line the disk took only part of is finished before the append returns', async () => {
+  const { engine, ledger, provider, path } = setup();
+  await withShortWrite(false, async () => {
+    const { payment } = await engine.pay(request(), signed());
+    assert.equal(payment.state, 'completed');
+  });
+  assert.equal(provider.submitCalls, 1);
+  ledger.close();
+  wellFormed(path);
+  const again = new Ledger(path);
+  assert.deepEqual(again.all().map((p) => [p.state, p.submissions]), [['completed', 1]]);
+  again.close();
+  assert.equal(existsSync(path + TORN_SUFFIX), false);
+});
+
+test('ledger: an append that cannot put its whole line on disk does not return, so the provider is never called (I4)', async () => {
+  const { engine, ledger, provider, path } = setup();
+  await withShortWrite(true, async () => {
+    await assert.rejects(engine.pay(request({ idempotencyKey: 'k' }), signed()), /ENOSPC/);
+    // Half an intent is on disk, and nothing was sent.
+    assert.equal(provider.submitCalls, 0, 'the provider was called with the intent only partly on disk');
+  });
+  assert.ok(!readFileSync(path, 'utf8').endsWith('\n'));
+
+  // This ledger object no longer knows what its file holds. It writes nothing more, even with the disk working again.
+  const before = readFileSync(path, 'utf8');
+  assert.throws(() => ledger.create('another', request()), /writes nothing more/);
+  await assert.rejects(engine.pay(request(), signed()), /writes nothing more/);
+  assert.equal(readFileSync(path, 'utf8'), before);
+  assert.equal(provider.submitCalls, 0);
+  ledger.close();
+
+  // Starting again: the half line is moved aside, and the payment is one that was never submitted.
+  const again = new Ledger(path);
+  const payment = again.findByKey('k')!;
+  assert.equal(payment.state, 'authorized');
+  assert.equal(payment.submissions, 0);
+  assert.equal(keptAside(path).length, 1);
+  assert.match(keptAside(path)[0]!.text, /^\{"seq":\d+,/, 'the half line, as it was');
+  assert.throws(() => JSON.parse(keptAside(path)[0]!.text));
+  again.close();
+  wellFormed(path);
 });
 
 test('ledger: refuses a log in which a payment was submitted twice', () => {
