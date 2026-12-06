@@ -27,12 +27,37 @@
  * Storage is one JSON object per line. Every append is flushed to disk before
  * it returns (I4), so the log survives a crash at any point.
  *
+ * A line and its line ending are written together, and an append returns
+ * only after both are flushed. So the only thing a crash can leave behind is
+ * a last line with no line ending, and such a line is one whose append never
+ * returned: whatever that event guards never started. The provider is called
+ * only after the `submitting` line and its ending are on disk (I4), so no
+ * payment that was sent can be in such a line.
+ *
+ * When a ledger is opened for writing and the file does not end with a line
+ * ending, what follows the last one is not an event. It is copied, as it is,
+ * to a file beside the ledger (the ledger's path with `.torn` added) for
+ * whoever wants to know what it said, and then cut off the ledger, before
+ * anything is written. This is the one time bytes leave the file, and they
+ * are kept. Were the line left in place, the next one would be written onto
+ * the end of it and be lost with it.
+ *
+ * Someone who only reads the ledger moves nothing. To a reader a last line
+ * with no line ending is one its writer has not finished: if it cannot be
+ * read yet it is passed over, and if all of it is there it is read.
+ *
+ * Any other line that cannot be read is damage, and nobody can say what it
+ * held. A ledger with such a line does not open, for writing or for reading.
+ *
  * A ledger has one writer. Anything else that needs to know what a ledger
  * holds uses `Ledger.read`, which opens nothing for writing.
  */
-import { closeSync, existsSync, fsyncSync, openSync, readFileSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, openSync, readFileSync, writeSync } from 'node:fs';
 import { assertNetwork, LedgerNetworkMismatch, type Network } from './network.ts';
 import { assertTransition, type Source, type State } from './state.ts';
+
+/** Added to a ledger's path: the file beside it where its unfinished last lines are kept once they are taken out. */
+export const TORN_SUFFIX = '.torn';
 
 export interface PaymentRequest {
   idempotencyKey: string;
@@ -161,11 +186,17 @@ export class Ledger {
   constructor(path: string, network?: Network, mode: 'write' | 'read' = 'write') {
     this.path = path;
     if (network) assertNetwork(network);
+    // For a writer: what follows the last line ending, if anything, and where it starts.
+    let unfinished: Buffer | undefined;
+    let wholeLines = 0;
     if (mode === 'read') {
       const text = Ledger.textOf(path);
       if (text !== undefined) this.replay(text, true);
     } else if (existsSync(path)) {
-      this.replay(readFileSync(path, 'utf8'), false);
+      const data = readFileSync(path);
+      wholeLines = data.lastIndexOf(0x0a) + 1;
+      if (wholeLines < data.length) unfinished = data.subarray(wholeLines);
+      this.replay(data.toString('utf8'), false);
     }
 
     if (network) {
@@ -188,6 +219,7 @@ export class Ledger {
       this.fd = undefined;
       return;
     }
+    if (unfinished) Ledger.moveAside(path, wholeLines, unfinished);
     this.fd = openSync(path, 'a');
     if (network && this.boundTo === undefined) {
       const binding: LedgerBinding = { seq: this.seq + 1, at: new Date().toISOString(), ledger: { network: network.id } };
@@ -210,12 +242,54 @@ export class Ledger {
    * Whoever reads a ledger this way is going to count what it holds, so
    * nothing here is guessed. Only a file that is not there holds nothing: a
    * path that cannot be examined throws. A line that cannot be read throws
-   * too, unless it is the last one, which is a line its writer has not
-   * finished: the payment it belongs to has gone no further than the lines
-   * before it say.
+   * too, unless it is a last line with no line ending, which is a line its
+   * writer has not finished: the payment it belongs to has gone no further
+   * than the lines before it say. A reader leaves that line where it is.
    */
   static read(path: string, network: Network): Payment[] {
     return new Ledger(path, network, 'read').all();
+  }
+
+  /**
+   * Take the unfinished last line out of the ledger at `path`: first copy it
+   * to the file beside the ledger and flush that, then cut it off the ledger
+   * and flush that. In that order, so that at no moment is it in neither. If
+   * the copy cannot be made, nothing is cut and the ledger does not open. A
+   * crash between the two leaves it in both, and the next opening copies it
+   * again: twice in the side file is harmless.
+   *
+   * The side file is one JSON object per line: when it was moved, where in
+   * the ledger it began, how many bytes, and the text. It is never read by
+   * the ledger. It holds whatever the line held, so it is as private as the
+   * ledger is.
+   */
+  private static moveAside(path: string, offset: number, unfinished: Buffer): void {
+    const text = unfinished.toString('utf8');
+    const record = Buffer.from(
+      JSON.stringify({
+        at: new Date().toISOString(),
+        offset,
+        bytes: unfinished.length,
+        text,
+        // Only when the text is not the bytes exactly, as when the cut fell inside a character.
+        ...(Buffer.from(text, 'utf8').equals(unfinished) ? {} : { base64: unfinished.toString('base64') }),
+      }) + '\n',
+    );
+    const side = openSync(path + TORN_SUFFIX, 'a');
+    try {
+      if (writeSync(side, record) !== record.length) throw new Error(`ledger ${path}: its unfinished last line could not be copied to ${path + TORN_SUFFIX}, so it was not removed`);
+      fsyncSync(side);
+    } finally {
+      closeSync(side);
+    }
+    const ledger = openSync(path, 'r+');
+    try {
+      if (fstatSync(ledger).size !== offset + unfinished.length) throw new Error(`ledger ${path} changed while it was being opened: it has another writer`);
+      ftruncateSync(ledger, offset);
+      fsyncSync(ledger);
+    } finally {
+      closeSync(ledger);
+    }
   }
 
   /** The text of the file at `path`, for a reader. Undefined only when there is no such file. */
@@ -230,23 +304,27 @@ export class Ledger {
   }
 
   /**
-   * Rebuild state from disk, re-checking every transition as it goes.
-   * `strict` is for a reader, who must not pass over a line it cannot read.
+   * Rebuild state from disk, re-checking every transition as it goes. What
+   * follows the last line ending is not a whole line: a writer never takes
+   * it for an event, and a reader does only if all of it is there (`asReader`).
+   * The rules are at the top of this file.
    */
-  private replay(text: string, strict: boolean): void {
+  private replay(text: string, asReader: boolean): void {
     const lines = text.split('\n');
-    let last = lines.length - 1;
-    while (last >= 0 && !lines[last]!.trim()) last -= 1;
+    // Everything before the last line ending is a whole line. What follows it, if anything, is not.
+    const tail = lines.length - 1;
     for (const [index, line] of lines.entries()) {
       if (!line.trim()) continue;
+      if (index === tail && !asReader) continue;
       let event: LedgerEvent | LedgerBinding;
       try {
         event = JSON.parse(line) as LedgerEvent | LedgerBinding;
       } catch {
+        if (index !== tail) {
+          throw new Error(`ledger ${this.path}: line ${index + 1} cannot be read, and it is not a line left unfinished at the end. What the file holds is not known`);
+        }
         // A torn final line means the process died mid-write. That event never
         // returned to the caller, so the action it guards never started.
-        // Anywhere else, a reader cannot know what the line said.
-        if (strict && index !== last) throw new Error(`ledger ${this.path}: line ${index + 1} cannot be read, so what the file holds cannot be counted`);
         continue;
       }
       if (typeof event === 'object' && event !== null && 'ledger' in event) {

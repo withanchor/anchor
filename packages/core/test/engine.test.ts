@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
-import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -15,6 +15,7 @@ import {
   paidNotDelivered,
   signPolicy,
   TERMINAL,
+  TORN_SUFFIX,
   TRANSITIONS,
   type PaymentRequest,
   type Policy,
@@ -378,6 +379,208 @@ test('ledger: a torn final line from a crash mid-write is ignored', async () => 
   appendFileSync(path, '{"seq":99,"paymentId":"' + payment.id + '","from":"comple');
   const reopened = new Ledger(path);
   assert.equal(reopened.get(payment.id)!.state, 'completed');
+});
+
+/** Every line of the file parses, and the file ends with a line ending. */
+const wellFormed = (path: string) => {
+  const text = readFileSync(path, 'utf8');
+  assert.ok(text.endsWith('\n'), 'the file does not end with a line ending');
+  for (const line of text.split('\n').filter(Boolean)) JSON.parse(line);
+};
+
+/** What was taken out of a ledger and kept beside it: one record for each unfinished line. */
+const keptAside = (path: string): Array<{ at: string; offset: number; bytes: number; text: string }> =>
+  existsSync(path + TORN_SUFFIX)
+    ? readFileSync(path + TORN_SUFFIX, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line))
+    : [];
+
+test('ledger: a line left unfinished by a crash is moved aside when the ledger is next opened for writing, and what is written next is not lost', async () => {
+  const first = setup();
+  const { payment } = await first.engine.pay(request(), signed());
+  first.ledger.close();
+  const whole = readFileSync(first.path, 'utf8');
+  const torn = '{"seq":99,"at":"2026-12-03T00:00:00Z","paymentId":"' + payment.id + '","from":"comple';
+  appendFileSync(first.path, torn); // the writer died here
+
+  // Someone who only reads it changes nothing, and sees what the whole lines say.
+  assert.deepEqual(Ledger.read(first.path, { id: 'test:practice', realFunds: false }).map((p) => p.state), ['completed']);
+  assert.equal(readFileSync(first.path, 'utf8'), whole + torn);
+  assert.equal(existsSync(first.path + TORN_SUFFIX), false, 'a reader moves nothing');
+
+  // The writer starts again. The unfinished line never was an event. It is
+  // out of the ledger before anything is written after it, and kept beside
+  // the ledger, as it was, for whoever wants to know what it said.
+  const second = setup(first.path);
+  assert.equal(readFileSync(first.path, 'utf8'), whole);
+  const aside = keptAside(first.path);
+  assert.equal(aside.length, 1);
+  assert.equal(aside[0]!.text, torn);
+  assert.equal(aside[0]!.offset, Buffer.byteLength(whole), 'where in the ledger it was');
+  assert.equal(aside[0]!.bytes, Buffer.byteLength(torn));
+  assert.ok(!Number.isNaN(Date.parse(aside[0]!.at)));
+  assert.equal(second.ledger.get(payment.id)!.state, 'completed');
+  const next = await second.engine.pay(request(), signed());
+  assert.equal(next.payment.state, 'completed');
+  second.ledger.close();
+  wellFormed(first.path);
+
+  // And a third start finds both payments as they were left.
+  const third = new Ledger(first.path);
+  assert.deepEqual(third.all().map((p) => [p.state, p.submissions]), [['completed', 1], ['completed', 1]]);
+  assert.equal(third.get(next.payment.id)!.history.length, next.payment.history.length);
+  third.close();
+  assert.equal(keptAside(first.path).length, 1, 'starting again with nothing unfinished keeps nothing more');
+
+  // A second crash, later: its line is kept after the first one's, not in place of it.
+  const tornAgain = '{"seq":100,"at":"2026-12-04';
+  appendFileSync(first.path, tornAgain);
+  new Ledger(first.path).close();
+  assert.deepEqual(keptAside(first.path).map((kept) => kept.text), [torn, tornAgain]);
+  wellFormed(first.path);
+});
+
+test('ledger: an unfinished line is moved aside at every point it can be cut, and the first event written after it survives', () => {
+  const event = { seq: 3, at: '2026-12-03T00:00:00Z', paymentId: 'p1', from: 'created', to: 'authorized', source: 'reported' };
+  const line = JSON.stringify(event);
+  // The last cut is the whole line without its line ending: see the next test.
+  for (let cut = 1; cut <= line.length; cut++) {
+    const path = join(mkdtempSync(join(tmpdir(), 'engine-')), 'cut.ledger.jsonl');
+    const ledger = new Ledger(path);
+    ledger.create('p1', request());
+    ledger.close();
+    const whole = readFileSync(path, 'utf8');
+    appendFileSync(path, line.slice(0, cut));
+
+    const again = new Ledger(path);
+    assert.equal(readFileSync(path, 'utf8'), whole, `cut at ${cut}`);
+    assert.deepEqual(keptAside(path).map((kept) => kept.text), [line.slice(0, cut)], `cut at ${cut}`);
+    assert.equal(again.get('p1')!.state, 'created', `cut at ${cut}: the unfinished event did not happen`);
+    again.transition('p1', 'authorized', 'reported', { policyId: 'pol', policyVersion: 1 });
+    again.close();
+
+    const after = new Ledger(path);
+    assert.equal(after.get('p1')!.state, 'authorized', `cut at ${cut}: the event written after the unfinished line was lost`);
+    after.close();
+    wellFormed(path);
+  }
+});
+
+test('ledger: a last line with no line ending is not an event, even when all of it is there', () => {
+  // A line and its ending are written together, and `append` returns only
+  // after both are flushed. A line with no ending is one whose writer never
+  // got that far, so nothing it guards had started. It is moved aside like
+  // any other, and what is written next starts a line of its own.
+  const path = join(mkdtempSync(join(tmpdir(), 'engine-')), 'no-ending.ledger.jsonl');
+  const ledger = new Ledger(path);
+  ledger.create('p1', request());
+  ledger.transition('p1', 'authorized', 'reported', { policyId: 'pol', policyVersion: 1 });
+  ledger.transition('p1', 'submitting', 'reported', { provider: 'mock' });
+  ledger.close();
+  const lines = readFileSync(path, 'utf8').split('\n').filter(Boolean);
+  writeFileSync(path, lines.join('\n')); // the submitting line is whole, and has no ending
+
+  const again = new Ledger(path);
+  assert.equal(again.get('p1')!.state, 'authorized');
+  assert.equal(again.get('p1')!.submissions, 0, 'it was never submitted: the provider is called only after that line and its ending are on disk');
+  assert.deepEqual(keptAside(path).map((kept) => kept.text), [lines.at(-1)]);
+  assert.equal(readFileSync(path, 'utf8'), lines.slice(0, -1).join('\n') + '\n');
+  again.transition('p1', 'submitting', 'reported', { provider: 'mock' });
+  again.close();
+  wellFormed(path);
+
+  const after = new Ledger(path);
+  assert.equal(after.get('p1')!.state, 'submitting');
+  assert.equal(after.get('p1')!.submissions, 1, 'once, not twice (I3)');
+  after.close();
+});
+
+test('ledger: moving an unfinished line aside cannot hide a payment that was sent', async () => {
+  // A payment the provider was called for has its `submitting` line whole on
+  // disk (I4). Whatever is unfinished after it, that line stays, and the
+  // payment is still one that recovery must ask about.
+  const first = setup();
+  first.provider.fault = 'timeout_after_execute';
+  const { payment } = await first.engine.pay(request(), signed());
+  assert.equal(payment.state, 'unknown');
+  assert.equal(first.provider.submitCalls, 1);
+  first.ledger.close();
+  const text = readFileSync(first.path, 'utf8');
+  const lines = text.split('\n').filter(Boolean);
+  const submitting = lines.findIndex((line) => JSON.parse(line).to === 'submitting');
+  assert.ok(submitting >= 0);
+
+  // Every way the file can end after that line was written: nothing more, part of the next line, all of it without its ending.
+  const upTo = lines.slice(0, submitting + 1).join('\n') + '\n';
+  const next = lines[submitting + 1]!;
+  for (const tail of ['', next.slice(0, 1), next.slice(0, Math.floor(next.length / 2)), next]) {
+    const path = join(mkdtempSync(join(tmpdir(), 'engine-')), 'sent.ledger.jsonl');
+    writeFileSync(path, upTo + tail);
+    const ledger = new Ledger(path);
+    const found = ledger.get(payment.id)!;
+    assert.equal(found.state, 'submitting', `tail of ${tail.length} characters`);
+    assert.equal(found.submissions, 1);
+    assert.equal(readFileSync(path, 'utf8'), upTo);
+    ledger.close();
+  }
+});
+
+test('ledger: a line that cannot be read, and is not an unfinished last line, stops the ledger from opening', () => {
+  const build = () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'engine-')), 'damaged.ledger.jsonl');
+    const ledger = new Ledger(path);
+    for (const id of ['p1', 'p2']) {
+      ledger.create(id, request());
+      ledger.transition(id, 'authorized', 'reported', { policyId: 'pol', policyVersion: 1 });
+      ledger.transition(id, 'submitting', 'reported', { provider: 'mock' });
+      ledger.transition(id, 'completed', 'verified', { providerRef: '0xref' });
+    }
+    ledger.close();
+    return { path, lines: readFileSync(path, 'utf8').split('\n').filter(Boolean) };
+  };
+  const refused = (path: string, why: string) => {
+    const before = readFileSync(path, 'utf8');
+    assert.throws(() => new Ledger(path), /cannot be read/, `opened for writing: ${why}`);
+    assert.throws(() => Ledger.read(path, { id: 'test:practice', realFunds: false }), /cannot be read/, `read: ${why}`);
+    assert.equal(readFileSync(path, 'utf8'), before, `the refusal changed the file: ${why}`);
+    assert.equal(existsSync(path + TORN_SUFFIX), false, `the refusal moved something aside: ${why}`);
+  };
+
+  // In the middle: the three lines that took the last payment from recorded to completed.
+  // Passed over, they would leave a paid payment looking as if it had never been authorised.
+  const middle = build();
+  writeFileSync(middle.path, [...middle.lines.slice(0, 5), '#', '#', '#'].join('\n') + '\n');
+  refused(middle.path, 'three damaged lines');
+  for (const index of [0, 1, 4]) {
+    const one = build();
+    writeFileSync(one.path, one.lines.map((line, i) => (i === index ? line.slice(0, 20) : line)).join('\n') + '\n');
+    refused(one.path, `line ${index + 1} cut short`);
+  }
+
+  // At the end, with its line ending: a crash cannot leave that, since a line and its ending are written together.
+  const last = build();
+  writeFileSync(last.path, [...last.lines.slice(0, -1), last.lines.at(-1)!.slice(0, 20)].join('\n') + '\n');
+  refused(last.path, 'a last line that is ended and cannot be read');
+
+  // What the old way of starting again left behind: an unfinished line with the next event written onto the end of it.
+  const merged = build();
+  writeFileSync(merged.path, [...merged.lines.slice(0, -1), '{"seq":8,"at":"2026' + merged.lines.at(-1)!].join('\n') + '\n');
+  refused(merged.path, 'two lines run together');
+});
+
+test('ledger: an open that is refused removes nothing, even with an unfinished line at the end', () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'engine-')), 'bound.ledger.jsonl');
+  const ledger = new Ledger(path, { id: 'test:one', realFunds: false });
+  ledger.create('p1', request());
+  ledger.close();
+  appendFileSync(path, '{"seq":3,"at":"2026');
+  const before = readFileSync(path, 'utf8');
+  assert.throws(() => new Ledger(path, { id: 'test:two', realFunds: false }), /belongs to the network test:one/);
+  assert.throws(() => new Ledger(path), /must be opened with that network/);
+  assert.equal(readFileSync(path, 'utf8'), before);
+  assert.equal(existsSync(path + TORN_SUFFIX), false);
 });
 
 test('ledger: refuses a log in which a payment was submitted twice', () => {

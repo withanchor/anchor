@@ -1,5 +1,7 @@
 node_modules
 *.ledger.jsonl
+# The unfinished last line of a ledger, kept beside it when a writer starts again after a crash.
+*.ledger.jsonl.torn
 .env
 NOTES.private.md
 .env.*

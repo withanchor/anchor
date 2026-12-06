@@ -23,7 +23,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { Ledger, signPolicy } from '@withanchor/core';
+import { Ledger, signPolicy, TORN_SUFFIX } from '@withanchor/core';
 import { NETWORKS, networkNamed } from '@withanchor/x402';
 import { FakeRpc } from '@withanchor/x402/testing';
 import { ConfigError, countedOnOtherNetworks, HOME, ledgerNameFor, loadConfig, realFundsLedgers, walletFromEnv } from '../src/index.ts';
@@ -223,6 +223,8 @@ test('the mainnet env file and the ledger of every network with real funds are i
 
   assert.equal(ignored('.env.mainnet'), true, '.env.mainnet');
   for (const name of ledgers) assert.equal(ignored(name), true, name);
+  // And what a crash left unfinished in one, which is kept beside it and holds what the ledger holds.
+  for (const name of ledgers) assert.equal(ignored(name + TORN_SUFFIX), true, name + TORN_SUFFIX);
   // The check tells the two apart: these are not ignored.
   assert.equal(ignored('README.md'), false);
   assert.equal(ignored('.env.example'), false);
