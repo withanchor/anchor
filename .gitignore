@@ -15,3 +15,5 @@ optimism.ledger.jsonl
 avalanche.ledger.jsonl
 polygon.ledger.jsonl
 ethereum.ledger.jsonl
+# Held for a moment by a payment server while it counts the total across those ledgers.
+real-funds.lock

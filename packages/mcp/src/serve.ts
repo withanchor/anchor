@@ -12,13 +12,14 @@
  * sure the RPC endpoint is that network and can be read at a finalised block,
  * and does not start if it cannot. There it also reads the ledgers of the
  * other networks with real funds, at start and before every payment: the
- * hard cap total is one total across all of them. It keeps asking the chain
- * on a timer. It ends when its input ends.
+ * hard cap total is one total across all of them, and a lock file beside the
+ * ledgers keeps two servers from counting it at the same moment. It keeps
+ * asking the chain on a timer. It ends when its input ends.
  */
 import { COUNTS_AS_SPENT, decimalFromUnits, hardCapFor, Ledger, LedgerNetworkMismatch, loadPolicyForStart, PolicyNotUsable } from '@withanchor/core';
 import { BlockNotReadable, chainReaderFor, WrongChain } from '@withanchor/x402';
 import { ConfigError, forgetWalletKeys, loadConfig, walletFromEnv } from './config.ts';
-import { countedOnOtherNetworks } from './ledgers.ts';
+import { sharedTotal } from './ledgers.ts';
 import { PaymentService } from './service.ts';
 import { runServer } from './stdio.ts';
 
@@ -72,8 +73,8 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
   // What the other networks with real funds have counted against the one
   // total. Read now, before this network's own ledger is opened, so that a
   // ledger that cannot be counted stops the server and leaves no file behind.
-  const countedElsewhere = countedOnOtherNetworks(network, home);
-  const elsewhere = countedElsewhere()
+  const shared = sharedTotal(network, home);
+  const elsewhere = (shared.countedElsewhere?.() ?? [])
     .filter((payment) => payment.request.asset === token.label && COUNTS_AS_SPENT.has(payment.state))
     .reduce((sum, payment) => sum + BigInt(payment.request.amount), 0n);
 
@@ -99,7 +100,7 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
     decimals: token.decimals,
     recoverEveryMs: config.recoverEveryMs,
     maxContentBytes: config.maxContentBytes,
-    countedElsewhere,
+    ...shared,
     log,
   });
 

@@ -38,6 +38,12 @@ export interface PaymentServiceOptions {
    * engine as it is. See `countedOnOtherNetworks`.
    */
   countedElsewhere?: () => readonly Payment[];
+  /**
+   * Runs the engine's count-check-and-authorise step while no other server
+   * that shares the total runs its own. Passed to the engine as it is. See
+   * `sharedTotal`.
+   */
+  exclusive?: <T>(section: () => T) => T;
   /** Where log lines go. Never the protocol stream, and never a key. */
   log?: (line: string) => void;
 }
@@ -158,6 +164,7 @@ export class PaymentService {
       developerPublicKey: options.developerPublicKey,
       submitTimeoutMs: options.submitTimeoutMs ?? 60_000,
       ...(options.countedElsewhere ? { countedElsewhere: options.countedElsewhere } : {}),
+      ...(options.exclusive ? { exclusive: options.exclusive } : {}),
     });
   }
 
