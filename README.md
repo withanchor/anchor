@@ -62,7 +62,7 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 | File | What it does |
 |---|---|
 | `packages/core/src/state.ts` | States, transitions, invariants. No knowledge of any provider |
-| `packages/core/src/ledger.ts` | Append-only operational ledger (JSON lines, fsync on every write, replay on start). Holds state transitions and facts that do not move a payment. Bound to one network |
+| `packages/core/src/ledger.ts` | Append-only operational ledger (JSON lines, fsync on every write, replay on start). Holds state transitions and facts that do not move a payment. Bound to one network. An append returns only when its whole line is on disk. A last line a crash left unfinished is moved to `<ledger>.torn` on the next start; any other line that cannot be read stops the ledger from opening |
 | `packages/core/src/network.ts` | What the core knows of a network: an identifier, and whether its money is real |
 | `packages/core/src/caps.ts` | Hard spending caps on a network with real funds. Constants, not settings |
 | `packages/core/src/policy.ts` | Ed25519-signed policies: signature, version, expiry, limits, allowed destinations |
@@ -80,7 +80,7 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 | `packages/mcp/src/tools.ts` | The two tools, `quote` and `pay`, and the checks on their input |
 | `packages/mcp/src/stdio.ts` | MCP over standard input and output, written out by hand for two tools |
 | `packages/mcp/src/config.ts` | Settings from the environment. Networks with real funds have a wallet variable of their own and a fixed ledger each |
-| `packages/mcp/src/ledgers.ts` | The ledger of each network with real funds, and the reading of the others' so that the hard cap total is one total |
+| `packages/mcp/src/ledgers.ts` | The ledger of each network with real funds, the reading of the others' so that the hard cap total is one total, and the lock that lets one server count it at a time |
 | `packages/mcp/src/serve.ts`, `main.ts` | The server from start to end, and the entry point that says where those ledgers are kept |
 | `examples/demo.ts` | The end-to-end story against the mock |
 | `examples/live/seller.ts`, `examples/live/pay.ts` | The live run on Base Sepolia (see `NOTES.md`) |
@@ -343,16 +343,32 @@ may be spent, and the most that can be paid across all six networks is 2.00,
 not 2.00 on each. The other ledgers are only read; each still has one
 writer. If one of them cannot be read, or holds another network's payments,
 nothing is paid until that is put right: a total that cannot be counted is
-not taken to be zero.
+not taken to be zero. Only a file that is not there counts as empty. A file
+that cannot be opened, or one with a line in it that cannot be read, stops
+every payment; the one exception is a last line with no line ending, which
+is a line still being written and is read as not yet there. A server's own
+ledger is held to the same: it does not start on a ledger with a line it
+cannot read. If its last run died part-way through a line, that unfinished
+line is moved to a file beside the ledger, `<ledger>.torn`, when it starts
+again, before anything is written after it. No payment that was sent can be
+in such a line: the provider is called only after the line that records the
+intent is whole on disk.
+
+Two servers on two networks cannot pass the total by paying in the same
+instant. Counting the other ledgers, checking the caps and the rule, and
+recording the payment as authorised are one step, and a server takes that
+step alone, holding the file `real-funds.lock` beside the ledgers for the
+milliseconds it takes. A server that cannot get the lock within two seconds
+pays nothing and says so. No server ever takes the lock from another: one
+that is killed inside the step leaves the file behind, and then nothing is
+paid on any of these networks until someone removes it by hand.
 
 The total is counted from the ledger files, so it is only as lasting as the
 files. That is why the payment server has exactly one ledger for each such
 network and takes no setting for it (next section). Deleting a file takes
-its payments out of the count; nothing in the code can prevent that. And the
-count is made by each server for itself, at the moment it pays: two servers
-on two networks that pay in the same instant can each miss the other's
-payment, so with several running at once the total can be passed by at most
-one payment (0.10) for each other server. Run one at a time if that matters.
+its payments out of the count; nothing in the code can prevent that. The
+lock is a file in the same folder too: it holds between servers that keep
+their ledgers in that folder, on one machine.
 
 ### Real funds have their own files
 
@@ -365,6 +381,7 @@ the networks with real funds have their own:
 | Env file | `.env` | `.env.mainnet` |
 | Wallet variable | `EVM_PRIVATE_KEY` | `EVM_PRIVATE_KEY_MAINNET` |
 | Ledger | `LEDGER_PATH`, default `mcp.ledger.jsonl` | always `<network name>.ledger.jsonl` at the root of this repository, for example `arbitrum-one.ledger.jsonl` |
+| Lock | none | `real-funds.lock` in the same place, there only while a server counts the total |
 
 - A server asked for a network with real funds with `EVM_PRIVATE_KEY` set
   does not start: that is the test env file. A server on the test network

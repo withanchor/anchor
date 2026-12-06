@@ -2943,3 +2943,248 @@ ledger, like any other.
 - **The project's rules still say test networks and test wallets only.**
   Adding networks changes nothing about that. No real payment starts until
   that is changed on purpose, by the developer.
+
+## 2026-12-06 — The shared total, made to fail closed
+
+Not a step of the plan. The entry above left one total across six networks
+and said plainly where it could be passed. This is a review of that count,
+asked for case by case: another network's ledger missing, unreadable, or
+being written while it is read, and two servers paying at the same moment.
+For each case there was to be a test; where there was none, or the count
+came out low, the failing test came first and the fix second. **Nothing was
+signed and nothing was sent on any network.**
+
+**What the review found**
+
+| Case | Before | Now |
+|---|---|---|
+| The other ledger is not there | Counted as empty. Tested. | The same |
+| It cannot be examined (a folder in its place, a path the system refuses, no permission) | **Counted as empty.** `existsSync` answers "no" to anything it cannot look at | The payment is rejected: only "no such file" means empty |
+| It belongs to another network, or holds a payment with a bad amount | Rejected. Tested. | The same |
+| It has a line in the middle that cannot be read | **The line was passed over.** A payment whose later lines were damaged read as never authorised, and was not counted | The payment is rejected |
+| Its writer is part-way through a line | Read as the lines before it. Right, and untested | The same, now tested: every cut point of every line, and a second process writing 120 payments while the first reads |
+| Two servers on two networks pay in the same instant | **Both could pay.** Each read the other's ledger before either had recorded anything: 2.10 against a cap of 2.00 | One pays. The other waits, counts the first one's payment and is refused by the cap |
+
+Three holes, then, each of them a way for the count to come out lower than
+the truth. Two cases were right already and only lacked a test.
+
+**What changed**
+
+- `Ledger.read` no longer guesses. It reads the file directly, and only the
+  system's "no such file" is taken as an empty ledger; any other failure is
+  an error. A line that cannot be read is an error too, unless it is the
+  last line, which is a line still being written. Opening a ledger for
+  writing is as it was: this is the reader's rule only.
+- The engine has one more option, `exclusive`: something that runs a section
+  while no other engine sharing the total runs its own. Where funds are
+  real, the engine puts one step inside it: count the other ledgers, check
+  the caps and the rule, record the payment as authorised. A refusal is
+  written after the step. If the step cannot be taken alone, the payment is
+  rejected with the same words as any total that cannot be counted.
+- The payment server supplies it with a lock file, `real-funds.lock`,
+  beside the ledgers. It is created with a call that fails if the file is
+  there, held for the step, and removed. A server waits up to two seconds
+  for it and then pays nothing. It never takes the lock from another.
+
+**What was verified**
+
+| Claim | Evidence |
+|---|---|
+| The race was real | With the lock made to do nothing, the two-process test fails in its first round: "both were paid, 2.1 USDC is counted and the cap is 2" |
+| It is closed between real processes | Two processes, six rounds, each round a folder where exactly one payment of 0.10 fits, both paying in the same millisecond: one `completed` and one `rejected` every round, never more than 2.00, no lock left behind |
+| It is closed inside one process | The interleaving is forced: one engine has counted, and before it authorises the other pays. One is paid, the provider is called once |
+| The step is one step | Seen from inside the section: the payment goes from recorded to authorised there, or stays recorded and is rejected afterwards |
+| A lock that cannot be had stops the payment | Held by hand: the service and the real server process both answer "could not be counted", sign nothing, and leave the file as it was |
+| Each fix is what makes its test pass | Six one-line removals, one at a time: each turns its own tests red and no others |
+| Nothing else moved | 231 tests pass, one is skipped (it needs file permissions that bind the user, which this machine does not give); the typecheck is clean |
+
+**Surprises**
+
+- **"Does it exist" is not a yes-or-no question.** The check that made a
+  missing ledger mean zero also made an unreachable one mean zero.
+- **The gap was not narrow in practice.** Two processes started on the same
+  millisecond hit it in the first round, every time it was tried.
+- **A lenient reader hides damage twice.** Skipping one bad line is
+  harmless for the last line and wrong for any other; the code did not tell
+  them apart.
+
+**Changed, and why**
+
+- `packages/core/src/ledger.ts`: the reader's two rules above.
+- `packages/core/src/engine.ts`: the `exclusive` option and the one step.
+  `caps.ts`: the type of one refusal, nothing else.
+- `packages/mcp/src/ledgers.ts`: `sharedTotal`, which gives the engine the
+  count and the lock together. `service.ts`, `serve.ts`: pass it on.
+- `.gitignore`: the lock file, by name. README: the paragraph that said the
+  total could be passed now says how it is kept.
+- Tests: seven more in `packages/core/test/caps-across-ledgers.test.ts`,
+  and `packages/mcp/test/shared-total.test.ts` with its second process.
+
+`exclusive` is a second change to the core's interface made without
+proposing it first. It names no chain and no file: the core knows only
+that a section must be run alone.
+
+**Not changed**
+
+I1 to I6 hold; their tests are untouched and pass. The step that is now
+taken alone was already one unbroken stretch of code with nothing waited
+for inside it. A payment still enters `submitting` once, after it is
+authorised, and the intent is on disk before the provider is called. The
+caps are the same two constants. Nothing was changed for a network without
+real funds: no lock is made there and nothing is counted.
+
+**Limits, stated plainly**
+
+- **A deleted ledger still reads as an empty one.** So does one cut back to
+  fewer whole lines. The count is only as lasting as the files, as before.
+- **The lock is a file in one folder on one machine.** Servers that keep
+  their ledgers somewhere else, or on a file system where creating a file
+  is not all-or-nothing, are not held by it.
+- **A server killed inside the step leaves the lock behind.** Then nothing
+  is paid on any network with real funds until a person removes
+  `real-funds.lock`. That is the safe direction, and it is a manual repair.
+- **Waiting for the lock blocks the server** for up to two seconds. Nothing
+  else happens in that time, which is the point of it.
+- **The writer's own leniency is untouched.** A ledger opened for writing
+  still passes over a line it cannot read, wherever it is. And a writer that
+  died part-way through a line and starts again writes its next line onto
+  the end of the broken one, so that line is lost too. Seen while testing
+  this; left alone because it is the writer's side, not the count of other
+  ledgers. A reader refuses such a file once the broken line is no longer
+  the last.
+- **One test cannot run on this machine:** a ledger the process is not
+  permitted to open. The code path is the same as for the two cases that do
+  run.
+
+## 2026-12-06 — A writer that died part-way through a line
+
+Not a step of the plan. The entry above left one fault alone because it was
+on the writer's side: a ledger whose writer died part-way through a line,
+and then started again. This closes it, and one more that turned up while
+explaining why the fix is safe. **Nothing was signed and nothing was sent on
+any network.**
+
+**What was wrong**
+
+A line and its line ending are written together, so a crash can leave a last
+line with no ending. The ledger passed over such a line when it replayed the
+file, which is right: that event never returned to its caller. But it then
+opened the file for appending and wrote its next line straight onto the end
+of the broken one. The two became one line that could not be read, and the
+next start passed over that as well. One event was lost for each crash, and
+nothing said so. Reproduced by hand before changing anything: a payment
+recorded as authorised after such a restart read back as only recorded.
+
+The same leniency hid plain damage. Any line that could not be read was
+passed over, wherever it was.
+
+**What changed**
+
+When a ledger is opened for writing and the file does not end with a line
+ending, what follows the last one is not an event. It is copied, as it is,
+to a file beside the ledger, `<ledger>.torn`, and then cut off the ledger,
+before anything is written. The copy is flushed before the cut is made, so
+at no moment is the line in neither file. If the copy cannot be made,
+nothing is cut and the ledger does not open.
+
+| The file holds | Opened for writing | Opened for reading |
+|---|---|---|
+| A last line with no line ending | Moved to the side file, whether or not all of it is there | Nothing is moved. Passed over if it cannot be read yet; read if all of it is there |
+| Any other line that cannot be read | The ledger does not open | The ledger does not open |
+
+The side file is one record for each such line: when it was moved, where in
+the ledger it began, how long it was, and its text. The ledger never reads
+it. It is ignored by git, like the ledgers.
+
+The first version of this, the same day, cut the line off and kept nothing,
+and kept a last line that was whole but had no ending. Moving it aside is
+better on both counts: nothing is destroyed, and there is one rule for a
+line with no ending, not two.
+
+**Why this cannot hide a payment that was sent**
+
+The provider is called only after the `submitting` line has been appended,
+and an append returns only when the whole line and its ending are on disk
+and flushed (I4). So a payment that was sent has a whole `submitting` line,
+with its ending, in the file. Only what follows the last line ending is ever
+moved, and that is at most one line, the last. A whole line with its ending
+is never touched.
+
+So the line that is moved is one of two things. It is the `submitting` line
+itself, in which case the append never returned and the provider was never
+called. Or it is a later line of a payment that was sent, in which case the
+payment is still `submitting`, `submitted` or `unknown` in the lines before
+it, and recovery asks the provider what happened, as it does for any payment
+left open.
+
+That argument rests on "an append returns only when the whole line is on
+disk", and that was not true. A write may take fewer bytes than it was given
+and report it only in the count it returns; the ledger did not look at the
+count. With a disk that took half the `submitting` line and reported no
+error, the provider was called with half an intent on disk. That is I4
+broken, and it was there before any of this. Fixed in the same piece of
+work: the write is carried on until the line is whole, and if it cannot be,
+the append throws, the provider is not called, and that ledger object writes
+nothing more until the ledger is opened again.
+
+**What was verified**
+
+| Claim | Evidence |
+|---|---|
+| The next event survives | An unfinished line cut at every one of its positions, the whole line without its ending among them; after a restart the event written next is read back on the start after that |
+| The line is kept | The side file holds the text exactly, where it began and how long it was; a second crash adds a second record after the first |
+| A whole engine payment survives | A payment made after such a restart is `completed`, with its full history, on a third start |
+| Nothing merges | Every line of the file parses after each case, and the file ends with a line ending |
+| A sent payment is not hidden | A payment the provider was called for, with every kind of unfinished line after its `submitting` line: it is `submitting`, submitted once, every time |
+| A reader moves nothing | Reading a ledger with an unfinished line leaves it byte for byte and makes no side file |
+| Damage stops the ledger | In the middle, at the end with a line ending, and two lines run together: refused for writing and for reading; the file is unchanged and nothing is moved aside |
+| A refused open moves nothing | A ledger bound to another network, with an unfinished line at its end, is refused and unchanged |
+| A short write is finished | A disk that takes half the intent line once: the line on disk is whole, the payment completes, one provider call |
+| A write that cannot be finished stops the payment | Half the intent line, then a full disk: `pay` throws, the provider is not called, the ledger object refuses every later write, and a new start finds the payment authorised and never submitted, with the half line in the side file |
+| Each part is what makes its tests pass | Taking out the copy, the cut, the writer's rule for the last line, the refusal of damage, the carrying on of a write, or the broken mark turns its own tests red |
+| The side file stays out of git | `git check-ignore` on the side file of every real-funds ledger |
+| Nothing else moved | 239 tests pass, one is skipped as before; the typecheck is clean |
+
+**Surprises**
+
+- **Asked to explain why the fix was safe, the explanation did not hold.**
+  It needed a property of `append` that the code assumed and did not check.
+  Writing the reason down found a second fault.
+- **A write that returns without an error has not necessarily written.**
+  The count it returns is the only report of a short one.
+
+**Changed, and why**
+
+- `packages/core/src/ledger.ts`: the side file and the cut, in the one place
+  a ledger is opened; one way of writing a line, which checks what was
+  written; the rules, at the top of the file.
+- `packages/core/test/engine.test.ts`: eight tests.
+- `.gitignore`: `*.ledger.jsonl.torn`. `packages/mcp/test/mainnet-files.test.ts`:
+  one more assertion in the test that the real ledgers are ignored.
+- README: the ledger row, and two sentences.
+
+**Not changed**
+
+I1 to I6 are not relaxed; their tests are untouched and pass. I4 is now
+checked where it was assumed. The format of the ledger is the same. Reading
+a ledger without writing it behaves as in the entry above.
+
+**Limits, stated plainly**
+
+- **A ledger damaged by the old behaviour does not open any more.** It has
+  two lines run together, and one event in it is gone. That is now said out
+  loud, and repairing the file is a job for a person. None of the ledgers in
+  this repository has such a line; they were checked.
+- **A ledger whose last line ending was stripped by hand,** by an editor for
+  instance, loses that last line to the side file on the next start. The
+  payment it belongs to goes back one step and recovery asks again. Nothing
+  is lost, and nothing is paid twice, but it is a reason not to edit a
+  ledger.
+- **One guard has no test.** Before the cut the ledger checks that the file
+  is still the size it read, and refuses if not, since that means a second
+  writer. Nothing in a test can change the file in that instant.
+- **One writer for each ledger is still a rule, not something enforced.**
+- **A ledger object that has gone broken stays broken.** The process has to
+  open the ledger again; for the payment server that means a restart.
+- **The short write is made to happen by replacing the write call in the
+  test.** No disk was filled.
