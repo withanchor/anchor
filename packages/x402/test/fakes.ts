@@ -17,7 +17,7 @@ import { x402ResourceServer } from '@x402/core/server';
 import { ExactEvmScheme } from '@x402/evm/exact/server';
 import { paymentMiddleware } from '@x402/express';
 import express from 'express';
-import { verifyTypedData } from 'viem';
+import { toEventSelector, verifyTypedData } from 'viem';
 import { AUTHORIZATION_TYPES, type ChainReader } from '../src/index.ts';
 
 export const NETWORK = 'eip155:84532';
@@ -45,6 +45,9 @@ export class FakeChain implements ChainReader {
   transfers = 0;
   logLookups = 0;
   logLookupFails = false;
+  /** How often one transaction's receipt was read, and whether that read fails. */
+  receiptLookups = 0;
+  receiptLookupFails = false;
   private key = (authorizer: string, nonce: string) => `${authorizer.toLowerCase()}:${nonce.toLowerCase()}`;
 
   execute(auth: Auth): string {
@@ -62,6 +65,11 @@ export class FakeChain implements ChainReader {
     const found = this.settlements.get(this.key(authorizer, nonce));
     return found && found.at >= fromTime && found.at <= toTime ? (found.hash as `0x${string}`) : undefined;
   }
+  async authorizationUseIn(_token: string, authorizer: string, nonce: string, transaction: string) {
+    this.receiptLookups += 1;
+    if (this.receiptLookupFails) throw new Error('rpc: eth_getTransactionReceipt unavailable');
+    return this.settlements.get(this.key(authorizer, nonce))?.hash === transaction.toLowerCase();
+  }
   async authorizationUsed(_token: string, authorizer: string, nonce: string) {
     return this.used.has(this.key(authorizer, nonce));
   }
@@ -71,14 +79,16 @@ export class FakeChain implements ChainReader {
 }
 
 const AUTHORIZATION_STATE_SELECTOR = '0xe94a0102'; // authorizationState(address,bytes32)
+const AUTHORIZATION_USED_TOPIC = toEventSelector('AuthorizationUsed(address,bytes32)');
 const hex = (value: number) => `0x${value.toString(16)}`;
 
 /**
  * Stands in for a chain's JSON-RPC endpoint, on localhost, so the real
  * `rpcChainReader` can be tested: which chain it believes it is talking to,
  * and which block it asks about. It answers `eth_chainId`, `eth_blockNumber`,
- * `eth_getBlockByNumber`, `eth_call` for `authorizationState` and
- * `eth_getLogs` for `AuthorizationUsed`, and remembers every request.
+ * `eth_getBlockByNumber`, `eth_call` for `authorizationState`,
+ * `eth_getLogs` for `AuthorizationUsed` and `eth_getTransactionReceipt` for
+ * a transaction that used a nonce, and remembers every request.
  *
  * Block `n` is stamped `genesis + n` seconds. The chain has a `latest` block
  * and a `finalized` one behind it; a nonce used in a block counts as used
@@ -91,6 +101,14 @@ export class FakeRpc {
   finalized = 900;
   /** Set to refuse the `finalized` tag, as an endpoint without it would. */
   noFinalizedTag = false;
+  /** Set to refuse every `eth_getLogs`, as the public Base endpoint was seen to. */
+  refuseLogs = false;
+  /** The contract that logs `AuthorizationUsed` in the receipts this endpoint gives. */
+  token: string = USDC;
+  /** Transactions that were mined and failed. */
+  readonly reverted = new Set<string>();
+  /** Transactions whose receipt names a block that is not the chain's block at that height. */
+  readonly offChain = new Set<string>();
   readonly requests: Array<{ method: string; params: unknown[] }> = [];
   private readonly uses = new Map<string, { block: number; hash: string }>();
   private server?: Server;
@@ -148,7 +166,32 @@ export class FakeRpc {
         const yes = used !== undefined && used.block <= this.blockOf(params[1]);
         return `0x${(yes ? 1 : 0).toString(16).padStart(64, '0')}`;
       }
+      case 'eth_getTransactionReceipt': {
+        const hash = String(params[0]).toLowerCase();
+        const found = [...this.uses].find(([, used]) => used.hash === hash);
+        if (!found || found[1].block > this.latest) return null;
+        const [authorizer, nonce] = found[0].split(':');
+        const block = found[1].block;
+        const blockHash = this.offChain.has(hash) ? `0x${'f'.repeat(64)}` : `0x${block.toString(16).padStart(64, '0')}`;
+        const place = { blockNumber: hex(block), blockHash, transactionHash: hash, transactionIndex: '0x0' };
+        return {
+          ...place,
+          from: `0x${'0'.repeat(39)}1`,
+          to: this.token,
+          contractAddress: null,
+          cumulativeGasUsed: '0x0',
+          gasUsed: '0x0',
+          effectiveGasPrice: '0x0',
+          logsBloom: `0x${'0'.repeat(512)}`,
+          status: this.reverted.has(hash) ? '0x0' : '0x1',
+          type: '0x2',
+          logs: this.reverted.has(hash)
+            ? []
+            : [{ ...place, address: this.token, topics: [AUTHORIZATION_USED_TOPIC, `0x${authorizer.slice(2).padStart(64, '0')}`, nonce], data: '0x', logIndex: '0x0', removed: false }],
+        };
+      }
       case 'eth_getLogs': {
+        if (this.refuseLogs) throw new Error('request limit reached');
         const filter = params[0] as { address: string; topics: string[]; fromBlock: string; toBlock: string };
         const [from, to] = [this.blockOf(filter.fromBlock), this.blockOf(filter.toBlock)];
         const logs = [];
@@ -209,6 +252,8 @@ export class FakeFacilitator {
   verifyCalls = 0;
   settleCalls = 0;
   lastPayload?: { payload: { signature: string; authorization: Auth } };
+  /** Set to have the seller report this as the transaction, whatever the chain did. */
+  reportTransaction?: string;
   private readonly chain: FakeChain;
   constructor(chain: FakeChain) {
     this.chain = chain;
@@ -258,7 +303,8 @@ export class FakeFacilitator {
     if (this.mode === 'settle_fails') {
       return { success: false, errorReason: 'insufficient_funds', errorMessage: 'transfer amount exceeds balance', transaction: '', network: NETWORK, payer: auth.from };
     }
-    const transaction = this.chain.execute(auth);
+    const onChain = this.chain.execute(auth);
+    const transaction = this.reportTransaction ?? onChain;
     if (this.mode === 'hang_after_execute') return new Promise<never>(() => {});
     if (this.mode === 'pending') {
       return { success: false, errorReason: 'settlement_pending', transaction, network: NETWORK, payer: auth.from };

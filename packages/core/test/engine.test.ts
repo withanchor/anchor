@@ -724,6 +724,27 @@ test('a reference is recorded as a verified fact on a final payment, without mov
   assert.equal(reopened.get(payment.id)!.verifiedRef, payment.verifiedRef);
 });
 
+test('the reference lookup is handed what the provider reported, and nothing when it reported nothing', async () => {
+  // The provider answered and gave its reference: reported.
+  const answered = setup();
+  const { payment } = await answered.engine.pay(request(), signed());
+  assert.equal(payment.state, 'completed');
+  assert.equal(payment.history.at(-1)!.source, 'reported');
+  await answered.engine.recover();
+  assert.deepEqual(answered.provider.reportedSeen, [`mock_${payment.id.slice(0, 8)}`]);
+  assert.equal(payment.verifiedRef, `mocktx_${payment.id.slice(0, 8)}`, 'what is recorded is the provider\'s answer, not the hint');
+
+  // The provider never answered. Recovery completed the payment from a verified status.
+  const silent = setup();
+  silent.provider.fault = 'timeout_after_execute';
+  const lost = await silent.engine.pay(request(), signed());
+  silent.provider.fault = 'none';
+  await silent.engine.recover();
+  assert.equal(lost.payment.state, 'completed');
+  assert.ok(lost.payment.providerRef, 'it has a reference, and that one is verified');
+  assert.deepEqual(silent.provider.reportedSeen, [undefined], 'a verified reference is not handed back as something the provider reported');
+});
+
 test('a failed reference lookup leaves the payment completed', async () => {
   const { engine, provider } = setup();
   provider.fault = 'timeout_after_execute';

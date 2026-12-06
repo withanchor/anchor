@@ -53,6 +53,9 @@ beforeEach(() => {
   chain.transfers = 0;
   chain.logLookups = 0;
   chain.logLookupFails = false;
+  chain.receiptLookups = 0;
+  chain.receiptLookupFails = false;
+  facilitator.reportTransaction = undefined;
   chain.now = Math.floor(Date.now() / 1000);
   httpCalls = 0;
 });
@@ -153,11 +156,13 @@ test('a failed transaction-hash lookup does not hold up completion, and is retri
   const { engine, ledger } = setup();
   const { payment } = await engine.pay(request(), policy());
   chain.logLookupFails = true;
+  chain.receiptLookupFails = true; // neither way of reading the chain for it answers
   await engine.recover();
   assert.equal(payment.state, 'completed');
   assert.equal(payment.verifiedRef, undefined);
 
   chain.logLookupFails = false;
+  chain.receiptLookupFails = false;
   await engine.recover();
   assert.equal(payment.verifiedRef, undefined, 'one attempt per process');
 
@@ -167,6 +172,70 @@ test('a failed transaction-hash lookup does not hold up completion, and is retri
   const recovered = restarted.ledger.get(payment.id)!;
   assert.equal(recovered.state, 'completed');
   assert.equal(recovered.verifiedRef, [...chain.settlements.values()].at(-1)!.hash);
+});
+
+test('an endpoint that refuses log searches: the hash the seller reported is confirmed from its receipt and stored as verified', async () => {
+  const { engine, ledger } = setup();
+  const { payment } = await engine.pay(request(), policy());
+  assert.equal(payment.state, 'submitted');
+  const reported = payment.providerRef!;
+  chain.logLookupFails = true; // what the public Base endpoint did on 2026-12-06: every eth_getLogs refused
+
+  const callsBefore = httpCalls;
+  await engine.recover();
+  assert.equal(payment.state, 'completed');
+  assert.equal(payment.verifiedRef, reported);
+  const last = payment.history.at(-1)!;
+  assert.deepEqual([last.kind, last.source, last.from, last.to, last.providerRef], ['reference', 'verified', 'completed', 'completed', reported]);
+  assert.equal(chain.receiptLookups, 1, 'one receipt was read');
+  assert.equal(chain.logLookups, 0, 'no log search was made');
+  assert.equal(httpCalls, callsBefore, 'the seller is not asked again');
+  assert.equal(chain.transfers, 1);
+
+  // It survives a restart and is not looked up again.
+  ledger.close();
+  const again = setup(ledger.path);
+  await again.engine.recover();
+  assert.equal(again.ledger.get(payment.id)!.verifiedRef, reported);
+  assert.equal(chain.receiptLookups, 1);
+});
+
+test('a hash the seller reported is never recorded on the seller\'s word', async () => {
+  // The seller reports a transaction that is not the one that used this payment's nonce.
+  const lie = `0x${'ab'.repeat(32)}`;
+  facilitator.reportTransaction = lie;
+  const { engine, ledger } = setup();
+  const { payment } = await engine.pay(request(), policy());
+  assert.equal(payment.state, 'submitted');
+  assert.equal(payment.providerRef, lie);
+
+  chain.logLookupFails = true;
+  await engine.recover();
+  assert.equal(payment.state, 'completed', 'the chain says the nonce was used');
+  assert.equal(chain.receiptLookups, 1, 'the reported transaction was looked at');
+  assert.equal(payment.verifiedRef, undefined, 'and it does not hold this payment, so nothing is recorded');
+  assert.ok(payment.history.every((e) => e.source !== 'verified' || e.providerRef !== lie));
+
+  // With a log search to fall back on, the true hash is found. It is not the reported one.
+  ledger.close();
+  chain.logLookupFails = false;
+  const restarted = setup(ledger.path);
+  await restarted.engine.recover();
+  const onChain = [...chain.settlements.values()].at(-1)!.hash;
+  assert.notEqual(onChain, lie);
+  assert.equal(restarted.ledger.get(payment.id)!.verifiedRef, onChain);
+});
+
+test('a reported reference that is not a transaction hash is not looked up as one', async () => {
+  const { adapter, engine } = setup();
+  const { payment } = await engine.pay(request(), policy());
+  const intentAt = payment.history.find((e) => e.to === 'submitting')!.at;
+  const onChain = [...chain.settlements.values()].at(-1)!.hash;
+  for (const junk of ['', 'mock_1234', '0x1234', `0x${'zz'.repeat(32)}`, `${onChain} and more`]) {
+    chain.receiptLookups = 0;
+    assert.equal(await adapter.findSettlement(payment.id, intentAt, payment.providerContext, junk), onChain, 'the log search still answers');
+    assert.equal(chain.receiptLookups, 0, `no receipt was asked for with ${JSON.stringify(junk)}`);
+  }
 });
 
 test('paid, not delivered: the payment settles but the paid response never reaches the buyer', async () => {

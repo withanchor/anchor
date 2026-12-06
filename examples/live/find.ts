@@ -62,7 +62,7 @@ const unread = (): never => {
   chainReads += 1;
   throw new Error('the chain was read while quoting');
 };
-const mustNotRead: ChainReader = { authorizationUsed: unread, latestBlockTime: unread, findAuthorizationUse: unread };
+const mustNotRead: ChainReader = { authorizationUsed: unread, latestBlockTime: unread, findAuthorizationUse: unread, authorizationUseIn: unread };
 const adapter = new X402Adapter({ signer: mustNotSign, chain: mustNotRead, network: network.id, asset: token.address, httpTimeoutMs: 15_000 });
 
 const found = await find({

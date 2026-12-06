@@ -104,6 +104,12 @@ export interface ProviderAdapter {
    * nothing. The answer must come from the provider or chain, not from what
    * the SDK was told earlier, because the engine records it as `verified`.
    * Return undefined when it cannot be found; the payment is complete either way.
+   *
+   * `reported` is the reference the provider gave when the payment was sent,
+   * if it gave one. It is what the SDK was told: a place to look, never an
+   * answer. An adapter may use it to find the settlement sooner, and returns
+   * it only once the provider or chain has confirmed that it is this
+   * payment's. An adapter that ignores it is correct.
    */
-  findSettlement?(reference: string, intentAt: string, context?: RecoveryContext): Promise<string | undefined>;
+  findSettlement?(reference: string, intentAt: string, context?: RecoveryContext, reported?: string): Promise<string | undefined>;
 }

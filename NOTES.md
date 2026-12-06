@@ -3342,3 +3342,131 @@ is not in the repository.
   the same two tools an MCP client calls, over the same stdio protocol, at
   the developer's go-ahead. The server registered with the agent's own
   client stays on the test network.
+
+## 2026-12-06 — The verified transaction hash, without a log search
+
+The first real payment (entry above) ended `completed` with the transaction
+hash in the ledger only as the seller reported it. This entry is the fix.
+One correction to the entry above first: it lists the missing hash under
+"Surprises". It was not one. The README already said that the public Base
+mainnet endpoint refuses log searches and that the hash might never be
+recorded there. The first payment ran into a limit that was written down.
+
+**Tried**
+
+What the endpoint refuses, asked one request at a time with a pause between:
+
+| Asked | Answer |
+|---|---|
+| `eth_blockNumber` | answered |
+| `eth_getLogs` over 1, 10, 50, 100, 200, 500 and 1000 blocks | HTTP 429, "request limit reached", each time |
+| `eth_getLogs` for one block, by its hash | HTTP 429 |
+| `eth_getTransactionReceipt` | answered |
+
+So no span is small enough, and a receipt can be had. The seller had
+reported a hash. Reading that one receipt says whether it is the payment's
+transaction.
+
+**The proposal, and the answer**
+
+The adapter's `findSettlement` was given the payment's reference, the time
+of the intent and the recovery context, and not the hash the seller
+reported. Handing it over means one more optional argument on the adapter
+interface in `packages/core`. That was put to the developer before any
+code, as the project's rules ask, with the alternative of leaving the
+interface alone and documenting `RPC_URL`. The answer was to pass it.
+
+**Tests first**
+
+Seven tests, written before the change. Six failed, as they should. The
+seventh guards a case the old code could not get wrong and passed from the
+start.
+
+| Test | Before | After |
+|---|---|---|
+| With log searches refused, the hash the seller reported is confirmed from its receipt and stored as verified; one receipt read, no log search, the seller not asked again; kept across a restart | failed: no verified hash | passes |
+| A hash the seller reported that is not the payment's transaction is never recorded; with logs to fall back on, the true hash is found and it is not the reported one | failed | passes |
+| A reported reference that is not a transaction hash is not looked up as one | passed | passes |
+| The chain reader confirms a transaction from its receipt at a finalised block: not while its block is newer, not one block short, yes once it is final; no log search; nothing newer than the finalised block read | failed: no such read | passes |
+| A receipt proves nothing if it is another nonce's, unknown to the chain, for another payer, failed, from a block that is not the chain's block at that height, or logged by a contract that is not the token | failed | passes |
+| On a network with real funds, with log searches refused, recovery records the reported hash once its block is final and not before | failed | passes |
+| The engine hands the adapter what the provider reported, and nothing when the only reference it has is a verified one | failed | passes |
+
+One existing test changed: "a failed transaction-hash lookup does not hold
+up completion, and is retried after a restart" made only the log search
+fail. With the new path that is no longer a failed lookup, so the test now
+makes the receipt read fail too. What it asserts is the same.
+
+**The change**
+
+- `packages/core/src/provider.ts`: `findSettlement` takes a fourth, optional
+  argument, `reported`: the reference the provider gave when the payment
+  was sent. It is described as a place to look and never an answer. An
+  adapter that ignores it is correct.
+- `packages/core/src/engine.ts`: the engine passes the last reference
+  recorded in a `reported` event. A reference that came with a verified
+  status is not passed. What is recorded is what the adapter returns.
+- `packages/x402/src/x402.ts`: if what was reported has the shape of a
+  transaction hash, the adapter asks the chain reader whether that
+  transaction used this payment's nonce, and returns the hash only on a
+  yes. On a no, or if the receipt cannot be read, it searches the logs as
+  before.
+- `packages/x402/src/chain.ts`: `authorizationUseIn`. One receipt. It says
+  yes only if the transaction succeeded, its block is at or below the block
+  the reader reads at (the finalised block where funds are real), that
+  block is the chain's block at that height, and the receipt holds
+  `AuthorizationUsed` for this payer and nonce, logged by the token
+  contract itself.
+- `packages/core/src/adapters/mock.ts`, `packages/x402/test/fakes.ts`,
+  `examples/live/find.ts`: the mock notes what it was handed; the fakes can
+  read a receipt, refuse log searches and report a hash of the seller's
+  choosing; the reader that must not be read has the new method.
+- README: how the hash is found, the limit that remains, and two lines
+  that the first payment had made out of date.
+
+**Why a seller cannot get a false hash recorded**
+
+A nonce is used once, by one transaction, and the token contract logs the
+event in that transaction and no other. The receipt is the chain's, not the
+seller's. A hash for any other transaction has no such event from the token
+with this payer and nonce in its receipt, and the answer is no.
+
+**Run against the real endpoint, reading only**
+
+The adapter's own lookup for the payment in the entry above, with a signer
+that throws and no ledger opened:
+
+| Handed | Result | Requests |
+|---|---|---|
+| The hash the seller reported | returned that hash | 1 receipt, 3 block reads, 1 chain id; no log search |
+| A made-up hash | no for the receipt, then the log search, refused | 1 receipt, 18 block reads, 4 `eth_getLogs`, all four HTTP 429 |
+| Nothing | the log search, refused | 17 block reads, 4 `eth_getLogs`, all four HTTP 429 |
+
+Then the payment server was started once more on the real network, with no
+tool called. Its start-up recovery wrote one event to the real ledger: the
+transaction hash, `verified`, on the completed payment. Eight events now.
+Nothing was sent.
+
+`npm test`: 247 tests, 246 pass, one skipped as before. The typecheck is
+clean.
+
+**Not changed**
+
+I1 to I6. Completion is decided as before, from the nonce's state at the
+finalised block; the hash is recorded after it and cannot move a payment.
+The ledger's format. The log search, which is still the only way when the
+seller reported nothing.
+
+**Limits, stated plainly**
+
+- **A payment the seller never answered for still gets no hash on the
+  public Base endpoint.** After a timeout there is nothing reported to look
+  at, and only a log search can find the transaction. That needs `RPC_URL`.
+- **The receipt read has run against a real endpoint once,** for one
+  transaction on one network. The cases in which it must say no are tested
+  against the local fake endpoint only.
+- **A lookup is still tried once per process.** If the receipt cannot be
+  read and the logs cannot be searched, the hash waits for the next start.
+- **Two things noted in the entry above are as they were:** one event can
+  be logged twice when a timer pass joins a run, and the content handed
+  back is cut at 16 kB.

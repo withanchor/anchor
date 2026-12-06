@@ -43,7 +43,7 @@ export interface TypedDataSigner {
   }): Promise<Hex>;
 }
 
-/** The two facts recovery needs from the chain. See `chain.ts` for the real one. */
+/** The facts recovery needs from the chain. See `chain.ts` for the real one. */
 export interface ChainReader {
   authorizationUsed(token: Hex, authorizer: Hex, nonce: Hex): Promise<boolean>;
   /** Timestamp of the latest block, in seconds. Chain time, not local time. */
@@ -55,6 +55,15 @@ export interface ChainReader {
    * such event is in that range.
    */
   findAuthorizationUse(token: Hex, authorizer: Hex, nonce: Hex, fromTime: number, toTime: number): Promise<Hex | undefined>;
+  /**
+   * Whether `transaction` is the one in which the token contract logged
+   * `AuthorizationUsed(authorizer, nonce)`: it succeeded, it is in a block
+   * this reader reads, and that event, from that contract, is in its receipt.
+   * False for any other transaction and for one the chain does not have.
+   * It reads one receipt and searches no logs, so it also works on an
+   * endpoint that refuses log searches.
+   */
+  authorizationUseIn(token: Hex, authorizer: Hex, nonce: Hex, transaction: Hex): Promise<boolean>;
 }
 
 export const AUTHORIZATION_TYPES = {
@@ -318,6 +327,8 @@ const seconds = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 const CLOCK_SKEW_SECONDS = 600;
 /** The settlement is first looked for from this long before the intent time. */
 const LIKELY_SKEW_SECONDS = 5;
+/** What a transaction hash looks like. Anything else a seller reports is not looked up as one. */
+const TRANSACTION_HASH = /^0x[0-9a-fA-F]{64}$/;
 
 export const DEFAULT_MAX_VALIDITY_SECONDS = 60;
 /**
@@ -557,14 +568,29 @@ export class X402Adapter implements ProviderAdapter {
 
   /**
    * The transaction that used this payment's nonce, read from the token
-   * contract's own `AuthorizationUsed` event. The seller's word is not used.
-   * The transaction can only sit between the signing and the expiry, so the
-   * likely range is searched first and the clock-skew allowance second.
+   * contract's own `AuthorizationUsed` event. The seller's word is never the
+   * answer. It is used in one way: the hash the seller reported says which
+   * receipt to read first, and that hash is returned only if the receipt
+   * holds this payment's event. That costs one receipt and no log search,
+   * which matters because some public endpoints refuse log searches.
+   *
+   * If nothing was reported, or the reported transaction is not this
+   * payment's, or its receipt could not be read, the logs are searched as
+   * before. The transaction can only sit between the signing and the expiry,
+   * so the likely range is searched first and the clock-skew allowance second.
    */
-  async findSettlement(reference: string, intentAt: string, context?: RecoveryContext): Promise<string | undefined> {
+  async findSettlement(reference: string, intentAt: string, context?: RecoveryContext, reported?: string): Promise<string | undefined> {
     const nonce = nonceFor(reference);
     const intent = seconds(intentAt);
     const payer = this.payerOf(context);
+    if (reported !== undefined && TRANSACTION_HASH.test(reported)) {
+      const transaction = reported.toLowerCase() as Hex;
+      try {
+        if (await this.chain.authorizationUseIn(this.asset, payer, nonce, transaction)) return transaction;
+      } catch {
+        // The receipt could not be read. The search below does not depend on it.
+      }
+    }
     const find = (from: number, to: number) => this.chain.findAuthorizationUse(this.asset, payer, nonce, from, to);
     return (
       (await find(intent - LIKELY_SKEW_SECONDS, intent + this.validityBound(context))) ??

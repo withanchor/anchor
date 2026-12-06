@@ -83,6 +83,15 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
+/** The last reference the provider reported for this payment, as the SDK wrote it down. Undefined if it reported none. */
+function reportedReference(payment: Payment): string | undefined {
+  for (let i = payment.history.length - 1; i >= 0; i -= 1) {
+    const event = payment.history[i]!;
+    if (event.source === 'reported' && event.providerRef !== undefined) return event.providerRef;
+  }
+  return undefined;
+}
+
 export class Engine {
   private readonly ledger: Ledger;
   private readonly provider: ProviderAdapter;
@@ -331,6 +340,12 @@ export class Engine {
    * x402: the transaction hash) and record it as a verified fact. This reads;
    * it sends nothing and cannot move the payment. It is tried once per process
    * for each payment, so a lookup that failed is tried again after a restart.
+   *
+   * The adapter is also handed the reference the provider reported when the
+   * payment was sent, if there was one, as a place to look. Only a `reported`
+   * event counts: a reference that came with a verified status is the
+   * provider's own and is not a hint about anything. What is recorded is
+   * what the adapter returns, never the hint itself.
    */
   private async recordSettlement(payment: Payment): Promise<void> {
     if (!this.provider.findSettlement || payment.state !== 'completed' || payment.verifiedRef) return;
@@ -339,7 +354,7 @@ export class Engine {
     const intentAt = payment.history.find((e) => e.to === 'submitting')!.at;
     try {
       const reference = await withTimeout(
-        this.provider.findSettlement(payment.id, intentAt, payment.providerContext),
+        this.provider.findSettlement(payment.id, intentAt, payment.providerContext, reportedReference(payment)),
         this.submitTimeoutMs,
       );
       if (reference) this.ledger.recordReference(payment.id, reference);

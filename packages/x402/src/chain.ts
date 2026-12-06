@@ -7,12 +7,17 @@
  * Sepolia and, reading only, against USDC on each listed network with real
  * funds (see NOTES.md). It has no automated test against a real network.
  *
+ * The event is read in two ways: by searching logs, and by reading the
+ * receipt of one named transaction. The second exists because a public
+ * endpoint may refuse every log search while it answers everything else;
+ * the Base mainnet one did on 2026-12-06.
+ *
  * Which block it reads is the network's setting. On a test network it is
  * the `latest` block. On a network with real funds it is the `finalized`
  * block and nothing newer: a recent block can still be reorganised, and a
  * payment's outcome must not rest on one. See `readAt` in networks.ts.
  */
-import { createPublicClient, http, parseAbiItem } from 'viem';
+import { createPublicClient, encodeEventTopics, http, parseAbiItem, TransactionReceiptNotFoundError } from 'viem';
 import type { X402Network } from './networks.ts';
 import type { ChainReader } from './x402.ts';
 
@@ -192,6 +197,31 @@ export function rpcChainReader(rpcUrl: string, options: RpcChainReaderOptions = 
         if ((await timeOf(to)) > toTime) return undefined; // searched past the end of the range
       }
       return undefined;
+    },
+    authorizationUseIn: async (token, authorizer, nonce, transaction) => {
+      await rightChain();
+      // Read first, so the receipt is judged against a block fixed before it was fetched.
+      const head = finalised ? (await finalisedBlock()).number : undefined;
+      let receipt;
+      try {
+        receipt = await client.getTransactionReceipt({ hash: transaction });
+      } catch (error) {
+        if (error instanceof TransactionReceiptNotFoundError) return false; // the chain does not have it
+        throw error; // not read: that is not an answer
+      }
+      if (receipt.status !== 'success') return false;
+      // Nothing newer than the block this reader reads at counts, as for every other read.
+      if (head !== undefined && receipt.blockNumber > head) return false;
+      // The receipt names its block. It must be the chain's block at that height.
+      const block = await client.getBlock({ blockNumber: receipt.blockNumber });
+      if (block.hash?.toLowerCase() !== receipt.blockHash.toLowerCase()) return false;
+      const wanted = encodeEventTopics({ abi: [AUTHORIZATION_USED], args: { authorizer, nonce } }).map((topic) => String(topic).toLowerCase());
+      return receipt.logs.some(
+        (log) =>
+          log.address.toLowerCase() === token.toLowerCase() &&
+          log.topics.length === wanted.length &&
+          log.topics.every((topic, i) => topic.toLowerCase() === wanted[i]),
+      );
     },
   };
 }

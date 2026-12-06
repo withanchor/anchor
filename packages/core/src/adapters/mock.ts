@@ -76,8 +76,12 @@ export class MockProvider implements ProviderAdapter {
   /** Set to make the reference lookup fail, as a flaky provider would. */
   settlementLookupFails = false;
 
-  async findSettlement(reference: string, _intentAt?: string, context?: RecoveryContext): Promise<string | undefined> {
+  /** What the engine said this provider had reported, each time it asked for a reference. */
+  readonly reportedSeen: Array<string | undefined> = [];
+
+  async findSettlement(reference: string, _intentAt?: string, context?: RecoveryContext, reported?: string): Promise<string | undefined> {
     this.contextsSeen.push(['findSettlement', context]);
+    this.reportedSeen.push(reported);
     if (this.settlementLookupFails) throw new Error('mock: reference lookup unavailable');
     return this.executions.has(reference) ? `mocktx_${reference.slice(0, 8)}` : undefined;
   }

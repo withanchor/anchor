@@ -317,3 +317,99 @@ test('the reader never reads further back than it has already read', async () =>
     close();
   }
 });
+
+// ---------- the transaction hash, without a log search ----------
+
+test('a reported transaction is confirmed from its receipt, at a finalised block, without a log search', async () => {
+  const { rpc, reader, close } = await mainnet();
+  try {
+    const nonce = `0x${'c1'.repeat(32)}` as const;
+    rpc.token = MAINNET.token.address;
+    rpc.refuseLogs = true; // as the public Base endpoint answered on 2026-12-06
+    rpc.finalized = 900;
+    rpc.latest = 1000;
+    const hash = rpc.use(payer, nonce, 950) as `0x${string}`;
+
+    await assert.rejects(reader.findAuthorizationUse(MAINNET.token.address, payer, nonce, rpc.timeOf(800), rpc.timeOf(1000)), 'the log search is refused');
+    rpc.requests.length = 0;
+
+    assert.equal(await reader.authorizationUseIn(MAINNET.token.address, payer, nonce, hash), false, 'its block is not final yet');
+    assert.ok(asked(rpc).highest < 950, 'and that block was not read');
+    rpc.finalized = 949;
+    assert.equal(await reader.authorizationUseIn(MAINNET.token.address, payer, nonce, hash), false);
+    rpc.finalized = 950;
+    assert.equal(await reader.authorizationUseIn(MAINNET.token.address, payer, nonce, hash), true);
+
+    assert.equal(rpc.requests.filter((r) => r.method === 'eth_getLogs').length, 0, 'no log search was made');
+    assert.deepEqual(asked(rpc).tags, ['finalized']);
+    assert.ok(asked(rpc).highest <= 950, 'nothing newer than the finalised block was read');
+  } finally {
+    close();
+  }
+});
+
+test('a receipt proves the payment only if it succeeded, is on the chain, and holds the token\'s own event for this payer and nonce', async () => {
+  const { rpc, reader, close } = await mainnet();
+  try {
+    const nonce = `0x${'c2'.repeat(32)}` as const;
+    const otherNonce = `0x${'c3'.repeat(32)}` as const;
+    const token = MAINNET.token.address;
+    rpc.token = token;
+    rpc.finalized = 900;
+    rpc.latest = 1000;
+    const mine = rpc.use(payer, nonce, 500) as `0x${string}`;
+    const another = rpc.use(payer, otherNonce, 501) as `0x${string}`;
+    const used = (transaction: `0x${string}`, authorizer = payer) => reader.authorizationUseIn(token, authorizer, nonce, transaction);
+
+    assert.equal(await used(another), false, 'a real transaction, for another nonce');
+    assert.equal(await used(`0x${'77'.repeat(32)}`), false, 'a transaction the chain does not have');
+    assert.equal(await used(mine, seller), false, 'the right transaction, asked about for another payer');
+
+    rpc.reverted.add(mine);
+    assert.equal(await used(mine), false, 'a transaction that failed');
+    rpc.reverted.delete(mine);
+
+    rpc.offChain.add(mine);
+    assert.equal(await used(mine), false, 'a receipt whose block is not the chain\'s block at that height');
+    rpc.offChain.delete(mine);
+
+    rpc.token = seller;
+    assert.equal(await used(mine), false, 'the same event, logged by a contract that is not the token');
+    rpc.token = token;
+
+    assert.equal(await used(mine), true);
+    assert.equal(await used(mine.toUpperCase().replace('0X', '0x') as `0x${string}`), true, 'however the hash was written');
+  } finally {
+    close();
+  }
+});
+
+test('with log searches refused, recovery records the reported hash as verified once its block is final, and not before', async () => {
+  const { rpc, ledger, engine, interrupted, close } = await mainnet();
+  try {
+    const { id, intent, nonce } = interrupted();
+    rpc.token = MAINNET.token.address;
+    rpc.refuseLogs = true;
+    rpc.genesis = intent - 940;
+    rpc.finalized = 900;
+    rpc.latest = 1000;
+    const hash = rpc.use(payer, nonce, 950);
+    // The seller answered with the transaction: reported, as the engine writes it.
+    ledger.transition(id, 'submitted', 'reported', { providerRef: hash });
+
+    await engine.recover();
+    assert.equal(ledger.get(id)!.state, 'submitted', 'not completed on the word of a block that is not final');
+    assert.equal(ledger.get(id)!.verifiedRef, undefined);
+
+    rpc.finalized = 950;
+    await engine.recover();
+    const done = ledger.get(id)!;
+    assert.equal(done.state, 'completed');
+    assert.equal(done.verifiedRef, hash);
+    assert.deepEqual([done.history.at(-1)!.kind, done.history.at(-1)!.source], ['reference', 'verified']);
+    assert.equal(done.submissions, 1, 'recovery sent nothing');
+    assert.equal(rpc.requests.filter((r) => r.method === 'eth_getLogs').length, 0, 'no log search was made');
+  } finally {
+    close();
+  }
+});

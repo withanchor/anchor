@@ -285,7 +285,8 @@ nothing newer, because a recent block can still be reorganised:
   payment stays `unknown` until the transfer's block is final.
 - An expiry counts only once a finalised block is stamped past it. Until
   then an unused nonce means "not yet known", not `failed`.
-- The transaction hash is searched for only up to the finalised block.
+- The transaction hash is taken only from a block at or below the finalised
+  one, whether it is found by a log search or by reading a receipt.
 
 Which block is read is part of the network's setting, not an option. The
 reader takes the finalised block by its tag and then reads everything at
@@ -310,11 +311,14 @@ confirmation, comes that much later. A payment whose answer was lost stays
 `unknown` for as long, and counts against the budget and the hard caps
 meanwhile.
 
-The transaction hash is found by searching the token's logs, in spans the
-endpoint allows (100 blocks on the public Avalanche and Polygon endpoints,
-200 elsewhere). The public Base mainnet endpoint refuses that search
-altogether; there a payment is still confirmed from the nonce, and the hash
-is recorded only if `RPC_URL` names an endpoint that serves logs.
+The transaction hash is found in one of two ways. If the seller reported a
+hash, the receipt of that transaction is read, and the hash is recorded only
+if the receipt holds the token's own event for this payment's nonce. That is
+one receipt and no log search. Otherwise the token's logs are searched, in
+spans the endpoint allows (100 blocks on the public Avalanche and Polygon
+endpoints, 200 elsewhere). The public Base mainnet endpoint refuses log
+searches altogether, so there the second way needs `RPC_URL` to name an
+endpoint that serves logs. A payment is confirmed from the nonce either way.
 
 ### Hard caps where funds are real
 
@@ -487,6 +491,12 @@ Other behaviour to know:
   stores that transaction hash as a `verified` reference. The lookup reads the
   chain and sends nothing. If it fails, the payment is still `completed` and
   the lookup is tried again after a restart.
+- The hash the seller reported is used in that lookup as a place to look and
+  nothing more. The engine hands it to the adapter, the adapter reads that
+  transaction's receipt, and the hash becomes `verified` only if the receipt
+  succeeded, is in a block the reader reads, and holds that event from the
+  token contract for this payer and nonce. A reported hash that fails any of
+  these is never recorded as verified; the logs are searched instead.
 - `settlement_pending` with a transaction hash is treated as `submitted`, never
   as failure.
 
@@ -567,15 +577,17 @@ anything is signed.
   only, not in a live run.
 - **GET requests only** in the x402 adapter, and only the `exact` scheme with
   EIP-3009. No Permit2, no Solana.
-- **The transaction hash may never be recorded on Base mainnet through the
-  public endpoint.** `https://mainnet.base.org` refused every `eth_getLogs`
-  call we made, whatever its size, while answering the other reads. A
-  payment is still confirmed `completed` from the nonce's state; only the
-  hash lookup needs logs. An endpoint that serves logs can be named in
-  `RPC_URL`.
-- **Finalised reads have never decided a real payment.** They are tested
-  against a local fake endpoint, and the real endpoints have been read, but
-  no payment has been made on any network with real funds.
+- **Without a hash from the seller, the transaction hash may never be
+  recorded on Base mainnet through the public endpoint.**
+  `https://mainnet.base.org` refused every `eth_getLogs` call we made,
+  whatever its size, while answering the other reads. When the seller
+  reported a hash, it is confirmed from its receipt and no logs are needed.
+  When it reported none, as after a timeout, only a log search can find the
+  transaction, and that needs `RPC_URL` to name an endpoint that serves
+  logs. A payment is confirmed `completed` from the nonce's state either way.
+- **Finalised reads have decided one real payment.** One payment of 0.005
+  USDC on Base mainnet, on the success path. Everything else about them is
+  tested against a local fake endpoint.
 - **Five of the six networks with real funds were added in one sitting.**
   Their constants were looked up and checked against each chain, their
   endpoints were read and sellers on each were asked for a price, but
@@ -595,8 +607,8 @@ anything is signed.
   chain, but there is no tool for asking what became of it, so the agent
   cannot tell a payment that went through from one that did not.
 - **The payment server is a prototype.** Standard input and output only,
-  networks from a fixed list (Base Sepolia by default; nothing has been paid
-  where funds are real), one asset (USDC), a wallet key in an
+  networks from a fixed list (Base Sepolia by default; one payment has been
+  made where funds are real), one asset (USDC), a wallet key in an
   environment file, and no authentication of whoever is on the other end of
   the pipe. It fetches whatever URL it is given, and what it hands back is
   the seller's text, untrusted.
