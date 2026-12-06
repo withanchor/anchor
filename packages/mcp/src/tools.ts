@@ -46,7 +46,10 @@ export function toolDefinitions(service: PaymentService): ToolDefinition[] {
         `Pay for a URL and return its content. The price is read from the seller. The payment is made only if the price is at most ` +
         `max_amount and the spending rule signed by the developer allows that recipient and amount; this tool cannot change the rule. ` +
         `A refusal says why, and nothing is signed. Every call is a new payment: after an answer whose state is "submitted", ` +
-        `"completed" or "unknown", do not call again for the same thing.`,
+        `"completed" or "unknown", do not call again for the same thing. The whole response is saved to a file on the machine ` +
+        `this server runs on. A small one is also returned in "content". A large one is not: the answer then has "truncated": true, ` +
+        `its size, type, sha256 and the file's path, with a "preview" that is only the first bytes and is not the response. ` +
+        `Paying again does not fetch it again; it pays again.`,
       inputSchema: {
         type: 'object',
         properties: {

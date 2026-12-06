@@ -253,6 +253,29 @@ test('paid, not delivered: the payment settles but the paid response never reach
   assert.equal(httpCalls, callsBefore, 'no redelivery: recovery does not go back to the seller for the goods');
 });
 
+test('what the delivery handler says arrived is recorded with the delivery, and nothing when it says nothing', async () => {
+  const sha256 = 'ef'.repeat(32);
+  const told = setup(undefined, {
+    onDelivered: async (_reference, response) => {
+      const body = await response.arrayBuffer();
+      return { bytes: body.byteLength, sha256, complete: true };
+    },
+  });
+  const { payment } = await told.engine.pay(request(), policy());
+  assert.equal(payment.delivered, true);
+  assert.equal(payment.delivery!.sha256, sha256);
+  assert.ok(payment.delivery!.bytes > 0);
+  assert.equal(payment.delivery!.complete, true);
+  assert.deepEqual(payment.history.find((e) => e.kind === 'delivery')!.delivery, payment.delivery);
+
+  // A handler that returns nothing: delivered, with the bare line as before.
+  const silent = setup();
+  const plain = await silent.engine.pay(request(), policy());
+  assert.equal(plain.payment.delivered, true);
+  assert.equal(plain.payment.delivery, undefined);
+  assert.equal(plain.payment.history.find((e) => e.kind === 'delivery')!.delivery, undefined);
+});
+
 test('a delivery handler that fails means not delivered; it does not cost the settlement reference', async () => {
   const { engine } = setup(undefined, {
     onDelivered: () => {

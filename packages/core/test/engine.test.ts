@@ -128,6 +128,71 @@ test('delivery is a reported fact of its own, recorded when the goods arrive', a
   assert.equal(reopened.get(payment.id)!.state, 'completed');
 });
 
+test('a delivery fact can say what arrived: its size, its hash and whether it was all of it, and nothing else', async () => {
+  const { engine, ledger, provider, path } = setup();
+  const sha256 = 'ab'.repeat(32);
+  // An adapter that hands over more than the three facts: none of the rest reaches the disk.
+  provider.delivery = { bytes: 48211, sha256, complete: true, content: 'THE GOODS THEMSELVES' } as never;
+  const { payment } = await engine.pay(request(), signed());
+
+  assert.equal(payment.delivered, true);
+  assert.deepEqual(payment.delivery, { bytes: 48211, sha256, complete: true });
+  const fact = payment.history.find((e) => e.kind === 'delivery')!;
+  assert.deepEqual(fact.delivery, { bytes: 48211, sha256, complete: true });
+  assert.deepEqual([fact.source, fact.from, fact.to], ['reported', 'submitting', 'submitting'], 'still a reported fact that moves nothing');
+  assert.equal(payment.submissions, 1);
+  assert.ok(!readFileSync(path, 'utf8').includes('THE GOODS'), 'no content in the ledger');
+
+  // It is read back from disk.
+  ledger.close();
+  const reopened = new Ledger(path);
+  assert.deepEqual(reopened.get(payment.id)!.delivery, { bytes: 48211, sha256, complete: true });
+  assert.equal(reopened.get(payment.id)!.state, 'completed');
+  reopened.close();
+
+  // A delivery that was cut short is still a delivery fact, and says so.
+  const short = setup();
+  short.provider.delivery = { bytes: 50000, sha256, complete: false };
+  const cut = await short.engine.pay(request(), signed());
+  assert.deepEqual(cut.payment.delivery, { bytes: 50000, sha256, complete: false });
+  assert.equal(cut.payment.state, 'completed', 'what arrived says nothing about the money');
+});
+
+test('a delivery line written before the record existed still reads, and a record that is not one is refused', async () => {
+  const { engine, ledger, provider, path } = setup();
+  provider.fault = 'timeout_after_execute';
+  const { payment } = await engine.pay(request(), signed());
+  ledger.close();
+
+  const forged = (over: object) => {
+    const copy = join(mkdtempSync(join(tmpdir(), 'engine-')), 'forged.ledger.jsonl');
+    const line = { seq: 99, at: '2026-12-03T00:00:00Z', paymentId: payment.id, from: 'unknown', to: 'unknown', source: 'reported', kind: 'delivery', ...over };
+    writeFileSync(copy, readFileSync(path, 'utf8') + JSON.stringify(line) + '\n');
+    return copy;
+  };
+  // The old, bare line.
+  const old = new Ledger(forged({}));
+  assert.deepEqual([old.get(payment.id)!.delivered, old.get(payment.id)!.delivery], [true, undefined]);
+  old.close();
+
+  const good = { bytes: 10, sha256: 'cd'.repeat(32), complete: true };
+  const fine = new Ledger(forged({ delivery: good }));
+  assert.deepEqual(fine.get(payment.id)!.delivery, good);
+  fine.close();
+
+  for (const bad of [{ ...good, bytes: -1 }, { ...good, bytes: 1.5 }, { ...good, bytes: '10' }, { ...good, sha256: 'xyz' }, { ...good, sha256: 'CD'.repeat(32) }, { ...good, complete: 'yes' }, 'all of it', null]) {
+    assert.throws(() => new Ledger(forged({ delivery: bad })), /delivery record/, JSON.stringify(bad));
+  }
+  // Writing one is refused the same way, before anything reaches the disk.
+  const open = setup();
+  open.provider.fault = 'timeout_after_execute';
+  const pending = await open.engine.pay(request(), signed());
+  const before = readFileSync(open.path, 'utf8');
+  assert.throws(() => open.ledger.recordDelivery(pending.payment.id, { bytes: -5, sha256: 'cd'.repeat(32), complete: true }), /delivery record/);
+  assert.equal(readFileSync(open.path, 'utf8'), before);
+  assert.equal(open.ledger.get(pending.payment.id)!.delivered, false);
+});
+
 test('paid, not delivered: the money moved, the answer never arrived, and nothing is sent again', async () => {
   const { engine, ledger, provider, path } = setup();
   provider.fault = 'timeout_after_execute';

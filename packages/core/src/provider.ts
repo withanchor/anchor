@@ -4,7 +4,7 @@
  * x402, a wallet API, a mobile-money ramp: each is one adapter implementing
  * this interface. Nothing protocol-specific may leak into the engine.
  */
-import type { PaymentRequest, RecoveryContext } from './ledger.ts';
+import type { DeliveryRecord, PaymentRequest, RecoveryContext } from './ledger.ts';
 import type { Network } from './network.ts';
 
 export interface SubmitRequest extends PaymentRequest {
@@ -30,8 +30,12 @@ export interface SubmitRequest extends PaymentRequest {
    * was received and handled). The engine records it at once, as a reported
    * fact, apart from whether the money moved. An adapter that delivers nothing
    * as part of paying never calls it.
+   *
+   * An adapter that measured what arrived may pass its size, its hash and
+   * whether it was all of it; they are recorded with the fact. The content
+   * itself is never passed and never recorded.
    */
-  markDelivered: () => void;
+  markDelivered: (delivery?: DeliveryRecord) => void;
 }
 
 export type SubmitResult =

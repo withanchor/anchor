@@ -3470,3 +3470,120 @@ seller reported nothing.
 - **Two things noted in the entry above are as they were:** one event can
   be logged twice when a timer pass joins a run, and the content handed
   back is cut at 16 kB.
+
+## 2026-12-06 — What was paid for is kept: the whole response, on disk
+
+The first real payment came back cut at 16 kB: the start of a JSON document
+that did not parse, handed over as `content`, and the rest thrown away. This
+entry is the fix. Paid content is no longer discarded, and a cut piece is no
+longer returned as if it were the response.
+
+**Asked first**
+
+Two things were put to the developer before any code, because the task said
+to stop for them.
+
+- Recording what arrived on the ledger's delivery line needs changes to
+  exported types in `packages/core`. Proposed: an optional record of three
+  facts on that line. The alternative was to leave core alone and keep the
+  three facts in a file beside the response, which would not have put them
+  in the ledger. The answer was the record.
+- An agent with no file access gets a path it cannot open. A third tool
+  that reads a saved response would close that. The answer was not in this
+  change; the server still has `quote` and `pay` and nothing else.
+
+One thing asked for was already there: the inline limit has been a setting,
+`MAX_CONTENT_BYTES`, default 16384, since the server was written.
+
+**Tests first**
+
+Fourteen new tests. All fourteen failed before the change: eleven in a new
+file that could not load, because what it imports did not exist; two in the
+engine's tests; one in the adapter's.
+
+| Test | After |
+|---|---|
+| A body under the limit comes back inline and is also saved; the hash in the answer, of the content and of the file are the same; the ledger line has bytes, hash and `complete: true` and none of the content | passes |
+| A small body that is not JSON is saved under its own kind of name | passes |
+| A body over the limit: the file holds every byte and parses; the answer has the path, the size and the hash; there is no `content`; the inline part is a preview and says it is not the response | passes |
+| The same with the default limit | passes |
+| A body over the ceiling: reading stops, the first bytes up to the ceiling are kept and no more, `incomplete: true` with the bytes received, the hash is of what was kept, the payment completes as usual | passes |
+| A file name or path in the seller's headers (`Content-Disposition`, parameters of `Content-Type`, a content type that is itself a path, two more headers) has no effect: two files, in the one folder, named by reference | passes |
+| The name comes from the reference and a fixed list, whatever either holds: separators, dots, a device name, an empty or very long reference | passes |
+| A saved response is never written over | passes |
+| The disk write fails: both payments are recorded and complete, one transfer each; a small body still comes back whole; a large one says it could not be saved and points at no file | passes |
+| A payment whose content was saved is never paid again to fetch it: after a restart and recovery, one paid request, one signature, one settlement, one transfer, the file as it was | passes |
+| The inline limit and the ceiling are settings; where funds are real the folder is beside the ledgers and is not a setting | passes |
+| Ledger: a delivery fact can say what arrived, and only those three facts reach the disk even when an adapter hands over more | passes |
+| Ledger: a delivery line written before the record existed still reads; a record that is not one is refused on read and on write | passes |
+| Adapter: what the delivery handler says arrived is recorded with the delivery; a handler that says nothing leaves the bare line | passes |
+
+Existing tests changed, because what they asserted is what was asked to
+change: "the delivered content is size-limited" expected 1000 bytes of a
+200 kB body as `content`, and now expects a file, a size, a hash and a
+preview; one assertion on `content_truncated` reads `truncated`; three lists
+of the configuration's keys have two more; the git-ignore test names the
+new folder.
+
+**The change**
+
+- `packages/mcp/src/responses.ts`, new. Reads a paid response to its end or
+  to the ceiling, writing each piece to disk as it arrives and hashing it,
+  and returns once the file is flushed and closed. The file is opened so
+  that it cannot replace one already there.
+- The name is `<payment reference>.<ext>`. The reference is used as it is
+  only if it is a plain identifier of eight characters or more, which every
+  reference the engine makes is; anything else is replaced by its hash. The
+  extension comes from a list of thirteen content types, with `.json` and
+  `.xml` for the `+json` and `+xml` families and `.bin` for everything
+  else. The content type is cut to `type/subtype` and checked against a
+  pattern first. No other header is read.
+- `packages/mcp/src/service.ts`: `pay` describes what was kept. `content`
+  is present only when it is the whole body. Otherwise the answer has
+  `truncated: true`, the size, the type, the hash, the path and a preview
+  of at most 512 bytes with a note. Past the ceiling it has `incomplete:
+  true` and `bytes_received`. If the disk failed it has `content_saved:
+  false` and a short reason that names no path. `content_truncated` is gone.
+- `packages/mcp/src/config.ts`: `MAX_RESPONSE_BYTES`, default 10485760. The
+  folder is `.anchor/responses`, under the folder the server was started in
+  on the test network and beside the ledgers where funds are real. It is
+  not a setting.
+- `packages/core/src/ledger.ts`, `provider.ts`, `engine.ts`: `DeliveryRecord`
+  (`bytes`, `sha256`, `complete`), optional on a delivery event and on a
+  payment; `markDelivered` and `recordDelivery` accept one. The ledger
+  writes those three fields and nothing else of what it is handed, and
+  refuses a record that is not one.
+- `packages/x402/src/x402.ts`: the delivery handler may return a record,
+  and the adapter passes it on.
+- `packages/mcp/src/tools.ts`: the description of `pay` tells the caller
+  what a large response looks like and that paying again pays again.
+- `.gitignore`: `.anchor/responses/`, named outright. It was already
+  covered by `.anchor/`.
+
+**Not changed**
+
+I1 to I6. A delivery is still a reported fact that moves nothing and proves
+nothing about the money. A ledger written before this reads as before. The
+two tools and their inputs.
+
+`npm test`: 261 tests, 260 pass, one skipped as before. The typecheck is
+clean. No test writes into the repository's own `.anchor/responses`.
+
+**Limits, stated plainly**
+
+- **An agent without file access cannot read a large response.** It has the
+  size, the hash, the path and a preview. The whole of it is on the machine
+  the server runs on. A tool that reads it was proposed and left for later.
+- **A large response that could not be saved is lost,** apart from its
+  preview, size and hash. It is not held in memory and not written anywhere
+  else. The answer says so. A write that fails part-way can leave part of a
+  file behind under the payment's name.
+- **Nothing here has run against a real seller.** The first real payment
+  was made before this change. Every case above is the local seller
+  middleware and a fake facilitator.
+- **A small body that is not text is still returned inline as text,** as
+  before. The file is exact; the inline copy of binary content is not.
+- **The folder only grows.** Nothing removes old responses.
+- **A body that stops arriving part-way is kept as incomplete** if any of
+  it arrived, and treated as not delivered if none did. Only the ceiling
+  case has a test; a connection that drops mid-body has none.

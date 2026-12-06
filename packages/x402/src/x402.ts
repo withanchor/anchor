@@ -26,7 +26,7 @@
  */
 import { createHash } from 'node:crypto';
 import { getAddress } from 'viem';
-import type { ProviderAdapter, ProviderCapabilities, RecoveryContext, StatusResult, SubmitRequest, SubmitResult } from '@withanchor/core';
+import type { DeliveryRecord, ProviderAdapter, ProviderCapabilities, RecoveryContext, StatusResult, SubmitRequest, SubmitResult } from '@withanchor/core';
 import { networkWithId, UnknownNetwork, type X402Network } from './networks.ts';
 import { isObject, quoted, same } from './text.ts';
 
@@ -175,8 +175,13 @@ export interface X402Options {
   expiryMarginSeconds?: number;
   /** Abort an HTTP call after this long. */
   httpTimeoutMs?: number;
-  /** Called with the paid resource's response when the seller delivers it. */
-  onDelivered?: (reference: string, response: Response) => void | Promise<void>;
+  /**
+   * Called with the paid resource's response when the seller delivers it. If
+   * it throws, the goods are taken not to have arrived. It may return what
+   * arrived, measured: the size, the hash and whether it was all of it. That
+   * is recorded with the delivery. The content itself is the caller's to keep.
+   */
+  onDelivered?: (reference: string, response: Response) => void | DeliveryRecord | Promise<void | DeliveryRecord>;
 }
 
 const b64encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64');
@@ -526,12 +531,16 @@ export class X402Adapter implements ProviderAdapter {
     // not arrive, but that must not cost us the settlement reference below.
     if (response.ok) {
       let handled = true;
+      let arrived: DeliveryRecord | undefined;
       try {
-        if (this.onDelivered) await this.onDelivered(request.reference, response);
+        if (this.onDelivered) {
+          const measured = await this.onDelivered(request.reference, response);
+          if (typeof measured === 'object' && measured !== null) arrived = measured;
+        }
       } catch {
         handled = false;
       }
-      if (handled) request.markDelivered();
+      if (handled) request.markDelivered(arrived);
     }
     if (settle?.transaction) {
       // Covers success and `settlement_pending` alike: a transaction was broadcast.

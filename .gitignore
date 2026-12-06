@@ -7,6 +7,8 @@ NOTES.private.md
 .env.*
 !.env.example
 .anchor/
+# What the payment server was paid for and kept: every paid response, whole. Named outright as well as matched above.
+.anchor/responses/
 *signing-key*
 # Real funds: the env file that holds the wallet key, and the ledger of each network. Named outright as well as matched above.
 .env.mainnet

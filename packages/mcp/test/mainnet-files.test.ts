@@ -26,7 +26,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { Ledger, signPolicy, TORN_SUFFIX } from '@withanchor/core';
 import { NETWORKS, networkNamed } from '@withanchor/x402';
 import { FakeRpc } from '@withanchor/x402/testing';
-import { ConfigError, countedOnOtherNetworks, HOME, ledgerNameFor, loadConfig, realFundsLedgers, walletFromEnv } from '../src/index.ts';
+import { ConfigError, countedOnOtherNetworks, HOME, ledgerNameFor, loadConfig, realFundsLedgers, RESPONSES_FOLDER, walletFromEnv } from '../src/index.ts';
 
 const REPO = join(import.meta.dirname, '..', '..', '..');
 const MAIN = join(import.meta.dirname, '..', 'src', 'main.ts');
@@ -225,6 +225,11 @@ test('the mainnet env file and the ledger of every network with real funds are i
   for (const name of ledgers) assert.equal(ignored(name), true, name);
   // And what a crash left unfinished in one, which is kept beside it and holds what the ledger holds.
   for (const name of ledgers) assert.equal(ignored(name + TORN_SUFFIX), true, name + TORN_SUFFIX);
+  // And what was paid for: the responses the server keeps, whatever they are called.
+  for (const name of ['3f2b6c1e-8d4a-4b7f-9a10-5c2e7d9f0b61.json', 'anything.bin', 'deeper/still.html']) {
+    assert.equal(ignored(`${RESPONSES_FOLDER.replaceAll('\\', '/')}/${name}`), true, name);
+  }
+  assert.equal(RESPONSES_FOLDER.replaceAll('\\', '/'), '.anchor/responses');
   // The check tells the two apart: these are not ignored.
   assert.equal(ignored('README.md'), false);
   assert.equal(ignored('.env.example'), false);
@@ -233,6 +238,7 @@ test('the mainnet env file and the ledger of every network with real funds are i
   const rules = readFileSync(join(REPO, '.gitignore'), 'utf8').split(/\r?\n/);
   assert.ok(rules.includes('.env.mainnet'));
   for (const name of ledgers) assert.ok(rules.includes(name), `${name} is not named in .gitignore`);
+  assert.ok(rules.includes('.anchor/responses/'), 'the folder of paid responses is not named in .gitignore');
 
   // And none is tracked.
   const tracked = spawnSync('git', ['-C', REPO, 'ls-files', '--', '.env.mainnet', ...ledgers], { encoding: 'utf8' }).stdout;
@@ -259,7 +265,7 @@ test('on mainnet the wallet has its own variable and the ledger is not a setting
   // The ledger: one fixed file, in a place no setting chooses.
   const config = loadConfig(mainnet, home);
   assert.equal(config.ledgerPath, join(home, 'base-mainnet.ledger.jsonl'));
-  assert.deepEqual(Object.keys(config).sort(), ['ledgerPath', 'maxContentBytes', 'network', 'policyFile', 'publicKeyFile', 'recoverEveryMs', 'rpcUrl']);
+  assert.deepEqual(Object.keys(config).sort(), ['ledgerPath', 'maxContentBytes', 'maxResponseBytes', 'network', 'policyFile', 'publicKeyFile', 'recoverEveryMs', 'responsesDir', 'rpcUrl']);
   assert.ok(!JSON.stringify(config).includes(mainnetKey.slice(2)), 'the configuration carries no key');
   for (const path of ['other.ledger.jsonl', join(home, 'fresh.ledger.jsonl'), join(home, 'base-mainnet.ledger.jsonl'), join(home, 'mainnet.ledger.jsonl')]) {
     assert.throws(() => loadConfig({ ...mainnet, LEDGER_PATH: path }, home), /LEDGER_PATH is set.*not a setting/, path);

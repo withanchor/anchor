@@ -105,6 +105,24 @@ export interface QuotedPaymentRequest {
 export type FactKind = 'reference' | 'delivery';
 
 /**
+ * What arrived, as the SDK that received it measured it: how many bytes, the
+ * SHA-256 of those bytes in lower-case hex, and whether that was all of it
+ * (false when reading stopped early). Three facts and no content: what was
+ * paid for is never written to the ledger.
+ */
+export interface DeliveryRecord {
+  bytes: number;
+  sha256: string;
+  complete: boolean;
+}
+
+function isDeliveryRecord(value: unknown): value is DeliveryRecord {
+  if (typeof value !== 'object' || value === null) return false;
+  const { bytes, sha256, complete } = value as Record<string, unknown>;
+  return Number.isSafeInteger(bytes) && (bytes as number) >= 0 && typeof sha256 === 'string' && /^[0-9a-f]{64}$/.test(sha256) && typeof complete === 'boolean';
+}
+
+/**
  * Small, flat values an adapter will need again to recover a payment after a
  * crash, such as how long its authorisation was valid for. The engine stores
  * them in the `submitting` event, on disk before the provider is called, and
@@ -130,6 +148,8 @@ export interface LedgerEvent {
   providerContext?: RecoveryContext;
   providerRef?: string;
   note?: string;
+  /** Present on a delivery fact when the adapter measured what arrived. Absent on lines written before it existed. */
+  delivery?: DeliveryRecord;
 }
 
 /** The line that binds a ledger file to a network. It names no payment and moves none. */
@@ -158,6 +178,8 @@ export interface Payment {
    * Only meaningful for adapters that deliver something as part of paying.
    */
   delivered: boolean;
+  /** What arrived, if the adapter measured it: size, hash and whether it was all of it. */
+  delivery?: DeliveryRecord;
   /** How many times this payment entered `submitting`. Must never exceed 1 (I3). */
   submissions: number;
   history: LedgerEvent[];
@@ -350,7 +372,7 @@ export class Ledger {
   }
 
   /** A fact must name the payment's current state on both sides, or it is refused. */
-  private static assertFact(payment: Payment | undefined, event: Pick<LedgerEvent, 'paymentId' | 'from' | 'to' | 'kind' | 'source' | 'providerRef'>): void {
+  private static assertFact(payment: Payment | undefined, event: Pick<LedgerEvent, 'paymentId' | 'from' | 'to' | 'kind' | 'source' | 'providerRef' | 'delivery'>): void {
     if (!payment) throw new Error(`ledger: ${event.kind} event for unknown payment ${event.paymentId}`);
     if (event.from !== payment.state || event.to !== payment.state) {
       throw new Error(`ledger: a ${event.kind} event cannot move payment ${payment.id} (${event.from} -> ${event.to}, state is ${payment.state})`);
@@ -358,8 +380,12 @@ export class Ledger {
     if (event.kind === 'reference') {
       if (event.source !== 'verified') throw new Error('ledger: a reference must be verified by the provider or chain');
       if (!event.providerRef) throw new Error('ledger: a reference event needs a providerRef');
+      if (event.delivery !== undefined) throw new Error('ledger: a delivery record belongs on a delivery event');
     } else if (event.kind === 'delivery') {
       if (event.source !== 'reported') throw new Error('ledger: delivery is reported by the SDK that saw it, not verified by a provider');
+      if (event.delivery !== undefined && !isDeliveryRecord(event.delivery)) {
+        throw new Error('ledger: a delivery record is a whole number of bytes, a sha256 in lower-case hex and whether it was complete');
+      }
     } else {
       throw new Error(`ledger: unknown event kind ${String(event.kind)}`);
     }
@@ -375,6 +401,7 @@ export class Ledger {
         payment.providerRef = event.providerRef;
       } else {
         payment.delivered = true;
+        if (event.delivery) payment.delivery = event.delivery;
       }
       payment.history.push(event);
       return;
@@ -486,12 +513,17 @@ export class Ledger {
   /**
    * Record that what was paid for arrived. The payment does not move, and the
    * money is not implied either way. Recording it twice changes nothing.
+   *
+   * `delivery` says what arrived: its size, its hash and whether it was all
+   * of it. Only those three are written, whatever else the object holds, so
+   * no content can reach the ledger this way.
    */
-  recordDelivery(paymentId: string): Payment {
+  recordDelivery(paymentId: string, delivery?: DeliveryRecord): Payment {
     const payment = this.payments.get(paymentId);
     if (!payment) throw new Error(`ledger: no payment ${paymentId}`);
     if (!payment.delivered) {
-      this.append({ paymentId, from: payment.state, to: payment.state, source: 'reported', kind: 'delivery' });
+      const record = delivery === undefined ? undefined : { bytes: delivery.bytes, sha256: delivery.sha256, complete: delivery.complete };
+      this.append({ paymentId, from: payment.state, to: payment.state, source: 'reported', kind: 'delivery', ...(record ? { delivery: record } : {}) });
     }
     return payment;
   }

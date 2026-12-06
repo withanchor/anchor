@@ -5,7 +5,7 @@
  * and a status query is authoritative. Real providers may be neither. The
  * first job of a real adapter is to find out, and set `capabilities` honestly.
  */
-import type { RecoveryContext } from '../ledger.ts';
+import type { DeliveryRecord, RecoveryContext } from '../ledger.ts';
 import type { ProviderAdapter, ProviderCapabilities, QuoteResult, StatusResult, SubmitRequest, SubmitResult } from '../provider.ts';
 
 export type Fault =
@@ -42,11 +42,14 @@ export class MockProvider implements ProviderAdapter {
         return new Promise(() => {});
       default: {
         const providerRef = this.execute(request.reference);
-        request.markDelivered(); // the answer came back, so the goods arrived
+        request.markDelivered(this.delivery); // the answer came back, so the goods arrived
         return { outcome: 'completed', providerRef };
       }
     }
   }
+
+  /** Set to have the mock say what arrived: its size, its hash and whether it was all of it. */
+  delivery?: DeliveryRecord;
 
   /** What every resource costs and who is paid. Unset, the mock has no price to give. */
   price?: { amount: string; destination: string };

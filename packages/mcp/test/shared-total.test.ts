@@ -258,6 +258,7 @@ test('a payment service that cannot take the step alone pays nothing', async () 
     httpTimeoutMs: 5000,
     submitTimeoutMs: 5000,
     recoverEveryMs: 0,
+    responsesDir: join(home, '.anchor', 'responses'),
     log: () => {},
     ...sharedTotal(ARBITRUM, home, { waitMs: 100 }),
   });

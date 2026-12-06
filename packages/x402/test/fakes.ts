@@ -16,7 +16,7 @@ import type { AddressInfo } from 'node:net';
 import { x402ResourceServer } from '@x402/core/server';
 import { ExactEvmScheme } from '@x402/evm/exact/server';
 import { paymentMiddleware } from '@x402/express';
-import express from 'express';
+import express, { type Response as SellerResponse } from 'express';
 import { toEventSelector, verifyTypedData } from 'viem';
 import { AUTHORIZATION_TYPES, type ChainReader } from '../src/index.ts';
 
@@ -321,6 +321,8 @@ export interface PaidRoute {
   payTo: string;
   /** What the route answers once paid. */
   body: unknown;
+  /** Set to answer the paid request by hand instead: headers and body as this seller chooses. */
+  respond?: (res: SellerResponse) => void;
   network?: string;
   /** Protocol extensions the seller declares for this route. */
   extensions?: Record<string, unknown>;
@@ -348,7 +350,7 @@ export async function startSeller(facilitator: FakeFacilitator, routes: PaidRout
     };
   }
   app.use(paymentMiddleware(config as any, resourceServer));
-  for (const route of routes) app.get(route.path, (_req, res) => res.json(route.body));
+  for (const route of routes) app.get(route.path, (_req, res) => (route.respond ? route.respond(res) : res.json(route.body)));
   const server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

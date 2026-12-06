@@ -14,7 +14,10 @@
  *   RPC_URL                 chain RPC (default: the network's public endpoint). It must
  *                           be an endpoint of that network: the chain ID is checked.
  *   RECOVER_EVERY_SECONDS   how often to ask the chain about open payments (default 15)
- *   MAX_CONTENT_BYTES       the most of a paid response handed back (default 16384)
+ *   MAX_CONTENT_BYTES       the largest paid response handed back inline (default 16384).
+ *                           A larger one is handed back as a file, with a preview.
+ *   MAX_RESPONSE_BYTES      the most of a paid response read and kept at all
+ *                           (default 10485760). Reading stops there.
  *
  * The key that SIGNS rules is not among these, on purpose. The server needs
  * the public key and the signed rule, and refuses to start if it is told
@@ -33,18 +36,26 @@
  *     repository, one file for each such network. LEDGER_PATH is refused
  *     there. The hard caps count those files, and a setting that could name
  *     a new one would start the total again from zero. See ledgers.ts.
+ *
+ * Every paid response is written, whole, to `.anchor/responses/`: under the
+ * folder the server was started in on a test network, and beside the ledgers
+ * where funds are real. That folder is not a setting.
  */
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
 import { networkNamed, UnknownNetwork, type X402Network } from '@withanchor/x402';
 import { ledgerNameFor, OLD_MAINNET_LEDGER, realFundsLedgers } from './ledgers.ts';
+import { DEFAULT_CEILING_BYTES, DEFAULT_INLINE_BYTES } from './responses.ts';
 
 /** The network paid on when none is named. Never one with real funds: those have to be asked for. */
 export const DEFAULT_NETWORK = 'base-sepolia';
 
 /** Where the ledgers of the networks with real funds are kept: the root of this repository, wherever the server is started from. */
 export const HOME = fileURLToPath(new URL('../../../', import.meta.url));
+
+/** Where paid responses are kept, relative to the folder that holds the ledger. */
+export const RESPONSES_FOLDER = join('.anchor', 'responses');
 
 const TEST_WALLET = 'EVM_PRIVATE_KEY';
 const MAINNET_WALLET = 'EVM_PRIVATE_KEY_MAINNET';
@@ -57,7 +68,12 @@ export interface ServerConfig {
   ledgerPath: string;
   rpcUrl: string;
   recoverEveryMs: number;
+  /** The largest paid response handed back inline. */
   maxContentBytes: number;
+  /** The most of a paid response read and kept. */
+  maxResponseBytes: number;
+  /** Where paid responses are written. */
+  responsesDir: string;
 }
 
 /** The server was configured wrongly. The message is safe to print: it never quotes a value that could be a key. */
@@ -139,7 +155,9 @@ export function loadConfig(env: Env, home: string = HOME): ServerConfig {
     ledgerPath,
     rpcUrl: env.RPC_URL || network.rpcUrl,
     recoverEveryMs: wholeNumber(env, 'RECOVER_EVERY_SECONDS', 15, 1, 3600) * 1000,
-    maxContentBytes: wholeNumber(env, 'MAX_CONTENT_BYTES', 16 * 1024, 1, 1024 * 1024),
+    maxContentBytes: wholeNumber(env, 'MAX_CONTENT_BYTES', DEFAULT_INLINE_BYTES, 1, 1024 * 1024),
+    maxResponseBytes: wholeNumber(env, 'MAX_RESPONSE_BYTES', DEFAULT_CEILING_BYTES, 1, 1024 * 1024 * 1024),
+    responsesDir: network.realFunds ? join(home, RESPONSES_FOLDER) : RESPONSES_FOLDER,
   };
 }
 

@@ -9,6 +9,7 @@
 import { randomUUID, type KeyObject } from 'node:crypto';
 import { decimalFromUnits, Engine, unitsFromDecimal, type Ledger, type Payment, type SignedPolicy } from '@withanchor/core';
 import { X402Adapter, type ChainReader, type Offer, type TypedDataSigner } from '@withanchor/x402';
+import { DEFAULT_CEILING_BYTES, DEFAULT_INLINE_BYTES, isText, keepResponse, previewOf, type KeptResponse } from './responses.ts';
 
 export interface PaymentServiceOptions {
   signer: TypedDataSigner;
@@ -30,8 +31,15 @@ export interface PaymentServiceOptions {
   submitTimeoutMs?: number;
   /** How often to ask the chain about open payments. 0 turns the timer off. Default 15 seconds. */
   recoverEveryMs?: number;
-  /** The most of a paid response that is handed back to the caller. Default 16 KiB. */
+  /**
+   * The largest paid response that is handed back to the caller inline.
+   * Default 16 KiB. A larger one is handed back as a file, never as a cut piece.
+   */
   maxContentBytes?: number;
+  /** The most of a paid response that is read and kept at all. Default 10 MiB. */
+  maxResponseBytes?: number;
+  /** The folder every paid response is written to, whole, before `pay` answers. */
+  responsesDir: string;
   /**
    * What other ledgers hold that counts against the same hard cap total, for
    * a wallet that pays on several networks with real funds. Passed to the
@@ -80,37 +88,65 @@ export interface PayAnswer {
   asset?: string;
   amount_units?: string;
   pay_to?: string;
-  /** Whether what was paid for arrived and is in `content`. */
+  /** Whether what was paid for arrived. What arrived is described by the fields below. */
   delivered: boolean;
+  /** The whole body, and only ever the whole body: present when all of it arrived and it fits the inline limit. */
   content?: string;
-  content_truncated?: boolean;
+  /** False when `content` is the whole body. True when the body is not inline: see `file` and `preview`. */
+  truncated?: boolean;
+  /** The size of the whole body, when all of it arrived. */
+  bytes?: number;
+  /** True when reading stopped before the end of the body. `bytes_received` says where. */
+  incomplete?: boolean;
+  bytes_received?: number;
+  /** `type/subtype`, from a fixed pattern; `application/octet-stream` when the seller sent nothing usable. */
+  content_type?: string;
+  /** SHA-256 of every byte received, in hex. */
+  sha256?: string;
+  /** Where every byte received was written, on the machine the server runs on. */
+  file?: string;
+  /** False when the bytes could not be written to disk; `save_error` says why in a few words. */
+  content_saved?: boolean;
+  save_error?: string;
+  /** The first bytes of a body that is not inline. Not the response, and it will not parse as it. */
+  preview?: string;
+  preview_note?: string;
 }
 
-interface Delivery {
-  text: string;
-  truncated: boolean;
-}
+/** What `pay` says about the content, from what was kept of it. */
+function describe(kept: KeptResponse, inlineBytes: number, ceilingBytes: number): { fields: Partial<PayAnswer>; note: string } {
+  const saved = kept.file !== undefined;
+  const common: Partial<PayAnswer> = {
+    content_type: kept.contentType,
+    sha256: kept.sha256,
+    ...(saved ? { file: kept.file } : { content_saved: false, save_error: kept.saveError }),
+  };
+  const unsaved = saved ? '' : ' The content could not be saved to disk.';
 
-/** Read at most `limit` bytes of a response, and stop the download there. */
-async function readLimited(response: Response, limit: number): Promise<Delivery> {
-  const reader = response.body?.getReader();
-  if (!reader) return { text: '', truncated: false };
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  let truncated = false;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (size + value.length > limit) {
-      chunks.push(value.subarray(0, limit - size));
-      truncated = true;
-      await reader.cancel().catch(() => {});
-      break;
-    }
-    chunks.push(value);
-    size += value.length;
+  if (kept.complete && kept.bytes <= inlineBytes) {
+    return { fields: { content: new TextDecoder().decode(kept.head), truncated: false, bytes: kept.bytes, ...common }, note: unsaved };
   }
-  return { text: new TextDecoder().decode(Buffer.concat(chunks)), truncated };
+
+  const where = saved ? 'in the file named here' : 'not on disk';
+  const preview = isText(kept.contentType) ? previewOf(kept) : '';
+  const shown: Partial<PayAnswer> = preview
+    ? {
+        preview,
+        preview_note: `A preview: the first ${Buffer.byteLength(preview)} bytes only. It is not the response and will not parse as it. ${saved ? 'The response is in the file.' : 'The rest was not kept.'}`,
+      }
+    : { preview_note: 'No preview: the content is not text.' };
+  const again = ' Paying again would pay twice.';
+  if (!kept.complete) {
+    const reason = kept.bytes >= ceilingBytes ? `it is larger than the ${ceilingBytes} bytes this server keeps` : 'the body stopped arriving';
+    return {
+      fields: { truncated: true, incomplete: true, bytes_received: kept.bytes, ...common, ...shown },
+      note: ` The content is incomplete: reading stopped after ${kept.bytes} bytes because ${reason}. What arrived is ${where}.${unsaved}${again}`,
+    };
+  }
+  return {
+    fields: { truncated: true, bytes: kept.bytes, ...common, ...shown },
+    note: ` The content is too large to return here (${kept.bytes} bytes). All of it is ${where}; what is shown is a preview.${unsaved}${again}`,
+  };
 }
 
 const NOTES: Record<PayAnswer['state'], string> = {
@@ -134,12 +170,16 @@ export class PaymentService {
   private readonly decimals: number;
   private readonly recoverEveryMs: number;
   private readonly log: (line: string) => void;
-  /** Paid responses, by payment id, between the seller answering and `pay` returning. */
-  private readonly deliveries = new Map<string, Delivery>();
+  /** What was kept of each paid response, by payment id, between the seller answering and `pay` returning. */
+  private readonly deliveries = new Map<string, KeptResponse>();
+  private readonly inlineBytes: number;
+  private readonly ceilingBytes: number;
   private timer?: NodeJS.Timeout;
 
   constructor(options: PaymentServiceOptions) {
-    const maxContentBytes = options.maxContentBytes ?? 16 * 1024;
+    this.inlineBytes = options.maxContentBytes ?? DEFAULT_INLINE_BYTES;
+    this.ceilingBytes = options.maxResponseBytes ?? DEFAULT_CEILING_BYTES;
+    const { responsesDir } = options;
     this.signedPolicy = options.signedPolicy;
     this.assetLabel = options.assetLabel;
     this.decimals = options.decimals;
@@ -152,10 +192,16 @@ export class PaymentService {
       asset: options.asset,
       ...(options.fetch ? { fetch: options.fetch } : {}),
       ...(options.httpTimeoutMs ? { httpTimeoutMs: options.httpTimeoutMs } : {}),
+      // The whole body goes to disk as it arrives, before the adapter reports
+      // the delivery and before `pay` answers. What is returned here is what
+      // the ledger records of it: size, hash, whether it was all of it.
       onDelivered: async (reference, response) => {
-        this.deliveries.set(reference, await readLimited(response, maxContentBytes));
-        // A response that arrives after its `pay` call gave up is never collected. Keep only the latest few.
+        const kept = await keepResponse(response, { dir: responsesDir, reference, inlineBytes: this.inlineBytes, ceilingBytes: this.ceilingBytes });
+        if (kept.saveError !== undefined) this.log(`pay: the content of ${reference} could not be saved (${kept.saveError})`);
+        this.deliveries.set(reference, kept);
+        // A response that arrives after its `pay` call gave up is never collected here: it is on disk. Keep only the latest few in hand.
         while (this.deliveries.size > 32) this.deliveries.delete(this.deliveries.keys().next().value!);
+        return { bytes: kept.bytes, sha256: kept.sha256, complete: kept.complete };
       },
     });
     this.engine = new Engine({
@@ -244,10 +290,11 @@ export class PaymentService {
       ? `price ${this.human(payment.request.amount)} ${this.assetLabel} is above your maximum of ${this.human(maxUnits)} ${this.assetLabel}`
       : result.reason;
     const paid = payment.state === 'submitted' || payment.state === 'completed';
+    const about = delivered ? describe(delivery, this.inlineBytes, this.ceilingBytes) : undefined;
     return {
       state: payment.state,
       ...(reason ? { reason } : {}),
-      note: NOTES[payment.state] + (paid && !delivered ? ' The content did not arrive; paying again would pay twice.' : ''),
+      note: NOTES[payment.state] + (paid && !delivered ? ' The content did not arrive; paying again would pay twice.' : '') + (about?.note ?? ''),
       reference: payment.id,
       ...(payment.verifiedRef ?? payment.providerRef ? { provider_reference: payment.verifiedRef ?? payment.providerRef } : {}),
       price: this.human(payment.request.amount),
@@ -255,7 +302,7 @@ export class PaymentService {
       amount_units: payment.request.amount,
       pay_to: payment.request.destination,
       delivered,
-      ...(delivered ? { content: delivery.text, content_truncated: delivery.truncated } : {}),
+      ...(about?.fields ?? {}),
     };
   }
 

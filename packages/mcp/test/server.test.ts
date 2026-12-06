@@ -96,6 +96,8 @@ const rule = (over: Partial<Policy> = {}): SignedPolicy =>
   );
 
 const newLedgerPath = () => join(mkdtempSync(join(tmpdir(), 'mcp-')), 'mcp.ledger.jsonl');
+/** A folder of its own for the responses a service keeps. Nothing in this file writes into the repository. */
+const newResponsesDir = () => join(mkdtempSync(join(tmpdir(), 'mcp-kept-')), 'responses');
 
 function world(over: { rule?: Partial<Policy>; ledgerPath?: string; service?: Partial<PaymentServiceOptions> } = {}) {
   const ledgerPath = over.ledgerPath ?? newLedgerPath();
@@ -114,6 +116,7 @@ function world(over: { rule?: Partial<Policy>; ledgerPath?: string; service?: Pa
     httpTimeoutMs: 500,
     submitTimeoutMs: 1000,
     recoverEveryMs: 0, // no timer unless a test asks for one
+    responsesDir: newResponsesDir(),
     log: () => {},
     ...over.service,
   });
@@ -256,7 +259,9 @@ test('pay returns the state, the reference and the delivered content', async () 
   assert.equal(answer.json.pay_to, seller);
   assert.equal(answer.json.delivered, true);
   assert.deepEqual(JSON.parse(answer.json.content), { report: 'the answer is 42' });
-  assert.equal(answer.json.content_truncated, false);
+  assert.equal(answer.json.truncated, false);
+  assert.equal(answer.json.content_truncated, undefined, 'the old name is gone: nothing is handed back cut');
+  assert.equal(readFileSync(answer.json.file, 'utf8'), answer.json.content, 'and it was saved before the answer was given');
 
   assert.equal(payment.request.amount, '10000');
   assert.equal(payment.request.maxAmount, '20000');
@@ -269,14 +274,21 @@ test('pay returns the state, the reference and the delivered content', async () 
   await client.close();
 });
 
-test('the delivered content is size-limited', async () => {
+test('a delivered body over the inline limit comes back as a file and a preview, never as a cut piece', async () => {
   const { service } = world({ service: { maxContentBytes: 1000 } });
   const client = await connect(service);
   const answer = await call(client, 'pay', { url: `${shop.origin}/big`, max_amount: '0.01' });
+  const whole = { filler: 'x'.repeat(200_000) };
   assert.equal(answer.isError, false, answer.text);
   assert.equal(answer.json.delivered, true);
-  assert.equal(answer.json.content.length, 1000);
-  assert.equal(answer.json.content_truncated, true);
+  assert.equal(answer.json.truncated, true);
+  assert.equal(answer.json.content, undefined, 'no cut piece is handed back as the response');
+  assert.equal(answer.json.bytes, Buffer.byteLength(JSON.stringify(whole)));
+  assert.equal(answer.json.content_type, 'application/json');
+  assert.match(answer.json.sha256, /^[0-9a-f]{64}$/);
+  assert.deepEqual(JSON.parse(readFileSync(answer.json.file, 'utf8')), whole, 'every byte is in the file');
+  assert.match(answer.json.preview_note, /preview/i);
+  assert.ok(answer.json.preview.length <= 1000);
   assert.ok(answer.text.length < 3000, 'the whole answer stays small');
   assert.equal(chain.transfers, 1);
   await client.close();
@@ -592,6 +604,7 @@ function mainnetWorld(over: Partial<Policy> = {}, network: X402Network = MAINNET
     httpTimeoutMs: 5000,
     submitTimeoutMs: 5000,
     recoverEveryMs: 0,
+    responsesDir: newResponsesDir(),
     log: () => {},
     ...more,
   });
@@ -835,7 +848,7 @@ test('no tool input, setting or environment variable changes the caps', async ()
   nothingSignedOnMainnet();
 
   // The server has no setting that could carry a cap, and its sources never name one to set.
-  assert.deepEqual(Object.keys(plain).sort(), ['ledgerPath', 'maxContentBytes', 'network', 'policyFile', 'publicKeyFile', 'recoverEveryMs', 'rpcUrl']);
+  assert.deepEqual(Object.keys(plain).sort(), ['ledgerPath', 'maxContentBytes', 'maxResponseBytes', 'network', 'policyFile', 'publicKeyFile', 'recoverEveryMs', 'responsesDir', 'rpcUrl']);
   for (const name of readdirSync(join(import.meta.dirname, '..', 'src'))) {
     const source = readFileSync(join(import.meta.dirname, '..', 'src', name), 'utf8');
     assert.ok(!/HARD_CAPS\s*[\[.=]|checkHardCaps|realFunds\s*[:=]\s*(false|true)/.test(source), `${name} sets or sidesteps a cap`);
@@ -905,7 +918,7 @@ const assertNoSecret = (text: string, f: ReturnType<typeof files>, what: string)
 test("the server's configuration has no path to the signing key, and the server will not take one", async () => {
   const f = files();
   const config = loadConfig(env(f, 'http://127.0.0.1:1'));
-  assert.deepEqual(Object.keys(config).sort(), ['ledgerPath', 'maxContentBytes', 'network', 'policyFile', 'publicKeyFile', 'recoverEveryMs', 'rpcUrl']);
+  assert.deepEqual(Object.keys(config).sort(), ['ledgerPath', 'maxContentBytes', 'maxResponseBytes', 'network', 'policyFile', 'publicKeyFile', 'recoverEveryMs', 'responsesDir', 'rpcUrl']);
   assert.ok(!JSON.stringify(config).includes('signing'), 'nothing in the configuration names a signing key');
   assert.ok(!JSON.stringify(config).includes(walletKey.slice(2)), 'and the wallet key is not carried around in it');
 

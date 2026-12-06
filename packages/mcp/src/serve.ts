@@ -100,6 +100,8 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
     decimals: token.decimals,
     recoverEveryMs: config.recoverEveryMs,
     maxContentBytes: config.maxContentBytes,
+    maxResponseBytes: config.maxResponseBytes,
+    responsesDir: config.responsesDir,
     ...shared,
     log,
   });

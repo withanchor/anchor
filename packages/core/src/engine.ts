@@ -306,7 +306,7 @@ export class Engine {
           context,
           // Delivery is its own fact. It is recorded when it happens, whatever
           // state the payment is in, and never moves the payment.
-          markDelivered: () => void this.ledger.recordDelivery(id),
+          markDelivered: (delivery) => void this.ledger.recordDelivery(id, delivery),
         }),
         this.submitTimeoutMs,
       );

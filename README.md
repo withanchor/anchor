@@ -80,6 +80,7 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 | `packages/mcp/src/tools.ts` | The two tools, `quote` and `pay`, and the checks on their input |
 | `packages/mcp/src/stdio.ts` | MCP over standard input and output, written out by hand for two tools |
 | `packages/mcp/src/config.ts` | Settings from the environment. Networks with real funds have a wallet variable of their own and a fixed ledger each |
+| `packages/mcp/src/responses.ts` | Keeps every paid response on disk, whole, under a name the seller has no say in |
 | `packages/mcp/src/ledgers.ts` | The ledger of each network with real funds, the reading of the others' so that the hard cap total is one total, and the lock that lets one server count it at a time |
 | `packages/mcp/src/serve.ts`, `main.ts` | The server from start to end, and the entry point that says where those ledgers are kept |
 | `examples/demo.ts` | The end-to-end story against the mock |
@@ -113,7 +114,9 @@ created ──> authorized ──> submitting ──> submitted ──> complete
   by the SDK when it sees the goods arrive. So the ledger can say "paid, not
   delivered": the money moved and the answer never came back, which is what
   happens when the buyer or the seller dies mid-payment. A delivery is never
-  read as proof of payment.
+  read as proof of payment. A delivery line can carry what arrived as three
+  facts: how many bytes, their SHA-256, and whether that was all of it. It
+  never carries the content.
 - **The engine holds only the developer's public key.** It can check a policy
   but cannot create or widen one. Sign policies somewhere the agent cannot reach.
 - **Amounts are integer strings in the asset's smallest unit.** No floats.
@@ -163,7 +166,29 @@ it gets two tools and nothing else:
 
 `max_amount` is in whole tokens, as a decimal string such as `"0.05"`. A JSON
 number is refused: an amount never passes through a float. The tools answer
-in JSON text. The content handed back is cut to 16 KiB by default.
+in JSON text.
+
+**What was paid for is kept.** The whole paid response is written to disk as
+it arrives, before `pay` answers, at `.anchor/responses/<payment
+reference>.<ext>`: under the folder the server was started in on the test
+network, beside the ledgers where funds are real. The name is the payment's
+reference and an extension from a fixed list by content type (`.bin` for
+anything not on it). No header the seller sends reaches the name, and a file
+is never written over. The folder is git-ignored.
+
+What `pay` says about the content:
+
+| The body | The answer |
+|---|---|
+| Fits the inline limit (16 KiB by default) | `content` holds all of it, `truncated: false`, with `bytes`, `content_type`, `sha256` and `file` |
+| Larger | No `content`. `truncated: true`, `bytes`, `content_type`, `sha256` of the whole body, `file`, and a `preview` of at most 512 bytes with a `preview_note` saying it is not the response |
+| Larger than the ceiling (10 MiB by default) | Reading stops there. What arrived is kept. `incomplete: true` and `bytes_received`, no `bytes`; the hash is of what was kept |
+| Could not be written to disk | `content_saved: false` and `save_error`. A small body is still returned whole; of a large one only the preview is left |
+
+A cut piece of a body is never returned as if it were the response. The
+ledger's delivery line records the size, the hash and whether it was all of
+it, and none of the content. None of this touches the payment: its state is
+what it would have been.
 
 The server holds the wallet key and the signed rule. It does not hold the
 signing key, has no tool that shows, creates, changes or widens a rule, and
@@ -197,7 +222,8 @@ Settings, from the environment (`.env.example` lists them):
 | `LEDGER_PATH` | The ledger file on the test network. Default `mcp.ledger.jsonl`. Refused where funds are real: there the ledger is not a setting |
 | `RPC_URL` | Chain RPC. Default the network's public endpoint. Its chain ID is checked before anything is read from it |
 | `RECOVER_EVERY_SECONDS` | How often open payments are checked. Default 15 |
-| `MAX_CONTENT_BYTES` | The most of a paid response handed back. Default 16384 |
+| `MAX_CONTENT_BYTES` | The largest paid response handed back inline. Default 16384. A larger one is kept in a file and described |
+| `MAX_RESPONSE_BYTES` | The most of a paid response read and kept at all. Default 10485760. Reading stops there |
 
 To connect an MCP client, register a server that runs over standard input and
 output with the command `node`, the arguments `--env-file=<path to .env>` and
@@ -627,6 +653,18 @@ anything is signed.
   delivered, and stops there. Nothing goes back to the seller for the goods,
   because doing that safely needs the seller to recognise a payment it has
   already been paid for, and that is not designed yet.
+- **A large response is a file, and the agent may not be able to open it.**
+  The server has two tools and none of them reads a saved response. An
+  agent that can read files on the machine the server runs on has all of
+  it. An agent that cannot has the size, the hash, the path and a preview,
+  and must not pay again to see more.
+- **A response that could not be saved and is too large to return is gone,**
+  apart from its preview, its size and its hash. The answer says so. A
+  failed write can leave part of a file behind.
+- **A saved response is the seller's bytes.** It is as untrusted on disk as
+  it was on the wire: open it as data, and never run it. Nothing removes old
+  files from the folder, and it is not counted against any limit but the
+  ceiling on each response.
 
 ## Names and publishing
 
