@@ -9,6 +9,8 @@
  */
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync } from 'node:crypto';
+import { createServer, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -34,6 +36,28 @@ const developer = generateKeyPairSync('ed25519');
 const SMALL = { report: 'the answer is 42' };
 const BIG = { filler: 'x'.repeat(200_000), tail: 'the last word' };
 const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
+/** How much of BIG the seller at `/cut` sends before its connection goes away. Less than the inline limit. */
+const CUT_AT = 5_000;
+/** Long enough for what was sent to be read before the connection is dropped. */
+const DROP_AFTER_MS = 100;
+/** Paths whose connection the seller really did drop. */
+let drops: string[] = [];
+
+/**
+ * Drop the connection a little after the response's last write has gone out.
+ * The socket is taken now: by the time `finish` is heard the response has let
+ * go of it, and a drop through `res.socket` would do nothing.
+ */
+function dropAfterSending(res: ServerResponse, path: string): void {
+  const socket = res.socket;
+  res.on('finish', () =>
+    setTimeout(() => {
+      if (!socket || socket.destroyed) return;
+      socket.destroy();
+      drops.push(path);
+    }, DROP_AFTER_MS),
+  );
+}
 
 let chain: FakeChain;
 let facilitator: FakeFacilitator;
@@ -97,6 +121,33 @@ before(async () => {
         res.end('plain words');
       },
     },
+    {
+      // A seller that is paid, promises the whole body, sends the start of it, and then its connection drops.
+      path: '/cut',
+      price: '$0.01',
+      payTo: seller,
+      body: null,
+      respond: (res) => {
+        const whole = Buffer.from(JSON.stringify(BIG));
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Content-Length', String(whole.length));
+        dropAfterSending(res, '/cut');
+        res.end(whole.subarray(0, CUT_AT));
+      },
+    },
+    {
+      // The same, but the connection drops before any of the body is sent.
+      path: '/cut-at-once',
+      price: '$0.01',
+      payTo: seller,
+      body: null,
+      respond: (res) => {
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Content-Length', String(Buffer.byteLength(JSON.stringify(BIG))));
+        dropAfterSending(res, '/cut-at-once');
+        res.end();
+      },
+    },
   ]);
 });
 
@@ -110,6 +161,7 @@ beforeEach(() => {
   chain.now = Math.floor(Date.now() / 1000);
   signatures = 0;
   paidRequests = [];
+  drops = [];
 });
 
 const rule = (): SignedPolicy =>
@@ -296,6 +348,173 @@ test('a body over the ceiling: reading stops, what arrived is kept, incomplete i
   assert.equal(payment.submissions, 1);
   assert.equal(chain.transfers, 1);
   assert.equal(DEFAULT_CEILING_BYTES, 10 * 1024 * 1024);
+});
+
+// ---------------------------------------------------------------------------
+// The connection drops part-way
+// ---------------------------------------------------------------------------
+
+/** Timeouts no test here waits out: a read that ends was ended by the seller. */
+const PATIENT = { httpTimeoutMs: 20_000, submitTimeoutMs: 30_000 };
+
+test('the connection drops part-way through the body after payment: what arrived is kept and reported as incomplete, and nothing is paid again', async () => {
+  // The default inline limit: the piece that arrives would fit inside it. The
+  // timeouts are far longer than the test, so only the drop can end the read.
+  const first = world(PATIENT);
+  const answer = await first.service.pay(`${shop.origin}/cut`, '0.02');
+  const arrived = Buffer.from(JSON.stringify(BIG)).subarray(0, CUT_AT);
+  assert.ok(CUT_AT < DEFAULT_INLINE_BYTES);
+  assert.deepEqual(drops, ['/cut'], 'the seller dropped the connection, and that is what ended the read');
+
+  // The payment is what it would have been.
+  assert.equal(answer.state, 'submitted');
+  assert.equal(answer.delivered, true);
+
+  // The answer says it is not all of it, and does not hand the piece over as the response.
+  assert.equal(answer.incomplete, true);
+  assert.equal(answer.bytes_received, CUT_AT);
+  assert.equal(answer.bytes, undefined, 'the full size is not known');
+  assert.equal(answer.truncated, true);
+  assert.equal(answer.content, undefined, 'a cut piece is never handed over as the response, however small');
+  assert.equal(answer.content_type, 'application/json');
+  assert.ok(arrived.toString().startsWith(answer.preview!) && answer.preview!.length > 0);
+  assert.match(answer.preview_note!, /not the response/i);
+  assert.match(answer.note, /incomplete/i);
+  assert.match(answer.note, /stopped arriving/i);
+  assert.match(answer.note, /pay(ing)? again/i);
+
+  // The bytes that arrived are in the file: those, and no more.
+  assert.equal(answer.file, resolve(first.responsesDir, `${answer.reference}.json`));
+  const kept = readFileSync(answer.file!);
+  assert.ok(kept.equals(arrived), `the file holds ${kept.length} bytes`);
+  assert.equal(answer.sha256, sha256(arrived), 'the hash is of what was kept');
+  assert.deepEqual(filesUnder(first.responsesDir), [`${answer.reference}.json`]);
+
+  // The ledger's delivery line says it was not complete, and holds none of it.
+  const lines = deliveryLine(first.ledgerPath);
+  assert.equal(lines.length, 1);
+  assert.deepEqual(lines[0].delivery, { bytes: CUT_AT, sha256: sha256(arrived), complete: false });
+  assert.equal(lines[0].source, 'reported');
+  assert.ok(!readFileSync(first.ledgerPath, 'utf8').includes('xxxxxxxx'), 'no content in the ledger');
+
+  // The money side goes on as usual.
+  await first.service.recover();
+  const payment = first.ledger.get(answer.reference!)!;
+  assert.equal(payment.state, 'completed');
+  assert.equal(payment.submissions, 1);
+  assert.equal(chain.transfers, 1);
+  first.service.stop();
+  first.ledger.close();
+
+  // And nothing is paid again for the rest, now or after a restart.
+  const again = world(PATIENT, first.root);
+  await again.service.start();
+  await again.service.recover();
+  again.service.stop();
+  const after = again.ledger.get(answer.reference!)!;
+  assert.equal(after.state, 'completed');
+  assert.equal(after.submissions, 1, 'I3');
+  assert.equal(after.delivered, true);
+  assert.deepEqual(after.delivery, { bytes: CUT_AT, sha256: sha256(arrived), complete: false });
+  assert.deepEqual(paidRequests, ['/cut'], 'the seller was sent one paid request, ever');
+  assert.equal(signatures, 1, 'one signature');
+  assert.equal(facilitator.settleCalls, 1);
+  assert.equal(chain.transfers, 1);
+  assert.ok(readFileSync(answer.file!).equals(arrived), 'and the file is as it was');
+  assert.deepEqual(filesUnder(again.responsesDir), [`${answer.reference}.json`]);
+});
+
+test('the connection drops before any of the body arrives: paid, not delivered, no file, and nothing is paid again', async () => {
+  const { service, ledger, ledgerPath, responsesDir } = world(PATIENT);
+  const answer = await service.pay(`${shop.origin}/cut-at-once`, '0.02');
+  assert.deepEqual(drops, ['/cut-at-once']);
+
+  assert.equal(answer.state, 'submitted', 'the payment is what it would have been');
+  assert.equal(answer.delivered, false);
+  assert.equal(answer.content, undefined);
+  assert.equal(answer.file, undefined);
+  assert.equal(answer.preview, undefined);
+  assert.match(answer.note, /did not arrive/i);
+  assert.match(answer.note, /pay(ing)? again/i);
+
+  // Nothing arrived, so nothing is kept and no delivery is recorded.
+  assert.deepEqual(filesUnder(responsesDir), [], 'no empty file is left under the payment\'s name');
+  assert.deepEqual(deliveryLine(ledgerPath), []);
+
+  await service.recover();
+  const payment = ledger.get(answer.reference!)!;
+  assert.equal(payment.state, 'completed');
+  assert.equal(payment.submissions, 1);
+  assert.equal(payment.delivered, false);
+  assert.deepEqual(paidRequests, ['/cut-at-once']);
+  assert.equal(signatures, 1);
+  assert.equal(chain.transfers, 1);
+});
+
+test('a body that fails part-way is kept as far as it came; one that fails before its first byte leaves nothing', async () => {
+  const failing = (pieces: string[]) => {
+    let next = 0;
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (next < pieces.length) controller.enqueue(new TextEncoder().encode(pieces[next++]!));
+          else controller.error(new TypeError('terminated'));
+        },
+      }),
+      { headers: { 'Content-Type': 'text/plain' } },
+    );
+  };
+
+  const dir = mkdtempSync(join(tmpdir(), 'kept-part-'));
+  const part = await keepResponse(failing(['one ', 'two ']), { dir, reference: 'ref-part-1', inlineBytes: 100, ceilingBytes: 1000 });
+  assert.equal(part.complete, false);
+  assert.equal(part.bytes, 8);
+  assert.equal(part.sha256, sha256('one two '));
+  assert.equal(part.saveError, undefined);
+  assert.equal(readFileSync(part.file!, 'utf8'), 'one two ');
+  assert.equal(part.head.toString(), 'one two ');
+
+  await assert.rejects(keepResponse(failing([]), { dir, reference: 'ref-part-2', inlineBytes: 100, ceilingBytes: 1000 }), /terminated/);
+  assert.deepEqual(filesUnder(dir), ['ref-part-1.txt'], 'nothing is left for the one of which nothing arrived');
+});
+
+test('over a real connection: pieces that came before a drop are kept, and so are those that came before a stall was given up on', async () => {
+  const one = Buffer.alloc(4000, 'a');
+  const two = Buffer.alloc(4000, 'b');
+  let stall = false;
+  const server = createServer((_req, res) => {
+    res.setHeader('Content-Type', 'text/plain');
+    res.setHeader('Content-Length', '200000');
+    const socket = res.socket;
+    res.write(one);
+    // The second piece a moment later, and then: nothing more, or no connection.
+    setTimeout(() => res.write(two, () => setTimeout(() => (stall ? undefined : socket?.destroy()), DROP_AFTER_MS)), 30);
+  });
+  await new Promise((done) => server.listen(0, '127.0.0.1', () => done(null)));
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const dir = mkdtempSync(join(tmpdir(), 'kept-wire-'));
+  const both = Buffer.concat([one, two]);
+  try {
+    const dropped = await keepResponse(await fetch(origin), { dir, reference: 'ref-dropped', inlineBytes: 100, ceilingBytes: 1_000_000 });
+    assert.equal(dropped.complete, false);
+    assert.equal(dropped.bytes, 8000);
+    assert.ok(readFileSync(dropped.file!).equals(both));
+    assert.equal(dropped.sha256, sha256(both));
+
+    stall = true;
+    const stalled = await keepResponse(await fetch(origin, { signal: AbortSignal.timeout(1000) }), {
+      dir,
+      reference: 'ref-stalled',
+      inlineBytes: 100,
+      ceilingBytes: 1_000_000,
+    });
+    assert.equal(stalled.complete, false);
+    assert.equal(stalled.bytes, 8000);
+    assert.ok(readFileSync(stalled.file!).equals(both));
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 });
 
 // ---------------------------------------------------------------------------

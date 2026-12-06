@@ -3587,3 +3587,72 @@ clean. No test writes into the repository's own `.anchor/responses`.
 - **A body that stops arriving part-way is kept as incomplete** if any of
   it arrived, and treated as not delivered if none did. Only the ceiling
   case has a test; a connection that drops mid-body has none.
+
+## 2026-12-06 — The missing test: a response cut off mid-body
+
+The entry above ended with a case that had no test: the seller is paid,
+starts to answer, and the connection goes away part-way through the body.
+This entry is that test. The code needed no change.
+
+**What is tested**
+
+| Test | Result |
+|---|---|
+| The seller is paid, promises 200 kB, sends 5000 bytes, and drops the connection. The file holds those 5000 bytes and no more. The answer has `incomplete: true`, `bytes_received: 5000`, no `bytes`, no `content`, a preview marked as one, and the hash of what was kept. The ledger's delivery line is `complete: false` with that size and hash, and none of the content. The payment completes as usual. After recovery and a restart: one paid request, one signature, one settlement, one transfer, the file as it was | passes |
+| The same, but the connection drops before any of the body arrives: paid, reported as not delivered, no file left under the payment's name, no delivery line, and one transfer | passes |
+| A body that fails part-way is kept as far as it came; one that fails before its first byte throws and leaves nothing | passes |
+| Over a real connection in two pieces: both pieces are kept when the connection then drops, and when the seller goes quiet and the read is given up on | passes |
+
+The 5000 bytes are under the inline limit on purpose. A cut piece that
+would fit is the dangerous one: it is still not returned as `content`.
+
+**The tests passed the first time, and one of them was wrong**
+
+The task's rule is a failing test first. Nothing failed, so there was no
+fix to show the test failing before. Two things were done about that.
+
+- The first version of the test did not drop the connection at all. The
+  seller called `res.socket.destroy()` from the response's `finish` event,
+  and by then the response has let go of its socket, so the call did
+  nothing. The read was ended two seconds later by the buyer's own HTTP
+  timeout, and the test passed for a reason it did not name. A probe
+  against a bare local server showed it: a "dropped" connection that took
+  six seconds to close. The seller now takes the socket before it answers
+  and records each drop, the test asserts the drop happened, and it runs
+  with timeouts far longer than the test so that only the drop can end
+  the read.
+- The handling was then broken on purpose, three ways, to see the tests
+  fail: throwing a cut body away, reporting it as complete, and leaving an
+  empty file when nothing arrived. Each one fails the tests it should.
+  The file was put back and is unchanged.
+
+**What surprised me**
+
+- A real reset loses bytes that were sent. In the probe, a seller that
+  wrote a second piece and reset the connection straight after had only
+  its first piece kept, fifteen times out of fifteen. The bytes had left
+  the seller and were never handed to the reader. A plain close straight
+  after the write kept both. So "what arrived" means what was read before
+  the connection failed, and no more can be promised.
+- A seller that goes quiet without closing is the same case to this code
+  as a drop: the timeout ends the read and what came is kept. The first,
+  wrong version of the test showed that by accident; the last test above
+  now does it on purpose.
+
+**Changed**
+
+- `packages/mcp/test/responses.test.ts`: four tests, two seller routes.
+- `README.md`: one more row in the table of what `pay` says about the
+  content, and one more limit.
+
+`npm test`: 265 tests, 264 pass, one skipped as before. The typecheck is
+clean.
+
+**Limits, stated plainly**
+
+- **The reset case is not a test.** It was seen in a probe that is not in
+  the repository. A test that depends on which side of a reset a piece
+  falls would pass or fail by timing.
+- **Nothing here has run against a real seller,** as before.
+- **A partial file looks like any other file.** Only the answer and the
+  ledger say it is incomplete; the file's name does not.
