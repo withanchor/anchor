@@ -22,11 +22,22 @@
  */
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import * as nodePath from 'node:path';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const REPO = join(import.meta.dirname, '..');
 export const RELEASE = join(REPO, 'release');
+
+/**
+ * Whether `target` is `folder` or under it. Not `relative(...).startsWith('..')`
+ * alone: on Windows, for a path on another drive, `relative` gives that path
+ * whole, which starts with a drive letter. `paths` is for the tests.
+ */
+export function isInside(folder: string, target: string, paths: typeof nodePath.posix = nodePath): boolean {
+  const between = paths.relative(folder, target);
+  return between === '' || (between !== '..' && !between.startsWith(`..${paths.sep}`) && !paths.isAbsolute(between));
+}
 
 /** The packages released, in the order each can be published: after everything it imports. */
 export const RELEASED = ['core', 'x402', 'signer', 'mcp', 'fetch', 'cli'] as const;
@@ -82,7 +93,8 @@ export function releaseManifest(name: string, source: Manifest, version: string)
     files: ['dist', 'README.md', 'LICENSE', 'NOTICE'],
     exports,
     types: exports['.']?.types,
-    ...(bin ? { bin: Object.fromEntries(Object.entries(bin).map(([command, target]) => [command, compiledPath(target, '.js')])) } : {}),
+    // A command's path without "./": npm rewrites one that starts with it when it publishes, and warns that the command was removed.
+    ...(bin ? { bin: Object.fromEntries(Object.entries(bin).map(([command, target]) => [command, compiledPath(target, '.js').replace(/^\.\//, '')])) } : {}),
     dependencies,
   };
 }

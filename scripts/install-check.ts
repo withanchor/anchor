@@ -30,9 +30,9 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join, relative, sep } from 'node:path';
+import { join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { build, REPO, RELEASED } from './build.ts';
+import { build, isInside, REPO, RELEASED } from './build.ts';
 
 const log = (line: string) => console.log(`install-check: ${line}`);
 
@@ -70,7 +70,7 @@ function quickstartLines(): string[] {
 
 export async function installCheck(): Promise<void> {
   const top = mkdtempSync(join(tmpdir(), 'anchor-install-check-'));
-  assert.ok(relative(REPO, top).startsWith('..'), 'the check folder is outside the repository');
+  assert.ok(!isInside(REPO, top), 'the check folder is outside the repository');
 
   // 1. Build and pack.
   const built = build(undefined, log);

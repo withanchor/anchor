@@ -11,7 +11,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -127,7 +127,20 @@ test('what npm would pack from the root is three files, whatever else is in the 
 // What `npm run build` makes: the packages as JavaScript (PLAN-3 task 3.2)
 // ---------------------------------------------------------------------------
 
-const { build, RELEASED } = await import('../../../scripts/build.ts');
+const { build, isInside, RELEASED } = await import('../../../scripts/build.ts');
+
+test('a path is inside a folder only when it is under it, on another drive included', async () => {
+  const { posix, win32 } = await import('node:path');
+  // On a Windows runner the repository may be on D: and the temporary folder on C:. `relative` then gives an absolute path, not one starting with "..".
+  assert.equal(isInside('D:\\a\\anchor\\anchor', 'C:\\Users\\runner\\AppData\\Local\\Temp\\check', win32), false);
+  assert.equal(isInside('D:\\a\\anchor\\anchor', 'D:\\a\\anchor\\anchor\\packages\\core\\src\\state.ts', win32), true);
+  assert.equal(isInside('D:\\a\\anchor\\anchor', 'D:\\a\\anchor\\other', win32), false);
+  assert.equal(isInside('/home/dev/anchor', '/tmp/check', posix), false);
+  assert.equal(isInside('/home/dev/anchor', '/home/dev/anchor/packages/core', posix), true);
+  assert.equal(isInside('/home/dev/anchor', '/home/dev/anchor', posix), true);
+  assert.equal(isInside('/home/dev/anchor', '/home/dev/anchor..else/x', posix), false);
+  assert.equal(isInside('/home/dev/anchor', '/home/dev/anchor/..data/x', posix), true, 'a name that starts with two dots is a name');
+});
 const built = build(join(mkdtempSync(join(tmpdir(), 'release-')), 'release'), () => {});
 
 test('the build makes the six released packages, each a public package at the release version, pointing at JavaScript', () => {
@@ -154,9 +167,26 @@ test('the build makes the six released packages, each a public package at the re
       assert.ok(existsSync(join(dir, js)) && existsSync(join(dir, types)), `${name} ${subpath}`);
     }
     for (const [command, target] of Object.entries(manifest.bin ?? {})) {
-      assert.match(target, /^\.\/dist\/src\/.+\.js$/);
+      // Without "./": npm rewrites a bin path that starts with it when it publishes, and says the command "was invalid and removed".
+      assert.match(target, /^dist\/src\/.+\.js$/);
       assert.match(readFileSync(join(dir, target), 'utf8'), /^#!\/usr\/bin\/env node\n/, `the ${command} command says how to run it`);
     }
+  }
+});
+
+test('npm finds nothing to correct in a built manifest, so what is published is what the build wrote', { skip: !npmRuns && 'npm cannot be run here' }, () => {
+  for (const [name, dir] of Object.entries(built)) {
+    // A copy of the manifest alone, in a folder of its own: `npm pkg fix` rewrites the file it is given.
+    const copy = mkdtempSync(join(tmpdir(), 'release-fix-'));
+    writeFileSync(join(copy, 'package.json'), readFileSync(join(dir, 'package.json'), 'utf8'));
+    const run = spawnSync('npm pkg fix --ignore-scripts', {
+      cwd: copy,
+      shell: true,
+      encoding: 'utf8',
+      env: { ...process.env, npm_config_cache: mkdtempSync(join(tmpdir(), 'npm-cache-')), npm_config_logs_max: '0', npm_config_update_notifier: 'false', npm_config_offline: 'true' },
+    });
+    assert.equal(run.status, 0, `${name}: npm pkg fix failed: ${run.stderr}`);
+    assert.deepEqual(manifestOf(copy), manifestOf(dir), `${name}: npm would change the manifest when publishing`);
   }
 });
 
