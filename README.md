@@ -147,6 +147,8 @@ one duplicate and cost Anchor one payment that was never made. Only five of
 the seven faults can be made against a real facilitator. That run was made
 before the payer made a failed payment again, so its seven payments with no
 transfer stayed unpaid, and it was not counted for the last two columns.
+`bench/live.ts` now asks Anchor's payer again, as the local benchmark does,
+and counts both columns; it has not been run since.
 
 ## Quickstart
 

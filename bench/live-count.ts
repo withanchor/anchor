@@ -7,7 +7,9 @@
  * counted the better way.
  *
  *   Anchor       Each payment has one nonce, derived from its reference, so
- *                the chain says of each payment whether it was paid. Any
+ *                the chain says of each payment whether it was paid. An
+ *                intended payment may have more than one payment: a new one
+ *                is made only after the last one was proven not paid. Any
  *                other transfer out of the wallet while Anchor was paying is
  *                an extra, and is counted as a duplicate.
  *   naive payer  Its nonces are random and it keeps none. A transfer is put
@@ -32,14 +34,15 @@ export interface ChainUse {
 }
 
 /**
- * `nonces` holds one nonce for each of Anchor's payments, in order. A payment
- * counts as paid, once, if the chain shows its nonce used, whenever that was.
+ * `attempts` holds, for each of Anchor's intended payments in order, the nonce
+ * of every payment made for it. Each nonce the chain shows used counts once,
+ * whenever that was: one is the intended payment paid, two would be a duplicate.
  * `extra` is the number of transfers inside Anchor's phase, after block
  * `after` and up to block `upTo`, made by a transaction that used none of
  * those nonces.
  */
 export function anchorOnChain(
-  nonces: string[],
+  attempts: string[][],
   phase: { after: bigint; upTo: bigint },
   transfers: ChainTransfer[],
   uses: ChainUse[],
@@ -47,11 +50,13 @@ export function anchorOnChain(
   const usedIn = new Map<string, string[]>();
   for (const { nonce, transaction } of uses) usedIn.set(nonce.toLowerCase(), [...(usedIn.get(nonce.toLowerCase()) ?? []), transaction.toLowerCase()]);
   const transactions = new Set<string>();
-  const perPayment = nonces.map((nonce) => {
-    const found = usedIn.get(nonce.toLowerCase()) ?? [];
-    for (const transaction of found) transactions.add(transaction);
-    return found.length;
-  });
+  const perPayment = attempts.map((nonces) =>
+    nonces.reduce((sum, nonce) => {
+      const found = usedIn.get(nonce.toLowerCase()) ?? [];
+      for (const transaction of found) transactions.add(transaction);
+      return sum + found.length;
+    }, 0),
+  );
   const extra = transfers.filter((t) => t.block > phase.after && t.block <= phase.upTo && !transactions.has(t.transaction.toLowerCase())).length;
   return { perPayment, extra, transactions };
 }

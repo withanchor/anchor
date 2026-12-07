@@ -16,17 +16,23 @@
  *
  * What it does:
  *
- *   1. For each payer in turn, makes the payments one at a time. The seller
- *      (examples/live/seller.ts) is a process of its own.
+ *   1. For each payer in turn, Anchor's first, makes the payments one at a
+ *      time. The seller (examples/live/seller.ts) is a process of its own.
  *   2. Each payment meets one fault from the seeded schedule, the same for
  *      both payers. The payer is killed where it says it is waiting, or the
  *      moment the seller starts the facilitator's settle call. For "seller
  *      dies after settlement" the seller is run so that it stops once the
  *      settle call has been answered, and is killed there.
  *   3. A payer that died is started again for the same payment.
- *   4. When both are done, Anchor's ledger is recovered until nothing is open.
+ *   4. Before the naive payer begins, Anchor's ledger is recovered until
+ *      nothing is open. Then Anchor's payer is asked again, for the same
+ *      intent, for every payment it did not say it completed, with no fault,
+ *      and the ledger is recovered again: up to ASKS asks for a payment in
+ *      all, as the local benchmark does. The engine makes a new payment only
+ *      where the last one was proven failed.
  *   5. Reads the chain: every transfer out of the buyer since the run began,
- *      and every nonce it used. The counts come from that (see live-count.ts).
+ *      and every nonce it used. The counts come from that (see live-count.ts),
+ *      and the page from live-page.ts.
  *
  * Standard output is the full record, with addresses and transaction
  * hashes: keep it out of the repository. The two results files hold counts
@@ -42,6 +48,7 @@ import { Ledger, TERMINAL, type Payment } from '@withanchor/core';
 import { networkNamed, nonceFor } from '@withanchor/x402';
 import { cost, KILLS, pauseFor, totalsOf, type Entry, type FaultCost, type Payer, type Totals } from './benchmark.ts';
 import { anchorOnChain, naiveOnChain, type ChainTransfer, type ChainUse } from './live-count.ts';
+import { renderLive, type LiveResults } from './live-page.ts';
 import { LIVE_FAULTS, schedule, type Fault } from './schedule.ts';
 import { runLife, runPayment, type LifeSpec, type Outcome, type Target } from './supervisor.ts';
 
@@ -53,6 +60,8 @@ const ANCHOR = fileURLToPath(new URL('./anchor.ts', import.meta.url));
 const NAIVE = fileURLToPath(new URL('./naive.ts', import.meta.url));
 const SELLER = fileURLToPath(new URL('../examples/live/seller.ts', import.meta.url));
 const NAMES: Record<Payer, string> = { anchor: 'Anchor', naive: 'Naive payer' };
+/** How often Anchor's payer is asked for one intended payment at most: once, and again after each recovery. As in the local benchmark. */
+const ASKS = 3;
 
 if (process.env.EVM_PRIVATE_KEY_MAINNET !== undefined) throw new Error('the benchmark does not run beside a wallet for real funds');
 if (process.env.ANCHOR_NETWORK !== undefined && process.env.ANCHOR_NETWORK !== TESTNET.name) throw new Error(`the benchmark runs on ${TESTNET.name} only`);
@@ -284,8 +293,9 @@ const keyOf = (index: number) => `bench-live-${stamp}-${index}`;
 const budget = String(BigInt(count) * BigInt(AMOUNT));
 const env = { BENCH_HTTP_TIMEOUT_MS: '30000' };
 
-function spec(payer: Payer, index: number, life: number): LifeSpec {
-  const pause = pauseFor(payer, faults[index]!, life);
+/** One life of the payer for payment `index`. With no `life` it is an ask made later, on which no fault is placed. */
+function spec(payer: Payer, index: number, life?: number): LifeSpec {
+  const pause = life === undefined ? undefined : pauseFor(payer, faults[index]!, life);
   const stop = pause === undefined ? [] : ['--pause-at', pause];
   return payer === 'naive'
     ? { script: NAIVE, args: ['--url', resource, ...stop], env }
@@ -328,22 +338,70 @@ async function runPayer(payer: Payer): Promise<{ made: Made[]; boundaries: bigin
   return { made, boundaries };
 }
 
+/**
+ * Anchor recovers, as a restarted payer would: from its ledger file and the
+ * chain, until nothing in it is open. That takes as long as its last
+ * authorisation takes to be used or to expire.
+ */
+async function recoverAnchor(): Promise<void> {
+  for (const giveUp = Date.now() + 8 * 60_000; ; ) {
+    const life = await runLife(target, { script: ANCHOR, args: ['--ledger', ledgerPath, '--recover'], env });
+    const said = life.lines.filter((line) => line.startsWith('result ')).at(-1) ?? '';
+    console.log(`  ${new Date().toISOString()} ${said}`);
+    if (/, 0 still open$/.test(said) || Date.now() > giveUp) break;
+    await sleep(15_000);
+  }
+}
+
+/**
+ * Ask Anchor's payer again for every payment it has not said it completed,
+ * as a caller would who was told "unknown", "submitted" or "failed". The
+ * runner goes by what it was told, not by the ledger: what the payer then
+ * does is the engine's decision. No fault is placed on these asks.
+ */
+async function askAnchorAgain(made: Made[]): Promise<void> {
+  const told = made.map(({ outcome }) => outcome.result);
+  for (let ask = 2; ask <= ASKS; ask += 1) {
+    const again = told.flatMap((word, index) => (word.startsWith('completed') ? [] : [index]));
+    if (again.length === 0) return;
+    console.log(`\nask ${ask} of ${ASKS}: Anchor's payer is asked again for ${again.length} payment${again.length === 1 ? '' : 's'}`);
+    for (const index of again) {
+      current = `anchor #${index + 1} ask ${ask}`;
+      paying = 'anchor';
+      await needSeller(false);
+      await online();
+      Object.assign(seen, { inFlight: 0, lastEventAt: 0, settleStarts: 0, settled: 0, notSettled: 0 });
+      killPayerAtSettle = false;
+      let outcome: Outcome;
+      try {
+        outcome = await runPayment(target, () => spec('anchor', index));
+      } catch (error) {
+        outcome = { lives: [], result: `no result: ${error instanceof Error ? error.message : String(error)}` };
+      }
+      await sellerIdle();
+      told[index] = outcome.result;
+      console.log(`${current.padEnd(17)} seller: ${seen.settled} settled${seen.notSettled ? `, ${seen.notSettled} not` : ''}   payer: ${outcome.result}`);
+    }
+    console.log(`recovering ${ledgerPath}`);
+    await recoverAnchor();
+  }
+}
+
 const ran = {} as Record<Payer, { made: Made[]; boundaries: bigint[] }>;
+let anchorEnd = 0n;
 try {
-  for (const payer of ['anchor', 'naive'] as const) ran[payer] = await runPayer(payer);
+  ran.anchor = await runPayer('anchor');
+  console.log(`\nAnchor's payments made by ${new Date().toISOString()}; recovering ${ledgerPath}`);
+  await recoverAnchor();
+  await askAnchorAgain(ran.anchor.made);
+  // Anchor's phase ends here: the naive payer's begins after it.
+  anchorEnd = await settledHead();
+  console.log(`Anchor's phase closed at block ${anchorEnd}\n`);
+  ran.naive = await runPayer('naive');
 } finally {
   await stopSeller();
 }
-
-// ---- Anchor recovers, as a restarted payer would: from its ledger file and the chain.
-console.log(`\nall payments made by ${new Date().toISOString()}; seller stopped; recovering ${ledgerPath}`);
-for (const giveUp = Date.now() + 8 * 60_000; ; ) {
-  const life = await runLife(target, { script: ANCHOR, args: ['--ledger', ledgerPath, '--recover'], env });
-  const said = life.lines.filter((line) => line.startsWith('result ')).at(-1) ?? '';
-  console.log(`  ${new Date().toISOString()} ${said}`);
-  if (/, 0 still open$/.test(said) || Date.now() > giveUp) break;
-  await sleep(15_000);
-}
+console.log(`\nall payments made by ${new Date().toISOString()}; seller stopped`);
 
 // ---- Read the chain.
 const first = ran.anchor.boundaries[0]!;
@@ -363,11 +421,14 @@ for (let from = first + 1n; from <= head; from += 200n) {
 }
 const after = { buyer: await balance(buyer), recipient: await balance(payTo) };
 
-const recorded = new Map<string, Payment>(Ledger.read(ledgerPath, TESTNET).map((payment) => [payment.request.idempotencyKey, payment]));
-const ofAnchor = faults.map((_, index) => recorded.get(keyOf(index)));
+// Every payment the ledger holds for each intended payment: the first, and any made after it.
+const recorded = Ledger.read(ledgerPath, TESTNET);
+const attemptsOf = faults.map((_, index) => recorded.filter((payment) => payment.request.intentId === keyOf(index)));
+/** The payment that says how an intended payment ended: its last. */
+const ofAnchor: Array<Payment | undefined> = attemptsOf.map((attempts) => attempts.at(-1));
 const anchorChain = anchorOnChain(
-  ofAnchor.map((payment) => (payment ? nonceFor(payment.id) : '')),
-  { after: first, upTo: ran.anchor.boundaries.at(-1)! },
+  attemptsOf.map((attempts) => attempts.map((payment) => nonceFor(payment.id))),
+  { after: first, upTo: anchorEnd },
   transfers,
   uses,
 );
@@ -375,15 +436,16 @@ const naiveChain = naiveOnChain(ran.naive.boundaries, transfers, anchorChain.tra
 
 const entries: Record<Payer, Entry[]> = {
   anchor: ran.anchor.made.map(({ fault }, index) => {
-    const payment = ofAnchor[index];
-    const unknown = payment?.history.some((event) => event.to === 'unknown') ?? false;
+    const attempts = attemptsOf[index]!;
+    const unknown = attempts.some((payment) => payment.history.some((event) => event.to === 'unknown'));
     return {
       fault,
       transfers: anchorChain.perPayment[index]!,
-      recordedPaid: payment?.state === 'completed',
+      recordedPaid: attempts.some((payment) => payment.state === 'completed'),
       unknown,
-      resolved: unknown && payment !== undefined && TERMINAL.has(payment.state),
-      delivered: payment?.delivered ?? false,
+      resolved: unknown && attempts.every((payment) => TERMINAL.has(payment.state)),
+      delivered: attempts.some((payment) => payment.delivered),
+      attempts: attempts.length,
     };
   }),
   naive: ran.naive.made.map(({ fault, outcome }, index) => ({
@@ -422,7 +484,7 @@ console.log('| Payer | # | Fault | Landed | Lives | Payer\'s word | Ledger | Tra
 console.log('|---|---|---|---|---|---|---|---|');
 for (const payer of ['anchor', 'naive'] as const) {
   ran[payer].made.forEach((m, index) => {
-    const ledger = payer === 'anchor' ? `${ofAnchor[index]?.state ?? 'no payment'}${ofAnchor[index]?.delivered ? ', delivered' : ''}` : '-';
+    const ledger = payer === 'anchor' ? `${ofAnchor[index]?.state ?? 'no payment'}${attemptsOf[index]!.some((payment) => payment.delivered) ? ', delivered' : ''}${attemptsOf[index]!.length > 1 ? `, ${attemptsOf[index]!.length} attempts` : ''}` : '-';
     console.log(`| ${NAMES[payer]} | ${index + 1} | ${m.fault} | ${m.landed ? 'yes' : 'NO'} | ${m.outcome.lives.length} | ${m.outcome.result.slice(0, 90)} | ${ledger} | ${entries[payer][index]!.transfers} |`);
   });
 }
@@ -443,14 +505,20 @@ const byFault = LIVE_FAULTS.map((fault) => {
   });
   return { fault, payments: faults.filter((f) => f === fault).length, anchor: of('anchor'), naive: of('naive') };
 });
-const results = {
+const results: LiveResults = {
   date: new Date().toISOString().slice(0, 10),
   network: 'Base Sepolia',
   facilitator: new URL(facilitatorUrl).host,
   seed,
   payments: count,
+  asks: ASKS,
   payers,
   byFault,
+  anchorMadeAgain: {
+    intents: attemptsOf.filter((attempts) => attempts.length > 1).length,
+    payments: attemptsOf.reduce((sum, attempts) => sum + Math.max(0, attempts.length - 1), 0),
+  },
+  naiveDeliveredAfterPayingTwice: entries.naive.filter((entry) => entry.delivered && entry.transfers > 1).length,
   checks: {
     faultsThatDidNotLand: notLanded,
     transfersNoPaymentAccountsFor: loose,
@@ -464,99 +532,7 @@ const results = {
   },
   schedule: faults,
 };
-
-const row = (payer: Payer) => {
-  const t = payers[payer];
-  return `| ${NAMES[payer]} | ${t.paymentsIntended} | ${t.transfersOnChain} | ${t.duplicates} | ${t.paidNotRecorded} | ${t.unknownsResolved} | ${t.unknownsLeft} |`;
-};
-const page = [
-  '# Double-payment benchmark, live on Base Sepolia',
-  '',
-  `Anchor, the open-source payments engine, and a naive x402 payer, each given`,
-  `the same ${count} payments of 0.01 test USDC to make, on ${results.date}. Each payment`,
-  'meets the same fault for both. The table is what the chain showed afterwards.',
-  '',
-  '| Payer | Payments intended | Transfers on chain | Duplicates | Paid but not recorded | Unknowns resolved | Unknowns left |',
-  '|---|---|---|---|---|---|---|',
-  row('anchor'),
-  row('naive'),
-  '',
-  `Made by \`npm run bench:live\`, seed \`${seed}\`. Test network, test wallets, test`,
-  `USDC. The seller settled through the ${results.facilitator} test facilitator. Unlike the`,
-  'local benchmark in `results.md`, this one does not come out the same twice:',
-  'a kill falls while a real facilitator is at work.',
-  '',
-  '## By fault',
-  '',
-  '| Fault | Payments | Anchor: transfers | Anchor: duplicates | Anchor: paid, not recorded | Naive: transfers | Naive: duplicates | Naive: paid, not recorded |',
-  '|---|---|---|---|---|---|---|---|',
-  ...byFault.map(
-    (f) => `| \`${f.fault}\` | ${f.payments} | ${f.anchor.transfers} | ${f.anchor.duplicates} | ${f.anchor.paidNotRecorded} | ${f.naive.transfers} | ${f.naive.duplicates} | ${f.naive.paidNotRecorded} |`,
-  ),
-  '',
-  '- `none`: nothing goes wrong.',
-  '- `kill-before-send`: the payer process is killed once it has decided to pay and before it has sent anything.',
-  '- `kill-after-send`: the payer process is killed the moment the seller starts the facilitator\'s settle call.',
-  '- `seller-dies-after-settlement`: the seller process is killed once the facilitator has answered its settle call, before it answers the payer. It is not started again until the payer has given up.',
-  '- `restart-during-recovery`: killed after sending, as above, and killed once more just after it has started again.',
-  '',
-  '## What ran',
-  '',
-  '- The payers, the seller and the kills are real: separate processes, killed',
-  '  outright from outside. The facilitator and the chain are real too.',
-  '- The payments were made one at a time, all of Anchor\'s and then all of the',
-  '  naive payer\'s, from one test wallet.',
-  '- A payer that died was started again for the same payment, with nothing',
-  '  handed to it. Anchor\'s payer has its ledger file. The naive payer, which',
-  '  is the official x402 client in a loop of three attempts, has nothing.',
-  '- When both were done, Anchor\'s ledger was recovered until nothing in it',
-  '  was open.',
-  '',
-  '## How the transfers were counted',
-  '',
-  'From the token contract\'s logs, read after the run: every `Transfer` out of',
-  'the wallet and every `AuthorizationUsed` by it. Neither payer was asked.',
-  '',
-  '- Anchor: a payment counts as paid if the chain shows its nonce used. Any',
-  '  other transfer out of the wallet while Anchor was paying counts as a',
-  '  duplicate.',
-  '- Naive payer: its nonces are random and it keeps none, so a transfer is put',
-  '  down to the payment in whose block window it landed. A window was closed',
-  '  only once the seller had nothing in hand and the chain had moved on ten',
-  '  blocks.',
-  '',
-  'Checks made on the same logs:',
-  '',
-  `- Payments whose fault did not take effect as meant: Anchor ${notLanded.anchor}, naive payer ${notLanded.naive}.`,
-  `- Transfers that no intended payment accounts for: Anchor ${loose.anchor}, naive payer ${loose.naive}.`,
-  `- Transfers to another address or of another amount: ${wrong}.`,
-  `- The wallet's balance fell by exactly what the transfers add up to: ${results.checks.walletSpentWhatTheTransfersAddUpTo ? 'yes' : 'NO'}.`,
-  `- Anchor's completed payments whose recorded transaction hash is the one on the chain: ${hashesMatch} of ${completed}.`,
-  '',
-  '## What happened that the schedule did not ask for',
-  '',
-  'The network and the facilitator are real, and now and then one of them fails',
-  'by itself. Either kind below can keep a payment from being made, or from',
-  'being made twice, whatever fault the schedule gave it. They are why a count',
-  'above can fall short of what the faults alone would give.',
-  '',
-  `- Calls from the seller to the facilitator that got no answer: Anchor ${unanswered.anchor}, naive payer ${unanswered.naive}.`,
-  `- Calls the facilitator answered with a failure and no transaction: Anchor ${refused.anchor}, naive payer ${refused.naive}.`,
-  '',
-  '## What this does not show',
-  '',
-  `- **Much.** ${count} payments for each payer, once, on one day, one at a time,`,
-  '  through one facilitator and one public RPC endpoint.',
-  '- **How often a fault happens.** Each one is placed where it does its',
-  '  damage.',
-  '- **Two faults of the local benchmark.** A facilitator that answers 200',
-  '  with no transfer, and a connection cut with nobody killed, cannot be made',
-  '  against a real facilitator.',
-  '- **A careful client without Anchor.** The naive payer is one simple loop.',
-  '- **Anything about real funds.** Nothing here was run on a network where',
-  '  money is real.',
-  '',
-].join('\n');
+const page = renderLive(results);
 
 mkdirSync(out, { recursive: true });
 writeFileSync(join(out, 'live-results.md'), page);
