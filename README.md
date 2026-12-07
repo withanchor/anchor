@@ -215,9 +215,12 @@ pay from your own code, see "From plain code" below.
 this file and runs them, in order, in a clean temporary folder, through to
 one payment. In that test the passphrases are typed by the test, the seller
 is a local one with a fake facilitator and a fake chain behind it, and
-`npm install` and `npm run seller` are not run. The lines as a person runs
-them, against the real test facilitator, have not been run from start to end
-yet.
+`npm install` and `npm run seller` are not run. A person has run `init`,
+`policy create` and `signer` at a terminal once, and one `anchor fetch`
+then paid through the real test facilitator (see `NOTES.md`, step 6.5).
+That run used a settings file of its own and a seller started directly, so
+the lines exactly as written, from `npm install` on, have still not been
+run from start to end.
 
 If `.env` is already there and holds a test wallet's key for the older
 example scripts (see "First live run"), give the quickstart a settings file
@@ -374,11 +377,13 @@ has not been shown to do, starting with the promise at the top of this page.
   endpoints were read and sellers on each were asked for a price, but
   nothing has been signed or paid on any of them. The public endpoints
   belong to other people and can change their limits or go away.
-- **No live payment has gone through the signer.** It has been tested
-  offline, with the person at the terminal stood in for. A passphrase has
-  been typed at a real terminal by nobody yet. The quickstart is run by a
-  test, line by line, with the same stand-in; a person has not run it from
-  start to end.
+- **One live payment has gone through the signer.** On the test network,
+  with the passphrases typed by a person at a terminal: one payment
+  completed, and one to a recipient outside the rule was refused by the
+  engine and then, asked directly, by the signer. Everything else about the
+  signer is tested offline, with the person stood in for. Nothing was
+  interrupted in that run, `anchor approve` has not been run by a person,
+  and the quickstart exactly as written is still run only by a test.
 - **Nothing can be paid where funds are real** until a person seals that
   wallet's key into a keystore by hand. See "Real funds have their own
   files".

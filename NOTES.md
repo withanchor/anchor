@@ -6524,3 +6524,107 @@ Full suite on a clean copy of the commit: 515 tests, 510 pass, 0 fail, 5 skipped
 Not opened or used in this task: any env file, any ledger outside a
 temporary folder, any network, the signer on its usual port, the state
 folder of whoever ran the tests. Every passphrase was made up by a test.
+
+## 2026-12-07 — Step 6.5: a live payment through the separate signer
+
+**What was run**
+
+One payment on Base Sepolia, signed by the separate signer, and one payment
+to a recipient outside the rule, which was refused. Test network, test
+USDC, a wallet made for this run. No funds of value anywhere.
+
+The owner did, at their own terminal, what only a person can:
+
+| Step | Who | What |
+|---|---|---|
+| `anchor init --env .env.server` | the owner | Typed two new passphrases. Made a test wallet in a sealed keystore, a sealed rule key, and a settings file with paths and no key |
+| The faucet | the owner | Put test USDC in the new wallet |
+| `anchor policy create` | the owner | Typed the rule passphrase. A rule for 0.01 a payment, 0.05 in total, one recipient (the address the example seller is paid at, which nobody holds a key to), one day |
+| `anchor signer` | the owner | Typed the wallet passphrase. Left running |
+| Two sellers | the agent | `examples/live/seller.ts` twice on localhost, through the public test facilitator: one paid at the rule's recipient, one at an address the rule does not list |
+| `anchor fetch` twice | the agent | One to each seller, with `--max 0.01 --env .env.server` |
+| `anchor ledger check` | the agent | On the ledger the two fetches wrote |
+
+No passphrase was seen, asked for, or handled by the agent. The owner asked
+at the first prompt to be given one; that was declined, and a way to make
+one that the agent never sees was given instead.
+
+Before anything was sent the signer was asked who it is (`/v1/info`): the
+new wallet, the test network only, not for real funds, and the fingerprint
+of the rule key that `init` and `policy create` had both printed.
+
+**What happened**
+
+*The payment.* Exit 0, the report on standard output, and on standard error
+what was paid and to whom.
+
+| | |
+|---|---|
+| Ledger | `created`, `authorized`, `submitting`, the delivery fact, `submitted` (reported), `completed` (verified, from the chain), then the transaction reference (verified) |
+| From `created` to `completed` | 1.7 seconds |
+| The facilitator, by the seller's log | verify in 0.3 s, settle in 0.8 s, both 200 |
+| The signer's count | one line more than before |
+| The wallet | 0.01 test USDC less, read from the chain before and after |
+| The response | kept in `.anchor/responses/` before the command ended |
+
+*The refusal.* Exit 1, nothing on standard output, and "not paid
+(rejected): destination ... is not on the allowed list".
+
+| | |
+|---|---|
+| Ledger | `created`, `rejected`. Nothing else |
+| The signer's count | unchanged |
+| The seller | its log shows no verify and no settle: it was asked for its price and nothing more |
+
+*The ledger check.* Two payments, one completed and one rejected, none
+needing recovery, clean.
+
+**The signer was not asked, so it was asked**
+
+The refused payment never reached the signer. The engine reads the price
+and the recipient first, checks the rule, and stops. That is the right
+order, and it means the run as the plan words it shows the engine's
+refusal and says nothing about the signer's.
+
+So the signer was then asked directly, as anything on the machine can ask
+it: the same signed rule, and an authorisation for 0.01 to the address the
+rule does not list. It answered 403 with the same reason, gave no
+signature, and its count did not move. That is the check that matters for
+step 6: the process with the key refuses for itself.
+
+**What surprised**
+
+- The first "go" for this run, earlier in the day, came with no signer
+  listening. Checking the port before believing it was the right habit;
+  this time the port was watched and the run began when it answered.
+- A person at their first passphrase prompt asks where to get a
+  passphrase. `anchor init` says how long it must be and that nothing is
+  shown, and not how to make a good one or that two are coming. Worth a
+  line in the prompt or the quickstart.
+- The project already had a `.env` with a test key for the older example
+  scripts, so the quickstart's plain `anchor init` was not the command to
+  run; `--env .env.server` was, and then every later command needs the
+  same option. The README says so in its last quickstart paragraph. It
+  would be easy to miss.
+- `policy create` wrote over a rule and a public key from two days
+  earlier, with another id and long expired. Nothing was lost (the rule
+  key that signed the old one is still there, and the old rule could pay
+  nothing), and nothing warned.
+
+**Not done**
+
+- `anchor approve` has not been run by a person. The rule for this run has
+  no `approveAbove`.
+- Nothing was interrupted. No kill between signature and settlement, no
+  signer stopped mid-payment, no payment refused by the signer for the
+  total.
+- The seller was started directly, without the project's `.env`, so that
+  it was paid at its default address. `npm run seller` and `npm install`
+  in a clean folder were not part of this run, so the quickstart has still
+  not been run by a person exactly as written.
+- One payment. It shows the path works once.
+
+Not opened in this task: the real-funds env file, the first-run env file,
+the real-funds ledger. The agent read the settings file `init` wrote (no
+key in it), counted the lines of the signer's journal, and read the test
+ledger this run made.
