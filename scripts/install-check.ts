@@ -1,0 +1,205 @@
+/**
+ * Install the packages from their tarballs, outside the repository, and run
+ * the README's quickstart with what was installed (PLAN-3 task 3.3).
+ *
+ *   npm run install-check
+ *
+ * 1. `npm run build`, then `npm pack` each released package.
+ * 2. In an empty folder under the system's temporary folder, `npm install`
+ *    the six tarballs. Their dependencies (viem, undici) come from the npm
+ *    registry, so this needs the network.
+ * 3. Run the installed command as a process: `withanchor --help`,
+ *    `--version`.
+ * 4. Run the quickstart's command lines, read from the README, through the
+ *    installed `runCli`, with the installed signer, in a clean folder.
+ * 5. Run the installed `withanchor ledger check` on the ledger it left.
+ *
+ * What stands in for what, as in packages/cli/test/quickstart.test.ts: a
+ * person who types made-up passphrases (the commands refuse to read one from
+ * anything but a terminal); a local seller with the README's route, price and
+ * recipient, a fake facilitator and a fake chain, taken from this
+ * repository's test fakes. Those stand-ins are the far side of the payment.
+ * Everything that pays (cli, fetch, mcp, signer, x402, core) is loaded from
+ * the folder the tarballs were installed in, and the check fails if any of
+ * those is loaded from this repository's source.
+ *
+ * No real funds, no real chain, no real facilitator, and nothing published.
+ */
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join, relative, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build, REPO, RELEASED } from './build.ts';
+
+const log = (line: string) => console.log(`install-check: ${line}`);
+
+// Every module loaded from here on, by where it came from.
+const loaded = new Set<string>();
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    const resolved = nextResolve(specifier, context);
+    if (resolved.url.startsWith('file:')) loaded.add(fileURLToPath(resolved.url));
+    return resolved;
+  },
+});
+
+const npm = (args: string[], cwd: string) => {
+  const run = spawnSync(`npm ${args.join(' ')}`, { cwd, shell: true, encoding: 'utf8', env: { ...process.env, npm_config_update_notifier: 'false', npm_config_fund: 'false', npm_config_audit: 'false' } });
+  if (run.status !== 0) throw new Error(`npm ${args[0]} failed in ${cwd}:\n${run.stderr}`);
+  return run.stdout;
+};
+
+/** The command lines of the README's quickstart, in order. */
+function quickstartLines(): string[] {
+  const readme = readFileSync(join(REPO, 'README.md'), 'utf8').replace(/\r\n/g, '\n').split('\n');
+  const start = readme.indexOf('## Quickstart');
+  assert.ok(start >= 0, 'the README has no Quickstart');
+  const end = readme.findIndex((line, i) => i > start && line.startsWith('## '));
+  const lines: string[] = [];
+  let open: string | undefined;
+  for (const line of readme.slice(start + 1, end < 0 ? undefined : end)) {
+    if (open === undefined && line.startsWith('```')) open = line.slice(3).trim();
+    else if (open !== undefined && line === '```') open = undefined;
+    else if (open === 'bash' && line.trim() !== '' && !line.trim().startsWith('#')) lines.push(line.trim());
+  }
+  return lines;
+}
+
+export async function installCheck(): Promise<void> {
+  const top = mkdtempSync(join(tmpdir(), 'anchor-install-check-'));
+  assert.ok(relative(REPO, top).startsWith('..'), 'the check folder is outside the repository');
+
+  // 1. Build and pack.
+  const built = build(undefined, log);
+  const tarballs = join(top, 'tarballs');
+  mkdirSync(tarballs);
+  for (const name of RELEASED) npm(['pack', '--silent', '--pack-destination', JSON.stringify(tarballs)], built[name]!);
+  const packed = readdirSync(tarballs).sort();
+  log(`packed ${packed.join(', ')}`);
+  assert.equal(packed.length, RELEASED.length);
+
+  // 2. Install them in an empty folder.
+  const project = join(top, 'project');
+  mkdirSync(project);
+  writeFileSync(join(project, 'package.json'), `${JSON.stringify({ name: 'install-check', private: true, type: 'module' }, null, 2)}\n`);
+  npm(['install', '--no-save', ...packed.map((file) => JSON.stringify(join(tarballs, file)))], project);
+  const installed = join(project, 'node_modules', '@withanchor');
+  assert.deepEqual(readdirSync(installed).sort(), [...RELEASED].sort());
+  for (const name of RELEASED) assert.ok(!existsSync(join(installed, name, 'src')), `${name}: no TypeScript source was installed`);
+  log(`installed in ${project}`);
+
+  // 3. The installed command, as a process.
+  const bin = join(installed, 'cli', 'dist', 'src', 'main.js');
+  const help = spawnSync(process.execPath, [bin, '--help'], { cwd: project, encoding: 'utf8' });
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /^usage: withanchor <command>/);
+  const version = spawnSync(process.execPath, [bin, '--version'], { cwd: project, encoding: 'utf8' });
+  assert.equal(version.stdout.trim(), JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8')).version);
+  const shim = join(project, 'node_modules', '.bin', process.platform === 'win32' ? 'withanchor.cmd' : 'withanchor');
+  assert.ok(existsSync(shim), 'npm made the withanchor command');
+  const viaShim = spawnSync(`${JSON.stringify(shim)} --help`, { cwd: project, encoding: 'utf8', shell: true });
+  assert.equal(viaShim.status, 0, viaShim.stderr);
+  log(`withanchor --help and --version answer (${version.stdout.trim()})`);
+
+  // 4. The quickstart, through what was installed.
+  const from = (name: string) => pathToFileURL(join(installed, name, 'dist', 'src', 'index.js')).href;
+  const cli = (await import(from('cli'))) as { runCli: (args: string[], io: unknown) => Promise<number> };
+  const signer = (await import(from('signer'))) as { runSigner: (args: string[], io: unknown) => Promise<number> };
+  const x402 = (await import(from('x402'))) as { fetchOnNewConnection: typeof fetch };
+  const fakes = await import(pathToFileURL(join(REPO, 'packages', 'x402', 'test', 'fakes.ts')).href);
+
+  const seller = readFileSync(join(REPO, 'examples', 'live', 'seller.ts'), 'utf8');
+  const payTo = /const DEFAULT_PAY_TO = '(0x[0-9a-fA-F]{40})';/.exec(seller)?.[1];
+  const port = /const DEFAULT_PORT = (\d+);/.exec(seller)?.[1];
+  const price = /'GET \/report': \{\s*accepts: \[\{ scheme: 'exact', price: '(\$[0-9.]+)'/.exec(seller)?.[1];
+  assert.ok(payTo && port && price, 'the seller script says what it serves');
+  const chain = new fakes.FakeChain();
+  const shop = await fakes.startSeller(new fakes.FakeFacilitator(chain), [{ path: '/report', price, payTo, body: { report: 'paid content' } }]);
+  const sellerAt = `http://localhost:${port}`;
+
+  const work = join(top, 'quickstart');
+  const own = join(top, 'state');
+  mkdirSync(work);
+  mkdirSync(own);
+  const RULE = 'made up for the rule key in the install check';
+  const WALLET = 'made up for the wallet in the install check';
+  const secret = async (question: string) => (/rule/i.test(question) ? RULE : WALLET);
+  const env: Record<string, string | undefined> = { LOCALAPPDATA: own, XDG_STATE_HOME: own, ANCHOR_SIGNER_URL: 'http://127.0.0.1:9' };
+  const said: string[] = [];
+  const stops: (() => void)[] = [];
+  const running: Promise<number>[] = [];
+  const io = {
+    out: (line: string) => said.push(line),
+    err: (line: string) => said.push(line),
+    terminal: true,
+    secret,
+    line: async () => '',
+    env,
+    cwd: work,
+    signer: (args: string[]) =>
+      new Promise<number>((listening) => {
+        const run = signer.runSigner(['start', ...args, '--port', '0'], {
+          out: (line: string) => said.push(line),
+          secret,
+          line: async () => '',
+          terminal: true,
+          execArgv: [],
+          env,
+          serving: ({ url }: { url: string }) => {
+            env.ANCHOR_SIGNER_URL = url;
+            listening(0);
+            return new Promise<void>((stop) => stops.push(stop));
+          },
+        });
+        running.push(run);
+        void run.then((code) => listening(code));
+      }),
+    reach: {
+      chain,
+      fetch: (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        return x402.fetchOnNewConnection(url.startsWith(sellerAt) ? shop.origin + url.slice(sellerAt.length) : url, init);
+      },
+    },
+  };
+
+  const home = process.cwd();
+  process.chdir(work);
+  try {
+    for (const line of quickstartLines()) {
+      if (line === 'npm install' || line === 'npm run seller') continue;
+      assert.ok(line.startsWith('npx @withanchor/cli '), `a quickstart line this check cannot run: ${line}`);
+      said.length = 0;
+      const code = await cli.runCli(line.split(/\s+/).slice(2), io);
+      assert.equal(code, 0, `${line}\n${said.join('\n')}`);
+      log(`ran: ${line}`);
+      if (line.includes(' fetch ')) assert.ok(said.some((l) => l.includes('paid content')), 'the paid report was printed');
+    }
+  } finally {
+    process.chdir(home);
+    for (const stop of stops) stop();
+    await Promise.all(running);
+    shop.close();
+  }
+  const ledgers = readdirSync(work).filter((file) => file.endsWith('.ledger.jsonl'));
+  assert.equal(ledgers.length, 1, 'one ledger');
+  assert.equal(chain.transfers, 1, 'exactly one transfer');
+
+  // 5. The installed ledger check, as a process.
+  const check = spawnSync(process.execPath, [bin, 'ledger', 'check', ledgers[0]!], { cwd: work, encoding: 'utf8' });
+  assert.equal(check.status, 0, check.stdout + check.stderr);
+  log(`withanchor ledger check ${ledgers[0]}: ${check.stdout.trim().split('\n').at(-1)}`);
+
+  // Nothing that pays came from this repository's source.
+  const source = [...loaded].filter((path) => path.startsWith(join(REPO, 'packages') + sep));
+  const paying = source.filter((path) => !/[\\/]packages[\\/](x402|core)[\\/]/.test(path) && !path.includes(`${sep}test${sep}`));
+  assert.deepEqual(paying, [], 'cli, fetch, mcp or signer was loaded from the repository');
+  const fromInstall = [...loaded].filter((path) => path.startsWith(installed)).length;
+  log(`${fromInstall} modules loaded from the install; from this repository only the stand-ins (${source.length} files of the x402 test fakes and what they import)`);
+  log(`passed, on ${process.platform} with Node ${process.version}`);
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) await installCheck();

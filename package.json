@@ -11,6 +11,7 @@
     "test": "node --test packages/*/test/*.test.ts bench/test/*.test.ts",
     "typecheck": "tsc",
     "build": "node scripts/build.ts",
+    "install-check": "node scripts/install-check.ts",
     "test:dist": "node --import ./scripts/dist-hooks.ts --test packages/core/test/*.test.ts packages/x402/test/*.test.ts",
     "demo": "node examples/demo.ts",
     "seller": "node --env-file=.env examples/live/seller.ts",
