@@ -5580,3 +5580,98 @@ Not opened or used in this task: `.env.mainnet`, `.env.first-run`, any
 ledger outside the system temp folder, the default signer port, and the
 state folder of whoever ran the tests. The network was used once, by `npm
 ci` in the fresh copy.
+
+## 2026-12-07 — Step 8.2: a lock that was left behind says what to do
+
+**The trouble**
+
+Where funds are real, a payment server takes one step alone: count the other
+ledgers, check, record the payment as authorised. A lock file says who is in
+it. A server killed inside that step leaves the file, and every payment on
+every network with real funds is then refused. The refusal used to say
+`real-funds.lock`, with no folder, and "if none is running, remove that
+file". It did not say whose lock it was or whether that server was still
+there.
+
+**What was built**
+
+- The lock now holds one line of JSON: the id of the process that took it,
+  when that process started, and when it took the lock.
+- A refusal because of the lock gives the whole path of the file, those
+  three things, whether a process with that id is running now, and what to
+  do.
+- It never removes the lock, whatever the file says. That was already so,
+  and is now tested with a lock whose process has ended.
+
+All of it is in `packages/mcp/src/ledgers.ts`. Nothing in `packages/core`
+changed.
+
+**What "is it running" can and cannot say**
+
+Asking the system whether a process id exists is one call that sends
+nothing. The answer "no" is certain: the server that took the lock is gone,
+and the lock was left behind. The answer "yes" is not proof of the
+opposite, because an id is given out again after a process ends. The
+message says exactly that, and tells the person to treat a lock that stays
+as left behind. The start time is in the file so that a person can compare
+it with what their system says of that process. The code does not read
+another process's start time; that needs a different call on every system.
+
+What to do is the same in every case, and is written for the person who
+runs the server, not for whoever asked for the payment: make sure no payment
+server is running on a network with real funds, remove the file, start the
+server again. The text reaches an agent as the reason a payment was refused,
+so it says whose job it is.
+
+Removing a lock that was left behind is safe. The step it guards either
+recorded the payment as authorised or recorded nothing, and the next start
+asks the chain about anything left open.
+
+**Tests**
+
+Four new ones in `packages/mcp/test/shared-total.test.ts`, written first and
+seen failing:
+
+| Test | What is checked |
+|---|---|
+| What the lock says | The id is this process's. The start time is when the process started, to the second, and is the same in a second lock. The time taken is now |
+| A process that has ended | The refusal has the whole path, the id, both times, "is not running", and what to do. The file is byte for byte as it was, after three refusals |
+| A process that is running | A child process holds still. The refusal says a process with that id is running, does not say it was left behind, and says an id can be given out again |
+| A file that does not say | Empty, plain text, a string for an id, zero, a negative number, a fraction, a number too large, a list, `null`: each is "does not say which process took it", each is left alone. A lock in the old form, an id and a time, is still read |
+
+Zero and negative numbers matter: to the system they name a group of
+processes, not one. They are never asked about.
+
+Two older tests read the old wording and were changed to the new. The test
+through the real server process now also checks that the tool's answer
+carries the path and what to do.
+
+**Mutations**
+
+| Defence removed | Caught | Tests that failed |
+|---|---|---|
+| The lock is written as it was before: an id and the time it was taken | yes | 1 of 11 |
+| The start time written is the time the lock was taken | yes | 1 of 11 |
+| A process that has ended is said to be running | yes | 2 of 11 |
+| A process that is running is said to have ended | yes | 1 of 11 |
+| Any number in the file is taken for a process id, zero and below included | yes | 1 of 11 |
+| A refusal removes the lock | yes | 7 of 11 |
+| The refusal does not say what to do | yes | 5 of 11 |
+| The refusal names the lock without its folder | yes | 5 of 11 |
+| A lock written the old way is not read | yes | 1 of 11 |
+| The refusal does not say whether the process is running | yes | 3 of 11 |
+| The lock is not given up on: the section runs anyway | yes | 7 of 11 |
+
+Full suite on a clean copy of the commit: 425 tests, 421 pass, 0 fail, 4
+skipped. Typecheck clean.
+
+**Not done**
+
+- The server does not look for a lock when it starts. A lock left behind is
+  reported at the first payment, not before.
+- Nothing was run with real funds. The networks in these tests are the real
+  ones by name only: the ledgers are in temporary folders, the seller asks
+  for an address no rule allows, and the signer fails the test if asked.
+
+Not opened or used in this task: `.env`, `.env.mainnet`, `.env.first-run`,
+any ledger outside the system temp folder, any network.

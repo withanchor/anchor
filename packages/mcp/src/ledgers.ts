@@ -12,7 +12,7 @@
  * record of the payment as authorised are one step, and a lock file in the
  * same folder lets one server at a time take it. See `sharedTotal`.
  */
-import { closeSync, openSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, unlinkSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { Ledger, type Payment } from '@withanchor/core';
 import { NETWORKS, type X402Network } from '@withanchor/x402';
@@ -60,6 +60,87 @@ const LOCK_WAIT_MS = 2000;
 const pause = new Int32Array(new SharedArrayBuffer(4));
 
 /**
+ * When this process started, to the second. It goes into the lock beside the
+ * process id: an id is given out again once a process has ended, and the
+ * start time is what lets a person tell this process from a later one.
+ */
+const PROCESS_STARTED = new Date(Math.floor(Date.now() / 1000 - process.uptime()) * 1000).toISOString();
+
+/** What a lock file says of whoever took it. Any part may be missing: the file may be empty, or older than this. */
+interface LockHolder {
+  pid?: number;
+  /** When that process started. */
+  started?: string;
+  /** When it took the lock. */
+  taken?: string;
+}
+
+const time = (value: unknown): string | undefined => (typeof value === 'string' && value.length <= 40 && !Number.isNaN(Date.parse(value)) ? value : undefined);
+/** A process id that can be asked about: a whole number above zero. Zero and below mean a group of processes to the system. */
+const processId = (value: unknown): number | undefined => (typeof value === 'number' && Number.isInteger(value) && value > 0 && value < 2 ** 31 ? value : undefined);
+
+/** Read who took a lock. Only ever reads: the file is not this server's to change. */
+function holderOf(path: string): LockHolder {
+  let text: string;
+  try {
+    text = readFileSync(path, 'utf8').slice(0, 1000);
+  } catch {
+    return {};
+  }
+  // As written before the file said when the process started: an id and a time on one line.
+  const old = /^(\d{1,10}) (\S+)\s*$/.exec(text);
+  if (old) return { pid: processId(Number(old[1])), taken: time(old[2]) };
+  try {
+    const said: unknown = JSON.parse(text);
+    if (typeof said !== 'object' || said === null || Array.isArray(said)) return {};
+    const { pid, started, taken } = said as Record<string, unknown>;
+    return { pid: processId(pid), started: time(started), taken: time(taken) };
+  } catch {
+    return {};
+  }
+}
+
+/** Whether a process with this id exists now. Signal 0 asks and sends nothing. Undefined when the system will not say. */
+function isRunning(pid: number): boolean | undefined {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ESRCH') return false;
+    // It is there, and belongs to someone else.
+    if (code === 'EPERM') return true;
+    return undefined;
+  }
+}
+
+/**
+ * What to tell whoever was refused because the lock file is there: which
+ * file, who took it, whether that process is still running, and what to do.
+ * The answer to "what to do" is always a person's to act on. Nothing here
+ * removes the file, and nothing here says an agent should.
+ */
+function leftover(path: string): string {
+  const holder = holderOf(path);
+  const who =
+    holder.pid === undefined
+      ? 'The file does not say which process took it.'
+      : `It was taken${holder.taken ? ` at ${holder.taken}` : ''} by process ${holder.pid}${holder.started ? `, which started at ${holder.started}` : ''}.`;
+  const running = holder.pid === undefined ? undefined : isRunning(holder.pid);
+  const state =
+    running === false
+      ? ' That process is not running: a payment server stopped while it was counting and left the lock behind.'
+      : running === true
+        ? ' A process with that id is running. If it is a payment server it may be counting now, and the lock goes when it has finished. If the lock stays, it was left behind: another process may have been given the same id since.'
+        : '';
+  return (
+    `the lock file ${path} is there, so another payment server is counting the total, or one stopped while it was. ${who}${state} ` +
+    'What to do, for the person who runs the server: make sure no payment server is running on any network with real funds, then remove the file yourself and start the server again. ' +
+    'On start it asks the chain about every payment left open. Nothing removes it for you'
+  );
+}
+
+/**
  * Run `section` while holding the lock file in `home`, and let go of it
  * afterwards whatever the section did. The file is made with a call that
  * fails if it is already there, which is what makes one holder at a time.
@@ -68,6 +149,10 @@ const pause = new Int32Array(new SharedArrayBuffer(4));
  * section. It never takes a lock away from whoever holds it: a server that
  * was killed inside the step leaves the file behind, and every payment on
  * every network with real funds is then refused until a person removes it.
+ * The refusal names the file, says who took it and whether that process is
+ * still running, and says what to do (see `leftover`). Whether the process
+ * is running is for the person to weigh; it is never a reason to remove the
+ * file here.
  * Waiting blocks this process, which is the point: nothing else may happen
  * between the count and the record.
  */
@@ -89,14 +174,12 @@ function holdingLock<T>(home: string, waitMs: number, section: () => T): T {
   if (fd === undefined) {
     const code = (last as NodeJS.ErrnoException | undefined)?.code;
     throw new Error(
-      code === 'EEXIST'
-        ? `another payment server is counting the total, or one stopped while it was (${TOTAL_LOCK}). If none is running, remove that file from the folder that holds the ledgers`
-        : `the lock for counting the total could not be taken (${TOTAL_LOCK}): ${code ?? 'unknown error'}`,
+      code === 'EEXIST' ? leftover(path) : `the lock for counting the total could not be taken (${path}): ${code ?? 'unknown error'}`,
     );
   }
   try {
     try {
-      writeSync(fd, `${process.pid} ${new Date().toISOString()}\n`);
+      writeSync(fd, `${JSON.stringify({ pid: process.pid, started: PROCESS_STARTED, taken: new Date().toISOString() })}\n`);
     } catch {
       // Who holds it is for a person reading the file. Holding it does not depend on that.
     }

@@ -155,7 +155,7 @@ test('a lock that stays held is waited for, then given up on: the section does n
       sharedTotal(ARBITRUM, home, { waitMs: 200 }).exclusive!(() => {
         ran += 1;
       }),
-    /another payment server is counting the total, or one stopped while it was \(real-funds\.lock\)/,
+    /the lock file .*real-funds\.lock is there, so another payment server is counting the total, or one stopped while it was/,
   );
   const waited = Date.now() - started;
   assert.ok(waited >= 190 && waited < 5000, `waited ${waited} ms`);
@@ -170,6 +170,120 @@ test('a lock that stays held is waited for, then given up on: the section does n
   // A folder that is not there cannot hold a lock, and that is not a reason to go ahead without one.
   const nowhere = join(home, 'no-such-folder');
   assert.throws(() => sharedTotal(ARBITRUM, nowhere, { waitMs: 30 }).exclusive!(() => assert.fail('ran')), /real-funds\.lock/);
+});
+
+// ---------------------------------------------------------------------------
+// A lock that was left behind
+// ---------------------------------------------------------------------------
+
+/** The id of a process that has ended. */
+function endedProcess(): number {
+  const ended = spawnSync(process.execPath, ['-e', '']);
+  assert.equal(ended.status, 0);
+  return ended.pid;
+}
+
+/** What a server is told when it cannot take the lock in this folder. */
+function refusal(home: string): string {
+  let message: string | undefined;
+  try {
+    sharedTotal(ARBITRUM, home, { waitMs: 30 }).exclusive!(() => assert.fail('the section ran'));
+  } catch (error) {
+    message = (error as Error).message;
+  }
+  assert.ok(message, 'the lock was taken, and it should not have been');
+  return message;
+}
+
+test('the lock says which process took it, when that process started, and when it took it', () => {
+  const home = tmp('lock-');
+  const before = Date.now();
+  let said: { pid?: unknown; started?: unknown; taken?: unknown } = {};
+  sharedTotal(ARBITRUM, home).exclusive!(() => {
+    said = JSON.parse(readFileSync(join(home, TOTAL_LOCK), 'utf8'));
+  });
+  assert.equal(said.pid, process.pid);
+  // When this process started, to the second: not when the lock was taken.
+  const started = Date.parse(String(said.started));
+  const really = Date.now() - process.uptime() * 1000;
+  assert.ok(Math.abs(started - really) < 2000, `started ${said.started}`);
+  assert.equal(new Date(started).toISOString(), said.started);
+  const taken = Date.parse(String(said.taken));
+  assert.ok(taken >= before - 1000 && taken <= Date.now() + 1000, `taken ${said.taken}`);
+  // The same start time every time: it is the process's, and does not move.
+  let again: { started?: unknown } = {};
+  sharedTotal(OPTIMISM, home).exclusive!(() => {
+    again = JSON.parse(readFileSync(join(home, TOTAL_LOCK), 'utf8'));
+  });
+  assert.equal(again.started, said.started);
+});
+
+test('a lock left by a process that has ended: the refusal names the file, says the process is not running, and says what to do', () => {
+  const home = tmp('lock-');
+  const lock = join(home, TOTAL_LOCK);
+  const pid = endedProcess();
+  const left = `${JSON.stringify({ pid, started: '2026-12-01T10:00:00.000Z', taken: '2026-12-01T10:05:00.000Z' })}\n`;
+  writeFileSync(lock, left);
+
+  const message = refusal(home);
+  assert.ok(message.includes(lock), 'the whole path of the lock file');
+  assert.ok(message.includes(`process ${pid}`));
+  assert.ok(message.includes('2026-12-01T10:00:00.000Z'), 'when that process started');
+  assert.ok(message.includes('2026-12-01T10:05:00.000Z'), 'when it took the lock');
+  assert.match(message, /That process is not running/);
+  // What to do, and who does it.
+  assert.match(message, /remove the file yourself/);
+  assert.match(message, /no payment server is running/);
+  assert.match(message, /Nothing removes it for you/);
+  // It never removes the lock by itself, and does not touch it.
+  assert.equal(readFileSync(lock, 'utf8'), left);
+  refusal(home);
+  refusal(home);
+  assert.equal(readFileSync(lock, 'utf8'), left);
+  assert.deepEqual(readdirSync(home), [TOTAL_LOCK]);
+});
+
+test('a lock whose process is running says so, and does not say it was left behind', async () => {
+  const home = tmp('lock-');
+  const lock = join(home, TOTAL_LOCK);
+  const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  try {
+    await new Promise((resolve, reject) => other.once('spawn', resolve).once('error', reject));
+    const held = `${JSON.stringify({ pid: other.pid, started: '2026-12-01T10:00:00.000Z', taken: '2026-12-01T10:05:00.000Z' })}\n`;
+    writeFileSync(lock, held);
+    const message = refusal(home);
+    assert.ok(message.includes(lock));
+    assert.ok(message.includes(`process ${other.pid}`));
+    assert.match(message, /A process with that id is running/);
+    assert.doesNotMatch(message, /is not running/);
+    // An id is given out again once a process ends, so this is not proof, and the message does not claim it is.
+    assert.match(message, /another process may have been given the same id/);
+    assert.match(message, /remove the file yourself/);
+    assert.equal(readFileSync(lock, 'utf8'), held);
+  } finally {
+    other.kill();
+  }
+});
+
+test('a lock that does not say who took it is still named, and still left alone', () => {
+  for (const content of ['', 'held by a server that is not this one\n', '{"pid":"12"}\n', '{"pid":0}\n', '{"pid":-1}\n', '{"pid":1.5}\n', '{"pid":99999999999}\n', '[1,2]\n', 'null\n']) {
+    const home = tmp('lock-');
+    const lock = join(home, TOTAL_LOCK);
+    writeFileSync(lock, content);
+    const message = refusal(home);
+    assert.ok(message.includes(lock), JSON.stringify(content));
+    assert.match(message, /does not say which process took it/, JSON.stringify(content));
+    assert.match(message, /remove the file yourself/);
+    assert.equal(readFileSync(lock, 'utf8'), content);
+  }
+  // A lock written before the file said this much: an id and a time on one line.
+  const home = tmp('lock-');
+  const pid = endedProcess();
+  writeFileSync(join(home, TOTAL_LOCK), `${pid} 2026-12-01T10:05:00.000Z\n`);
+  const old = refusal(home);
+  assert.ok(old.includes(`process ${pid}`));
+  assert.ok(old.includes('2026-12-01T10:05:00.000Z'));
+  assert.match(old, /That process is not running/);
 });
 
 test('on a network without real funds there is no total to share, and no lock', () => {
@@ -270,6 +384,10 @@ test('a payment service that cannot take the step alone pays nothing', async () 
     const refused = await service.pay(`${shop.origin}/on/arbitrum-one`, '0.05');
     assert.equal(refused.state, 'rejected');
     assert.match(refused.reason!, /the hard cap total could not be counted, so nothing is paid on eip155:42161: .*real-funds\.lock/);
+    // The caller is told which file, and that removing it is a person's to do.
+    assert.ok(refused.reason!.includes(lock));
+    assert.match(refused.reason!, /does not say which process took it/);
+    assert.match(refused.reason!, /for the person who runs the server: .* remove the file yourself/);
     assert.equal(readFileSync(lock, 'utf8'), 'held\n');
 
     // With the lock free the count is made: 1.90 elsewhere and 0.05 asked for is within the caps,
@@ -363,6 +481,8 @@ test('the real process takes the step alone too: with the lock held, pay is refu
     const refused = await pay();
     assert.equal(refused.state, 'rejected');
     assert.match(refused.reason, /the hard cap total could not be counted, so nothing is paid on eip155:42161: .*real-funds\.lock/);
+    assert.ok(refused.reason.includes(lock), 'the tool answer names the lock file');
+    assert.match(refused.reason, /remove the file yourself/);
     assert.equal(readFileSync(lock, 'utf8'), 'held\n');
 
     rmSync(lock);

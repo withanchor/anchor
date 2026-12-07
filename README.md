@@ -761,6 +761,17 @@ pays nothing and says so. No server ever takes the lock from another: one
 that is killed inside the step leaves the file behind, and then nothing is
 paid on any of these networks until someone removes it by hand.
 
+The lock holds one line: the id of the process that took it, when that
+process started, and when it took the lock. A payment refused because of it
+is told the whole path of the file, those three things, and whether a
+process with that id is running now. Not running means the lock was left
+behind. Running is not proof that it was not: an id is given out again once
+a process has ended, and the message says so. Either way what to do is the
+same and is a person's to do: make sure no payment server is running on a
+network with real funds, remove the file, and start the server again. On
+start it asks the chain about every payment left open. The server never
+removes the lock by itself, whatever it finds in it.
+
 The total is counted from the ledger files, so it is only as lasting as the
 files. That is why the payment server has exactly one ledger for each such
 network and takes no setting for it (next section). Deleting a file takes
