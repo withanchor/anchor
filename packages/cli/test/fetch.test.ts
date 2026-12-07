@@ -164,6 +164,11 @@ test('a priced URL is paid once and its content is printed', async () => {
   assert.equal(payment!.submissions, 1);
   // Before it ended, the command asked the chain, and the chain confirmed.
   assert.equal(payment!.state, 'completed');
+  // And what it says is the state after that, not the one the payment had when the seller answered.
+  assert.ok(ran.err.includes(`payment ${payment!.id} (completed)`), ran.err);
+  assert.doesNotMatch(ran.err, /\(submitted\)/);
+  assert.match(ran.err, /confirmed on the chain/);
+  assert.doesNotMatch(ran.err, /the money may have moved/, 'a confirmed payment is not one whose outcome is open');
   // The whole response is kept beside the ledger, and the command says where.
   const [file] = kept();
   assert.ok(file && ran.err.includes(join(w.project, '.anchor', 'responses', file)));

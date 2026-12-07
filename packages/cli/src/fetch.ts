@@ -122,6 +122,8 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
     return 2;
   }
 
+  // What was paid is said after the last look at the chain, so that the state it gives is the one the ledger ends with.
+  let report: (() => void) | undefined;
   try {
     const response = await anchor.fetch(url, { maxAmount: max, ...(intent === undefined ? {} : { intentId: intent }) });
     const paid = response.payment;
@@ -134,10 +136,18 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
       return 1;
     }
     const what = `${paid.price} ${paid.asset} to ${paid.payTo}`;
-    io.err(paid.replayed ? `fetch: already paid for this purchase: ${what}. Nothing was paid now` : `fetch: paid ${what}`);
-    io.err(`       payment ${paid.reference} (${paid.state})${paid.attempt !== undefined && paid.attempt > 1 ? `, attempt ${paid.attempt}` : ''}${paid.providerReference ? `, transaction ${paid.providerReference}` : ''}`);
-    if (paid.file) io.err(`       the response is kept in ${paid.file}`);
-    io.err(`       ${paid.askAgainNote}`);
+    report = () => {
+      const state = anchor.state(paid.reference) ?? paid.state;
+      // Confirmed by the chain: nothing about it is open any more, whatever was said when the seller answered.
+      const note =
+        state === 'completed'
+          ? `Paid, and confirmed on the chain. ${intent === undefined ? 'Asking again for the same URL buys it again.' : 'Asking again with the same intent id returns this payment and pays nothing.'}`
+          : paid.askAgainNote;
+      io.err(paid.replayed ? `fetch: already paid for this purchase: ${what}. Nothing was paid now` : `fetch: paid ${what}`);
+      io.err(`       payment ${paid.reference} (${state})${paid.attempt !== undefined && paid.attempt > 1 ? `, attempt ${paid.attempt}` : ''}${paid.providerReference ? `, transaction ${paid.providerReference}` : ''}`);
+      if (paid.file) io.err(`       the response is kept in ${paid.file}`);
+      io.err(`       ${note}`);
+    };
     return 0;
   } catch (error) {
     if (error instanceof PaymentError) {
@@ -165,5 +175,6 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
   } finally {
     // One more look at the chain for what this run paid, then let go of the ledger.
     await anchor.close();
+    report?.();
   }
 }

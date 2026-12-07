@@ -203,9 +203,13 @@ test('a priced resource is paid once, and the paid response comes back', async (
   assert.equal(paid.sha256, payment!.delivery!.sha256);
 
   // Closing asks the chain once more, and the chain confirms it.
+  assert.equal(w.anchor.state(paid.reference), payment!.state);
   await w.anchor.close();
   assert.equal(w.payments()[0]!.state, 'completed');
   assert.equal(chain.transfers, 1);
+  // The Anchor says so too, after it has closed; a reference it does not hold has no state.
+  assert.equal(w.anchor.state(paid.reference), 'completed');
+  assert.equal(w.anchor.state('not-a-payment'), undefined);
 });
 
 test('a price above maxAmount is refused, unpaid', async () => {

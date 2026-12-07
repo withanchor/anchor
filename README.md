@@ -1356,6 +1356,12 @@ retry. An `intentId` given with another URL is an error, and nothing is paid.
 Without one, the purchase is the URL at its price. `response.payment` and
 `PaymentError` carry `intentId`, `attempt`, `askAgain` and `askAgainNote`.
 
+`response.payment.state` is the state when the seller answered: usually
+`submitted`, the seller's word. `close()` asks the chain about it once more,
+and `anchor.state(reference)` gives the state the ledger has now, also after
+`close()`: then usually `completed`, confirmed on the chain.
+`withanchor fetch` prints that one.
+
 What it does not do:
 
 - **Only GET.** A method, a body or headers given to `fetch` are refused, not

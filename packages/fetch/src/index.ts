@@ -176,6 +176,13 @@ export interface Anchor {
   fetch(url: string, options: FetchOptions): Promise<PaidResponse>;
   /** Ask the chain once more about anything still open, then let go of the ledger. */
   close(): Promise<void>;
+  /**
+   * A payment's state as the ledger has it now, by its reference; undefined
+   * for a reference it does not hold. It still answers after `close`, with
+   * what that last look at the chain found: a payment the seller reported
+   * (`submitted`) is then often `completed`.
+   */
+  state(reference: string): Payment['state'] | undefined;
 }
 
 /** States in which the money has moved or may have: not to be paid for again. */
@@ -363,6 +370,11 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
       await service.recover();
       closing.abort();
       ledger.close();
+    },
+
+    state(reference) {
+      // The ledger keeps what it read and wrote in hand after its file is closed.
+      return ledger.get(reference)?.state;
     },
   };
 }
