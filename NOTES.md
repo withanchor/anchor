@@ -5180,3 +5180,104 @@ Not opened or used in this task: `.env.mainnet`, `.env.first-run`, any
 ledger outside the system temp folder, any network, and the state folder
 of whoever ran the tests. `.env` was read once, by a script that printed
 nothing of it, to check that none of its values is in the commit.
+
+## 2026-12-07 — Step 7.2: any MCP client
+
+**What was built**
+
+- `docs/mcp-clients.md`: how to connect a client. One command, as a JSON
+  block for clients that read an `mcpServers` file, as a command line for
+  clients that add servers that way, and as a whole client in code.
+- `examples/mcp-client.ts`: that whole client, about forty lines, in the
+  official MCP client library and nothing else. It lists the tools, asks a
+  price and pays.
+- `packages/mcp/test/generic-client.test.ts`: starts the payment server
+  from the JSON block and from the command line, as they are written in the
+  docs with the two paths filled in, and runs the example.
+
+No code of the server changed. The server was already driven by the
+official client library in `server.test.ts`. What is new is that it is
+started from what the docs tell a reader to write, in a project made by
+`anchor init`, and that the docs cannot drift from what runs.
+
+**The plan asked for three snippets by name**
+
+It asked for one each for two named clients and a generic one. A JSON block
+and a command line are the same for every client that takes them, so each
+is written once: the JSON block covers Cursor's `.cursor/mcp.json` and every
+other client that reads the same shape, the command line covers clients
+that add a server with a command, and the third is the generic client in
+code.
+
+**Tests**
+
+| Test | What is checked |
+|---|---|
+| From the JSON block | The block is parsed as JSON, has one server and no `env`. The server it names is started. The official client lists exactly `quote` and `pay`, each with a schema that takes no extra property; asks a price; pays, and the signer's count, the settlement count and the chain each move by one; is refused a recipient the rule does not name, with `isError` true and nothing signed |
+| From the command line | The same, with the command taken from after `--`. The bare command the docs lead with is the same text |
+| The example | The code block in the docs is the example file, byte for byte after its header. It imports the client library and `node:url` and nothing else. Run as a process, it pays once. Run with no arguments it exits 2 and starts nothing |
+| No model, vendor or client | Two clients with different names get the same answer to everything, to the byte. Nothing in the tools, the instructions, the server's name or the package's sources matches a list of such names |
+| At the end | The project's ledger holds three payments and two refusals, the chain three transfers, the signer three signatures, and the settings file still holds no key |
+
+The project in the test is made by `anchor init` and `anchor policy create`,
+and the signer is started as a person starts it, with the person stood in
+for. Three settings are then added to the env file: the signer's port, an
+RPC endpoint with nothing behind it, and a shorter recovery interval. They
+keep the run on this machine. A later line of an env file wins over an
+earlier one; that was checked by running Node on a file with a name twice.
+
+**Mutations**
+
+The plan asks for a failing test first. There was none here: no code of the
+server changed, so the tests passed as soon as they ran. What shows they can
+fail is below: each line is one change to the server, the docs or the
+example, made in a copy, with the tests run against it.
+
+| Defence removed | Caught | Tests that failed |
+|---|---|---|
+| The pay tool's description names a model | yes | 1 of 5 |
+| The server's name names a client | yes | 1 of 5 |
+| The server answers a client by its name | yes | 1 of 5 |
+| A refused payment is not marked as an error | yes | 2 of 5 |
+| The tools take extra properties | yes | 3 of 5 |
+| The JSON block in the docs names a file that is not the server | yes | 3 of 5 |
+| The JSON block in the docs hands the server an env block | yes | 2 of 5 |
+| The command line in the docs names another settings file | yes | 2 of 5 |
+| The code in the docs is not the example file | yes | 2 of 5 |
+| The example pays with a number | yes | 2 of 5 |
+| The example starts without its arguments | yes | 2 of 5 |
+| The server lists a third tool | yes | 4 of 5 |
+
+Full suite on a clean copy of the commit: 389 tests, 385 pass, 0 fail, 4
+skipped (the four that need a network). Typecheck clean.
+
+**What surprised me**
+
+- **The example was first run in one piece, and paid nothing.** The test
+  waited for the example process without letting anything else happen. The
+  signer and the seller the payment needs live in the test's own process,
+  so neither could answer. After forty seconds the example reported
+  `not_paid`. It is now run without blocking. The server was right: with no
+  signer answering, it paid nothing and said so.
+- **Each connection takes about four and a half seconds in the test.** I
+  have not measured where it goes. Part is starting the server. Part is
+  likely the client library waiting two seconds for the server to exit
+  after its input ends, and then ending it; by then every answer is
+  written and the ledger is closed. Not looked into further.
+
+**Not shown**
+
+- **No client but the official library was run.** The file names and the
+  shape of the JSON block are the ones those clients document. Nothing here
+  started Cursor or any other client and watched it connect.
+- **The list of names is a sample.** It shows that a set of well-known
+  names is absent. It does not prove that no name is present.
+- **The chain is not asked.** The RPC endpoint in the test has nothing
+  behind it, so a payment ends `submitted`, on the seller's word, and is
+  not confirmed. Confirmation is tested elsewhere.
+
+Not opened or used in this task: `.env.mainnet`, `.env.first-run`, any
+ledger outside the system temp folder, any network, the default signer
+port, and the state folder of whoever ran the tests. `.env` was read once,
+by a script that printed nothing of it, to check that none of its values
+is in the commit.

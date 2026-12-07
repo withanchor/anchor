@@ -185,6 +185,8 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 | `packages/x402/src/chain.ts` | Reads nonce state and block time over JSON-RPC, after checking the endpoint is the right chain. At the finalised block where funds are real |
 | `packages/cli/src/policy.ts` | `policy create`, `policy seal-key` and `policy show`. The only code that opens the sealed signing key, and only with a passphrase typed at a terminal |
 | `packages/cli/src/ledger.ts` | `ledger check <file>`: the command around `checkLedger` |
+| `packages/cli/src/init.ts` | `anchor init`: a test wallet and a rule key through the signer's own command, an env file for the payment server with no key in it, and the ignore lines. Replaces nothing |
+| `packages/cli/src/cli.ts`, `signer-process.ts`, `main.ts` | The `anchor` command: `init`, `policy`, `signer`, `ledger`. `anchor signer` starts the signer as a process of its own |
 | `packages/signer/src/seal.ts`, `keystore.ts` | A secret sealed under a passphrase (scrypt, AES-256-GCM). The wallet keystore, which holds the wallet key and, under the same seal, the public key rules must be signed by. The sealed rule key |
 | `packages/signer/src/journal.ts` | The signer's own count: one authenticated line for each signature given, on disk before the signature is made |
 | `packages/signer/src/decide.ts` | Whether an authorisation may be signed: the pinned key, the rule, the hard caps and the totals, through the engine's own three checks. Signs nothing |
@@ -200,6 +202,7 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 | `packages/mcp/src/ledgers.ts` | The ledger of each network with real funds, the reading of the others' so that the hard cap total is one total, and the lock that lets one server count it at a time |
 | `packages/mcp/src/serve.ts`, `main.ts` | The server from start to end, and the entry point that says where those ledgers are kept |
 | `examples/demo.ts` | The end-to-end story against the mock |
+| `examples/mcp-client.ts` | A whole generic MCP client for the payment server, in the official client library: list the tools, ask a price, pay. `docs/mcp-clients.md` shows it and how to configure other clients |
 | `examples/live/seller.ts`, `examples/live/pay.ts` | The live run on Base Sepolia (see `NOTES.md`) |
 | `examples/live/chaos.ts` | Many live payments, each with the buyer or the seller killed at a random moment, then checked against the chain |
 | `bench/run.ts`, `bench/benchmark.ts`, `bench/schedule.ts` | `npm run bench`: both payers through one seeded fault schedule, and the two results files |
@@ -377,10 +380,15 @@ Settings, from the environment (`.env.example` lists them):
 server. With either set it does not start, on any network.
 
 To connect an MCP client, register a server that runs over standard input and
-output with the command `node`, the arguments `--env-file=<path to .env.server>` and
-`<path to packages/mcp/src/main.ts>`, and absolute paths in the settings.
-Standard output carries the protocol only; the server's log goes to standard
-error and never contains a key.
+output with the command `node` and the arguments `--env-file=<path to the
+settings file>` and `<path to packages/mcp/src/main.ts>`, both as whole
+paths. `docs/mcp-clients.md` has the configuration for a client that reads a
+JSON file (Cursor's `.cursor/mcp.json`, or `.mcp.json`), for one that is
+configured from its command line, and a whole generic client in code
+(`examples/mcp-client.ts`). Nothing in the server is written for one client
+or one model, and a test starts it from each of those and pays. Standard
+output carries the protocol only; the server's log goes to standard error and
+never contains a key.
 
 The protocol layer is written out in `packages/mcp/src/stdio.ts` and is not
 taken from an SDK, so the server depends only on the engine, the adapter, the
