@@ -26,6 +26,7 @@ type Hex = `0x${string}`;
 
 const TEST_NETWORK = 'eip155:84532'; // Base Sepolia
 const REAL_NETWORK = 'eip155:8453'; // Base. Named for refusals only.
+const UNTESTED_NETWORK = 'eip155:42161'; // Arbitrum One: real funds, no payment through a signer recorded. Named for refusals only.
 
 // Every address here is made up when the tests run. None is anybody's wallet.
 const recipient = privateKeyToAccount(generatePrivateKey()).address;
@@ -357,12 +358,18 @@ test('on a network that is configured but untested nothing is signed, unless the
   const strict = await world({ realFunds: true, parts: { allowUntested: false } });
   const allowing = await world({ realFunds: true });
   try {
-    assert.equal(networkWithId(REAL_NETWORK)!.support, 'untested');
-    refused(await ask(strict, authorization(strict), rule(strict), REAL_NETWORK), /base-mainnet is configured but untested.*ALLOW_UNTESTED_NETWORKS=1/);
-    assert.deepEqual(strict.signer.info().networks, [], 'it offers no untested network');
-    assert.ok(allowing.signer.info().networks.includes(REAL_NETWORK));
-    // Allowed, the payment meets the other checks, here the hard cap. Still nothing is signed by a test.
-    refused(await ask(allowing, authorization(allowing, { value: '100001' }), rule(allowing, { maxPerPayment: '1000000', maxTotal: '100000000' }), REAL_NETWORK), /hard cap/);
+    assert.equal(networkWithId(UNTESTED_NETWORK)!.support, 'untested');
+    refused(await ask(strict, authorization(strict), rule(strict), UNTESTED_NETWORK), /arbitrum-one is configured but untested.*ALLOW_UNTESTED_NETWORKS=1/);
+    assert.ok(!strict.signer.info().networks.includes(UNTESTED_NETWORK), 'it offers no untested network');
+    assert.ok(allowing.signer.info().networks.includes(UNTESTED_NETWORK));
+    // Base is proven: offered without the setting, and a payment there meets the other checks, here the hard cap.
+    assert.equal(networkWithId(REAL_NETWORK)!.support, 'proven');
+    assert.deepEqual(strict.signer.info().networks, [REAL_NETWORK], 'it offers the proven network and no other');
+    refused(await ask(strict, authorization(strict, { value: '100001' }), rule(strict, { maxPerPayment: '1000000', maxTotal: '100000000' }), REAL_NETWORK), /hard cap/);
+    // Allowed, the untested network meets the same checks. Still nothing is signed by a test.
+    refused(await ask(allowing, authorization(allowing, { value: '100001' }), rule(allowing, { maxPerPayment: '1000000', maxTotal: '100000000' }), UNTESTED_NETWORK), /hard cap/);
+    assert.equal(strict.signatures(), 0);
+    assert.equal(allowing.signatures(), 0);
   } finally {
     strict.close();
     allowing.close();

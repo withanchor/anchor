@@ -358,7 +358,7 @@ adapter pays on, and nothing in the environment can add one or change one:
 | Name | Chain ID | USDC contract | Signing domain | Funds | Use |
 |---|---|---|---|---|---|
 | `base-sepolia` | 84532 | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` | `USDC`, version `2` | test | test network |
-| `base-mainnet` | 8453 | `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` | `USD Coin`, version `2` | real | configured, untested |
+| `base-mainnet` | 8453 | `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` | `USD Coin`, version `2` | real | proven |
 | `arbitrum-one` | 42161 | `0xaf88d065e77c8cC2239327C5EDb3A432268e5831` | `USD Coin`, version `2` | real | configured, untested |
 | `optimism` | 10 | `0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85` | `USD Coin`, version `2` | real | configured, untested |
 | `avalanche` | 43114 | `0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E` | `USD Coin`, version `2` | real | configured, untested |
@@ -374,9 +374,12 @@ The last column says whether a network may be used, and it rests on evidence:
 | configured, untested | Addresses are set and checked against the token contract, and no real payment through the signer has been made | Refused, by the payment server and by the signer, unless `ALLOW_UNTESTED_NETWORKS=1` is set where that process starts |
 
 On an untested network a mistake in the settings would first show up as real
-money paid, which is why it is refused unless asked for. No network with real
-funds is proven yet: the payment on Base on 6 December 2026 was signed by a
-key in the project folder, not by the separate signer, so it does not count.
+money paid, which is why it is refused unless asked for. Base is proven: on
+7 December 2026 one payment of 0.005 USDC went through the payment server
+and the separate signer, and its record is
+[docs/evidence/base-mainnet.json](docs/evidence/base-mainnet.json). One
+payment shows that the settings for Base are right, not that every case
+there has been seen. The other five networks with real funds are untested.
 A test fails if a network is marked proven without its evidence file, and
 another fails if this table and the code disagree.
 
@@ -569,7 +572,7 @@ the networks with real funds have their own:
 
 | | Test network | Networks with real funds |
 |---|---|---|
-| Wallet | A test keystore, in the signer. It never signs where funds are real | A keystore made with `signer init --real-funds`. It signs where funds are real and nowhere else. None has been made |
+| Wallet | A test keystore, in the signer. It never signs where funds are real | A keystore made with `signer init --real-funds`. It signs where funds are real and nowhere else |
 | Ledger | `LEDGER_PATH`, default `mcp.ledger.jsonl` | always `<network name>.ledger.jsonl` at the root of this repository, for example `arbitrum-one.ledger.jsonl` |
 | Lock | none | `real-funds.lock` in the same place, there only while a server counts the total |
 | Registry | none | `real-funds.registry/` in the same place: one record for each ledger, so that a missing ledger is not taken for an empty one |
@@ -586,21 +589,22 @@ the networks with real funds have their own:
   one it pays on.
 - `.env.mainnet` and each of those ledgers are git-ignored, by name as well
   as by pattern, and a test checks it.
-- Every network with real funds is "configured, untested" today (see
-  [Networks](#networks)). The server does not start on one, and the signer
+- Base is proven (see [Networks](#networks)) and used with no setting. The
+  other five networks with real funds are "configured, untested": the
+  server does not start on one, and the signer
   signs nothing on one, unless `ALLOW_UNTESTED_NETWORKS=1` is set where each
   is started: in the server's env file, and in the terminal the person starts
   the signer from. The first recorded payment through the signer on a
   network needs it too; its evidence file is what makes the network proven.
 
-**Nothing can be paid where funds are real at the moment.** The one real
-payment so far was made by a server that read its wallet key from
-`.env.mainnet`, which `npm run wallet:mainnet` writes. A server no longer
-starts from a file with a key in it. To pay with such a wallet again, a
-person has to seal its key into a keystore for real funds
-(`npm run signer -- init --import --real-funds`, with the key typed at the
-prompt) and take it out of the env file. That has not been done, and nothing
-in this repository does it. `npm run wallet:mainnet` still makes a wallet
+**A wallet from before the signer.** The first real payment (6 December
+2026) was made by a server that read its wallet key from `.env.mainnet`,
+which `npm run wallet:mainnet` writes. A server no longer starts from a
+file with a key in it. To pay with such a wallet again, a person seals its
+key into a keystore for real funds (`npm run signer -- init --import
+--real-funds`, with the key typed at the prompt) and puts the old file out
+of use; nothing in this repository does either for them. That is how the
+Base payment of 7 December was made. `npm run wallet:mainnet` still makes a wallet
 and prints only its address; it will not replace one that is already there,
 write into a test env file, or write into a file git is not ignoring.
 
@@ -615,7 +619,7 @@ Avalanche, Polygon and Ethereum. Where funds are real:
   total**, across every network together: constants, not settings (see
   "Hard caps where funds are real");
 - a network is used only once a real payment through the signer is recorded
-  on it, or with `ALLOW_UNTESTED_NETWORKS=1`. None is recorded yet.
+  on it, or with `ALLOW_UNTESTED_NETWORKS=1`. Base is the one recorded so far.
 
 [docs/mainnet.md](docs/mainnet.md) takes you from a new wallet to one
 payment, step by step; a test runs every step that needs no real money. Read
@@ -704,9 +708,11 @@ README's "Limits" section has the details.
     would take a person reading the chain. On a test network a lost ledger
     also starts the rule's total again.
 - **Networks.** Only a network with a recorded real payment through the
-  signer is "proven". Today none is: Base Sepolia (test funds) is the only
-  network used by default, and every network with real funds is "configured,
-  untested" and refused unless you set `ALLOW_UNTESTED_NETWORKS=1`. On an
+  signer is "proven". Base is, by one payment of 0.005 USDC: that shows its
+  settings are right, not that every case there has been seen. Base Sepolia
+  (test funds) and Base are the networks used by default; the other five
+  with real funds are "configured, untested" and refused unless you set
+  `ALLOW_UNTESTED_NETWORKS=1`. On an
   untested network a wrong setting would first show up as money paid.
 - **Hash lookup on public endpoints.** Whether a payment completed is decided
   from the chain's own record of the authorisation, never from a transaction

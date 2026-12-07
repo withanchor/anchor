@@ -1,0 +1,41 @@
+{
+  "network": "eip155:8453",
+  "networkName": "base-mainnet",
+  "date": "2026-12-07",
+  "throughSigner": true,
+  "state": "completed",
+  "seller": "CoinGecko, on-chain pool search (x402 version 2, exact)",
+  "url": "https://pro-api.coingecko.com/api/v3/x402/onchain/search/pools",
+  "recipient": "0x110cdBba7FE6434Ec4CE3464CC523942ad6Fb784",
+  "asset": "USDC",
+  "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+  "amount": "0.005",
+  "amountUnits": "5000",
+  "transactionHash": "0xfa622795cc479662f2baa8827e53a11662245d72bc71d470fe67fdd2427637be",
+  "block": 67359013,
+  "blockTime": "2026-12-07T16:49:38.000Z",
+  "finalisedAt": "2026-12-07T17:08:02Z",
+  "transfers": "exactly one USDC transfer, of 5000 units to the recipient, in the receipt",
+  "balanceChange": "down by exactly 5000 units at the finalised block",
+  "route": "the pay tool of the payment server (no wallet key) and the separate signer, under a rule signed by the developer for this recipient only: 0.005 USDC a payment, 0.50 in total, for one hour",
+  "wallet": "the wallet of the payment of 6 December 2026, its key imported at the signer's prompt into a keystore made for real funds",
+  "ledger": [
+    { "at": "2026-12-07T16:49:36.097Z", "from": null, "to": "created", "source": "reported" },
+    { "at": "2026-12-07T16:49:36.111Z", "from": "created", "to": "authorized", "source": "reported" },
+    { "at": "2026-12-07T16:49:36.127Z", "from": "authorized", "to": "submitting", "source": "reported" },
+    { "at": "2026-12-07T16:49:38.023Z", "from": "submitting", "to": "submitting", "source": "reported", "kind": "delivery" },
+    { "at": "2026-12-07T16:49:38.027Z", "from": "submitting", "to": "submitted", "source": "reported", "providerRef": "0xfa622795cc479662f2baa8827e53a11662245d72bc71d470fe67fdd2427637be" },
+    { "at": "2026-12-07T17:08:28.791Z", "from": "submitted", "to": "completed", "source": "verified", "note": "the authorisation used on chain, read at the finalised block" },
+    { "at": "2026-12-07T17:08:29.444Z", "from": "completed", "to": "completed", "source": "verified", "kind": "reference", "providerRef": "0xfa622795cc479662f2baa8827e53a11662245d72bc71d470fe67fdd2427637be" }
+  ],
+  "content": { "bytes": 11, "sha256": "8fe32e407a1038ee38753b70e5374b3a46d6ae9d5f16cd5b73c53abaca8f5ed0", "complete": true, "sameInFileAndLedger": true },
+  "recovery": [
+    { "at": "2026-12-07T17:08:22Z", "result": "one payment left open by the paying run; asked the chain and recorded it completed; sent nothing" },
+    { "at": "2026-12-07T17:08:56Z", "result": "no payments left open; sent nothing; the signer's journal unchanged" }
+  ],
+  "refusal": {
+    "at": "2026-12-07T16:50:48.262Z",
+    "asked": "the signer, directly, to sign 5000 units under the same rule to an address the rule does not name",
+    "result": "HTTP 403, \"destination ... is not on the allowed list\"; nothing signed, the signer's journal unchanged"
+  }
+}

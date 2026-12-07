@@ -35,7 +35,8 @@ License 2.0: `@withanchor/core`, `@withanchor/x402`, `@withanchor/signer`,
 - **x402** on Base Sepolia (test) and six networks with real funds (Base,
   Arbitrum One, Optimism, Avalanche, Polygon, Ethereum). A network with real
   funds is refused unless it is proven by a recorded payment through the
-  signer, or `ALLOW_UNTESTED_NETWORKS=1` is set.
+  signer, or `ALLOW_UNTESTED_NETWORKS=1` is set. Base is proven
+  (`docs/evidence/base-mainnet.json`).
 - **An MCP server** with three tools, `quote`, `pay` and `read` (a large
   paid response, back in pieces), for any agent that speaks MCP, and **a
   fetch wrapper** for plain code.

@@ -37,9 +37,11 @@ README's "Limits" section has the details.
     would take a person reading the chain. On a test network a lost ledger
     also starts the rule's total again.
 - **Networks.** Only a network with a recorded real payment through the
-  signer is "proven". Today none is: Base Sepolia (test funds) is the only
-  network used by default, and every network with real funds is "configured,
-  untested" and refused unless you set `ALLOW_UNTESTED_NETWORKS=1`. On an
+  signer is "proven". Base is, by one payment of 0.005 USDC: that shows its
+  settings are right, not that every case there has been seen. Base Sepolia
+  (test funds) and Base are the networks used by default; the other five
+  with real funds are "configured, untested" and refused unless you set
+  `ALLOW_UNTESTED_NETWORKS=1`. On an
   untested network a wrong setting would first show up as money paid.
 - **Hash lookup on public endpoints.** Whether a payment completed is decided
   from the chain's own record of the authorisation, never from a transaction

@@ -112,7 +112,8 @@ export const NETWORKS: Readonly<Record<string, X402Network>> = Object.freeze(
       logRange: 200,
       explorerUrl: 'https://basescan.org',
       readAt: 'finalized',
-      support: 'untested',
+      // One payment through the signer on 2026-12-07: docs/evidence/base-mainnet.json.
+      support: 'proven',
     }),
     'arbitrum-one': frozen({
       name: 'arbitrum-one',

@@ -54,11 +54,13 @@ Send USDC to the address from step 1, on one network.
   The server never spends more than that in total, so more is of no use to
   it.
 
-No network is proven yet: no payment through the signer has been recorded
-on any of them. Until one is, the server and the signer refuse every
-network with real funds unless `ALLOW_UNTESTED_NETWORKS=1` is set where each
-is started. The steps below set it. The first payment you make is then the
-one that would prove the network.
+Base is proven: a payment through the signer is recorded in
+[evidence/base-mainnet.json](evidence/base-mainnet.json), so the server and
+the signer use it with no setting. The other five networks are not proven
+yet, and both refuse them unless `ALLOW_UNTESTED_NETWORKS=1` is set where
+each is started. The steps below set it, so that they work on any of the
+six; on Base it changes nothing. On one of the other five, the first
+payment you make is the one that would prove it.
 
 ## 3. Start the signer
 
@@ -74,7 +76,7 @@ Type the wallet passphrase. You should see:
 ```text
 wallet     0x...  REAL FUNDS
 rule key   ...
-untested   ALLOW_UNTESTED_NETWORKS=1: signs on base-mainnet, ... too, where no real payment through a signer has been recorded
+untested   ALLOW_UNTESTED_NETWORKS=1: signs on arbitrum-one, ... too, where no real payment through a signer has been recorded
 hard caps  0.1 USDC a payment, 2 USDC in total. No rule raises them
 listening  http://127.0.0.1:4025  (this machine only). Stop with Ctrl-C.
 ```
@@ -95,9 +97,10 @@ price      0.01 USDC (10000 in the smallest unit)
 pay to     0x...
 network    base-mainnet (eip155:8453)  REAL FUNDS
 token      0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913
-untested   no real payment through a signer is recorded on base-mainnet: paying there needs ALLOW_UNTESTED_NETWORKS=1
 Nothing was paid.
 ```
+
+On a network that is not proven yet, a line starting `untested` says so.
 
 Check that `token` is the USDC contract you funded in step 2, and write down
 `pay to`: the rule in step 5 names it.
@@ -137,6 +140,9 @@ POLICY_FILE=/whole/path/to/project/.anchor/policy.json
 POLICY_PUBLIC_KEY_FILE=/whole/path/to/project/.anchor/public-key.pem
 ANCHOR_SIGNER_URL=http://127.0.0.1:4025
 ```
+
+`ALLOW_UNTESTED_NETWORKS=1` matters only on a network that is not proven; on
+Base you can leave it out.
 
 There is no `LEDGER_PATH`: where funds are real the ledger is not a
 setting. It is always `<network name>.ledger.jsonl` (here

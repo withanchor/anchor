@@ -150,10 +150,12 @@ test('step 4: the price and the recipient, read and nothing paid', async () => {
   payTo = run.said.find((line) => line.startsWith('pay to'))!.slice('pay to'.length).trim();
   assert.equal(payTo, sellerAddress);
 
-  // And on the network the guide names, the token shown is the one listed for it, and the network is called untested.
+  // And on the network the guide names, the token shown is the one listed for it, and the network is proven, as the guide says, with its evidence.
   const mainnet = networkNamed('base-mainnet');
   assert.ok(expected!.includes(mainnet.token.address));
-  assert.equal(mainnet.support, 'untested', 'the guide says no network is proven: update it');
+  assert.equal(mainnet.support, 'proven', 'the guide says Base is proven: update it');
+  assert.match(GUIDE, /Base is proven: a payment through the signer is recorded in\s+\[evidence\/base-mainnet\.json\]\(evidence\/base-mainnet\.json\)/);
+  assert.doesNotMatch(expected!, /^untested/m, 'quote prints no untested line for a proven network');
 });
 
 test('step 5: a rule for that seller, signed with the rule key from step 1, and the settings the guide gives start the server', async () => {
@@ -178,8 +180,11 @@ test('step 5: a rule for that seller, signed with the rule key from step 1, and 
   assert.equal(config.network.name, 'base-mainnet');
   assert.equal(config.ledgerPath, join(home, 'base-mainnet.ledger.jsonl'));
   assert.doesNotMatch(filled, /KEY=0x|PRIVATE|PASSPHRASE|LEDGER_PATH/);
-  // Without the setting the guide explains, it does not start.
-  assert.throws(() => loadConfig(parseEnv(filled.replace('ALLOW_UNTESTED_NETWORKS=1\n', '')), home), /untested/);
+  // Without the setting the guide explains, it starts on Base, which is proven, and on a network that is not, it does not.
+  const without = filled.replace('ALLOW_UNTESTED_NETWORKS=1\n', '');
+  assert.notEqual(without, filled);
+  assert.equal(loadConfig(parseEnv(without), home).network.name, 'base-mainnet');
+  assert.throws(() => loadConfig(parseEnv(without.replace('ANCHOR_NETWORK=base-mainnet', 'ANCHOR_NETWORK=arbitrum-one')), home), /untested/);
 });
 
 function ledgerWith(state: 'completed' | 'unknown'): string {
