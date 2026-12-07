@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Anchor payment server for MCP clients (prototype): two tools, quote and pay, under a signed spending rule.",
+  "description": "Anchor payment server for MCP clients (prototype): three tools, quote, pay and read, under a signed spending rule.",
   "license": "Apache-2.0",
   "keywords": ["payments", "x402", "idempotency", "recovery", "agents", "mcp", "model-context-protocol", "usdc"],
   "engines": { "node": ">=22.18" },

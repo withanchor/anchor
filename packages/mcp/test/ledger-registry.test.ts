@@ -491,7 +491,7 @@ test('the real process: a first-ever ledger starts and is registered; deleted or
 
   // First ever: no ledger, no registry.
   const first = await startServer(home, ARBITRUM);
-  assert.equal(await first.logged(/serving the tools quote and pay/), true, first.log());
+  assert.equal(await first.logged(/serving the tools quote, pay and read/), true, first.log());
   assert.equal(existsSync(ledgerOf(home, ARBITRUM)), true);
   assert.equal(record(home, ARBITRUM).ledger, 'arbitrum-one.ledger.jsonl');
   assert.match(first.log(), /registered the ledger of arbitrum-one/);
@@ -512,7 +512,7 @@ test('the real process: a first-ever ledger starts and is registered; deleted or
   // A ledger from before the registry, on another network, is registered by whichever server starts next.
   writePayments(home, BASE, 2);
   const second = await startServer(home, ARBITRUM);
-  assert.equal(await second.logged(/serving the tools quote and pay/), true, second.log());
+  assert.equal(await second.logged(/serving the tools quote, pay and read/), true, second.log());
   assert.match(second.log(), /registered the ledger of base-mainnet/);
   assert.equal(record(home, BASE).bytes, statSync(ledgerOf(home, BASE)).size);
   // That ledger goes missing while the server runs. It started long ago; it is the payment that is refused.

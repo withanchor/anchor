@@ -3,8 +3,8 @@
 The payment server speaks the Model Context Protocol over standard input and
 output. Any client that can start a stdio server can use it. Nothing in the
 server is written for one client or one model: it answers `initialize`,
-`ping`, `tools/list` and `tools/call`, and offers two tools, `quote` and
-`pay`.
+`ping`, `tools/list` and `tools/call`, and offers three tools, `quote`, `pay` and
+`read`.
 
 What a client has to be told is one command:
 
@@ -106,7 +106,7 @@ try {
 
 | Call | Answer |
 |---|---|
-| `tools/list` | `quote` and `pay`, each with a JSON schema that takes no extra property |
+| `tools/list` | `quote`, `pay` and `read`, each with a JSON schema that takes no extra property |
 | `quote` with `url` | JSON text: the price, who would be paid, the network. Nothing is paid, signed or recorded |
 | `pay` with `url`, `max_amount`, and `intent_id` if wanted | JSON text: the payment's `state`, its `reference`, the content when it arrived, the `intent_id` and `attempt`, and `ask_again`. `max_amount` is a decimal string such as `"0.05"`; a JSON number is refused |
 

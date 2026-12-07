@@ -1,5 +1,5 @@
 /**
- * The Model Context Protocol, as much of it as a server with two tools needs,
+ * The Model Context Protocol, as much of it as a server with three tools needs,
  * over newline-delimited JSON-RPC 2.0 on a pair of streams (the protocol's
  * stdio transport: one JSON message per line, no embedded newlines).
  *
@@ -16,7 +16,7 @@ import type { Readable, Writable } from 'node:stream';
 import type { PaymentService } from './service.ts';
 import { callTool, toolDefinitions } from './tools.ts';
 
-/** Protocol revisions this server answers to, newest first. Its two tools behave the same in all of them. */
+/** Protocol revisions this server answers to, newest first. Its tools behave the same in all of them. */
 export const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'] as const;
 export const SERVER_INFO = { name: 'anchor-payments', version: '0.0.1' } as const;
 

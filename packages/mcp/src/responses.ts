@@ -16,7 +16,7 @@
  *   - A file is never written over.
  */
 import { createHash } from 'node:crypto';
-import { closeSync, fsyncSync, mkdirSync, openSync, readdirSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, fstatSync, fsyncSync, mkdirSync, openSync, readdirSync, readSync, unlinkSync, writeSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 /** The most of a paid response handed back inline, when nothing else is set. */
@@ -255,4 +255,55 @@ export async function keepResponse(response: Response, options: KeepOptions): Pr
 export function previewOf(kept: KeptResponse): string {
   const text = new TextDecoder().decode(kept.head.subarray(0, PREVIEW_BYTES));
   return text.replace(/�+$/, '');
+}
+
+/** One piece of a kept file, read back. */
+export interface KeptPiece {
+  /** The bytes, from `offset`. For text, cut so that no character is split: possibly a few bytes short of what was asked. */
+  bytes: Buffer;
+  /** The size of the whole file. */
+  total: number;
+  /** The sha256 of the whole file. */
+  sha256: string;
+}
+
+/**
+ * Read up to `length` bytes of a kept file from `offset`. For text, the
+ * piece ends on a character boundary, unless that would leave it empty. The
+ * path is one `keptFileFor` gave, never one a caller named.
+ */
+export function readKept(path: string, offset: number, length: number, text: boolean): KeptPiece {
+  const fd = openSync(path, 'r');
+  try {
+    const total = fstatSync(fd).size;
+    const hash = createHash('sha256');
+    const chunk = Buffer.alloc(64 * 1024);
+    for (let at = 0; at < total; ) {
+      const read = readSync(fd, chunk, 0, chunk.length, at);
+      if (read === 0) break;
+      hash.update(chunk.subarray(0, read));
+      at += read;
+    }
+    const want = Math.max(0, Math.min(length, total - offset));
+    const bytes = Buffer.alloc(want);
+    let got = 0;
+    while (got < want) {
+      const read = readSync(fd, bytes, got, want - got, offset + got);
+      if (read === 0) break;
+      got += read;
+    }
+    let end = got;
+    // The cut is between characters when the byte after it, in the file, is not a UTF-8 continuation byte.
+    if (text && offset + got < total) {
+      const next = Buffer.alloc(1);
+      readSync(fd, next, 0, 1, offset + got);
+      const byteAt = (i: number) => (i < got ? bytes[i]! : next[0]!);
+      let back = end;
+      while (back > 0 && (byteAt(back) & 0xc0) === 0x80) back -= 1;
+      if (back > 0) end = back;
+    }
+    return { bytes: bytes.subarray(0, end), total, sha256: hash.digest('hex') };
+  } finally {
+    closeSync(fd);
+  }
 }

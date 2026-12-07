@@ -1,5 +1,5 @@
 /**
- * The two tools, and nothing else: `quote` and `pay`.
+ * The three tools, and nothing else: `quote`, `pay` and `read`.
  *
  * There is no tool that reads, creates, changes or widens the spending rule,
  * and no input of either tool reaches it. Inputs are checked here, strictly:
@@ -72,6 +72,25 @@ export function toolDefinitions(service: PaymentService): ToolDefinition[] {
       },
       annotations: { readOnlyHint: false, idempotentHint: false, openWorldHint: true },
     },
+    {
+      name: 'read',
+      description:
+        'Read back, in pieces, the response a payment of this server already paid for, by the "reference" its pay answer gave. ' +
+        'For a response too large to return whole ("truncated": true), when you cannot open the file yourself. ' +
+        'Each answer holds one piece in "content" (text as utf8, anything else as base64), "next_offset" for the next piece, ' +
+        '"done" at the end, and the size and sha256 of the whole response. It pays nothing, signs nothing and asks no seller anything.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          reference: { type: 'string', description: 'The "reference" from the pay answer.' },
+          offset: { type: 'integer', description: 'Optional. Where to start, in bytes from the beginning. Default 0. Use the "next_offset" of the last piece.' },
+          length: { type: 'integer', description: 'Optional. The most bytes to return. At most the inline limit of this server, which is also the default.' },
+        },
+        required: ['reference'],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+    },
   ];
 }
 
@@ -121,8 +140,20 @@ const answer = (value: unknown, isError: boolean): ToolResult => ({
  * the detail of an unexpected failure goes to the log, not to the caller.
  */
 export async function callTool(service: PaymentService, name: string, args: unknown, log: (line: string) => void): Promise<ToolResult | undefined> {
-  if (name !== 'quote' && name !== 'pay') return undefined;
+  if (name !== 'quote' && name !== 'pay' && name !== 'read') return undefined;
   try {
+    if (name === 'read') {
+      const given = inputs(args, ['reference', 'offset', 'length']);
+      if (given.reference === undefined) throw new InvalidInput('reference is missing');
+      if (typeof given.reference !== 'string') throw new InvalidInput('reference must be a string');
+      const offset = given.offset ?? 0;
+      if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) throw new InvalidInput('offset must be a whole number, 0 or more');
+      const length = given.length;
+      if (length !== undefined && (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 1)) throw new InvalidInput('length must be a whole number above zero');
+      const piece = service.readResponse(given.reference, offset, length as number | undefined);
+      if ('refused' in piece) return answer(`${piece.refused} Nothing was read, nothing was paid, and no money moved.`, true);
+      return answer(piece, false);
+    }
     if (name === 'quote') {
       const url = urlOf(inputs(args, ['url']));
       const quote = await service.quote(url);
@@ -140,7 +171,7 @@ export async function callTool(service: PaymentService, name: string, args: unkn
     log(`pay: ${paid.state}${paid.reference ? ` ${paid.reference}` : ''}${paid.reason ? ` (${paid.reason})` : ''}`);
     return answer(paid, !paid.delivered);
   } catch (error) {
-    if (error instanceof InvalidInput) return answer(`Invalid input: ${error.message}.`, true);
+    if (error instanceof InvalidInput) return answer(`Invalid input: ${error.message}.${name === 'read' ? ' Nothing was read, nothing was paid, and no money moved.' : ''}`, true);
     log(`${name}: failed unexpectedly: ${(error as Error).message}`);
     return answer('The payment server hit an unexpected error and did not complete this call. Its log has the detail. Do not assume a payment was or was not made.', true);
   }

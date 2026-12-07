@@ -547,11 +547,11 @@ has not been shown to do, starting with the promise at the top of this page.
 
 ### What was paid for
 
-- **A large response is a file, and the agent may not be able to open it.**
-  The server has two tools and none of them reads a saved response. An
-  agent that can read files on the machine the server runs on has all of
-  it. An agent that cannot has the size, the hash, the path and a preview,
-  and must not pay again to see more.
+- **A large response is a file, read back in pieces.** An agent that can
+  read files on the machine the server runs on has all of it. One that
+  cannot calls `read` with the payment's reference, one piece at a time,
+  each no larger than the inline limit. Nothing reads a response kept by
+  another server or another ledger.
 - **A response that could not be saved and is too large to return is gone,**
   apart from its preview, its size and its hash. The answer says so. A
   failed write can leave part of a file behind.
@@ -849,11 +849,12 @@ the machine".
 ## The payment server
 
 `@withanchor/mcp` is a prototype server for MCP clients. An agent connected to
-it gets two tools and nothing else:
+it gets three tools and nothing else:
 
 | Tool | Input | What it does |
 |---|---|---|
 | `quote` | `url` | Reads the price of a paid URL. Pays nothing, signs nothing, records nothing |
+| `read` | `reference`, and `offset` and `length` if wanted | Returns one piece of the response kept for a payment of this ledger, by the reference its `pay` answer gave: text as UTF-8, anything else as base64, with the size and sha256 of the whole and where the next piece starts. Pays nothing, signs nothing, asks no seller anything |
 | `pay` | `url`, `max_amount`, and `intent_id` if wanted | Reads the price, and pays only if it is at most `max_amount` and the signed rule allows the recipient and the amount. Returns the payment's state, its reference, the content that was paid for, the intent and attempt, and whether asking again is safe |
 
 `max_amount` is in whole tokens, as a decimal string such as `"0.05"`. A JSON
@@ -1440,8 +1441,8 @@ anything is signed.
 | `packages/signer/src/client.ts`, `fingerprint.ts` | What a payment server holds in place of a key: a signer for the x402 adapter that asks the separate signer. All of this package that a payment server loads |
 | `packages/signer/src/commands.ts`, `prompt.ts`, `main.ts` | `signer init` and `signer start`. Both need a person at a terminal; neither takes a passphrase from anywhere else. The design is in `docs/signer.md` |
 | `packages/mcp/src/service.ts` | The payment server's work: quote, pay under the signed rule, recover on start and on a timer |
-| `packages/mcp/src/tools.ts` | The two tools, `quote` and `pay`, and the checks on their input |
-| `packages/mcp/src/stdio.ts` | MCP over standard input and output, written out by hand for two tools |
+| `packages/mcp/src/tools.ts` | The three tools, `quote`, `pay` and `read`, and the checks on their input |
+| `packages/mcp/src/stdio.ts` | MCP over standard input and output, written out by hand for three tools |
 | `packages/mcp/src/signer.ts` | The server's link to the separate signer: what the adapter signs through, and the check made before every payment |
 | `packages/mcp/src/config.ts` | Settings from the environment. No key is among them, and a wallet key in the environment stops the server. Networks with real funds have a fixed ledger each |
 | `packages/mcp/src/responses.ts` | Keeps every paid response on disk, whole, under a name the seller has no say in |

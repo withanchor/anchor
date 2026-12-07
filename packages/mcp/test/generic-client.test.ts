@@ -166,7 +166,7 @@ async function listQuotePay(started: Started, path: string) {
   const { client, log } = await connect(started);
   try {
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map((tool) => tool.name), ['quote', 'pay']);
+    assert.deepEqual(tools.map((tool) => tool.name), ['quote', 'pay', 'read']);
     for (const tool of tools) {
       assert.equal(tool.inputSchema.type, 'object');
       assert.equal(tool.inputSchema.additionalProperties, false);
@@ -247,7 +247,7 @@ test('the code block in the docs is the example client, and the example client r
     );
   });
   assert.equal(ran.status, 0, ran.stderr);
-  assert.match(ran.stdout, /^tools: quote, pay$/m);
+  assert.match(ran.stdout, /^tools: quote, pay, read$/m);
   assert.match(ran.stdout, /^quote: \{/m);
   const paid = JSON.parse(ran.stdout.slice(ran.stdout.indexOf('pay: ') + 5)) as { state: string; content: string };
   assert.equal(paid.state, 'submitted');

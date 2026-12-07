@@ -1,5 +1,5 @@
 /**
- * The payment server: an MCP server on stdio with two tools, `quote` and
+ * The payment server: an MCP server on stdio with three tools, `quote`, `pay` and `read`, and
  * `pay`, on the network named by ANCHOR_NETWORK (Base Sepolia and test USDC
  * unless told otherwise). `main.ts` is the entry point and calls this.
  *
@@ -173,7 +173,7 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
   log(open > 0 ? `${open} payment(s) left open by an earlier run; asking the chain before serving` : 'no payments left open by an earlier run');
 
   const { closed } = await runServer(service, process.stdin, process.stdout, log);
-  log('serving the tools quote and pay');
+  log('serving the tools quote, pay and read');
   await closed;
   closing.abort();
   service.stop();

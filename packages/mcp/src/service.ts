@@ -26,7 +26,7 @@ import {
   type SignedPolicy,
 } from '@withanchor/core';
 import { X402Adapter, type ChainReader, type Offer, type TypedDataSigner } from '@withanchor/x402';
-import { DEFAULT_CEILING_BYTES, DEFAULT_INLINE_BYTES, isText, keepResponse, previewOf, type KeptResponse } from './responses.ts';
+import { DEFAULT_CEILING_BYTES, DEFAULT_INLINE_BYTES, isText, keepResponse, keptFileFor, mediaTypeOfKept, previewOf, readKept, type KeptResponse } from './responses.ts';
 
 export interface PaymentServiceOptions {
   /** What signs the payment authorisations. In the payment server: the link to the separate signer. */
@@ -268,6 +268,24 @@ function askAgainNote(ask: AskAgain, about: { derived: boolean; attempt?: number
   if (about.attempt !== undefined) return `Safe to ask again: no money moved. ${again} is attempt ${about.attempt + 1} of ${MAX_ATTEMPTS}.`;
   return 'Safe to ask again: nothing was paid.';
 }
+/** What `read` answers: one piece of a kept response. */
+export interface ReadAnswer {
+  reference: string;
+  content_type: string;
+  offset: number;
+  /** How many bytes this piece holds. */
+  bytes: number;
+  total_bytes: number;
+  /** Of the whole file, to check the pieces put together. */
+  sha256: string;
+  /** `utf8` for text, `base64` for anything else. */
+  encoding: 'utf8' | 'base64';
+  content: string;
+  done: boolean;
+  next_offset: number | null;
+  note: string;
+}
+
 export class PaymentService {
   private readonly adapter: X402Adapter;
   private readonly engine: Engine;
@@ -282,6 +300,7 @@ export class PaymentService {
   /** What was kept of each paid response, by payment id, between the seller answering and `pay` returning. */
   private readonly deliveries = new Map<string, KeptResponse>();
   private readonly inlineBytes: number;
+  private readonly responsesDir: string;
   private readonly ceilingBytes: number;
   private timer?: NodeJS.Timeout;
 
@@ -289,6 +308,7 @@ export class PaymentService {
     this.inlineBytes = options.maxContentBytes ?? DEFAULT_INLINE_BYTES;
     this.ceilingBytes = options.maxResponseBytes ?? DEFAULT_CEILING_BYTES;
     const { responsesDir } = options;
+    this.responsesDir = responsesDir;
     this.signedPolicy = options.signedPolicy;
     this.ledger = options.ledger;
     this.assetLabel = options.assetLabel;
@@ -359,6 +379,41 @@ export class PaymentService {
   }
 
   /** What a URL costs. Signs nothing and records nothing. */
+  /**
+   * One piece of the response kept for a payment of this ledger, for a
+   * caller that cannot open the file. Pays nothing, signs nothing, and asks
+   * no seller anything. The file is found from the payment's reference, as
+   * it was named when it was written; no path is taken from the caller. A
+   * piece is at most the inline limit.
+   */
+  readResponse(reference: string, offset: number, length?: number): ReadAnswer | { refused: string } {
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{7,79}$/.test(reference) || this.ledger.get(reference) === undefined) {
+      return { refused: `There is no payment ${JSON.stringify(reference.slice(0, 80))} in this ledger. Use the "reference" a pay answer gave.` };
+    }
+    const file = keptFileFor(this.responsesDir, reference);
+    if (file === undefined) {
+      return { refused: `No response was kept for payment ${reference}: its pay answer says whether one was delivered and saved. Paying again would pay again; it would not bring this one back.` };
+    }
+    const contentType = mediaTypeOfKept(file);
+    const text = isText(contentType);
+    const piece = readKept(file, offset, Math.min(length ?? this.inlineBytes, this.inlineBytes), text);
+    const next = offset + piece.bytes.length;
+    const done = next >= piece.total;
+    return {
+      reference,
+      content_type: contentType,
+      offset,
+      bytes: piece.bytes.length,
+      total_bytes: piece.total,
+      sha256: piece.sha256,
+      encoding: text ? 'utf8' : 'base64',
+      content: text ? piece.bytes.toString('utf8') : piece.bytes.toString('base64'),
+      done,
+      next_offset: done ? null : next,
+      note: done ? 'This is the end of the response. Reading pays nothing.' : `Call read again with offset ${next} for the next piece. Reading pays nothing.`,
+    };
+  }
+
   async quote(url: string): Promise<QuoteAnswer> {
     const quote = await this.adapter.quote(url);
     if (quote.status !== 'priced') return quote;

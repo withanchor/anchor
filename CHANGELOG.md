@@ -36,8 +36,8 @@ License 2.0: `@withanchor/core`, `@withanchor/x402`, `@withanchor/signer`,
   Arbitrum One, Optimism, Avalanche, Polygon, Ethereum). A network with real
   funds is refused unless it is proven by a recorded payment through the
   signer, or `ALLOW_UNTESTED_NETWORKS=1` is set.
-- **An MCP server** with two tools, `quote` and `pay`, for any agent that
-  speaks MCP, and **a fetch wrapper** for plain code.
+- **An MCP server** with three tools, `quote`, `pay` and `read` (a large
+  paid response, back in pieces), for any agent that speaks MCP, and **a fetch wrapper** for plain code.
 - **The `withanchor` command**: `init`, `policy create`, `signer`, `fetch`,
   `approve` and `ledger check`, run as `npx @withanchor/cli <command>`.
 

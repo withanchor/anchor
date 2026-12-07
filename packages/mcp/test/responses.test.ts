@@ -25,7 +25,10 @@ import {
   fileNameFor,
   keepResponse,
   loadConfig,
+  callTool,
   PaymentService,
+  readKept,
+  toolDefinitions,
   type PaymentServiceOptions,
 } from '../src/index.ts';
 
@@ -674,4 +677,114 @@ test('the inline limit and the ceiling are settings, with defaults of 16 kB and 
   const real = loadConfig({ ...base, ANCHOR_NETWORK: 'base-mainnet', ALLOW_UNTESTED_NETWORKS: '1', RESPONSES_DIR: '/somewhere/else' }, home);
   assert.equal(real.network, networkNamed('base-mainnet'));
   assert.equal(real.responsesDir, join(home, '.anchor', 'responses'));
+});
+
+// ---------------------------------------------------------------------------
+// Reading a kept response back, for an agent that cannot open files (PLAN-3 task 2.6)
+// ---------------------------------------------------------------------------
+
+/** Call a tool as an agent would, and parse what it answers. */
+async function tool(service: PaymentService, name: string, args: unknown) {
+  const result = await callTool(service, name, args, () => {});
+  assert.ok(result, `${name} is a tool`);
+  const text = result.content[0]!.text;
+  let parsed: Record<string, unknown> | undefined;
+  try {
+    parsed = JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    parsed = undefined;
+  }
+  return { isError: result.isError, text, answer: parsed };
+}
+
+test('a response too large to return is read back whole with `read`, in pieces no larger than the inline limit, and nothing is paid again', async () => {
+  const { service } = world({ maxContentBytes: 1000 });
+  const paid = await service.pay(`${shop.origin}/big`, '0.02');
+  assert.equal(paid.truncated, true);
+  const body = JSON.stringify(BIG);
+
+  assert.deepEqual(toolDefinitions(service).map((t) => t.name), ['quote', 'pay', 'read']);
+  const definition = toolDefinitions(service).find((t) => t.name === 'read')!;
+  assert.equal(definition.annotations.readOnlyHint, true);
+  assert.match(definition.description, /pays nothing/i);
+
+  let offset = 0;
+  let whole = '';
+  let pieces = 0;
+  for (;;) {
+    const { isError, answer } = await tool(service, 'read', { reference: paid.reference, offset });
+    assert.equal(isError, false);
+    assert.ok(answer);
+    assert.equal(answer.reference, paid.reference);
+    assert.equal(answer.total_bytes, Buffer.byteLength(body));
+    assert.equal(answer.sha256, sha256(body));
+    assert.equal(answer.encoding, 'utf8');
+    assert.ok((answer.bytes as number) <= 1000, 'no piece is larger than the inline limit');
+    whole += answer.content as string;
+    pieces += 1;
+    if (answer.done) {
+      assert.equal(answer.next_offset, null);
+      break;
+    }
+    assert.equal(answer.next_offset, offset + (answer.bytes as number));
+    offset = answer.next_offset as number;
+  }
+  assert.equal(whole, body);
+  assert.ok(pieces > 100);
+  assert.equal(chain.transfers, 1, 'reading paid for nothing');
+  assert.equal(facilitator.settleCalls, 1);
+
+  // A smaller piece can be asked for; a larger one is cut to the limit.
+  assert.equal((await tool(service, 'read', { reference: paid.reference, offset: 10, length: 5 })).answer!.content, body.slice(10, 15));
+  assert.equal((await tool(service, 'read', { reference: paid.reference, length: 50_000 })).answer!.bytes, 1000);
+  // Past the end: nothing, and done.
+  const past = (await tool(service, 'read', { reference: paid.reference, offset: 10_000_000 })).answer!;
+  assert.equal(past.bytes, 0);
+  assert.equal(past.done, true);
+});
+
+test('`read` gives back only a response this server kept for one of its own payments, and says why it will not otherwise', async () => {
+  const { service, responsesDir } = world({ maxContentBytes: 1000 });
+  const paid = await service.pay(`${shop.origin}/big`, '0.02');
+
+  for (const [args, why] of [
+    [{ reference: 'pay_not_in_this_ledger_000' }, /no payment .* in this ledger/i],
+    [{ reference: '../../mcp.ledger.jsonl' }, /no payment .* in this ledger/i],
+    [{ reference: paid.reference, path: '/etc/passwd' }, /takes only reference, offset and length/],
+    [{ reference: paid.reference, offset: -1 }, /offset must be a whole number/],
+    [{ reference: paid.reference, offset: 1.5 }, /offset must be a whole number/],
+    [{ reference: paid.reference, length: 0 }, /length must be a whole number above zero/],
+    [{}, /reference is missing/],
+  ] as const) {
+    const { isError, text } = await tool(service, 'read', args);
+    assert.equal(isError, true, JSON.stringify(args));
+    assert.match(text, why, JSON.stringify(args));
+    assert.match(text, /no money moved|nothing was paid/i, 'every refusal says whether money moved');
+  }
+
+  // A payment of this ledger whose content is not on disk (removed by someone): said so, and paying again is not suggested.
+  const quotedOnly = await service.pay(`${shop.origin}/small`, '0.02');
+  for (const name of readdirSync(responsesDir)) if (name.startsWith(quotedOnly.reference!)) writeFileSync(join(responsesDir, name), '');
+  const gone = await tool(service, 'read', { reference: quotedOnly.reference });
+  assert.equal(gone.isError, false, gone.text);
+  assert.equal(gone.answer!.total_bytes, 0);
+});
+
+test('text read back in pieces is never cut inside a character, and the pieces put together are the file', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kept-text-'));
+  const path = join(dir, 'pay_text_00000000.txt');
+  const text = 'é€😀a'.repeat(300);
+  writeFileSync(path, text);
+  for (const size of [1, 2, 3, 5, 7, 64]) {
+    let offset = 0;
+    let whole = '';
+    for (let guard = 0; offset < Buffer.byteLength(text) && guard < 10_000; guard++) {
+      const piece = readKept(path, offset, size, true);
+      const decoded = piece.bytes.toString('utf8');
+      assert.ok(!decoded.includes('�') || size < 4, `size ${size}: a piece split a character`);
+      whole += decoded;
+      offset += piece.bytes.length;
+    }
+    if (size >= 4) assert.equal(whole, text, `size ${size}`);
+  }
 });

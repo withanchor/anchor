@@ -259,13 +259,15 @@ const until = async (condition: () => boolean, ms = 2000) => {
 // The tools
 // ---------------------------------------------------------------------------
 
-test('the tool list is exactly quote and pay', async () => {
+test('the tool list is exactly quote, pay and read', async () => {
   const { service } = await world();
   const client = await connect(service);
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map((t) => t.name), ['quote', 'pay']);
+  assert.deepEqual(tools.map((t) => t.name), ['quote', 'pay', 'read']);
 
-  const [quote, pay] = tools;
+  const [quote, pay, read] = tools;
+  assert.deepEqual(read!.inputSchema.required, ['reference']);
+  assert.deepEqual(Object.keys(read!.inputSchema.properties!), ['reference', 'offset', 'length']);
   assert.deepEqual(quote!.inputSchema.required, ['url']);
   assert.deepEqual(Object.keys(quote!.inputSchema.properties!), ['url']);
   assert.deepEqual(pay!.inputSchema.required, ['url', 'max_amount']);
@@ -594,7 +596,7 @@ test('on start, a payment left in submitting is recovered before tools are serve
   await started;
   assert.equal(payment.state, 'completed', 'recovered by the time the server starts serving');
   await connected;
-  assert.deepEqual((await client.listTools()).tools.map((t) => t.name), ['quote', 'pay']);
+  assert.deepEqual((await client.listTools()).tools.map((t) => t.name), ['quote', 'pay', 'read']);
   assert.equal(payment.history.at(-1)!.source, 'verified');
   nothingSigned();
   await client.close();
@@ -1266,7 +1268,7 @@ test('the real process: an MCP client lists the tools, quotes and is refused ove
   const outputs: string[] = [];
   try {
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map((t) => t.name), ['quote', 'pay']);
+    assert.deepEqual(tools.map((t) => t.name), ['quote', 'pay', 'read']);
     outputs.push(JSON.stringify(tools), JSON.stringify(client.getServerVersion()), client.getInstructions() ?? '');
 
     const quote = await call(client, 'quote', { url: report });
@@ -1381,7 +1383,7 @@ test('the real process starts with no signer running, and says so', REAL_PROCESS
   assert.match(child.stderr, /on base-sepolia \(eip155:84532\)/);
   assert.match(child.stderr, /holds no wallet key/);
   assert.match(child.stderr, /signer: asked at http:\/\/127\.0\.0\.1:9 before every payment/);
-  assert.match(child.stderr, /serving the tools quote and pay/);
+  assert.match(child.stderr, /serving the tools quote, pay and read/);
   assertNoSecret(child.stderr, f, 'the server log');
 });
 
