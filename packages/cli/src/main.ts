@@ -8,6 +8,7 @@
  *   anchor policy show --policy .anchor/policy.json --public-key .anchor/public-key.pem --decimals 6
  *   anchor signer
  *   anchor fetch http://localhost:4021/report --max 0.01
+ *   anchor approve <payment id>
  *   anchor ledger check demo.ledger.jsonl
  *
  * In this repository `anchor` is `npx anchor`, or `npm run anchor --`.

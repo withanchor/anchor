@@ -68,6 +68,8 @@ export function readSignedPolicy(path: string): SignedPolicy {
     isText(policy.asset) &&
     isUnits(policy.maxPerPayment) &&
     isUnits(policy.maxTotal) &&
+    (policy.approveAbove === undefined || isUnits(policy.approveAbove)) &&
+    (policy.approvalLastsSeconds === undefined || (Number.isSafeInteger(policy.approvalLastsSeconds) && (policy.approvalLastsSeconds as number) >= 1)) &&
     Array.isArray(policy.allowedDestinations) &&
     policy.allowedDestinations.every(isText) &&
     isText(policy.notBefore) &&

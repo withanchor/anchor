@@ -16,7 +16,7 @@
  */
 import type { KeyObject } from 'node:crypto';
 import { getAddress } from 'viem';
-import { checkHardCaps, evaluate, verifyPolicy, type Payment, type PaymentRequest, type SignedPolicy } from '@withanchor/core';
+import { checkHardCaps, evaluate, verifyPolicy, type Payment, type PaymentRequest, type SignedApproval, type SignedPolicy } from '@withanchor/core';
 import { networkWithId, type X402Network } from '@withanchor/x402';
 import type { JournalEntry, NewEntry } from './journal.ts';
 
@@ -35,6 +35,12 @@ export interface SignRequest {
   network: string;
   authorization: { from: string; to: string; value: string; validAfter: string; validBefore: string; nonce: string };
   rule: SignedPolicy;
+  /**
+   * A person's approval of this one payment, for a rule that asks for one
+   * above a set amount. Signed with the key the rule is signed with, and
+   * checked here against the pinned key, as the rule is.
+   */
+  approval?: SignedApproval;
 }
 
 export interface DecideContext {
@@ -75,7 +81,7 @@ const isText = (value: unknown) => typeof value === 'string' && value.length > 0
 export function parseRequest(body: unknown): SignRequest | { problem: string } {
   const problem = (what: string) => ({ problem: what });
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return problem('the request is not an object');
-  const { network, authorization, rule } = body as Record<string, unknown>;
+  const { network, authorization, rule, approval } = body as Record<string, unknown>;
   if (!isText(network)) return problem('network is missing');
 
   if (typeof authorization !== 'object' || authorization === null) return problem('authorization is missing');
@@ -100,11 +106,20 @@ export function parseRequest(body: unknown): SignRequest | { problem: string } {
     isText(policy.asset) &&
     isUnits(policy.maxPerPayment) &&
     isUnits(policy.maxTotal) &&
+    (policy.approveAbove === undefined || isUnits(policy.approveAbove)) &&
+    (policy.approvalLastsSeconds === undefined || (Number.isSafeInteger(policy.approvalLastsSeconds) && (policy.approvalLastsSeconds as number) >= 1)) &&
     Array.isArray(policy.allowedDestinations) &&
     policy.allowedDestinations.every(isText) &&
     isText(policy.notBefore) &&
     isText(policy.expiresAt);
   if (!wellFormed) return problem('rule is not a signed rule');
+  // What an approval says is checked with the payment, by the same check the engine uses. Here: that it is one at all.
+  if (approval !== undefined) {
+    const given = approval as { approval?: unknown; signature?: unknown } | null;
+    if (typeof given !== 'object' || given === null || typeof given.approval !== 'object' || given.approval === null || Array.isArray(given.approval) || typeof given.signature !== 'string') {
+      return problem('approval is not a signed approval');
+    }
+  }
 
   return {
     network: network as string,
@@ -117,6 +132,7 @@ export function parseRequest(body: unknown): SignRequest | { problem: string } {
       nonce: auth.nonce.toLowerCase(),
     },
     rule: rule as SignedPolicy,
+    ...(approval === undefined ? {} : { approval: approval as SignedApproval }),
   };
 }
 
@@ -129,6 +145,8 @@ function counted(entry: JournalEntry): Payment {
     state: 'submitting',
     policyId: entry.policyId,
     policyVersion: entry.policyVersion,
+    // An approval that a signature was given on is used, for ever.
+    ...(entry.approvalId === undefined ? {} : { approvalId: entry.approvalId }),
     delivered: false,
     submissions: 1,
     history: [],
@@ -168,11 +186,28 @@ export function decide(request: SignRequest, context: DecideContext): SignDecisi
 
   // The amount and the recipient, as the engine would check them, against what this signer has counted.
   const to = getAddress(auth.to.toLowerCase());
-  const asked: PaymentRequest = { idempotencyKey: auth.nonce, agentId: policy.agentId, destination: to, amount: BigInt(auth.value).toString(), asset: policy.asset };
+  //
+  // A rule may ask for a person's approval above a set amount. The approval
+  // is checked here as the engine checks it: signed by the pinned key, for
+  // this rule and version, this network, this recipient, this amount, in its
+  // time, and not signed under before. One thing an approval names cannot be
+  // seen from here: what is being bought. The signer is asked for a transfer
+  // and is told nothing else it could check, so the approval's own word for
+  // it is taken. The engine, which knows the URL, holds the approval to it.
+  const approval = request.approval;
+  const stated = (approval as { approval?: { resource?: unknown } } | undefined)?.approval?.resource;
+  const asked: PaymentRequest = {
+    idempotencyKey: auth.nonce,
+    agentId: policy.agentId,
+    destination: to,
+    amount: BigInt(auth.value).toString(),
+    asset: policy.asset,
+    ...(approval === undefined ? {} : { approval, ...(typeof stated === 'string' ? { resource: stated } : {}) }),
+  };
   const others = context.entries.map(counted);
   const capped = checkHardCaps(network, asked, others);
   if (!capped.allowed) return no(capped.reason);
-  const within = evaluate(policy, asked, others);
+  const within = evaluate(policy, asked, others, { developerPublicKey: context.pinned, now: context.now, network: network.id });
   if (!within.allowed) return no(within.reason);
 
   return {
@@ -197,6 +232,7 @@ export function decide(request: SignRequest, context: DecideContext): SignDecisi
       nonce: auth.nonce.toLowerCase(),
       policyId: policy.id,
       policyVersion: policy.version,
+      ...(within.approvalId === undefined ? {} : { approvalId: within.approvalId }),
     },
   };
 }

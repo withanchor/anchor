@@ -6323,3 +6323,204 @@ Full suite on a clean copy of the commit: 459 tests, 454 pass, 0 fail, 5 skipped
 
 Not opened or used in this task: any env file, any ledger, any network, the
 signer on its usual port, the state folder of whoever ran the tests.
+
+## 2026-12-07 — Step 8.4: a rule can ask for a person above a set amount
+
+**What was decided before any code**
+
+The plan said to stop and propose, because the obvious design adds a state
+("held"). The owner chose, on 2026-12-07: no new state; approval by the rule
+passphrase at a terminal; an approval lasts fifteen minutes unless the rule
+says otherwise; and refusing unknown rule fields as a commit of its own
+first (the entry before this one).
+
+So nothing waits. A payment above the amount is refused and recorded
+(`created` to `rejected`), and the refusal says what a person runs. The
+person's yes is a small signed document for that one payment. The next ask
+is a new payment, and with the approval in hand it goes ahead. `TRANSITIONS`
+is untouched, a test pins it letter for letter, and none of I1 to I6 is
+touched: `rejected` stays final, and a payment still enters `submitting` at
+most once.
+
+**What was built**
+
+| Where | What |
+|---|---|
+| The rule | Two optional fields: `approveAbove` (smallest units, as text) and `approvalLastsSeconds`. A rule where either is malformed is not used at all |
+| `evaluate` | After the recipient list, the per-payment limit and the total, and only then: above `approveAbove`, a payment needs an approval that verifies and has not been used. Other refusals never ask for a person |
+| An approval | Rule id and version, network, URL, recipient, amount, asset, two dates, an id. Signed with the rule key over `anchor approval v1` and a newline, then the sorted JSON, so that a rule's signature can never be passed off as an approval's, or the other way round |
+| The engine | Writes the approval's id on the event that authorises the payment. When paying up to a maximum, picks from the approvals handed in the one that fits the quoted price |
+| The ledger | Refuses a log in which one approval authorised two payments, or in which an approval is recorded anywhere but on an authorising event. `ledger check` reports the same |
+| The signer | Is sent the approval with the request, checks it again with the pinned key, and writes its id in its own journal before it signs. A used approval stays used across a restart and across a deleted ledger |
+| The payment server | Reads `.anchor/approvals/` before each payment. Answers a refusal of this kind with `approval_needed` and `approve_with` |
+| `anchor approve <payment id>` | Reads the refused payment from the ledger, shows URL, amount, recipient and network, asks for the rule passphrase, writes one file. Pays nothing. Stops before reading anything when there is no terminal |
+| `policy create` | `--approve-above` and `--approval-lasts`; `policy show` prints the line |
+
+**Exports of `packages/core` that were added**
+
+The proposal listed the two rule fields, `Approval`, `SignedApproval`,
+`signApproval`, `verifyApproval` and the request's `approval`. Building it
+needed more, and they are listed here because the rule is to propose first:
+`Decision.approvalId` and `Decision.approvalNeeded`; `approvalNeeded` on
+both pay results; `approvals` on the request to pay up to a maximum;
+`ApprovalCheck` and an optional fourth argument to `evaluate`;
+`ApprovedPayment`; `DEFAULT_APPROVAL_SECONDS` and `approvalSeconds`;
+`approvalId` on a payment and on a ledger event. Nothing existing changed
+its meaning: a rule without the field, and a caller that passes none of
+this, behave as before. In `@withanchor/x402`, `signTypedData` gained an
+optional second argument, which is how the approval reaches the signer.
+
+**Choices**
+
+- The approval check is last. A payment to a recipient off the list, above
+  the per-payment limit, over the total or over a hard cap is refused for
+  that reason and nobody is sent to a terminal for it. `anchor approve`
+  asks the same question before it asks for a passphrase.
+- An approval is used from the moment a payment is authorised on it,
+  whatever becomes of the payment. The other direction (free it again if
+  the payment fails) would need the engine to be sure nothing was signed,
+  and "sure" is exactly what a timeout takes away.
+- The amount must be exactly the approved one. Not "up to".
+- The signer cannot see what is being bought. It holds an approval to
+  everything else and takes its word for the URL. This is in the README's
+  limits.
+- When several approvals name a payment and none can pay, the reason given
+  is the first one's, and the server hands them over newest first. For a
+  short while the engine preferred a real approval that had been used over
+  one with a bad signature; that was undone, because used approvals pile up
+  in the folder and would then hide the more useful "it has expired" of the
+  newest one.
+- `anchor approve` takes a payment id and nothing else. The form with
+  `--url`, `--amount` and `--to` in the proposal was not built: approving
+  something the server never refused has no record to read back to the
+  person.
+- The command-line package now depends on the payment server's package,
+  for its settings loader and for where the approvals folder is. One place
+  decides that, not two.
+
+**Tests**
+
+Fifty-six new ones: 28 in the core, 9 for the signer alone, 16 from the
+command line through a signer on a port of its own to a local seller, and
+3 for the payment server and its tool.
+
+Said plainly: the core tests were written before the core code, and could
+not be run before it, because they import names that did not exist. They
+were first run against the finished code, where four of them were wrong
+and were corrected. The signer, server and command-line tests were written
+after the code. The mutation run below is what stands in for "failing
+first".
+
+| Who | What is checked |
+|---|---|
+| The rule | Without the field nothing changes. At the amount: paid. One unit above: refused. Zero: everything needs a person. Malformed fields: the rule is not used |
+| One approval | Pays once, recorded on the authorising event, read back after a restart. Reuse refused, also after a restart, also after the payment it authorised was declined or left unknown |
+| What it is for | Another amount (more or less), recipient, URL, rule, version, network or asset: refused, and the reason says which |
+| Its time | Good at once and for 900 seconds; not at the 900th; not before its date; not if it claims longer than the rule allows; the rule's own 60 and 3600 |
+| Its signature | Another key, an edit after signing, a rule's signature in its place, an unknown field, a missing field |
+| Other limits | Per-payment, total and the hard caps (on a made-up real-funds network with the mock provider) hold with an approval in hand |
+| The signer alone | The same, asked over its listener with no engine in front: nothing signed without an approval, once with one, the id in the journal on disk before the key is used, refused after a restart |
+| A person | Usage errors, no settings, wrong passphrase, nobody at a terminal (in process, and as a real process fed from a pipe): nothing written. What is shown before the passphrase is asked. One file, which verifies |
+| An agent with the folder | Signs its own approval; edits a real one; copies a used one; asks the signer directly with each; runs the command with no terminal; deletes the ledger and replays. No signature in any of them. What it can have is said too: the one transfer a person approved, asked of the signer directly, once |
+
+**What surprised**
+
+- The deleted-ledger case is the one where the second check earns its
+  place. With the ledger gone the engine has no memory of the approval and
+  authorises the payment. The signer refuses. The payment ends `failed`
+  with the approval's id on it, and nothing reaches the seller.
+- The same case shows the cost: the engine marks an approval used before
+  the signer has agreed. An approval that runs out in the moment between
+  the two checks is spent on a payment that fails.
+- The folder limit counts files, not approvals. Two hundred newer files of
+  anything hide an older approval. Whoever can write there can already
+  delete it, so this denies and does not grant.
+- A refused idempotency key stays refused. After approving, the same
+  request with the same key replays the refusal; the command line makes a
+  new key each time, and code that sets its own has to change it.
+- Two of the new command-line tests passed alone and failed in the full
+  run, the same two each time. Each came straight after a test that ran
+  the real command as a child process and waited for it with the whole
+  test process stopped. Under the load of the full suite that wait was
+  long enough for the local seller to drop its idle connection, and the
+  next request met a reset: "could not get an answer from the URL. Nothing
+  was paid", which is the right thing for the code to say and the wrong
+  thing for the test to have caused. The child is now waited for without
+  stopping the process.
+- `policy create` reads the old rule for its version, so a rule made by
+  this version stops an older `policy create` cold. That is the previous
+  commit doing what it was for.
+
+**Mutations**
+
+Each line is one thing changed in a copy of the code, and whether the tests
+noticed. The first table was run against the core, signer and command-line
+approval tests (53), the second against the three new server tests.
+
+| Defence removed | Caught | Tests that failed |
+|---|---|---|
+| The rule's approveAbove is not looked at: every payment within the other limits is paid | yes | 37 of 53 |
+| One unit above the amount still needs nobody | yes | 3 of 53 |
+| A payment above the amount with no approval at all is allowed | yes | 18 of 53 |
+| An approval is taken on trust where there is nothing to check it with | yes | 1 of 53 |
+| An approval that fails its check is used all the same | yes | 15 of 53 |
+| An approval pays any number of times | yes | 11 of 53 |
+| An approval's signature is not checked | yes | 5 of 53 |
+| An approval is signed over the same bytes as a rule, with no line of its own first | yes | 1 of 53 |
+| An approval with a field the code does not know is used | yes | 2 of 53 |
+| An approval under another rule is used | yes | 2 of 53 |
+| An approval under another version of the rule is used | yes | 2 of 53 |
+| An approval for another network is used | yes | 3 of 53 |
+| An approval for another URL is used | yes | 4 of 53 |
+| An approval for another recipient is used | yes | 2 of 53 |
+| An approval for another asset is used | yes | 2 of 53 |
+| An approval for another amount is used | yes | 5 of 53 |
+| An approval covers any amount up to its own | yes | 3 of 53 |
+| An approval may claim to last as long as it likes | yes | 2 of 53 |
+| An approval dated in the future is used now | yes | 2 of 53 |
+| An approval never runs out | yes | 4 of 53 |
+| An approval is still good at the instant it runs out | yes | 1 of 53 |
+| An approval lasts ten times as long unless the rule says | yes | 9 of 53 |
+| The engine does not record which approval a payment was authorised on | yes | 14 of 53 |
+| The ledger takes a log in which one approval authorised two payments | yes | 2 of 53 |
+| The ledger takes an approval on an event that authorises nothing | yes | 1 of 53 |
+| The ledger check does not report an approval used twice | yes | 1 of 53 |
+| The signer does not write down which approval it signed under | yes | 7 of 53 |
+| The signer does not count the approvals in its journal as used | yes | 4 of 53 |
+| The journal does not keep the approval on disk | yes | 7 of 53 |
+| The signer takes anything as an approval's shape | yes | 1 of 53 |
+| The adapter does not send the approval to the signer | yes | 7 of 53 |
+| Approve runs with nobody at a terminal | yes | 2 of 53 |
+| Approve approves a payment that was not refused | yes | 1 of 53 |
+| Approve approves a payment that is not above the amount | yes | 1 of 53 |
+| Approve approves a payment the rule's other limits refuse | yes | 1 of 53 |
+| Approve does not show what will be paid for | yes | 4 of 53 |
+| Approve does not show the recipient | yes | 4 of 53 |
+| Approve does not show the amount | yes | 4 of 53 |
+| Policy create takes an approve-above that no payment could ever be above | yes | 1 of 53 |
+| Fetch does not print the command a person runs | yes | 10 of 53 |
+| A rule whose approveAbove is not an amount is used | yes | 1 of 53 |
+| A rule whose approvalLastsSeconds is not a number of seconds is used | yes | 1 of 53 |
+
+| Defence removed | Caught | Tests that failed |
+|---|---|---|
+| The pay tool does not say that a person is needed, or what they run | yes | 2 of 3 |
+| The server reads any file in the folder as an approval, whatever its name | yes | 1 of 3 |
+| The server reads a file of any size | yes | 1 of 3 |
+| The server reads every file in the folder, however many | yes | 1 of 3 |
+
+Full suite on a clean copy of the commit: 515 tests, 510 pass, 0 fail, 5 skipped. Typecheck clean.
+
+**Not done**
+
+- `anchor approve` does not tidy the folder, and nothing else does.
+- No approving in advance, from another machine, or with a notification.
+- The signer's terminal does not show or ask anything. The proposal for
+  step 6 named it as the natural place; the rule passphrase at the
+  developer's terminal was chosen instead.
+- Not run against a real signer process started by a person, or on a
+  network. Every signer in these tests is started by the test.
+
+Not opened or used in this task: any env file, any ledger outside a
+temporary folder, any network, the signer on its usual port, the state
+folder of whoever ran the tests. Every passphrase was made up by a test.

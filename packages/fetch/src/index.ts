@@ -40,7 +40,7 @@ import { createHash } from 'node:crypto';
 import { openAsBlob, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { Ledger, loadPolicyForStart, unitsFromDecimal, type Payment } from '@withanchor/core';
-import { ConfigError, keptFileFor, loadConfig, mediaTypeOfKept, PaymentService, RESPONSES_FOLDER, signerLink, type PayAnswer } from '@withanchor/mcp';
+import { approvalsDir, ConfigError, keptFileFor, loadConfig, mediaTypeOfKept, PaymentService, readApprovals, RESPONSES_FOLDER, signerLink, type PayAnswer } from '@withanchor/mcp';
 import { chainReaderFor, type ChainReader } from '@withanchor/x402';
 
 export interface AnchorOptions {
@@ -110,8 +110,14 @@ export class PaymentError extends Error {
   readonly reference?: string;
   /** Where what did arrive is kept, when some of it did. */
   readonly file?: string;
-
-  constructor(message: string, about: { state: PayAnswer['state']; paid: boolean; reason?: string; reference?: string; file?: string }) {
+  /**
+   * Set when the payment was refused for want of a person's approval and for
+   * nothing else: the command a person runs at a terminal to approve this
+   * one payment. After it, fetch again with a new key or none: a key that
+   * was refused stays refused.
+   */
+  readonly approveWith?: string;
+  constructor(message: string, about: { state: PayAnswer['state']; paid: boolean; reason?: string; reference?: string; file?: string; approveWith?: string }) {
     super(message);
     this.name = 'PaymentError';
     this.state = about.state;
@@ -119,6 +125,7 @@ export class PaymentError extends Error {
     this.reason = about.reason;
     this.reference = about.reference;
     this.file = about.file;
+    this.approveWith = about.approveWith;
   }
 }
 
@@ -199,6 +206,8 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
       maxContentBytes: config.maxContentBytes,
       maxResponseBytes: config.maxResponseBytes,
       responsesDir,
+      // What a person approved at a terminal, in the folder beside the rule. Read before each payment.
+      approvals: () => readApprovals(approvalsDir(config.policyFile)),
       fetch: doFetch,
       httpTimeoutMs,
       ...(options.submitTimeoutMs ? { submitTimeoutMs: options.submitTimeoutMs } : {}),
@@ -231,6 +240,7 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
       ...(answer.reason ? { reason: answer.reason } : {}),
       ...(answer.reference ? { reference: answer.reference } : {}),
       ...(file ? { file } : {}),
+      ...(answer.approve_with ? { approveWith: answer.approve_with } : {}),
     });
 
   /** Turn what `pay` said into the response, or into the error that says why there is none. */

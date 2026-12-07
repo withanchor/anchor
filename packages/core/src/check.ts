@@ -21,7 +21,8 @@
  *                         `unknown` resolved without evidence (I5), a second
  *                         payment under a key already used (I6), an event
  *                         that starts from a state the payment is not in, a
- *                         fact that is not a fact
+ *                         fact that is not a fact, an approval recorded on
+ *                         the wrong event or for a second payment
  *   unfinished-last-line  bytes after the last line ending: a line whose
  *                         writer died, or has not finished yet
  *   network               the file is bound to two networks, has a binding
@@ -148,6 +149,8 @@ export function checkLedger(path: string, options: LedgerCheckOptions = {}): Led
   const lines = data.subarray(0, whole).toString('utf8').split('\n');
   const payments = new Map<string, Followed>();
   const keys = new Map<string, string>();
+  /** Approval id -> the payment it authorised. */
+  const approvals = new Map<string, string>();
   let bound: string | undefined;
 
   for (const [index, line] of lines.entries()) {
@@ -195,6 +198,12 @@ export function checkLedger(path: string, options: LedgerCheckOptions = {}): Led
       if (payment) payment.lost = true;
     };
 
+    // An approval's id belongs on the event that authorises a payment, and on no other.
+    const approvalId = event.approvalId;
+    if (approvalId !== undefined && (event.kind !== undefined || event.to !== 'authorized' || typeof approvalId !== 'string' || approvalId === '')) {
+      illegal('an approval is recorded with the event that authorises a payment, and with no other');
+      continue;
+    }
     if (event.kind !== undefined) {
       const why = whyNotAFact(payment, id, event);
       if (why !== undefined) illegal(why);
@@ -239,6 +248,14 @@ export function checkLedger(path: string, options: LedgerCheckOptions = {}): Led
     if (event.to === 'submitting' && payment.submissions >= 1) {
       illegal('submitted twice (I3)');
       continue;
+    }
+    if (typeof approvalId === 'string') {
+      const holder = approvals.get(approvalId);
+      if (holder !== undefined) {
+        illegal(`approval ${approvalId} was already used, by payment ${holder}`);
+        continue;
+      }
+      approvals.set(approvalId, id);
     }
     if (event.to === 'submitting') payment.submissions += 1;
     payment.state = event.to;

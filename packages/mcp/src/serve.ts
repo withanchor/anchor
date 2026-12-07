@@ -22,7 +22,8 @@
  * ledgers keeps two servers from counting it at the same moment. It keeps
  * asking the chain on a timer. It ends when its input ends.
  */
-import { COUNTS_AS_SPENT, decimalFromUnits, hardCapFor, Ledger, LedgerNetworkMismatch, loadPolicyForStart, PolicyNotUsable } from '@withanchor/core';
+import { approvalSeconds, COUNTS_AS_SPENT, decimalFromUnits, hardCapFor, Ledger, LedgerNetworkMismatch, loadPolicyForStart, PolicyNotUsable } from '@withanchor/core';
+import { approvalsDir, readApprovals } from './approvals.ts';
 import { BlockNotReadable, chainReaderFor, WrongChain } from '@withanchor/x402';
 import { ConfigError, loadConfig } from './config.ts';
 import { sharedTotal } from './ledgers.ts';
@@ -132,6 +133,8 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
     maxContentBytes: config.maxContentBytes,
     maxResponseBytes: config.maxResponseBytes,
     responsesDir: config.responsesDir,
+    // What a person approved at a terminal, in the folder beside the rule. Read before each payment.
+    approvals: () => readApprovals(approvalsDir(config.policyFile)),
     ...shared,
     log,
   });
@@ -147,6 +150,12 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
     `rule ${policy.id}, version ${policy.version}: up to ${amount(policy.maxPerPayment)} per payment, ${amount(policy.maxTotal)} in total, ` +
       `to ${policy.allowedDestinations.join(', ')}, until ${policy.expiresAt}`,
   );
+  if (policy.approveAbove !== undefined) {
+    log(
+      `rule: a payment above ${amount(policy.approveAbove)} needs a person's approval, given at a terminal with "anchor approve <payment id>" and good for ${approvalSeconds(policy)} seconds. ` +
+        `Approvals are looked for in ${approvalsDir(config.policyFile)}`,
+    );
+  }
   if (network.realFunds) {
     // Said at start so nobody reads the rule's limits as the last word.
     const cap = hardCapFor(network, token.label);

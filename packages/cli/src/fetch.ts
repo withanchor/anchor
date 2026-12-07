@@ -66,6 +66,7 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
   let max: string;
   let key: string | undefined;
   let envPath: string;
+  let envNamed: string | undefined;
   try {
     const positional: string[] = [];
     const options = new Map<string, string>();
@@ -88,7 +89,8 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
     url = positional[0]!;
     max = options.get('--max')!;
     key = options.get('--key');
-    envPath = resolve(io.cwd, options.get('--env') ?? '.env');
+    envNamed = options.get('--env');
+    envPath = resolve(io.cwd, envNamed ?? '.env');
   } catch (error) {
     if (!(error instanceof Usage)) throw error;
     io.err(`fetch: ${error.message}`);
@@ -134,6 +136,11 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
     if (error instanceof PaymentError) {
       io.err(`fetch: ${error.message}`);
       if (error.reference) io.err(`       payment ${error.reference} (${error.state})`);
+      // The rule asks a person. Said with the settings file this run used, so the command can be run as it stands.
+      if (error.approveWith) {
+        io.err(`       a person can approve this one payment at a terminal: ${error.approveWith}${envNamed === undefined ? '' : ` --env ${envNamed}`}`);
+        io.err('       then run this command again');
+      }
       if (error.file) io.err(`       what arrived is kept in ${error.file}`);
       return error.paid ? 3 : 1;
     }

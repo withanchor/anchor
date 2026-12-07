@@ -9,7 +9,7 @@
  * nothing here can change the rule it was given.
  */
 import { randomUUID, type KeyObject } from 'node:crypto';
-import { decimalFromUnits, Engine, unitsFromDecimal, type Ledger, type Payment, type SignedPolicy } from '@withanchor/core';
+import { decimalFromUnits, Engine, unitsFromDecimal, type Ledger, type Payment, type SignedApproval, type SignedPolicy } from '@withanchor/core';
 import { X402Adapter, type ChainReader, type Offer, type TypedDataSigner } from '@withanchor/x402';
 import { DEFAULT_CEILING_BYTES, DEFAULT_INLINE_BYTES, isText, keepResponse, previewOf, type KeptResponse } from './responses.ts';
 
@@ -62,6 +62,14 @@ export interface PaymentServiceOptions {
    * `sharedTotal`.
    */
   exclusive?: <T>(section: () => T) => T;
+  /**
+   * The approvals a person has given, read when a payment is about to be
+   * made: see `readApprovals`. Only a rule with `approveAbove` has a use
+   * for them. Left out, there are none, and a payment above that amount is
+   * refused. What this returns allows nothing by itself: the engine checks
+   * each one, and the signer checks again.
+   */
+  approvals?: () => readonly SignedApproval[];
   /** Where log lines go. Never the protocol stream, and never a key. */
   log?: (line: string) => void;
 }
@@ -101,6 +109,14 @@ export interface PayAnswer {
   replayed?: boolean;
   /** Why it was refused, declined or left open. Absent when it went through. */
   reason?: string;
+  /**
+   * True when the payment was refused for want of a person's approval and
+   * for nothing else: the rule asks for one above a set amount. Nothing
+   * this caller can do changes that. `approve_with` is what a person runs.
+   */
+  approval_needed?: boolean;
+  /** The command a person runs at a terminal to approve this one payment. It asks them for the rule passphrase. */
+  approve_with?: string;
   /** What to make of the state, in a sentence. */
   note: string;
   /** The payment's id in the ledger. */
@@ -172,6 +188,10 @@ function describe(kept: KeptResponse, inlineBytes: number, ceilingBytes: number)
   };
 }
 
+/** Added to what is said of a refusal that only a person's approval stands behind. */
+const NEEDS_A_PERSON =
+  ' The rule asks for a person\'s approval above a set amount, and this payment is above it. A person can approve this one payment at a terminal, with the command in "approve_with"; ' +
+  'it asks for a passphrase that only they have. Asking again before that will say the same. Asking again after it is a new payment, and that one is paid.';
 /** Said when the signer could not be asked, or is not the one this rule is for. */
 const NO_SIGNER = 'No payment was made: there is no signer to sign it. Nothing was signed, sent or recorded. A person has to start the signer; paying again before that will say the same.';
 
@@ -188,6 +208,11 @@ const NOTES: Record<PayAnswer['state'], string> = {
   completed: 'Paid, and confirmed on the chain.',
 };
 
+/** What the engine said after its first sentence, which the service says again in whole tokens. */
+function afterFirstSentence(reason: string | undefined): string {
+  const at = reason?.indexOf('. ') ?? -1;
+  return at < 0 ? '' : ` ${reason!.slice(at + 2)}.`;
+}
 export class PaymentService {
   private readonly adapter: X402Adapter;
   private readonly engine: Engine;
@@ -198,6 +223,7 @@ export class PaymentService {
   private readonly recoverEveryMs: number;
   private readonly log: (line: string) => void;
   private readonly signerReady?: () => Promise<string | undefined>;
+  private readonly approvals?: () => readonly SignedApproval[];
   /** What was kept of each paid response, by payment id, between the seller answering and `pay` returning. */
   private readonly deliveries = new Map<string, KeptResponse>();
   private readonly inlineBytes: number;
@@ -215,6 +241,7 @@ export class PaymentService {
     this.recoverEveryMs = options.recoverEveryMs ?? 15_000;
     this.log = options.log ?? ((line) => console.error(line));
     this.signerReady = options.signerReady;
+    this.approvals = options.approvals;
     this.adapter = new X402Adapter({
       signer: options.signer,
       chain: options.chain,
@@ -342,8 +369,9 @@ export class PaymentService {
         return { state: 'not_paid', reason, note: NO_SIGNER, delivered: false };
       }
     }
+    const approvals = this.approvalsFor(url);
     const result = await this.engine.payUpTo(
-      { idempotencyKey, agentId: this.signedPolicy.policy.agentId, asset: this.assetLabel, resource: url, maxAmount: maxUnits },
+      { idempotencyKey, agentId: this.signedPolicy.policy.agentId, asset: this.assetLabel, resource: url, maxAmount: maxUnits, ...(approvals.length > 0 ? { approvals } : {}) },
       this.signedPolicy,
     );
     // Do not make the caller wait for the chain, and do not leave it to the timer either.
@@ -358,15 +386,21 @@ export class PaymentService {
     this.deliveries.delete(payment.id);
     const delivered = payment.delivered && delivery !== undefined;
     const overMaximum = payment.state === 'rejected' && BigInt(payment.request.amount) > BigInt(maxUnits);
+    // Refused for want of a person's approval, and for nothing else. Said in the amounts people write.
+    const { approveAbove } = this.signedPolicy.policy;
+    const needsPerson = payment.state === 'rejected' && result.approvalNeeded === true && approveAbove !== undefined;
     const reason = overMaximum
       ? `price ${this.human(payment.request.amount)} ${this.assetLabel} is above your maximum of ${this.human(maxUnits)} ${this.assetLabel}`
-      : result.reason;
+      : needsPerson
+        ? `price ${this.human(payment.request.amount)} ${this.assetLabel} is above ${this.human(approveAbove)} ${this.assetLabel}, the most this rule pays without a person's approval.${afterFirstSentence(result.reason)}`
+        : result.reason;
     const paid = payment.state === 'submitted' || payment.state === 'completed';
     const about = delivered ? describe(delivery, this.inlineBytes, this.ceilingBytes) : undefined;
     return {
       state: payment.state,
       ...(reason ? { reason } : {}),
-      note: NOTES[payment.state] + (paid && !delivered ? ' The content did not arrive; paying again would pay twice.' : '') + (about?.note ?? ''),
+      ...(needsPerson ? { approval_needed: true, approve_with: `npx anchor approve ${payment.id}` } : {}),
+      note: NOTES[payment.state] + (needsPerson ? NEEDS_A_PERSON : '') + (paid && !delivered ? ' The content did not arrive; paying again would pay twice.' : '') + (about?.note ?? ''),
       reference: payment.id,
       ...(payment.verifiedRef ?? payment.providerRef ? { provider_reference: payment.verifiedRef ?? payment.providerRef } : {}),
       price: this.human(payment.request.amount),
@@ -378,6 +412,16 @@ export class PaymentService {
     };
   }
 
+  /** The approvals in hand that name this URL. Whatever goes wrong in reading them, there are none. */
+  private approvalsFor(url: string): SignedApproval[] {
+    if (!this.approvals || this.signedPolicy.policy.approveAbove === undefined) return [];
+    try {
+      return this.approvals().filter((signed) => (signed as { approval?: { resource?: unknown } } | null)?.approval?.resource === url);
+    } catch (error) {
+      this.log(`pay: the approvals could not be read (${(error as Error).message})`);
+      return [];
+    }
+  }
   /** The token's label and decimal places, for whoever describes the tools. */
   get unit(): { label: string; decimals: number } {
     return { label: this.assetLabel, decimals: this.decimals };

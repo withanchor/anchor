@@ -121,7 +121,7 @@ export function remoteSigner(options: RemoteSignerOptions): RemoteSigner {
       return { address: known, networks: networks as string[], ruleKey, realFunds };
     },
 
-    async signTypedData(args): Promise<Hex> {
+    async signTypedData(args, along): Promise<Hex> {
       // The domain and the types are not sent. The signer builds them from its own list of networks.
       const { message } = args;
       const { status, body } = await call('/v1/sign', {
@@ -138,6 +138,8 @@ export function remoteSigner(options: RemoteSignerOptions): RemoteSigner {
             nonce: message.nonce,
           },
           rule: options.rule,
+          // A person's approval of this one payment, when the rule asks for one. The signer checks it for itself.
+          ...(along?.approval === undefined ? {} : { approval: along.approval }),
         }),
       });
       if (status !== 200) {

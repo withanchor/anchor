@@ -115,7 +115,7 @@ export class Signer {
       return { outcome: 'error', reason: 'the signature could not be made' };
     }
     const shown = `${decimalFromUnits(decision.entry.value, network.token.decimals)} ${network.token.label}`;
-    this.log(`signed: ${shown} to ${decision.entry.to} on ${network.name} under ${rule.policy.id} v${rule.policy.version}, nonce ${auth.nonce.slice(0, 10)}`);
+    this.log(`signed: ${shown} to ${decision.entry.to} on ${network.name} under ${rule.policy.id} v${rule.policy.version}, nonce ${auth.nonce.slice(0, 10)}${decision.entry.approvalId ? `, on a person's approval ${decision.entry.approvalId.slice(0, 60)}` : ''}`);
     return { outcome: 'signed', signature, address: this.parts.address };
   }
 }

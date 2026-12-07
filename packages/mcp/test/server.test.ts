@@ -18,7 +18,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync, randomBytes, randomUUID, type KeyObject } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -31,11 +31,11 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { Ledger, signPolicy, type Policy, type SignedPolicy } from '@withanchor/core';
+import { Ledger, signApproval, signPolicy, type Approval, type Policy, type SignedApproval, type SignedPolicy } from '@withanchor/core';
 import { NETWORKS, networkNamed, nonceFor, type TypedDataSigner, type X402Network } from '@withanchor/x402';
 import { FakeChain, FakeFacilitator, NETWORK, OTHER_NETWORK, startSeller, USDC, type Seller } from '@withanchor/x402/testing';
 import { fingerprintOf, Journal, listen, Signer, type Listening } from '@withanchor/signer';
-import { ConfigError, countedOnOtherNetworks, ledgerNameFor, loadConfig, PaymentService, runServer, signerLink, type PaymentServiceOptions } from '../src/index.ts';
+import { approvalsDir, ConfigError, countedOnOtherNetworks, ledgerNameFor, loadConfig, PaymentService, readApprovals, runServer, signerLink, type PaymentServiceOptions } from '../src/index.ts';
 
 const walletKey = generatePrivateKey();
 const buyer = privateKeyToAccount(walletKey);
@@ -1467,4 +1467,161 @@ test('the real process binds its ledger to the network, and refuses a ledger tha
   assert.equal(reopened.get(id)!.state, 'failed');
   reopened.close();
   assert.throws(() => new Ledger(legacy.ledgerPath, networkNamed('base-mainnet')), /belongs to the network eip155:84532/);
+});
+
+// ---------------------------------------------------------------------------
+// A rule that asks for a person above a set amount
+// ---------------------------------------------------------------------------
+
+/** A person's yes to one payment, as `anchor approve` writes it: signed with the key the rule is signed with. */
+const approvalOf = (over: Partial<Approval> = {}, key: KeyObject = developer.privateKey): SignedApproval =>
+  signApproval(
+    {
+      id: `apr_${randomUUID()}`,
+      policyId: 'pol_agent',
+      policyVersion: 1,
+      network: NETWORK,
+      resource: report,
+      destination: seller,
+      amount: '10000',
+      asset: 'USDC',
+      approvedAt: new Date(Date.now() - 1000).toISOString(),
+      expiresAt: new Date(Date.now() + 899_000).toISOString(),
+      ...over,
+    },
+    key,
+  );
+
+test('above the amount the rule names, pay says a person is needed and what they run, and signs nothing; with their approval the next call pays, once', async () => {
+  const given: SignedApproval[] = [];
+  // The report costs 0.01. This rule pays 0.005 on its own.
+  const { service, ledger } = await world({ rule: { approveAbove: '5000' }, service: { approvals: () => given } });
+  const client = await connect(service);
+
+  const tools = await client.listTools();
+  const pay = tools.tools.find((tool) => tool.name === 'pay')!;
+  assert.match(pay.description ?? '', /"approval_needed": true/);
+  assert.match(pay.description ?? '', /"approve_with"/);
+
+  const first = await call(client, 'pay', { url: report, max_amount: '0.02' });
+  assert.equal(first.isError, true);
+  assert.equal(first.json.state, 'rejected');
+  assert.equal(first.json.approval_needed, true);
+  assert.equal(first.json.approve_with, `npx anchor approve ${first.json.reference}`);
+  assert.equal(first.json.reason, "price 0.01 USDC is above 0.005 USDC, the most this rule pays without a person's approval. It needs an approval for this one payment.");
+  assert.match(first.json.note, /A person can approve this one payment at a terminal, with the command in "approve_with"/);
+  assert.equal(first.json.delivered, false);
+  assert.equal(ledger.get(first.json.reference)!.state, 'rejected');
+  nothingSigned();
+
+  // A refusal that no approval would lift sends nobody to approve.
+  const overRule = await call(client, 'pay', { url: `${shop.origin}/pricey`, max_amount: '1' });
+  assert.match(overRule.json.reason, /per-payment limit/);
+  assert.equal(overRule.json.approval_needed, undefined);
+  assert.equal(overRule.json.approve_with, undefined);
+  const tooDear = await call(client, 'pay', { url: report, max_amount: '0.009' });
+  assert.match(tooDear.json.reason, /above your maximum/);
+  assert.equal(tooDear.json.approval_needed, undefined);
+
+  // An approval for something else at the same price, to the same seller, is not this payment's.
+  given.push(approvalOf({ resource: `${shop.origin}/big` }));
+  const other = await call(client, 'pay', { url: report, max_amount: '0.02' });
+  assert.equal(other.json.approval_needed, true);
+  assert.match(other.json.reason, /It needs an approval for this one payment/);
+  // One nobody with the rule key signed says why it is of no use.
+  given.push(approvalOf({}, generateKeyPairSync('ed25519').privateKey));
+  const forged = await call(client, 'pay', { url: report, max_amount: '0.02' });
+  assert.equal(forged.json.approval_needed, true);
+  assert.match(forged.json.reason, /The approval cannot be used: its signature is not valid/);
+  nothingSigned();
+
+  // The person's yes. The call after it is a new payment, and it is paid.
+  const yes = approvalOf();
+  given.push(yes);
+  const paid = await call(client, 'pay', { url: report, max_amount: '0.02' });
+  assert.equal(paid.isError, false, paid.text);
+  assert.equal(paid.json.state, 'submitted');
+  assert.equal(paid.json.approval_needed, undefined);
+  assert.notEqual(paid.json.reference, first.json.reference);
+  assert.equal(ledger.get(paid.json.reference)!.approvalId, yes.approval.id);
+  assert.deepEqual(JSON.parse(paid.json.content), { report: 'the answer is 42' });
+  assert.equal(signatures, 1);
+  assert.equal(chain.transfers, 1);
+
+  // Once. The same approval, still in the folder and the newest thing in it, pays nothing more.
+  given.unshift(given.pop()!);
+  const again = await call(client, 'pay', { url: report, max_amount: '0.02' });
+  assert.equal(again.json.state, 'rejected');
+  assert.equal(again.json.approval_needed, true);
+  assert.match(again.json.reason, /already been used for a payment, and an approval pays once/);
+  assert.equal(signatures, 1);
+  assert.equal(chain.transfers, 1);
+  await client.close();
+});
+
+test('approvals that cannot be read are no approvals, and a rule that asks for none never looks', async () => {
+  const broken = await world({
+    rule: { approveAbove: '5000' },
+    service: {
+      approvals: () => {
+        throw new Error('the folder is on fire');
+      },
+    },
+  });
+  const client = await connect(broken.service);
+  const answer = await call(client, 'pay', { url: report, max_amount: '0.02' });
+  assert.equal(answer.json.state, 'rejected');
+  assert.equal(answer.json.approval_needed, true);
+  assert.match(answer.json.reason, /It needs an approval for this one payment/);
+  nothingSigned();
+  await client.close();
+
+  // Things that are not approvals at all, handed over as if they were.
+  const junk = await world({ rule: { approveAbove: '5000' }, service: { approvals: () => [null, 'yes', { approval: { resource: report } }, { approval: { resource: report }, signature: 'x' }] as unknown as SignedApproval[] } });
+  const second = await connect(junk.service);
+  const refused = await call(second, 'pay', { url: report, max_amount: '0.02' });
+  assert.equal(refused.json.state, 'rejected');
+  assert.equal(refused.json.approval_needed, true);
+  nothingSigned();
+  await second.close();
+
+  const plain = await world({ service: { approvals: () => assert.fail('approvals were read for a rule that asks for none') } });
+  const third = await connect(plain.service);
+  const paid = await call(third, 'pay', { url: report, max_amount: '0.02' });
+  assert.equal(paid.isError, false, paid.text);
+  assert.equal(paid.json.approval_needed, undefined);
+  await third.close();
+});
+
+test('the approvals folder sits beside the rule, and only what could be an approval is read from it, newest first', () => {
+  const root = mkdtempSync(join(tmpdir(), 'mcp-approvals-'));
+  const dir = approvalsDir(join(root, '.anchor', 'policy.json'));
+  assert.equal(dir, join(root, '.anchor', 'approvals'));
+  assert.deepEqual(readApprovals(dir), [], 'a folder that is not there holds none');
+
+  mkdirSync(dir, { recursive: true });
+  const older = approvalOf();
+  const newer = approvalOf();
+  const put = (name: string, content: string, secondsAgo: number) => {
+    writeFileSync(join(dir, name), content);
+    const at = new Date(Date.now() - secondsAgo * 1000);
+    utimesSync(join(dir, name), at, at);
+  };
+  put('older.json', JSON.stringify(older), 60);
+  put('newer.json', JSON.stringify(newer), 10);
+  put('not-json.json', 'approved, honest', 1);
+  put('no-signature.json', JSON.stringify({ approval: older.approval }), 1);
+  put('a-list.json', JSON.stringify([older]), 1);
+  put('null.json', 'null', 1);
+  put('notes.txt', JSON.stringify(older), 1);
+  put('huge.json', JSON.stringify({ ...newer, padding: 'x'.repeat(17 * 1024) }), 1);
+  mkdirSync(join(dir, 'a-folder.json'));
+  assert.deepEqual(readApprovals(dir).map((signed) => signed.approval.id), [newer.approval.id, older.approval.id]);
+
+  // No more than the newest two hundred files are looked at.
+  for (const name of ['not-json.json', 'no-signature.json', 'a-list.json', 'null.json']) rmSync(join(dir, name));
+  for (let i = 0; i < 205; i++) put(`extra-${i}.json`, JSON.stringify(approvalOf()), 5);
+  const read = readApprovals(dir);
+  assert.equal(read.length, 200);
+  assert.ok(!read.some((signed) => signed.approval.id === older.approval.id), 'the oldest file was read past the limit');
 });

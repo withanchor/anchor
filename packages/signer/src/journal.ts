@@ -47,6 +47,8 @@ export interface JournalEntry {
   nonce: string;
   policyId: string;
   policyVersion: number;
+  /** The approval this signature was given on, when the rule asked for one. An approval is signed under once. */
+  approvalId?: string;
 }
 
 export type NewEntry = Omit<JournalEntry, 'seq' | 'at'>;
@@ -74,7 +76,8 @@ function isEntry(value: Record<string, unknown>): boolean {
     typeof value.value === 'string' &&
     /^\d{1,78}$/.test(value.value) &&
     Number.isSafeInteger(value.validBefore) &&
-    Number.isSafeInteger(value.policyVersion)
+    Number.isSafeInteger(value.policyVersion) &&
+    (value.approvalId === undefined || isText(value.approvalId))
   );
 }
 
@@ -221,6 +224,7 @@ export class Journal {
       nonce: entry.nonce,
       policyId: entry.policyId,
       policyVersion: entry.policyVersion,
+      ...(entry.approvalId === undefined ? {} : { approvalId: entry.approvalId }),
     };
     if (!isEntry(full as unknown as Record<string, unknown>)) throw new JournalError('the count was handed something that is not a signature');
     const body = JSON.stringify(full);

@@ -57,6 +57,7 @@
  */
 import { closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, openSync, readFileSync, writeSync } from 'node:fs';
 import { assertNetwork, LedgerNetworkMismatch, type Network } from './network.ts';
+import type { SignedApproval } from './policy.ts';
 import { assertTransition, type Source, type State } from './state.ts';
 
 /** Added to a ledger's path: the file beside it where its unfinished last lines are kept once they are taken out. */
@@ -77,6 +78,13 @@ export interface PaymentRequest {
    * caller. It is a record of what was asked; `amount` is what is paid.
    */
   maxAmount?: string;
+  /**
+   * A person's approval of this one payment, for a policy that asks for one
+   * above a set amount. It is checked like the policy is, and it is recorded
+   * here with what was asked, as it was given. A payment that needs none
+   * ignores it.
+   */
+  approval?: SignedApproval;
 }
 
 /**
@@ -92,6 +100,12 @@ export interface QuotedPaymentRequest {
   resource: string;
   /** The most the caller will pay, in the asset's smallest unit, as a decimal string. */
   maxAmount: string;
+  /**
+   * Approvals the caller has in hand. The price is not known until it is
+   * asked, so the caller cannot pick: the engine uses the one that fits the
+   * quoted payment exactly and has not been used, if there is one.
+   */
+  approvals?: readonly SignedApproval[];
 }
 
 /**
@@ -143,6 +157,8 @@ export interface LedgerEvent {
   request?: PaymentRequest;
   policyId?: string;
   policyVersion?: number;
+  /** Present on the `authorized` event of a payment that was let through by a person's approval: that approval's id. On no other event. */
+  approvalId?: string;
   provider?: string;
   /** Present on the `submitting` event when the adapter supplied one. */
   providerContext?: RecoveryContext;
@@ -165,6 +181,8 @@ export interface Payment {
   state: State;
   policyId?: string;
   policyVersion?: number;
+  /** The approval that let this payment through, when it needed one. An approval pays once: no other payment has this id. */
+  approvalId?: string;
   provider?: string;
   /** What the adapter asked to have back on recovery, as recorded with the intent. */
   providerContext?: RecoveryContext;
@@ -196,6 +214,8 @@ export class Ledger {
   private seq = 0;
   private readonly payments = new Map<string, Payment>();
   private readonly byKey = new Map<string, string>();
+  /** Approval id -> the payment it authorised. An approval pays once. */
+  private readonly approvals = new Map<string, string>();
   readonly path: string;
   /** The network this ledger is bound to. Undefined for a ledger opened without one. */
   readonly network?: Network;
@@ -391,7 +411,22 @@ export class Ledger {
     }
   }
 
+  /**
+   * An approval's id goes on the event that authorises a payment and on no
+   * other, and one approval authorises one payment. A log that says
+   * otherwise is refused, as one with a second `submitting` is.
+   */
+  private assertApproval(event: Pick<LedgerEvent, 'paymentId' | 'to' | 'kind' | 'approvalId'>): void {
+    if (event.approvalId === undefined) return;
+    if (event.kind !== undefined || event.to !== 'authorized' || typeof event.approvalId !== 'string' || event.approvalId === '') {
+      throw new Error(`ledger: an approval is recorded with the event that authorises a payment, and with no other (payment ${event.paymentId})`);
+    }
+    const holder = this.approvals.get(event.approvalId);
+    if (holder !== undefined) throw new Error(`ledger: approval ${event.approvalId} was already used, by payment ${holder}`);
+  }
+
   private apply(event: LedgerEvent): void {
+    this.assertApproval(event);
     let payment = this.payments.get(event.paymentId);
     if (event.kind !== undefined) {
       Ledger.assertFact(payment, event);
@@ -425,6 +460,10 @@ export class Ledger {
       if (payment.submissions > 1) {
         throw new Error(`ledger: payment ${payment.id} submitted twice (I3)`);
       }
+    }
+    if (event.approvalId !== undefined) {
+      this.approvals.set(event.approvalId, payment.id);
+      payment.approvalId = event.approvalId;
     }
     payment.policyId = event.policyId ?? payment.policyId;
     payment.policyVersion = event.policyVersion ?? payment.policyVersion;
@@ -464,6 +503,7 @@ export class Ledger {
     const event: LedgerEvent = { seq: this.seq + 1, at: new Date().toISOString(), ...partial };
     // Validate against current state BEFORE writing, so a bad event never reaches disk.
     const current = this.payments.get(event.paymentId);
+    this.assertApproval(event);
     if (event.kind !== undefined) {
       Ledger.assertFact(current, event);
     } else if (current) {
@@ -491,7 +531,7 @@ export class Ledger {
     paymentId: string,
     to: State,
     source: Source,
-    extra: Partial<Pick<LedgerEvent, 'policyId' | 'policyVersion' | 'provider' | 'providerContext' | 'providerRef' | 'note'>> = {},
+    extra: Partial<Pick<LedgerEvent, 'policyId' | 'policyVersion' | 'approvalId' | 'provider' | 'providerContext' | 'providerRef' | 'note'>> = {},
   ): Payment {
     const payment = this.payments.get(paymentId);
     if (!payment) throw new Error(`ledger: no payment ${paymentId}`);

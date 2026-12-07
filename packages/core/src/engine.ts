@@ -6,7 +6,7 @@ import { randomUUID, type KeyObject } from 'node:crypto';
 import { checkHardCaps, uncountedTotal } from './caps.ts';
 import { Ledger, type Payment, type PaymentRequest, type QuotedPaymentRequest } from './ledger.ts';
 import type { Network } from './network.ts';
-import { evaluate, verifyPolicy, type Decision, type SignedPolicy } from './policy.ts';
+import { evaluate, verifyApproval, verifyPolicy, type Decision, type Policy, type SignedApproval, type SignedPolicy } from './policy.ts';
 import type { ProviderAdapter, QuoteResult } from './provider.ts';
 import { NEEDS_RECOVERY } from './state.ts';
 
@@ -59,6 +59,14 @@ export interface PayResult {
   /** True when this call found an existing payment for the idempotency key and did nothing. */
   replayed: boolean;
   reason?: string;
+  /**
+   * True when the payment was rejected for want of a person's approval and
+   * for nothing else: the policy asks for one above a set amount, and there
+   * was none, or the one given could not be used. Asking again changes
+   * nothing until a person has approved it. The payment's id is what they
+   * approve.
+   */
+  approvalNeeded?: true;
 }
 
 /**
@@ -69,9 +77,14 @@ export interface QuotedPayResult {
   payment?: Payment;
   replayed: boolean;
   reason?: string;
+  /** As on `PayResult`. */
+  approvalNeeded?: true;
 }
 
-const WHOLE_UNITS = /^\d+$/;
+/** Why a payment was not authorised. */
+type Refusal = { reason: string; approvalNeeded?: true };
+
+const WHOLE_UNITS =/^\d+$/;
 
 class Timeout extends Error {}
 
@@ -198,19 +211,45 @@ export class Engine {
       BigInt(quote.amount) > BigInt(request.maxAmount)
         ? `price ${quote.amount} is above the caller's maximum of ${request.maxAmount}`
         : undefined;
-    return this.execute(
-      {
-        idempotencyKey: request.idempotencyKey,
-        agentId: request.agentId,
-        destination: quote.destination,
-        amount: quote.amount,
-        asset: request.asset,
-        resource: request.resource,
-        maxAmount: request.maxAmount,
-      },
-      signedPolicy,
-      refusal,
-    );
+    const priced: PaymentRequest = {
+      idempotencyKey: request.idempotencyKey,
+      agentId: request.agentId,
+      destination: quote.destination,
+      amount: quote.amount,
+      asset: request.asset,
+      resource: request.resource,
+      maxAmount: request.maxAmount,
+    };
+    // Only now is it known what an approval would have to be for.
+    const approval = refusal === undefined ? this.approvalFor(request.approvals, priced, signedPolicy.policy) : undefined;
+    return this.execute(approval === undefined ? priced : { ...priced, approval }, signedPolicy, refusal);
+  }
+
+  /**
+   * Of the approvals a caller has in hand, the one to send along with this
+   * payment: the first that fits it exactly and has not been used. Failing
+   * that, the first that was made for this very payment, so that the refusal
+   * says why it cannot be used and not merely that one is needed. A caller
+   * that hands them over newest first is told about the newest. Choosing
+   * allows nothing: whatever is chosen is checked again with the payment.
+   */
+  private approvalFor(candidates: readonly SignedApproval[] | undefined, request: PaymentRequest, policy: Policy): SignedApproval | undefined {
+    if (!Array.isArray(candidates)) return undefined;
+    const used = new Set(this.ledger.all().map((payment) => payment.approvalId));
+    const payment = { policy, network: this.network?.id, resource: request.resource, destination: request.destination, amount: request.amount, asset: request.asset };
+    const now = this.now();
+    let forThis: SignedApproval | undefined;
+    for (const candidate of candidates.slice(0, 1000) as readonly unknown[]) {
+      const stated = (candidate as { approval?: unknown } | null)?.approval as Record<string, unknown> | null | undefined;
+      if (typeof stated !== 'object' || stated === null) continue;
+      if (verifyApproval(candidate as SignedApproval, this.developerPublicKey, now, payment).allowed && !used.has(stated.id as string)) {
+        return candidate as SignedApproval;
+      }
+      if (stated.resource === request.resource && stated.destination === request.destination && stated.amount === request.amount) {
+        forThis ??= candidate as SignedApproval;
+      }
+    }
+    return forThis;
   }
 
   /**
@@ -231,9 +270,9 @@ export class Engine {
 
     // One step, with nothing waited for inside it: count, check, and record
     // the payment as authorised, which is the moment it starts to count
-    // against the total. It answers with the reason for a refusal, or with
-    // nothing once the payment is authorised.
-    const authorise = (): string | undefined => {
+    // against the total. It answers with the refusal, or with nothing once
+    // the payment is authorised.
+    const authorise = (): Refusal | undefined => {
       // The hard caps of a network with real funds come first and stand apart
       // from the policy: whatever the policy allows, it allows within them.
       // Their total takes in what other ledgers have counted, read now.
@@ -246,7 +285,7 @@ export class Engine {
         if (!this.network) throw error;
         capped = uncountedTotal(this.network, error instanceof Error ? error.message : String(error));
       }
-      if (!capped.allowed) return capped.reason;
+      if (!capped.allowed) return { reason: capped.reason };
 
       const valid = verifyPolicy(
         signedPolicy,
@@ -254,9 +293,17 @@ export class Engine {
         this.now(),
         this.ledger.highestPolicyVersion(policy.id),
       );
-      const decision = valid.allowed ? evaluate(policy, request, others) : valid;
-      if (!decision.allowed) return decision.reason;
-      this.ledger.transition(id, 'authorized', 'reported', { policyId: policy.id, policyVersion: policy.version });
+      // The same key and the same clock check an approval, when the policy asks for one.
+      const decision = valid.allowed
+        ? evaluate(policy, request, others, { developerPublicKey: this.developerPublicKey, now: this.now(), network: this.network?.id })
+        : valid;
+      if (!decision.allowed) return { reason: decision.reason, ...(decision.approvalNeeded ? { approvalNeeded: true as const } : {}) };
+      // An approval that let the payment through is on record from this line on, and pays nothing else.
+      this.ledger.transition(id, 'authorized', 'reported', {
+        policyId: policy.id,
+        policyVersion: policy.version,
+        ...(decision.approvalId === undefined ? {} : { approvalId: decision.approvalId }),
+      });
       return undefined;
     };
 
@@ -264,7 +311,7 @@ export class Engine {
     // taken alone: no other engine counts between this one's count and its
     // authorisation. If it cannot be taken alone, the total cannot be
     // counted, and the payment is rejected like any other that cannot be.
-    let refused: string | undefined;
+    let refused: Refusal | undefined;
     if (this.network?.realFunds && this.exclusive) {
       let ran = false;
       try {
@@ -276,14 +323,14 @@ export class Engine {
       } catch (error) {
         // Once the section has started, an error is its own and goes to the caller as it always did.
         if (ran) throw error;
-        refused = uncountedTotal(this.network, error instanceof Error ? error.message : String(error)).reason;
+        refused = { reason: uncountedTotal(this.network, error instanceof Error ? error.message : String(error)).reason };
       }
-      if (!ran) refused ??= uncountedTotal(this.network, 'the count was not made').reason;
+      if (!ran) refused ??= { reason: uncountedTotal(this.network, 'the count was not made').reason };
     } else {
       refused = authorise();
     }
     if (refused !== undefined) {
-      return { payment: this.ledger.transition(id, 'rejected', 'reported', { note: refused }), replayed: false, reason: refused };
+      return { payment: this.ledger.transition(id, 'rejected', 'reported', { note: refused.reason }), replayed: false, ...refused };
     }
 
     // I4: this line is on disk before the provider hears anything. It carries

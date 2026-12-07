@@ -27,7 +27,7 @@
 import { createPrivateKey, createPublicKey, generateKeyPairSync, verify, type KeyObject } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { canonical, decimalFromUnits, PolicyNotUsable, readPublicKey, readSignedPolicy, signPolicy, type Policy } from '@withanchor/core';
+import { approvalSeconds, canonical, decimalFromUnits, PolicyNotUsable, readPublicKey, readSignedPolicy, signPolicy, type Policy } from '@withanchor/core';
 import { fingerprintOf, MIN_PASSPHRASE_LENGTH, openRuleKey, readSealed, RULE_KEY_FILE, SealError, sealRuleKey, spaced, stateDir, writeSealed } from '@withanchor/signer';
 
 export interface Io {
@@ -50,6 +50,7 @@ const USAGE = `usage:
   policy create --asset <label> --max-per-payment <units> --max-total <units>
                 --destination <address> [--destination <address> ...]
                 (--expires-in <30m|12h|7d> | --expires-at <ISO time>)
+                [--approve-above <units>] [--approval-lasts <15m|1h>]
                 [--agent <id>] [--id <policy id>] [--version <n>] [--not-before <ISO time>]
                 [--signing-key <sealed file>] [--public-key <file>] [--out <file>]
   policy seal-key --from <signing key in PEM form> [--out <sealed file>]
@@ -60,6 +61,10 @@ places, so 0.01 USDC is 10000).
 
 Defaults: --public-key .anchor/public-key.pem, --out .anchor/policy.json,
 --agent agent, --id pol_<agent>, --not-before now.
+With --approve-above, a payment above that amount is refused until a person
+approves that one payment with "anchor approve <payment id>". An approval is
+good for 15 minutes unless --approval-lasts says otherwise. Without
+--approve-above no payment ever needs one.
 
 The signing key is sealed under a passphrase and kept, unless --signing-key
 says otherwise, in your own state folder outside the project. It is made the
@@ -144,7 +149,7 @@ function isPlainKey(path: string): boolean {
 }
 
 /** Where the sealed signing key is kept unless `--signing-key` says otherwise: with the signer's files, outside the project. */
-const defaultSealedKey = (io: PolicyIo) => join(stateDir(io.env), RULE_KEY_FILE);
+export const defaultSealedKey = (io: PolicyIo) => join(stateDir(io.env), RULE_KEY_FILE);
 
 function needPerson(io: PolicyIo, command: string): void {
   if (!io.terminal) throw new NoTerminal(`policy ${command} needs a person at a terminal. The rule passphrase is typed there, and is taken from nowhere else`);
@@ -188,6 +193,8 @@ async function create(args: string[], io: PolicyIo): Promise<number> {
     '--asset': 'one',
     '--max-per-payment': 'one',
     '--max-total': 'one',
+    '--approve-above': 'one',
+    '--approval-lasts': 'one',
     '--destination': 'many',
     '--expires-in': 'one',
     '--expires-at': 'one',
@@ -212,6 +219,13 @@ async function create(args: string[], io: PolicyIo): Promise<number> {
   const maxPerPayment = units(options, '--max-per-payment');
   const maxTotal = units(options, '--max-total');
   if (BigInt(maxPerPayment) > BigInt(maxTotal)) throw new Usage('--max-per-payment is above --max-total');
+  // Above this amount a person approves each payment. Only a rule that says so asks for it.
+  const approveAbove = options.has('--approve-above') ? units(options, '--approve-above') : undefined;
+  if (approveAbove !== undefined && BigInt(approveAbove) >= BigInt(maxPerPayment)) {
+    throw new Usage('--approve-above is not below --max-per-payment, so no payment the rule allows would ever need an approval');
+  }
+  if (options.has('--approval-lasts') && approveAbove === undefined) throw new Usage('--approval-lasts says how long an approval is good for, and without --approve-above there are none');
+  const approvalLastsSeconds = options.has('--approval-lasts') ? duration(options, '--approval-lasts') / 1000 : undefined;
   const notBefore = options.has('--not-before') ? time(options, '--not-before') : now;
   const expiresAt = options.has('--expires-at') ? time(options, '--expires-at') : new Date(now.getTime() + duration(options, '--expires-in'));
   if (expiresAt.getTime() <= now.getTime()) throw new Usage(`the rule would expire at ${expiresAt.toISOString()}, which is already in the past`);
@@ -240,6 +254,8 @@ async function create(args: string[], io: PolicyIo): Promise<number> {
     asset: one('--asset', ''),
     maxPerPayment,
     maxTotal,
+    ...(approveAbove === undefined ? {} : { approveAbove }),
+    ...(approvalLastsSeconds === undefined ? {} : { approvalLastsSeconds }),
     allowedDestinations: options.get('--destination')!,
     notBefore: notBefore.toISOString(),
     expiresAt: expiresAt.toISOString(),
@@ -302,6 +318,10 @@ function describe(policy: Policy, io: Io, now: Date, decimals?: number): { live:
   io.out(`asset            ${policy.asset}`);
   io.out(`max per payment  ${amount(policy.maxPerPayment)}`);
   io.out(`max in total     ${amount(policy.maxTotal)}`);
+  if (policy.approveAbove !== undefined) {
+    const seconds = approvalSeconds(policy);
+    io.out(`approve above    ${amount(policy.approveAbove)}: a person approves each payment above this, and an approval is good for ${seconds % 60 === 0 ? `${seconds / 60} min` : `${seconds} s`}`);
+  }
   for (const [i, destination] of policy.allowedDestinations.entries()) {
     io.out(`${i === 0 ? 'may pay         ' : '                '} ${destination}`);
   }

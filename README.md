@@ -409,9 +409,33 @@ has not been shown to do, starting with the promise at the top of this page.
   being used. A leaked policy stays valid until its expiry. To the signer,
   every signed rule that has not expired is a grant, not only the one the
   server was started with.
-- **No approval step.** A payment the rule allows is paid without asking
-  anyone. Holding a payment above a set amount until a person approves it
-  has been proposed and is not built.
+- **An approval is as good as the passphrase and the screen.** Asking a
+  person above a set amount is built (see "Approval above a set amount"),
+  and it rests on two things. The rule passphrase: whoever has it can
+  approve anything the rule's other limits allow, and can sign a new rule
+  without the line. And what `anchor approve` shows, which it reads from
+  the ledger: a ledger that was edited shows what the editor wrote, and
+  that is what gets signed. Read the URL, the amount and the recipient
+  before typing.
+- **The signer takes an approval's word for what is bought.** It is asked
+  for a transfer and sees no URL, so it holds an approval to its rule,
+  network, recipient, amount, time and single use, and the engine alone
+  holds it to the URL. Anything on this machine that reads an unused
+  approval can ask the signer directly for the transfer it approves, once:
+  the money goes to the approved recipient in the approved amount, and no
+  ledger records what for.
+- **An approval can be spent on a payment that then fails.** It is used
+  from the moment the engine authorises a payment with it. If the signer is
+  down, the approval runs out between the two checks, or the seller
+  declines, the approval is gone and a person is asked again. That is the
+  safe direction, and it costs a second trip to the terminal.
+- **Approvals are never tidied away.** Used and expired files stay in
+  `.anchor/approvals/` until someone deletes them. More than two hundred
+  newer files in the folder hide an older approval from the server.
+- **Only what the server refused can be approved.** `anchor approve` takes
+  the id of a refused payment. There is no approving in advance, no
+  approving from another machine and no notification: a person learns that
+  one is wanted from whatever the caller shows them.
 - **No protection from the host.** Anyone who can edit this code or the ledger
   file in the developer's environment can bypass the rules. The design guards
   against the agent, not against the machine it runs on.
@@ -635,6 +659,68 @@ public one.
 
 Write recipients the way the seller will state them. For x402 that is the
 checksummed form of the address: the rule compares recipients as exact text.
+
+### Approval above a set amount
+
+A rule may name an amount above which it pays nothing on its own:
+
+```bash
+npm run policy -- create --asset USDC --max-per-payment 50000 --max-total 500000 \
+                         --approve-above 10000 --destination 0xRecipient --expires-in 1h
+```
+
+A payment at or below `approveAbove` is paid as before. One above it is
+refused and recorded: nothing is signed, and the refusal names the payment
+and the command a person runs.
+
+```bash
+npx anchor approve <payment id>
+```
+
+`approve` reads that payment from the ledger, shows what would be paid, to
+whom, for which URL and on which network, and asks for the rule passphrase.
+With it, it signs an approval for exactly that payment, with the key the
+rule is signed with, and writes it to `.anchor/approvals/`. It pays
+nothing. Like signing a rule, it takes a person at a terminal: no option,
+variable or file supplies the passphrase, and run from a script, through a
+pipe or by an agent's tool it stops before it has read or written anything.
+
+The next time the same URL is asked for at the same price, it is paid. That
+is a new payment with a new id; the refused one stays refused, because
+`rejected` is final. There is no state in which a payment waits: a payment
+is refused, or it goes ahead. After approving, ask again with a new
+idempotency key or none, since a key that was refused replays its refusal.
+
+What an approval is, and is not:
+
+- **For one payment.** It names the rule and its version, the network, the
+  URL, the recipient, the amount and the asset. Any of them different, and
+  it is of no use. If the seller's price has moved since the refusal, the
+  approval pays nothing and a person is asked again.
+- **Good once.** The payment it authorises records the approval's id in the
+  ledger, on the event that authorises it, and the approval is then used,
+  whatever becomes of that payment: declined, failed and unknown included.
+  The ledger refuses a log in which one approval authorised two payments,
+  and `ledger check` reports one.
+- **Good for fifteen minutes**, or for what the rule says with
+  `--approval-lasts` (`approvalLastsSeconds`). An approval that claims
+  longer than its rule allows is refused whole.
+- **Not a way round any other limit.** The recipient list, the per-payment
+  limit, the total, the rule's expiry and the hard caps are checked first
+  and hold with an approval in hand. A payment refused by one of those is
+  never sent to a person: `approve` says an approval would not get it paid.
+- **Checked twice.** The engine checks it, and the signer checks it again
+  for itself, with the pinned key and its own count of approvals it has
+  signed under. A deleted ledger does not make a used approval new.
+
+The folder is not a control. Anyone who can write to the project can put a
+file in `.anchor/approvals/`; what they cannot do is sign one. The payment
+server reads the folder before each payment, looks at the newest two hundred
+files, and never writes to it or removes anything. The `pay` tool answers a
+refusal of this kind with `"approval_needed": true` and the command in
+`"approve_with"`; `@withanchor/fetch` throws a `PaymentError` with
+`approveWith`. What this does not cover is under "The signer, the rule and
+the machine".
 
 ## The payment server
 
@@ -1180,7 +1266,7 @@ anything is signed.
 | `packages/core/src/check.ts` | `checkLedger`: reads a ledger file without being its writer and reports everything wrong with it, by line, and which payments need recovery. It writes nothing |
 | `packages/core/src/network.ts` | What the core knows of a network: an identifier, and whether its money is real |
 | `packages/core/src/caps.ts` | Hard spending caps on a network with real funds. Constants, not settings |
-| `packages/core/src/policy.ts` | Ed25519-signed policies: signature, version, expiry, limits, allowed destinations |
+| `packages/core/src/policy.ts` | Ed25519-signed policies: signature, version, expiry, limits, allowed destinations. Signed approvals of single payments, for a rule that asks for one above a set amount |
 | `packages/core/src/policyfile.ts` | Loads the two files a payment server is configured with, the public key and a signed policy, and refuses to go on if the policy is not usable |
 | `packages/core/src/amount.ts` | Exact conversion between `0.01` and smallest units. Strings only, no floats |
 | `packages/core/src/provider.ts` | The adapter interface, including the two capabilities a real provider must prove |
@@ -1190,11 +1276,13 @@ anything is signed.
 | `packages/x402/src/find.ts` | `find()`: lists payable services from a Bazaar discovery endpoint, filtered by network and maximum price. Signs nothing |
 | `packages/x402/src/networks.ts` | The networks the adapter pays on: chain ID, token contract and its signing domain, public endpoint. A fixed list |
 | `packages/x402/src/chain.ts` | Reads nonce state and block time over JSON-RPC, after checking the endpoint is the right chain. At the finalised block where funds are real |
-| `packages/cli/src/policy.ts` | `policy create`, `policy seal-key` and `policy show`. The only code that opens the sealed signing key, and only with a passphrase typed at a terminal |
+| `packages/cli/src/policy.ts` | `policy create`, `policy seal-key` and `policy show`. With `approve.ts`, the only code that opens the sealed signing key, and only with a passphrase typed at a terminal |
 | `packages/cli/src/ledger.ts` | `ledger check <file>`: the command around `checkLedger` |
 | `packages/cli/src/init.ts` | `anchor init`: a test wallet and a rule key through the signer's own command, an env file for the payment server with no key in it, and the ignore lines. Replaces nothing |
 | `packages/cli/src/fetch.ts` | `anchor fetch <url> --max <amount>`: `@withanchor/fetch` at a command line. The content to standard output, what was paid to standard error, and an exit code that says whether money moved |
-| `packages/cli/src/cli.ts`, `signer-process.ts`, `main.ts` | The `anchor` command: `init`, `policy`, `signer`, `fetch`, `ledger`. `anchor signer` starts the signer as a process of its own |
+| `packages/cli/src/approve.ts` | `anchor approve <payment id>`: a person's yes to one payment the rule holds back. Shows the payment, asks for the rule passphrase at a terminal, writes one signed approval. Pays nothing |
+| `packages/mcp/src/approvals.ts` | Where approvals are found: the folder beside the rule, read before each payment. Reading allows nothing; the engine and the signer check what is read |
+| `packages/cli/src/cli.ts`, `signer-process.ts`, `main.ts` | The `anchor` command: `init`, `policy`, `signer`, `fetch`, `approve`, `ledger`. `anchor signer` starts the signer as a process of its own |
 | `packages/signer/src/seal.ts`, `keystore.ts` | A secret sealed under a passphrase (scrypt, AES-256-GCM). The wallet keystore, which holds the wallet key and, under the same seal, the public key rules must be signed by. The sealed rule key |
 | `packages/signer/src/journal.ts` | The signer's own count: one authenticated line for each signature given, on disk before the signature is made |
 | `packages/signer/src/decide.ts` | Whether an authorisation may be signed: the pinned key, the rule, the hard caps and the totals, through the engine's own three checks. Signs nothing |

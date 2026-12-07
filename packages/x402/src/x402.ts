@@ -26,21 +26,31 @@
  */
 import { createHash } from 'node:crypto';
 import { getAddress } from 'viem';
-import type { DeliveryRecord, ProviderAdapter, ProviderCapabilities, RecoveryContext, StatusResult, SubmitRequest, SubmitResult } from '@withanchor/core';
+import type { DeliveryRecord, ProviderAdapter, ProviderCapabilities, RecoveryContext, SignedApproval, StatusResult, SubmitRequest, SubmitResult } from '@withanchor/core';
 import { networkWithId, UnknownNetwork, type X402Network } from './networks.ts';
 import { isObject, quoted, same } from './text.ts';
 
 type Hex = `0x${string}`;
 
-/** Satisfied by a viem `LocalAccount`. The key itself never enters this file. */
+/**
+ * Satisfied by a viem `LocalAccount`. The key itself never enters this file.
+ *
+ * `along` is what came with the payment and is not part of what is signed:
+ * a person's approval, when the rule asked for one. A signer that checks
+ * the rule for itself needs it to check that too; one that only holds a key
+ * ignores it.
+ */
 export interface TypedDataSigner {
   address: Hex;
-  signTypedData(args: {
-    domain: { name: string; version: string; chainId: number; verifyingContract: Hex };
-    types: typeof AUTHORIZATION_TYPES;
-    primaryType: 'TransferWithAuthorization';
-    message: { from: Hex; to: Hex; value: bigint; validAfter: bigint; validBefore: bigint; nonce: Hex };
-  }): Promise<Hex>;
+  signTypedData(
+    args: {
+      domain: { name: string; version: string; chainId: number; verifyingContract: Hex };
+      types: typeof AUTHORIZATION_TYPES;
+      primaryType: 'TransferWithAuthorization';
+      message: { from: Hex; to: Hex; value: bigint; validAfter: bigint; validBefore: bigint; nonce: Hex };
+    },
+    along?: { approval?: SignedApproval },
+  ): Promise<Hex>;
 }
 
 /** The facts recovery needs from the chain. See `chain.ts` for the real one. */
@@ -490,12 +500,16 @@ export class X402Adapter implements ProviderAdapter {
     };
     let signature: Hex;
     try {
-      signature = await this.signer.signTypedData({
-        domain: { name: eip712Name, version: eip712Version, chainId: this.chainId, verifyingContract: this.asset },
-        types: AUTHORIZATION_TYPES,
-        primaryType: 'TransferWithAuthorization',
-        message: authorization,
-      });
+      signature = await this.signer.signTypedData(
+        {
+          domain: { name: eip712Name, version: eip712Version, chainId: this.chainId, verifyingContract: this.asset },
+          types: AUTHORIZATION_TYPES,
+          primaryType: 'TransferWithAuthorization',
+          message: authorization,
+        },
+        // The approval the engine let this payment through on, for a signer that checks it again.
+        request.approval === undefined ? undefined : { approval: request.approval },
+      );
     } catch (error) {
       return declined(`could not sign the authorisation: ${(error as Error).message}`); // nothing left this machine
     }
