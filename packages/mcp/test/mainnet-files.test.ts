@@ -626,7 +626,10 @@ test('the real process on another network with real funds: its own ledger, the s
     ledger.close();
     assert.throws(() => new Ledger(ledgerPath, MAINNET), /belongs to the network eip155:42161/);
     assert.equal(readFileSync(basePath, 'utf8'), baseBefore);
-    assert.deepEqual(readdirSync(home).sort(), ['arbitrum-one.ledger.jsonl', 'base-mainnet.ledger.jsonl']);
+    // Beside the two ledgers there is now the registry, with a record for each: the one this
+    // server made, and the Base one from before, which it found and registered.
+    assert.deepEqual(readdirSync(home).sort(), ['arbitrum-one.ledger.jsonl', 'base-mainnet.ledger.jsonl', 'real-funds.registry']);
+    assert.deepEqual(readdirSync(join(home, 'real-funds.registry')).sort(), ['arbitrum-one.json', 'base-mainnet.json']);
 
     // The Base endpoint given to the Arbitrum server: refused, as on Base.
     rpc.chainId = 8453;

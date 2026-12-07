@@ -507,5 +507,6 @@ test('the real process takes the step alone too: with the lock held, pay is refu
   assert.deepEqual(mine.map((p) => [p.state, p.submissions]), [['rejected', 0], ['rejected', 0]]);
   assert.deepEqual([...new Set(rpc.requests.map((r) => r.method))].sort(), ['eth_chainId', 'eth_getBlockByNumber']);
   assert.ok(!/[0-9a-fA-F]{64}/.test(stderr), 'the log contains something shaped like a key');
-  assert.deepEqual(readdirSync(home).sort(), ['arbitrum-one.ledger.jsonl', 'base-mainnet.ledger.jsonl']);
+  // The two ledgers and the registry of them. No lock, and nothing else.
+  assert.deepEqual(readdirSync(home).sort(), ['arbitrum-one.ledger.jsonl', 'base-mainnet.ledger.jsonl', 'real-funds.registry']);
 });

@@ -26,6 +26,7 @@ import { COUNTS_AS_SPENT, decimalFromUnits, hardCapFor, Ledger, LedgerNetworkMis
 import { BlockNotReadable, chainReaderFor, WrongChain } from '@withanchor/x402';
 import { ConfigError, loadConfig } from './config.ts';
 import { sharedTotal } from './ledgers.ts';
+import { assertLedgersAsRecorded, guardedByRegistry, LedgerNotAsRecorded, recordLedgerSize, registerAtStart } from './registry.ts';
 import { PaymentService } from './service.ts';
 import { signerLink } from './signer.ts';
 import { runServer } from './stdio.ts';
@@ -61,6 +62,7 @@ export async function serve({ env, home }: ServeOptions): Promise<void> {
       error instanceof ConfigError ||
       error instanceof PolicyNotUsable ||
       error instanceof LedgerNetworkMismatch ||
+      error instanceof LedgerNotAsRecorded ||
       error instanceof WrongChain ||
       error instanceof BlockNotReadable;
     log(`not started: ${known ? error.message : `unexpected error: ${(error as Error).message}`}`);
@@ -78,7 +80,13 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
   // What the other networks with real funds have counted against the one
   // total. Read now, before this network's own ledger is opened, so that a
   // ledger that cannot be counted stops the server and leaves no file behind.
-  const shared = sharedTotal(network, home);
+  //
+  // Before that, and before anything is opened: every ledger with real funds
+  // that was ever registered must be there and as long as it was. Opening a
+  // ledger that is not there makes an empty one, and a missing ledger is not
+  // an empty ledger.
+  if (network.realFunds) assertLedgersAsRecorded(home);
+  const shared = guardedByRegistry(sharedTotal(network, home), network, home);
   const elsewhere = (shared.countedElsewhere?.() ?? [])
     .filter((payment) => payment.request.asset === token.label && COUNTS_AS_SPENT.has(payment.state))
     .reduce((sum, payment) => sum + BigInt(payment.request.amount), 0n);
@@ -86,6 +94,9 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
   // The ledger is bound to the network. One that belongs to another network
   // is refused here, before anything is served.
   const ledger = new Ledger(config.ledgerPath, network);
+  // Registered from its first moment, and brought up to date with whatever an
+  // earlier run left. Ledgers from before there was a registry are registered here too.
+  const registered = registerAtStart(network, home);
   const { signedPolicy, publicKey } = loadPolicyForStart({ policyPath: config.policyFile, publicKeyPath: config.publicKeyFile, ledger });
   const { policy } = signedPolicy;
   if (policy.asset !== token.label) {
@@ -142,6 +153,7 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
     if (!cap) throw new ConfigError(`no hard cap is set for ${token.label}, so nothing can be paid on ${network.name}`);
     log(`hard caps on ${network.name}: ${amount(cap.maxPerPayment)} per payment, ${amount(cap.maxTotal)} in total. No rule or setting raises them`);
     log(`that total is one total across every network with real funds; ${amount(elsewhere.toString())} of it is counted on the others so far`);
+    for (const other of registered) log(`registered the ledger of ${other.name}: from now on, if it goes missing or gets shorter, nothing is paid on any network with real funds`);
     // Every outcome here is decided by reading the chain at a finalised
     // block. Find out now whether the endpoint can do that, not after a
     // payment has been sent and is waiting on it.
@@ -157,4 +169,6 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
   closing.abort();
   service.stop();
   ledger.close();
+  // What this run wrote is on record before the process ends.
+  if (network.realFunds) recordLedgerSize(network, home);
 }

@@ -276,6 +276,7 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 | `packages/mcp/src/config.ts` | Settings from the environment. No key is among them, and a wallet key in the environment stops the server. Networks with real funds have a fixed ledger each |
 | `packages/mcp/src/responses.ts` | Keeps every paid response on disk, whole, under a name the seller has no say in |
 | `packages/mcp/src/ledgers.ts` | The ledger of each network with real funds, the reading of the others' so that the hard cap total is one total, and the lock that lets one server count it at a time |
+| `packages/mcp/src/registry.ts` | A record of each ledger with real funds and how long it was. A registered ledger that is missing or shorter than recorded means no payment |
 | `packages/mcp/src/serve.ts`, `main.ts` | The server from start to end, and the entry point that says where those ledgers are kept |
 | `packages/fetch/src/index.ts` | `openAnchor()` and `anchor.fetch(url, { maxAmount })`: the payment server's work for plain code, with no MCP in it. Test networks only |
 | `examples/demo.ts` | The end-to-end story against the mock |
@@ -774,10 +775,30 @@ removes the lock by itself, whatever it finds in it.
 
 The total is counted from the ledger files, so it is only as lasting as the
 files. That is why the payment server has exactly one ledger for each such
-network and takes no setting for it (next section). Deleting a file takes
-its payments out of the count; nothing in the code can prevent that. The
-lock is a file in the same folder too: it holds between servers that keep
-their ledgers in that folder, on one machine.
+network and takes no setting for it (next section). The lock is a file in
+the same folder too: it holds between servers that keep their ledgers in
+that folder, on one machine.
+
+A ledger that has gone missing is not an empty ledger. Each ledger with real
+funds is registered when it is first made, or first seen: one small file in
+`real-funds.registry/` beside the ledgers, saying the ledger exists and how
+long it was when last recorded. A registered ledger that is not there, or is
+shorter than recorded, means no payment on any of these networks, and a
+server that finds one at start does not start and makes no empty ledger in
+its place. The refusal names the ledger, its record, both lengths, and what
+to do, which is to put the file back. The server never repairs this by
+itself: it makes no ledger where one is missing, removes no record and never
+lowers the length in one.
+
+This is a guard against a mistake, such as a ledger deleted by a clean-up.
+It is not more than that. Whoever deletes a ledger and its record together
+is not stopped; what holds then is the signer's own count, which a payment
+server cannot reach. The record knows a ledger's length and not its
+content, so a ledger swapped for another at least as long is not noticed.
+And the record is brought up to date when the server starts, in each
+payment's step and when the server ends, not after every line: a cut that
+leaves the file at least as long as it was at the last of those is not
+noticed either.
 
 ### Real funds have their own files
 
@@ -790,6 +811,7 @@ the networks with real funds have their own:
 | Wallet | A test keystore, in the signer. It never signs where funds are real | A keystore made with `signer init --real-funds`. It signs where funds are real and nowhere else. None has been made |
 | Ledger | `LEDGER_PATH`, default `mcp.ledger.jsonl` | always `<network name>.ledger.jsonl` at the root of this repository, for example `arbitrum-one.ledger.jsonl` |
 | Lock | none | `real-funds.lock` in the same place, there only while a server counts the total |
+| Registry | none | `real-funds.registry/` in the same place: one record for each ledger, so that a missing ledger is not taken for an empty one |
 
 - A server with `EVM_PRIVATE_KEY` or `EVM_PRIVATE_KEY_MAINNET` in its
   environment does not start, on any network. It holds no key; the signer

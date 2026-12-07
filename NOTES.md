@@ -5675,3 +5675,164 @@ skipped. Typecheck clean.
 
 Not opened or used in this task: `.env`, `.env.mainnet`, `.env.first-run`,
 any ledger outside the system temp folder, any network.
+
+## 2026-12-07 — Step 8.3: a missing ledger is not an empty ledger
+
+**The trouble**
+
+The hard caps count what the ledgers hold. Opening a ledger that is not
+there makes an empty one. So a ledger with real funds that was deleted, by a
+clean-up or by a hand, came back empty at the next start, with its payments
+gone from the count and nothing said. The same for a ledger cut short. A
+server could not tell either from a ledger that had never been written,
+because nothing outside the ledger said it had existed.
+
+**What was built**
+
+A registry: the folder `real-funds.registry/` beside the ledgers of the
+networks with real funds, holding one small JSON file for each ledger. A
+record says which ledger and network it is for, when it was first made, how
+long the ledger was when last recorded, and when that was.
+
+| What is found | What happens |
+|---|---|
+| A registered ledger that is not there | No payment, and the server does not start |
+| A registered ledger shorter than recorded | The same |
+| A record that cannot be read, or is for another ledger or network | The same: how long the ledger should be is not known |
+| A ledger with no record yet | Registered at the next start, by whichever server starts |
+| No ledger and no record | The first ever. Nothing to refuse |
+
+"No payment" is on every network with real funds, since their total is one
+total: a server for one network does not start while another network's
+ledger is missing.
+
+The check runs in two places. At start, before any ledger is opened, so that
+a refusal leaves no empty file where the ledger was. And inside the step a
+payment is authorised in, before the count, under the lock from step 8.2. A
+ledger deleted while a server runs is refused at the next payment.
+
+The record is brought up to date at start, at the end of each payment's
+step, and when the server ends. The length in it only ever goes up, and it
+is replaced whole or not at all (written beside itself, then moved over).
+A record that exists is never replaced by registering, whatever it says.
+
+Nothing here repairs anything. The server never makes a ledger in place of a
+missing one, never removes a record and never lowers a length. The message
+is written for the person who runs the server: put the file back; if it
+cannot be had back, what it held has to be counted again from the chain
+before anything more is paid; removing the record starts the count from
+nothing and is theirs alone to decide.
+
+All of it is in `packages/mcp/src/registry.ts`, with four lines in
+`serve.ts`. Nothing in `packages/core` changed. The folder is git-ignored by
+name.
+
+**What it does not do**
+
+- It is a guard against a mistake. Whoever deletes a ledger and its record
+  together is not stopped by it. The signer's own count, which a payment
+  server cannot reach, is what holds then.
+- It knows a ledger's length and not its content. A ledger swapped for
+  another at least as long is not noticed.
+- The record trails the ledger. It is taken inside the payment's step, and
+  the lines a payment writes after that step (sent, settled, verified) are
+  recorded at the next step or at the end. A cut that leaves the file at
+  least as long as it was at the last record is not noticed.
+- A ledger from before this step has no record until a server with real
+  funds next starts. Until then, deleting it is as unnoticed as it was.
+
+**What surprised**
+
+- The record cannot be equal to the ledger's length right after a payment.
+  The first test said it would be, and failed: a refused payment's
+  `rejected` line is written after the step the record is taken in. The
+  test now says what is true (longer than before, never longer than the
+  file), and the end-of-run record is checked through the real process.
+- A writer that died part-way through a line leaves the start of it at the
+  end of the file, and the next writer takes that out (the torn-line work
+  of 2026-12-06). Counted in the record, that would make the ledger
+  "shorter than recorded" at the next start, and stop every payment for a
+  file that lost nothing. The record counts finished lines only.
+- Two older tests list the ledger folder after a run and name every file
+  in it. Both failed on the new folder, and now name it.
+- The mutation run hung, twice. A test that failed part-way left what it
+  had started still running: first the real server's fake RPC endpoint and
+  signer, then, once that was put right, a test seller started before the
+  line that failed. A failing run never ended. Now everything a test starts
+  is on one list and is stopped when the file is done, and a run with eight
+  tests failing ends in three seconds. Nothing was wrong while the tests
+  passed, which is why it had not shown.
+
+**Tests**
+
+Eleven new ones in `packages/mcp/test/ledger-registry.test.ts`. They were
+written before `registry.ts` existed, so the first failure was the import;
+each was then seen to pass, and the mutations below are what show they hold
+something.
+
+| Test | What is checked |
+|---|---|
+| The first ever | No ledger, no registry: nothing refused, nothing made. After the ledger is made, registering records its name, network and length |
+| Two servers in the same instant | Another server makes the record after this one has looked and before it writes. The record made first stands, and this one does not say it registered anything |
+| The record follows the ledger | Longer after more payments. A shorter ledger does not lower it. A second registering does not replace it |
+| Deleted | Refused, with the path, the length it had and what to do. Not made again, record untouched. An empty file in its place is refused too. Put back, it is as it was |
+| Cut short | By one byte, by a payment, to one byte: each refused. The file is as the test left it |
+| A record that cannot be read | Empty, not JSON, a list, an empty object, another ledger's name, another network's id, a negative length, a fraction: each refused, and nothing rewrites it |
+| An unfinished last line | Not counted, so taking it out at the next start is not a ledger cut short |
+| Ignored by git | By name |
+| Before a payment | Through the payment service, with another network's ledger deleted and then cut short: `rejected`, nothing signed, the lock let go of, the ledger not made again. Put back, the count is made again |
+| A test network | No guard, no folder, no file |
+| The real process | A first-ever ledger starts and is registered. A refused payment, then the end: the record equals the file. A ledger from before the registry is registered by the next start; deleted while that server runs, the next payment is `rejected` and the ledger is not made again. Own ledger deleted, own ledger cut short, another network's ledger deleted: "not started", exit 1, no file made or touched |
+
+**Mutations**
+
+Each line below is one defence taken out of a copy of the code, and whether
+the tests noticed.
+
+| Defence removed | Caught | Tests that failed |
+|---|---|---|
+| A registered ledger that is not there is not looked for | yes | 3 of 11 |
+| A registered ledger that is shorter than recorded is let through | yes | 4 of 11 |
+| A ledger one byte short is let through | yes | 1 of 11 |
+| A record that cannot be read is skipped | yes | 1 of 11 |
+| A record for another ledger or network is taken as this one's | yes | 1 of 11 |
+| A record with a negative or fractional length is taken | yes | 1 of 11 |
+| The length in a record can go down | yes | 1 of 11 |
+| An unfinished last line is counted in the length | yes | 1 of 11 |
+| Registering looks only at whether the record is there, and makes one for a ledger that is not | yes | 9 of 11 |
+| The step does not check the registry before it counts | yes | 2 of 11 |
+| The step does not record the ledger's length afterwards | yes | 1 of 11 |
+| The guard is put on a network without real funds too | yes | 1 of 11 |
+| The server does not check the registry when it starts | yes | 1 of 11 |
+| The server registers nothing when it starts | yes | 1 of 11 |
+| The server does not record the ledger's length when it ends | yes | 1 of 11 |
+| The payment step is not guarded by the registry in the server | yes | 1 of 11 |
+| A ledger that is not as recorded is an unexpected error, not a message | yes | 1 of 11 |
+| A record that is there is replaced when ledgers are registered | yes | 1 of 11 |
+
+The first run of these caught 16 of 18. The two it missed were real gaps in
+the tests, not in the code, and each got a test:
+
+- With the guard taken off the payment step in the server itself, nothing
+  failed. The guard was tested through the payment service and not through
+  the real process. The real-process test now deletes a ledger while the
+  server runs and asks it to pay.
+- With a record written over instead of left alone, nothing failed, because
+  the line above already skips a record that is there. The second guard is
+  for two servers starting in the same instant. The clock is asked for
+  between the look and the write, so a test can put the other server
+  exactly there, and now does.
+
+Full suite on a clean copy of the commit: 436 tests, 431 pass, 0 fail, 5 skipped. Typecheck clean.
+
+**Not done**
+
+- Nothing was run with real funds, and no real ledger was opened or
+  registered. The networks in these tests are the real ones by name only:
+  the ledgers are in temporary folders, the seller asks for an address no
+  rule allows, and the signer fails the test if asked.
+- The registry is not checked by `anchor ledger check`. That command reads
+  one file it is given.
+
+Not opened or used in this task: `.env`, `.env.mainnet`, `.env.first-run`,
+any ledger outside the system temp folder, any network.
