@@ -1,0 +1,47 @@
+# Changelog
+
+Every release of Anchor, the open-source payments engine. Versions follow
+[Semantic Versioning](https://semver.org/); before 1.0.0, a minor version may
+change behaviour.
+
+## 0.1.0 (unreleased)
+
+The first release. Six packages, each version 0.1.0, all under the Apache
+License 2.0: `@withanchor/core`, `@withanchor/x402`, `@withanchor/signer`,
+`@withanchor/mcp`, `@withanchor/fetch` and `@withanchor/cli` (the
+`withanchor` command).
+
+### What it does
+
+- **Pays at most once.** A payment is written to a ledger file before the
+  provider is called, enters `submitting` at most once, and is never re-sent.
+  A timeout or a crash after sending leaves it `unknown`, and only the
+  provider or the chain settles it.
+- **Finds out what happened.** Recovery asks the chain about every payment
+  left open and sends nothing. On a network with real funds it reads at the
+  finalised block.
+- **Pays for an intent, retrying only after a proven failure.** A new payment
+  for the same purchase is made only after the last one is `failed` on the
+  chain's evidence, at most three in all, each its own ledger payment linked
+  by an intent id, and every one counted against the rule and the caps.
+- **Signed spending rules.** A developer signs a rule (recipient, amount per
+  payment, total, dates, optional approval above an amount) with a key the
+  payment process never holds.
+- **A separate signer** holds the wallet key, sealed under a passphrase, and
+  signs only what the developer's rule allows, counting what it signed in a
+  journal of its own.
+- **Hard caps** where funds are real: 0.10 USDC a payment and 2.00 USDC in
+  total, across every network together. Constants, not settings.
+- **x402** on Base Sepolia (test) and six networks with real funds (Base,
+  Arbitrum One, Optimism, Avalanche, Polygon, Ethereum). A network with real
+  funds is refused unless it is proven by a recorded payment through the
+  signer, or `ALLOW_UNTESTED_NETWORKS=1` is set.
+- **An MCP server** with two tools, `quote` and `pay`, for any agent that
+  speaks MCP, and **a fetch wrapper** for plain code.
+- **The `withanchor` command**: `init`, `policy create`, `signer`, `fetch`,
+  `approve` and `ledger check`, run as `npx @withanchor/cli <command>`.
+
+### Known limits
+
+See the README's "Limits" section and `docs/risks.md`. Not audited by anyone
+outside the project.

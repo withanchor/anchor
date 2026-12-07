@@ -71,7 +71,7 @@ sets that up by hand. `NOTES.md` is the notebook of all of it.
 
 Contents: [the benchmark](#does-it-pay-twice-a-benchmark) ·
 [quickstart](#quickstart) · [how the signer works](#how-the-signer-works) ·
-[limits](#limits) · then the reference: [run it](#run-it),
+[risks](#risks) · [limits](#limits) · then the reference: [run it](#run-it),
 [what `withanchor init` makes](#what-withanchor-init-makes),
 [the invariants](#the-invariants),
 [one purchase, many attempts](#one-purchase-many-attempts),
@@ -314,6 +314,63 @@ by confining the agent, and by nothing in this repository.
 The example scripts (`npm run pay`, `npm run chaos`, the benchmark) do not
 use the signer. They build the adapter with the test wallet's key from
 `.env`, to show the engine and recovery, and no rule protects that key.
+
+## Risks
+
+Anchor, the open-source payments engine, moves money. Read this before you put
+money behind it. Each point is stated plainly because it is true today; the
+README's "Limits" section has the details.
+
+- **Early software.** This is version 0.1.0. Nobody outside the project has
+  audited or reviewed it.
+- **You hold your own keys and funds.** The authors never hold your funds
+  and cannot reverse, refund or recover a payment, or a key you lose.
+- **Payments on a blockchain are final.** Once a transfer is on the chain,
+  nothing in Anchor or anywhere else takes it back.
+- **The hard caps are the most a bug can cost you.** Where funds are real,
+  Anchor pays at most 0.10 USDC a payment and 2.00 USDC in total, across
+  every network together. They are constants in the code, not settings, and
+  the signer enforces them as well as the engine. They exist because this is
+  early software: whatever goes wrong, a wallet behind Anchor should not lose
+  more than the total cap. Fund the wallet with no more than that.
+- **What the signer protects against, and what it does not.** It stops an
+  agent from paying outside the rule you signed: another recipient, a larger
+  amount, a larger total, after the rule expires. An agent cannot write or
+  widen a rule. It does not protect against someone who knows the
+  passphrase, who can read the signer's memory, or who can change the code
+  the signer starts from. If the agent runs as the same operating-system user
+  as the signer, assume it could do the last two.
+- **The ledger file is the record.** If it is lost:
+  - *Still recoverable:* every transfer is on the chain; the signer's journal
+    lists every signature it gave, with its amount, recipient and nonce; the
+    hard cap total still holds, because the signer counts it; on a network
+    with real funds the server notices the ledger is missing and stops paying
+    until a person puts it right.
+  - *Not recoverable:* which purchase each payment was for, the content a
+    seller sent back and its hash, and the outcome of a payment that was
+    still open. Anchor cannot recover those payments without the ledger; it
+    would take a person reading the chain. On a test network a lost ledger
+    also starts the rule's total again.
+- **Networks.** Only a network with a recorded real payment through the
+  signer is "proven". Today none is: Base Sepolia (test funds) is the only
+  network used by default, and every network with real funds is "configured,
+  untested" and refused unless you set `ALLOW_UNTESTED_NETWORKS=1`. On an
+  untested network a wrong setting would first show up as money paid.
+- **Hash lookup on public endpoints.** Whether a payment completed is decided
+  from the chain's own record of the authorisation, never from a transaction
+  hash. Some public endpoints refuse the log search that finds a hash, so the
+  recorded hash may stay "not yet verified" while the payment is correctly
+  `completed`.
+- **A seller can take the payment and deliver nothing.** Anchor records "paid,
+  not delivered" and does not pay again. It cannot get the money back.
+- **The benchmark's limits.** It shows behaviour under faults placed where
+  they do the most damage, against a facilitator and a chain written for
+  this project; the live run was 30 payments for each payer, once, on one
+  day, one at a time. It does not show how often faults happen, how
+  concurrent payments behave, or anything about real funds. See
+  `bench/results.md` and `bench/live-results.md`.
+- **The law where you are.** Laws on stablecoins and payments differ by
+  country. Whether you may use this where you are is yours to find out.
 
 ## Limits
 

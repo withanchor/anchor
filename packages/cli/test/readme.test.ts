@@ -49,8 +49,8 @@ test('the README leads with the promise, before any section', () => {
   assert.match(flat(LEAD), /What it does not cover is under "Limits"/);
 });
 
-test('then the benchmark, the quickstart, how the signer works and the limits, in that order, before the reference', () => {
-  assert.deepEqual(SECTIONS.slice(0, 4), ['Does it pay twice? A benchmark', 'Quickstart', 'How the signer works', 'Limits']);
+test('then the benchmark, the quickstart, how the signer works, the risks and the limits, in that order, before the reference', () => {
+  assert.deepEqual(SECTIONS.slice(0, 5), ['Does it pay twice? A benchmark', 'Quickstart', 'How the signer works', 'Risks', 'Limits']);
   assert.equal(new Set(SECTIONS).size, SECTIONS.length, 'no two sections share a name');
   // The reference is all still there.
   for (const title of ['Run it', 'What `withanchor init` makes', 'The invariants', 'Design choices worth knowing', 'Signed spending rules', 'The payment server', 'From plain code', 'Networks', 'The x402 adapter', 'First live run', 'Layout', 'Names and publishing']) {
