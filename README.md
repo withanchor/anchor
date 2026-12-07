@@ -1,55 +1,148 @@
 # Anchor
 
-Anchor is an open-source payments engine. Packages: `@withanchor/core`, `@withanchor/x402`, `@withanchor/cli`, `@withanchor/signer`, `@withanchor/mcp` and `@withanchor/fetch`.
+Anchor, the open-source payments engine, is for code and agents that pay for
+things: a spending rule the developer signs, a record of every payment that
+survives a crash, one call to the provider, and recovery that asks what
+happened and sends nothing.
 
-Prototype of the core transaction engine: a developer-signed spending policy,
-a durable record of intent, one provider call, and recovery that never pays
-twice. No provider, protocol or network is built in; each is an adapter.
+**It never sends a payment twice, and it always finds out what happened.**
 
-**Status: prototype. The tests run offline: the x402 adapter is tested against
-the official x402 seller SDK with a fake facilitator and a fake chain. Every
-live experiment listed below has been run by hand through x402.org on Base
-Sepolia with test USDC, once or twice each, including a buyer and a seller
-killed mid-settlement. A chaos run then made 30 payments and killed the buyer
-or the seller at a random moment in each: 22 completed, 8 failed, and the
-chain showed exactly 22 transfers, with no duplicate and none lost. An agent
-connected to the payment server has since paid for a URL and received it,
-been refused one priced over its rule, and had the server killed under it
+A payment goes wrong in one way that matters. The request leaves, and the
+answer does not come: a timeout, a dropped connection, a process killed
+part-way. The money may have moved, or not. A payer that tries again may pay
+twice. A payer that gives up may have paid and not know it.
+
+Anchor does neither.
+
+1. **The intent is on disk before anything is sent.** One line in an
+   append-only ledger, written through to the disk, with everything needed to
+   recognise the payment later.
+2. **A payment is sent at most once.** There is no retry and no failover,
+   whatever came back.
+3. **No answer means `unknown`, and never "failed".** A payment that may have
+   moved money counts against the budget until it is known not to have.
+4. **`unknown` is settled by evidence.** On start and on a timer, recovery
+   asks the chain whether this payment's authorisation was used. Used:
+   `completed`. Expired unused: `failed`, and it can never execute. Recovery
+   reads; it sends nothing.
+
+These are six invariants in one file, `packages/core/src/state.ts`, each with
+a test (see "The invariants"). The benchmark below is the same promise put to
+200 payments and a schedule of faults, beside a payer that has none of this.
+
+The promise is about one payment, and it rests on the ledger file and on
+reading the chain. What it does not cover is under "Limits". Read that
+before trusting any of this with money.
+
+**x402 and repeated payments.** The first adapter is for x402, where a buyer
+pays for a URL by signing a transfer authorisation and sending it to the
+seller. x402 has an answer of its own to a payment made twice: the
+payment-identifier extension, with which a buyer sends an identifier and a
+seller that supports it can recognise the same payment coming again. It is
+optional, and it is the seller's to offer: for four sellers outside this
+project we noted whether they declared it, and none did (`NOTES.md`). And it
+does not help a payer that has lost its state. A payer killed part-way does
+not know which identifier it sent, or whether it sent anything, and it
+starts again with a new one. Anchor asks nothing of the seller for this.
+What it needs to recognise a payment is in its own ledger before the payment
+leaves, and the question is put to the chain. Anchor reports whether a
+seller declares the extension (`quote`) and does not use it yet.
+
+**Status: prototype.** Every package is private and nothing is published.
+The tests run offline: the x402 adapter is tested against the official x402
+seller SDK with a fake facilitator and a fake chain. Every live experiment
+under "First live run" has been run by hand through x402.org on Base Sepolia
+with test USDC, once or twice each, including a buyer and a seller killed
+mid-settlement. A chaos run then made 30 payments and killed the buyer or
+the seller at a random moment in each: 22 completed, 8 failed, and the chain
+showed exactly 22 transfers, with no duplicate and none lost. An agent
+connected to the payment server has paid for a URL and received it, been
+refused one priced over its rule, and had the server killed under it
 mid-payment and the payment resolved from the chain on restart: one
-transfer, none, one (see `NOTES.md`). It has also paid a seller we do not
-control, found through Bazaar discovery and settled by a facilitator we had
-not used before: one payment, one transfer, to the seller's address. No real
-funds have been touched.**
+transfer, none, one. It has also paid a seller we do not control, found
+through Bazaar discovery and settled by a facilitator we had not used
+before. One payment has been made with real funds: 0.005 USDC on Base
+mainnet, under hard caps of 0.10 a payment and 2.00 in all. Since the wallet
+key moved into a separate signer, no payment has gone through that signer
+outside the tests, and nothing can be paid with real funds until a person
+sets that up by hand. `NOTES.md` is the notebook of all of it.
 
-## Run it
+Contents: [the benchmark](#does-it-pay-twice-a-benchmark) ·
+[quickstart](#quickstart) · [how the signer works](#how-the-signer-works) ·
+[limits](#limits) · then the reference: [run it](#run-it),
+[what `anchor init` makes](#what-anchor-init-makes),
+[the invariants](#the-invariants),
+[design choices](#design-choices-worth-knowing),
+[signed spending rules](#signed-spending-rules),
+[the payment server](#the-payment-server),
+[from plain code](#from-plain-code), [networks](#networks),
+[the x402 adapter](#the-x402-adapter), [first live run](#first-live-run),
+[layout](#layout), [names and publishing](#names-and-publishing).
 
-Needs Node 22.18 or newer.
+## Does it pay twice? A benchmark
 
-```bash
-npm install
-npm test         # all offline
-npm run demo     # the full flow against the mock provider, with a timeout and a restart
-npm run typecheck
-npm run bench    # the double-payment benchmark below: offline, several minutes
-```
+`npm run bench` gives two payers the same 200 payments to make: Anchor's,
+and a naive one, which is the official x402 client in a retry loop with no
+record of what it has done. Each payment meets one fault from a seeded
+schedule, the same fault for both: the payer killed before or after it sends,
+the seller dying after it has settled, the facilitator answering 200 with no
+transfer behind it, the answer lost, a second kill during recovery. Every
+payer is a separate process and every kill is a real kill. The transfers are
+then counted from the chain's record, not from either payer's.
 
-`npm run bench:live` is the same benchmark on Base Sepolia. It needs `.env`
-with a funded test wallet, and network access, and takes about 25 minutes.
+| Payer | Payments intended | Transfers on chain | Duplicates | Paid but not recorded | Unknowns resolved | Unknowns left | Intents completed | Delivered |
+|---|---|---|---|---|---|---|---|---|
+| Anchor | 200 | 200 | 0 | 0 | 144 | 0 | 200 | 85 |
+| Naive payer | 200 | 258 | 86 | 29 | 0 | 144 | 86 | 171 |
 
-`npm run ledger -- check <file>` reads a ledger file and says whether it is
-sound: every line reads, every event is one the ledger would have written,
-the last line is finished, and which payments are waiting for recovery. It
-changes nothing. It exits 0 only when the file is clean; 1 means something is
-wrong with the file, and 3 means the file is sound and payments in it need
-recovery.
+That is seed 1, as `bench/results.md` has it, with the table by fault, what
+each column means and what the run does not show. The same seed gives the
+same file. Three limits belong beside the table and not only in that file:
+the facilitator and the chain are fakes; every fault is placed where it does
+its damage, so this is what a fault costs and not how often it happens; and
+the naive payer is one simple loop, not the best a careful client could do.
 
-`npx anchor` is the command line: `init`, `policy`, `signer`, `fetch` and `ledger`.
-`npm run anchor --` is the same thing, and so are the older
-`npm run policy --`, `npm run signer --` and `npm run ledger --`.
+The naive payer is not x402 at its best either. It does not use the
+payment-identifier extension, and the benchmark's seller does not offer it.
+Where a seller does, a payer that sends the same identifier again can be
+recognised. That would not have changed the rows where the payer was
+killed: a payer that keeps no record comes back not knowing what it sent,
+and pays as if for the first time.
 
-`@withanchor/core` has no runtime dependencies. `@withanchor/x402` depends on
-`viem` for signing and chain reads. The official x402 and Express packages are
-dev dependencies, used by the tests and the local seller.
+**Intents completed** is paid exactly once. Anchor paid all 200, and 57 of
+them at a second try: the ones killed before they were sent and the ones the
+facilitator did not broadcast. Its ledger had each of those as `failed`, on
+the chain's evidence that the authorisation had expired unused, and only then
+did the payer make a new payment for the same purpose, under a new key. A
+payment whose outcome is not known is never made again. The second try waits
+for the first to expire: a minute and a half on a real chain, a moved clock
+here. The retry is the benchmark payer's, in `bench/anchor.ts`; the engine
+does not make a payment again by itself.
+
+**Delivered** is the other side, and there Anchor's figure is the lower one.
+For 115 payments the answer was lost after the money had moved. Anchor paid
+once, did not receive what it paid for, and says so in its ledger. It does
+not pay a second time to get it. The naive payer did get it for 86 of them,
+by paying twice. One more limit belongs here: Anchor's result rests on its
+ledger file surviving the kill.
+
+The same comparison has been run once on Base Sepolia, with the real x402.org
+test facilitator, a seller that is a process of its own and 30 payments for
+each payer (`npm run bench:live`, test wallets and test USDC only). The
+transfers were counted from the token contract's logs:
+
+| Payer | Payments intended | Transfers on chain | Duplicates | Paid but not recorded | Unknowns resolved | Unknowns left |
+|---|---|---|---|---|---|---|
+| Anchor | 30 | 23 | 0 | 0 | 24 | 0 |
+| Naive payer | 30 | 41 | 11 | 6 | 0 | 24 |
+
+`bench/live-results.md` has the table by fault and the limits. It is a small
+run, made once, and it does not come out the same twice: the facilitator and
+the network failed a few times by themselves, which spared the naive payer
+one duplicate and cost Anchor one payment that was never made. Only five of
+the seven faults can be made against a real facilitator. That run was made
+before the payer made a failed payment again, so its seven payments with no
+transfer stayed unpaid, and it was not counted for the last two columns.
 
 ## Quickstart
 
@@ -131,6 +224,284 @@ example scripts (see "First live run"), give the quickstart a settings file
 of its own: `npx anchor init --env .env.server`, and add `--env .env.server`
 to `anchor fetch`.
 
+## How the signer works
+
+A rule is worth something only if whatever pays cannot sign without it.
+So the wallet key is not in the payment server, and not in any file or
+variable an agent can read.
+
+`@withanchor/signer` is a separate process that holds the wallet key. The
+payment server holds none. For each payment it sends the signer six values
+(from, to, amount, the two times and the nonce) and the signed rule, and is
+given a signature or a refusal with the reason.
+
+```bash
+npm run signer -- init     # once: makes a wallet, seals it, and seals the rule's public key with it
+npm run signer             # asks for the wallet passphrase, then signs until you stop it with Ctrl-C
+```
+
+Both need you at a terminal, and neither takes a passphrase or a key from an
+option, a variable or a file. Start the signer yourself, in a terminal of
+your own, and not from the program the agent runs in. Nothing restarts it: a
+restart needs you. The design, and what was considered and left out, is in
+`docs/signer.md`.
+
+What it checks on every request, whoever sends it:
+
+- **The rule is signed by the key sealed in its keystore.** That key was put
+  there when the keystore was made, from the sealed rule key and never from
+  a public key file. No file, setting or request changes it; replacing
+  `public-key.pem` changes nothing, now or after a restart.
+- **The rule allows it:** the recipient, the amount, the dates, and no older
+  version of a rule than one already used.
+- **The totals, from its own count.** It keeps a journal of every signature
+  it has given, written to disk before the signature is made, and counts
+  from that and not from a ledger. Deleting or replacing a ledger makes no
+  room. A signature once given is counted for good, whatever became of the
+  payment.
+- **The hard caps**, where funds are real.
+- **The authorisation itself:** from its own wallet, on a network from the
+  fixed list, valid for ten minutes at most, with a nonce it has not signed
+  before. It builds what it signs from the six values and its own network
+  list. It never signs a message it was handed.
+
+What the payment server does with the answer:
+
+| The signer | `pay` |
+|---|---|
+| Is running and the rule allows the payment | Pays |
+| Is not running, obeys another key than the server's public key file, or holds a wallet for the other kind of network | `not_paid`, with the reason. The seller is not asked for anything, and nothing is recorded or signed |
+| Refuses, goes away after that check, or does not answer within 5 seconds | The payment ends `failed`, with the reason. The signature never reached the server, so nothing was sent and no money moved |
+
+`quote` needs no signer, and nor does recovery, which reads the chain.
+
+Its files are kept outside the project by default, in your own state folder
+(the same one as the sealed rule key): `wallet.keystore.json`,
+`rule-key.sealed.json` and `signatures.journal.jsonl`. `--dir` moves them.
+The keystore is sealed, so a copy of it is a backup that gives nothing away
+without the passphrase. Nobody can recover a lost passphrase.
+
+**What this protects, and what it does not.** The rule holds from the moment
+a person starts the signer until it stops, provided the code it started from
+was the code they meant and the passphrase was not observed. An agent that
+can read and write every file in the project and call the signer cannot sign
+a rule or widen one, cannot have another public key accepted, cannot get a
+signature outside a rule signed by the sealed key or beyond the hard caps,
+cannot make room in a total by deleting ledgers, and finds the wallet key in
+no file and no variable. `packages/signer/test/attack.test.ts` plays that
+agent against the real signer, commands and payment server, and tries each
+of these.
+
+It still can: spend what the rule allows, through `pay` or by asking the
+signer itself (that is counted, and leaves no ledger entry); use any signed
+rule that has not expired, not only the one the server was started with; use
+up the budget or stop the signer; guess at a passphrase for as long as it
+likes, from a copy of a sealed file; change the code the next signer a
+person starts will run; and watch a passphrase being typed. The last three
+are closed by running the signer as another user or on another machine, or
+by confining the agent, and by nothing in this repository.
+
+The example scripts (`npm run pay`, `npm run chaos`, the benchmark) do not
+use the signer. They build the adapter with the test wallet's key from
+`.env`, to show the engine and recovery, and no rule protects that key.
+
+## Limits
+
+This is a prototype. What follows is everything we know it does not do, or
+has not been shown to do, starting with the promise at the top of this page.
+
+### Where the promise stops
+
+- **It is about one payment, not one purchase.** One payment, under one
+  idempotency key, is never sent twice, across timeouts, crashes and
+  restarts. A caller that asks for a second payment gets one. The `pay` tool
+  takes a URL and a maximum and makes up its own key each time, so an agent
+  that calls it again after an answer it did not like, or after its own
+  timeout, pays again, within the rule's budget. `anchor.fetch` takes a key;
+  the `pay` tool does not yet.
+- **It rests on the ledger file.** The record of what was sent is one file
+  on one disk. A payer whose ledger is lost or put back to an older copy
+  knows no more than a payer that never had one. The signer's own count
+  still bounds the total either way. Where funds are real a missing or
+  shortened ledger also stops payments (see "Hard caps where funds are
+  real"); on a test network nothing notices.
+- **It believes the chain it is shown.** Outcomes are read from one RPC
+  endpoint. Its chain ID is checked, and where funds are real only finalised
+  blocks are read, but an endpoint that answers falsely for the right chain
+  is not detected. Nothing compares two endpoints.
+- **Finding out takes time.** A payment with no answer stays `unknown` until
+  its authorisation is used or has expired: about a minute and a half on the
+  test network. Where funds are real the finalised block is read, and on
+  four of the six networks that trails by 16 to 21 minutes. Until then the
+  payment counts as spent.
+- **It is about the money, not the goods.** Anchor finds out whether it
+  paid. It does not get you what you paid for. In the benchmark the answer
+  was lost after the money moved for 115 of 200 payments: Anchor paid once,
+  says "paid, not delivered" in its ledger, and stops there. Nothing goes
+  back to the seller for the goods, because doing that safely needs the
+  seller to recognise a payment it has already been paid for, and that is
+  not designed yet.
+- **It holds for one adapter.** GET requests only, and only the x402 `exact`
+  scheme with EIP-3009. No Permit2, no Solana. For any other provider the
+  promise is as good as that provider's way of saying what happened, which
+  an adapter has to declare (`capabilities`) and nobody has written yet.
+- **`submitted` payments** are resolved only when `recover()` runs. The
+  payment server runs it on start and on a timer; the example scripts run it
+  in a loop until every payment is final.
+
+### What has been run, and how little
+
+- **A few dozen live payments so far.** The experiments under "First live
+  run" have been run once or twice by hand, and the chaos harness has
+  interrupted 35 payments at random with no duplicate and none lost (see
+  `NOTES.md`). All of it was one payment at a time, through one facilitator
+  and one public RPC, on one day. Nothing here shows how concurrent payments
+  or a loaded facilitator behave.
+- **The benchmark's 200 payments are against fakes.** The facilitator and
+  the chain are written for this project, and every fault is placed where
+  it does its damage. The live run of it was 30 payments for each payer,
+  made once.
+- **An HTTP 200 from the facilitator is not a settlement.** In one live run
+  it answered the seller's settle call with 200 and no transfer followed. The
+  engine waited for the authorisation to expire and marked the payment
+  `failed`, which the chain confirmed. Why the facilitator did that is not
+  known.
+- **Finalised reads have decided one real payment.** One payment of 0.005
+  USDC on Base mainnet, on the success path. Everything else about them is
+  tested against a local fake endpoint.
+- **Five of the six networks with real funds were added in one sitting.**
+  Their constants were looked up and checked against each chain, their
+  endpoints were read and sellers on each were asked for a price, but
+  nothing has been signed or paid on any of them. The public endpoints
+  belong to other people and can change their limits or go away.
+- **No live payment has gone through the signer.** It has been tested
+  offline, with the person at the terminal stood in for. A passphrase has
+  been typed at a real terminal by nobody yet. The quickstart is run by a
+  test, line by line, with the same stand-in; a person has not run it from
+  start to end.
+- **Nothing can be paid where funds are real** until a person seals that
+  wallet's key into a keystore by hand. See "Real funds have their own
+  files".
+
+### The signer, the rule and the machine
+
+- **The signer and the agent share an account.** The payment server holds no
+  wallet key; the signer does, sealed, and checks every request itself. That
+  holds from the moment a person starts the signer until it stops, provided
+  the code it started from was the code they meant and the passphrase was
+  not observed. An agent with a shell under the same operating-system user
+  can change the code the next start runs, arrange to watch a passphrase
+  being typed, or read the signer's memory where the system allows it.
+  Running the signer as another user or on another machine closes that, and
+  nothing here does it for you.
+- **A signature asked of the signer directly leaves no ledger entry.** It is
+  within the rule and the signer counts it, but there is no record of what
+  was bought, no recovery and no delivery. The signer's journal is then the
+  only record.
+- **The signer's count can be set back at its next start.** A journal put
+  back to an earlier copy still opens, and a missing one can be started from
+  zero by a person who types that they mean it. The start shows the count so
+  that a person can notice. A running signer is not affected.
+- **The example scripts hold a wallet key.** `npm run pay`, `npm run chaos`
+  and the benchmark read the test wallet's key from `.env` and sign with it
+  themselves. No rule a signer enforces protects that key.
+- **No policy revocation.** A policy stops by expiring or by a newer version
+  being used. A leaked policy stays valid until its expiry. To the signer,
+  every signed rule that has not expired is a grant, not only the one the
+  server was started with.
+- **No approval step.** A payment the rule allows is paid without asking
+  anyone. Holding a payment above a set amount until a person approves it
+  has been proposed and is not built.
+- **No protection from the host.** Anyone who can edit this code or the ledger
+  file in the developer's environment can bypass the rules. The design guards
+  against the agent, not against the machine it runs on.
+
+### The payment server
+
+- **An agent whose `pay` call dies learns nothing.** If the server is killed
+  while a payment is open, the agent sees a closed connection: no state, no
+  reference, no warning. The restarted server resolves the payment from the
+  chain, but there is no tool for asking what became of it, so the agent
+  cannot tell a payment that went through from one that did not.
+- **The payment server is a prototype.** Standard input and output only,
+  networks from a fixed list (Base Sepolia by default; one payment has been
+  made where funds are real), one asset (USDC), and no authentication of
+  whoever is on the other end of the pipe. It fetches whatever URL it is
+  given, and what it hands back is the seller's text, untrusted.
+- **One process per ledger file.** There is no file locking on a ledger, so
+  two processes must not share one.
+- **Where funds are real, a file left behind stops everything.** A lock left
+  by a server killed at the wrong moment, or a ledger that has gone missing,
+  means no payment on any of those networks until a person puts it right.
+  That is the intent, and it is also a way to be stuck.
+- **Older ledger entries name no paying wallet.** A payment recorded before
+  the payer was stored is checked against the wallet the adapter holds now.
+  In the payment server that is the wallet the signer signs as, once the
+  signer has answered, so recover those with a signer that holds the wallet
+  that made them. Tested offline only, and not through the signer.
+- **Without a hash from the seller, the transaction hash may never be
+  recorded on Base mainnet through the public endpoint.**
+  `https://mainnet.base.org` refused every `eth_getLogs` call we made,
+  whatever its size, while answering the other reads. When the seller
+  reported a hash, it is confirmed from its receipt and no logs are needed.
+  When it reported none, as after a timeout, only a log search can find the
+  transaction, and that needs `RPC_URL` to name an endpoint that serves
+  logs. A payment is confirmed `completed` from the nonce's state either way.
+
+### What was paid for
+
+- **A large response is a file, and the agent may not be able to open it.**
+  The server has two tools and none of them reads a saved response. An
+  agent that can read files on the machine the server runs on has all of
+  it. An agent that cannot has the size, the hash, the path and a preview,
+  and must not pay again to see more.
+- **A response that could not be saved and is too large to return is gone,**
+  apart from its preview, its size and its hash. The answer says so. A
+  failed write can leave part of a file behind.
+- **"What arrived" is what was read before the connection failed.** Bytes
+  the seller sent that were still on their way when the connection was reset
+  are not in the file, and nothing asks the seller for them again.
+- **A saved response is the seller's bytes.** It is as untrusted on disk as
+  it was on the wire: open it as data, and never run it. Nothing removes old
+  files from the folder, and it is not counted against any limit but the
+  ceiling on each response.
+
+### Not built
+
+- **No HTTP API, hosted service or dashboard.**
+- **One real adapter.** x402, and a mock provider for the tests and the demo.
+- **Nothing is published.** See "Names and publishing".
+
+## Run it
+
+Needs Node 22.18 or newer.
+
+```bash
+npm install
+npm test         # all offline
+npm run demo     # the full flow against the mock provider, with a timeout and a restart
+npm run typecheck
+npm run bench    # the double-payment benchmark above: offline, several minutes
+```
+
+`npm run bench:live` is the same benchmark on Base Sepolia. It needs `.env`
+with a funded test wallet, and network access, and takes about 25 minutes.
+
+`npm run ledger -- check <file>` reads a ledger file and says whether it is
+sound: every line reads, every event is one the ledger would have written,
+the last line is finished, and which payments are waiting for recovery. It
+changes nothing. It exits 0 only when the file is clean; 1 means something is
+wrong with the file, and 3 means the file is sound and payments in it need
+recovery.
+
+`npx anchor` is the command line: `init`, `policy`, `signer`, `fetch` and `ledger`.
+`npm run anchor --` is the same thing, and so are the older
+`npm run policy --`, `npm run signer --` and `npm run ledger --`.
+
+`@withanchor/core` has no runtime dependencies. `@withanchor/x402` depends on
+`viem` for signing and chain reads. The official x402 and Express packages are
+dev dependencies, used by the tests and the local seller.
+
 ## What `anchor init` makes
 
 Run it at a terminal, in the cloned folder. It makes what a first payment on
@@ -160,64 +531,6 @@ somewhere else.
 The wallet is for a test network. This command cannot make one for real
 funds.
 
-## Does it pay twice? A benchmark
-
-`npm run bench` gives two payers the same 200 payments to make: Anchor's,
-and a naive one, which is the official x402 client in a retry loop with no
-record of what it has done. Each payment meets one fault from a seeded
-schedule, the same fault for both: the payer killed before or after it sends,
-the seller dying after it has settled, the facilitator answering 200 with no
-transfer behind it, the answer lost, a second kill during recovery. Every
-payer is a separate process and every kill is a real kill. The transfers are
-then counted from the chain's record, not from either payer's.
-
-| Payer | Payments intended | Transfers on chain | Duplicates | Paid but not recorded | Unknowns resolved | Unknowns left | Intents completed | Delivered |
-|---|---|---|---|---|---|---|---|---|
-| Anchor | 200 | 200 | 0 | 0 | 144 | 0 | 200 | 85 |
-| Naive payer | 200 | 258 | 86 | 29 | 0 | 144 | 86 | 171 |
-
-That is seed 1, as `bench/results.md` has it, with the table by fault, what
-each column means and what the run does not show. The same seed gives the
-same file. Three limits belong beside the table and not only in that file:
-the facilitator and the chain are fakes; every fault is placed where it does
-its damage, so this is what a fault costs and not how often it happens; and
-the naive payer is one simple loop, not the best a careful client could do.
-
-**Intents completed** is paid exactly once. Anchor paid all 200, and 57 of
-them at a second try: the ones killed before they were sent and the ones the
-facilitator did not broadcast. Its ledger had each of those as `failed`, on
-the chain's evidence that the authorisation had expired unused, and only then
-did the payer make a new payment for the same purpose, under a new key. A
-payment whose outcome is not known is never made again. The second try waits
-for the first to expire: a minute and a half on a real chain, a moved clock
-here. The retry is the benchmark payer's, in `bench/anchor.ts`; the engine
-does not make a payment again by itself.
-
-**Delivered** is the other side, and there Anchor's figure is the lower one.
-For 115 payments the answer was lost after the money had moved. Anchor paid
-once, did not receive what it paid for, and says so in its ledger. It does
-not pay a second time to get it. The naive payer did get it for 86 of them,
-by paying twice. One more limit belongs here: Anchor's result rests on its
-ledger file surviving the kill.
-
-The same comparison has been run once on Base Sepolia, with the real x402.org
-test facilitator, a seller that is a process of its own and 30 payments for
-each payer (`npm run bench:live`, test wallets and test USDC only). The
-transfers were counted from the token contract's logs:
-
-| Payer | Payments intended | Transfers on chain | Duplicates | Paid but not recorded | Unknowns resolved | Unknowns left |
-|---|---|---|---|---|---|---|
-| Anchor | 30 | 23 | 0 | 0 | 24 | 0 |
-| Naive payer | 30 | 41 | 11 | 6 | 0 | 24 |
-
-`bench/live-results.md` has the table by fault and the limits. It is a small
-run, made once, and it does not come out the same twice: the facilitator and
-the network failed a few times by themselves, which spared the naive payer
-one duplicate and cost Anchor one payment that was never made. Only five of
-the seven faults can be made against a real facilitator. That run was made
-before the payer made a failed payment again, so its seven payments with no
-transfer stayed unpaid, and it was not counted for the last two columns.
-
 ## The invariants
 
 The state machine in `packages/core/src/state.ts` is the product. Everything else serves it.
@@ -238,56 +551,6 @@ created ──> authorized ──> submitting ──> submitted ──> complete
                                └──> unknown ──> submitted | completed | failed
                                                (verified events only)
 ```
-
-## Layout
-
-| File | What it does |
-|---|---|
-| `packages/core/src/state.ts` | States, transitions, invariants. No knowledge of any provider |
-| `packages/core/src/ledger.ts` | Append-only operational ledger (JSON lines, fsync on every write, replay on start). Holds state transitions and facts that do not move a payment. Bound to one network. An append returns only when its whole line is on disk. A last line a crash left unfinished is moved to `<ledger>.torn` on the next start; any other line that cannot be read stops the ledger from opening |
-| `packages/core/src/check.ts` | `checkLedger`: reads a ledger file without being its writer and reports everything wrong with it, by line, and which payments need recovery. It writes nothing |
-| `packages/core/src/network.ts` | What the core knows of a network: an identifier, and whether its money is real |
-| `packages/core/src/caps.ts` | Hard spending caps on a network with real funds. Constants, not settings |
-| `packages/core/src/policy.ts` | Ed25519-signed policies: signature, version, expiry, limits, allowed destinations |
-| `packages/core/src/policyfile.ts` | Loads the two files a payment server is configured with, the public key and a signed policy, and refuses to go on if the policy is not usable |
-| `packages/core/src/amount.ts` | Exact conversion between `0.01` and smallest units. Strings only, no floats |
-| `packages/core/src/provider.ts` | The adapter interface, including the two capabilities a real provider must prove |
-| `packages/core/src/engine.ts` | `pay()`, `payUpTo()` (quote first, pay only up to a maximum) and `recover()` |
-| `packages/core/src/adapters/mock.ts` | A fake provider with switchable faults |
-| `packages/x402/src/x402.ts` | x402 v2 adapter: `exact` scheme, EVM, EIP-3009. Also `quote(url)`, which reads a price and signs nothing |
-| `packages/x402/src/find.ts` | `find()`: lists payable services from a Bazaar discovery endpoint, filtered by network and maximum price. Signs nothing |
-| `packages/x402/src/networks.ts` | The networks the adapter pays on: chain ID, token contract and its signing domain, public endpoint. A fixed list |
-| `packages/x402/src/chain.ts` | Reads nonce state and block time over JSON-RPC, after checking the endpoint is the right chain. At the finalised block where funds are real |
-| `packages/cli/src/policy.ts` | `policy create`, `policy seal-key` and `policy show`. The only code that opens the sealed signing key, and only with a passphrase typed at a terminal |
-| `packages/cli/src/ledger.ts` | `ledger check <file>`: the command around `checkLedger` |
-| `packages/cli/src/init.ts` | `anchor init`: a test wallet and a rule key through the signer's own command, an env file for the payment server with no key in it, and the ignore lines. Replaces nothing |
-| `packages/cli/src/fetch.ts` | `anchor fetch <url> --max <amount>`: `@withanchor/fetch` at a command line. The content to standard output, what was paid to standard error, and an exit code that says whether money moved |
-| `packages/cli/src/cli.ts`, `signer-process.ts`, `main.ts` | The `anchor` command: `init`, `policy`, `signer`, `fetch`, `ledger`. `anchor signer` starts the signer as a process of its own |
-| `packages/signer/src/seal.ts`, `keystore.ts` | A secret sealed under a passphrase (scrypt, AES-256-GCM). The wallet keystore, which holds the wallet key and, under the same seal, the public key rules must be signed by. The sealed rule key |
-| `packages/signer/src/journal.ts` | The signer's own count: one authenticated line for each signature given, on disk before the signature is made |
-| `packages/signer/src/decide.ts` | Whether an authorisation may be signed: the pinned key, the rule, the hard caps and the totals, through the engine's own three checks. Signs nothing |
-| `packages/signer/src/signer.ts`, `http.ts` | Decide, count, then sign, and the listener on 127.0.0.1 that a payment server asks |
-| `packages/signer/src/client.ts`, `fingerprint.ts` | What a payment server holds in place of a key: a signer for the x402 adapter that asks the separate signer. All of this package that a payment server loads |
-| `packages/signer/src/commands.ts`, `prompt.ts`, `main.ts` | `signer init` and `signer start`. Both need a person at a terminal; neither takes a passphrase from anywhere else. The design is in `docs/signer.md` |
-| `packages/mcp/src/service.ts` | The payment server's work: quote, pay under the signed rule, recover on start and on a timer |
-| `packages/mcp/src/tools.ts` | The two tools, `quote` and `pay`, and the checks on their input |
-| `packages/mcp/src/stdio.ts` | MCP over standard input and output, written out by hand for two tools |
-| `packages/mcp/src/signer.ts` | The server's link to the separate signer: what the adapter signs through, and the check made before every payment |
-| `packages/mcp/src/config.ts` | Settings from the environment. No key is among them, and a wallet key in the environment stops the server. Networks with real funds have a fixed ledger each |
-| `packages/mcp/src/responses.ts` | Keeps every paid response on disk, whole, under a name the seller has no say in |
-| `packages/mcp/src/ledgers.ts` | The ledger of each network with real funds, the reading of the others' so that the hard cap total is one total, and the lock that lets one server count it at a time |
-| `packages/mcp/src/registry.ts` | A record of each ledger with real funds and how long it was. A registered ledger that is missing or shorter than recorded means no payment |
-| `packages/mcp/src/serve.ts`, `main.ts` | The server from start to end, and the entry point that says where those ledgers are kept |
-| `packages/fetch/src/index.ts` | `openAnchor()` and `anchor.fetch(url, { maxAmount })`: the payment server's work for plain code, with no MCP in it. Test networks only |
-| `examples/demo.ts` | The end-to-end story against the mock |
-| `examples/mcp-client.ts` | A whole generic MCP client for the payment server, in the official client library: list the tools, ask a price, pay. `docs/mcp-clients.md` shows it and how to configure other clients |
-| `examples/live/seller.ts`, `examples/live/pay.ts` | The live run on Base Sepolia (see `NOTES.md`). The seller is also the one the quickstart starts |
-| `examples/live/chaos.ts` | Many live payments, each with the buyer or the seller killed at a random moment, then checked against the chain |
-| `bench/run.ts`, `bench/benchmark.ts`, `bench/schedule.ts` | `npm run bench`: both payers through one seeded fault schedule, and the two results files |
-| `bench/anchor.ts`, `bench/naive.ts` | The two payers, each a process that makes one payment. The naive one is a baseline for comparison only and no package exports it |
-| `bench/world.ts`, `bench/supervisor.ts` | The local seller with its fake facilitator and fake chain, the faults, and the supervisor that kills a payer and starts it again |
-| `bench/live.ts`, `bench/live-count.ts` | `npm run bench:live`: the same two payers on Base Sepolia against the real test facilitator, and the counting of their transfers from the chain's logs. Test network only |
-| `examples/live/new-mainnet-wallet.ts` | Makes a new wallet for the networks with real funds in `.env.mainnet` and prints only its address |
 
 ## Design choices worth knowing
 
@@ -411,7 +674,7 @@ it, and none of the content. None of this touches the payment: its state is
 what it would have been.
 
 The server holds the signed rule and no key. The wallet key is held by a
-separate signer (the next section), and the server asks it for each
+separate signer (see "How the signer works"), and the server asks it for each
 signature. The server does not hold the signing key either, has no tool that
 shows, creates, changes or widens a rule, and refuses any input beyond the
 two above. It refuses to start if the rule is expired, edited, signed by
@@ -527,83 +790,6 @@ What it does not do:
   needs a ledger of its own (`LEDGER_PATH`). Two processes on one ledger file
   do not see each other's payments, and the totals each counts would be
   short. The signer's own count still holds across both.
-
-## The signer
-
-`@withanchor/signer` is a separate process that holds the wallet key. The
-payment server holds none. For each payment it sends the signer six values
-(from, to, amount, the two times and the nonce) and the signed rule, and is
-given a signature or a refusal with the reason.
-
-```bash
-npm run signer -- init     # once: makes a wallet, seals it, and seals the rule's public key with it
-npm run signer             # asks for the wallet passphrase, then signs until you stop it with Ctrl-C
-```
-
-Both need you at a terminal, and neither takes a passphrase or a key from an
-option, a variable or a file. Start the signer yourself, in a terminal of
-your own, and not from the program the agent runs in. Nothing restarts it: a
-restart needs you. The design, and what was considered and left out, is in
-`docs/signer.md`.
-
-What it checks on every request, whoever sends it:
-
-- **The rule is signed by the key sealed in its keystore.** That key was put
-  there when the keystore was made, from the sealed rule key and never from
-  a public key file. No file, setting or request changes it; replacing
-  `public-key.pem` changes nothing, now or after a restart.
-- **The rule allows it:** the recipient, the amount, the dates, and no older
-  version of a rule than one already used.
-- **The totals, from its own count.** It keeps a journal of every signature
-  it has given, written to disk before the signature is made, and counts
-  from that and not from a ledger. Deleting or replacing a ledger makes no
-  room. A signature once given is counted for good, whatever became of the
-  payment.
-- **The hard caps**, where funds are real.
-- **The authorisation itself:** from its own wallet, on a network from the
-  fixed list, valid for ten minutes at most, with a nonce it has not signed
-  before. It builds what it signs from the six values and its own network
-  list. It never signs a message it was handed.
-
-What the payment server does with the answer:
-
-| The signer | `pay` |
-|---|---|
-| Is running and the rule allows the payment | Pays |
-| Is not running, obeys another key than the server's public key file, or holds a wallet for the other kind of network | `not_paid`, with the reason. The seller is not asked for anything, and nothing is recorded or signed |
-| Refuses, goes away after that check, or does not answer within 5 seconds | The payment ends `failed`, with the reason. The signature never reached the server, so nothing was sent and no money moved |
-
-`quote` needs no signer, and nor does recovery, which reads the chain.
-
-Its files are kept outside the project by default, in your own state folder
-(the same one as the sealed rule key): `wallet.keystore.json`,
-`rule-key.sealed.json` and `signatures.journal.jsonl`. `--dir` moves them.
-The keystore is sealed, so a copy of it is a backup that gives nothing away
-without the passphrase. Nobody can recover a lost passphrase.
-
-**What this protects, and what it does not.** The rule holds from the moment
-a person starts the signer until it stops, provided the code it started from
-was the code they meant and the passphrase was not observed. An agent that
-can read and write every file in the project and call the signer cannot sign
-a rule or widen one, cannot have another public key accepted, cannot get a
-signature outside a rule signed by the sealed key or beyond the hard caps,
-cannot make room in a total by deleting ledgers, and finds the wallet key in
-no file and no variable. `packages/signer/test/attack.test.ts` plays that
-agent against the real signer, commands and payment server, and tries each
-of these.
-
-It still can: spend what the rule allows, through `pay` or by asking the
-signer itself (that is counted, and leaves no ledger entry); use any signed
-rule that has not expired, not only the one the server was started with; use
-up the budget or stop the signer; guess at a passphrase for as long as it
-likes, from a copy of a sealed file; change the code the next signer a
-person starts will run; and watch a passphrase being typed. The last three
-are closed by running the signer as another user or on another machine, or
-by confining the agent, and by nothing in this repository.
-
-The example scripts (`npm run pay`, `npm run chaos`, the benchmark) do not
-use the signer. They build the adapter with the test wallet's key from
-`.env`, to show the engine and recovery, and no rule protects that key.
 
 ## Networks
 
@@ -775,7 +961,8 @@ removes the lock by itself, whatever it finds in it.
 
 The total is counted from the ledger files, so it is only as lasting as the
 files. That is why the payment server has exactly one ledger for each such
-network and takes no setting for it (next section). The lock is a file in
+network and takes no setting for it (see "Real funds have their own
+files"). The lock is a file in
 the same folder too: it holds between servers that keep their ledgers in
 that folder, on one machine.
 
@@ -984,115 +1171,55 @@ The token's signing domain on Base Sepolia is `USDC`, version `2`, which is
 what the seller SDK sends. A seller that states another is declined before
 anything is signed.
 
-## What this does not do yet
+## Layout
 
-- **A few dozen live payments so far.** The experiments in the table above
-  have been run once or twice by hand, and the chaos harness has interrupted
-  35 payments at random with no duplicate and none lost (see `NOTES.md`).
-  All of it was one payment at a time, through one facilitator and one public
-  RPC, on one day. Nothing here shows how concurrent payments or a loaded
-  facilitator behave.
-- **An HTTP 200 from the facilitator is not a settlement.** In one live run
-  it answered the seller's settle call with 200 and no transfer followed. The
-  engine waited for the authorisation to expire and marked the payment
-  `failed`, which the chain confirmed. Why the facilitator did that is not
-  known.
-- **Older ledger entries name no paying wallet.** A payment recorded before
-  the payer was stored is checked against the wallet the adapter holds now.
-  In the payment server that is the wallet the signer signs as, once the
-  signer has answered, so recover those with a signer that holds the wallet
-  that made them. Tested offline only, and not through the signer.
-- **GET requests only** in the x402 adapter, and only the `exact` scheme with
-  EIP-3009. No Permit2, no Solana.
-- **Without a hash from the seller, the transaction hash may never be
-  recorded on Base mainnet through the public endpoint.**
-  `https://mainnet.base.org` refused every `eth_getLogs` call we made,
-  whatever its size, while answering the other reads. When the seller
-  reported a hash, it is confirmed from its receipt and no logs are needed.
-  When it reported none, as after a timeout, only a log search can find the
-  transaction, and that needs `RPC_URL` to name an endpoint that serves
-  logs. A payment is confirmed `completed` from the nonce's state either way.
-- **Finalised reads have decided one real payment.** One payment of 0.005
-  USDC on Base mainnet, on the success path. Everything else about them is
-  tested against a local fake endpoint.
-- **Five of the six networks with real funds were added in one sitting.**
-  Their constants were looked up and checked against each chain, their
-  endpoints were read and sellers on each were asked for a price, but
-  nothing has been signed or paid on any of them. The public endpoints
-  belong to other people and can change their limits or go away.
-- **The signer and the agent share an account.** The payment server holds no
-  wallet key; the signer does, sealed, and checks every request itself. That
-  holds from the moment a person starts the signer until it stops, provided
-  the code it started from was the code they meant and the passphrase was
-  not observed. An agent with a shell under the same operating-system user
-  can change the code the next start runs, arrange to watch a passphrase
-  being typed, or read the signer's memory where the system allows it.
-  Running the signer as another user or on another machine closes that, and
-  nothing here does it for you.
-- **No live payment has gone through the signer.** It has been tested
-  offline, with the person at the terminal stood in for. A passphrase has
-  been typed at a real terminal by nobody yet.
-- **Nothing can be paid where funds are real** until a person seals that
-  wallet's key into a keystore by hand. See "Real funds have their own
-  files".
-- **A signature asked of the signer directly leaves no ledger entry.** It is
-  within the rule and the signer counts it, but there is no record of what
-  was bought, no recovery and no delivery. The signer's journal is then the
-  only record.
-- **The signer's count can be set back at its next start.** A journal put
-  back to an earlier copy still opens, and a missing one can be started from
-  zero by a person who types that they mean it. The start shows the count so
-  that a person can notice. A running signer is not affected.
-- **The example scripts hold a wallet key.** `npm run pay`, `npm run chaos`
-  and the benchmark read the test wallet's key from `.env` and sign with it
-  themselves. No rule a signer enforces protects that key.
-- **A repeated `pay` call is a new payment.** The `pay` tool takes a URL and a
-  maximum and makes up its own idempotency key each time. An agent that
-  calls it again after an answer it did not like, or after its own timeout,
-  pays again, within the rule's budget. The engine's promise is that one
-  payment is never sent twice, not that an agent never asks twice.
-- **An agent whose `pay` call dies learns nothing.** If the server is killed
-  while a payment is open, the agent sees a closed connection: no state, no
-  reference, no warning. The restarted server resolves the payment from the
-  chain, but there is no tool for asking what became of it, so the agent
-  cannot tell a payment that went through from one that did not.
-- **The payment server is a prototype.** Standard input and output only,
-  networks from a fixed list (Base Sepolia by default; one payment has been
-  made where funds are real), one asset (USDC), and no authentication of
-  whoever is on the other end of the pipe. It fetches whatever URL it is given, and what it hands back is
-  the seller's text, untrusted.
-- **One process per ledger file.** There is no file locking, so two processes
-  must not share a ledger.
-- **No policy revocation.** A policy stops by expiring or by a newer version
-  being used. A leaked policy stays valid until its expiry. To the signer,
-  every signed rule that has not expired is a grant, not only the one the
-  server was started with.
-- **No protection from the host.** Anyone who can edit this code or the ledger
-  file in the developer's environment can bypass the rules. The design guards
-  against the agent, not against the machine it runs on.
-- **No HTTP API, hosted service or dashboard.**
-- **`submitted` payments** are resolved only when `recover()` runs. The
-  payment server runs it on start and on a timer; the example scripts run it
-  in a loop until every payment is final.
-- **No redelivery.** The ledger shows a payment that is paid and not
-  delivered, and stops there. Nothing goes back to the seller for the goods,
-  because doing that safely needs the seller to recognise a payment it has
-  already been paid for, and that is not designed yet.
-- **A large response is a file, and the agent may not be able to open it.**
-  The server has two tools and none of them reads a saved response. An
-  agent that can read files on the machine the server runs on has all of
-  it. An agent that cannot has the size, the hash, the path and a preview,
-  and must not pay again to see more.
-- **A response that could not be saved and is too large to return is gone,**
-  apart from its preview, its size and its hash. The answer says so. A
-  failed write can leave part of a file behind.
-- **"What arrived" is what was read before the connection failed.** Bytes
-  the seller sent that were still on their way when the connection was reset
-  are not in the file, and nothing asks the seller for them again.
-- **A saved response is the seller's bytes.** It is as untrusted on disk as
-  it was on the wire: open it as data, and never run it. Nothing removes old
-  files from the folder, and it is not counted against any limit but the
-  ceiling on each response.
+| File | What it does |
+|---|---|
+| `packages/core/src/state.ts` | States, transitions, invariants. No knowledge of any provider |
+| `packages/core/src/ledger.ts` | Append-only operational ledger (JSON lines, fsync on every write, replay on start). Holds state transitions and facts that do not move a payment. Bound to one network. An append returns only when its whole line is on disk. A last line a crash left unfinished is moved to `<ledger>.torn` on the next start; any other line that cannot be read stops the ledger from opening |
+| `packages/core/src/check.ts` | `checkLedger`: reads a ledger file without being its writer and reports everything wrong with it, by line, and which payments need recovery. It writes nothing |
+| `packages/core/src/network.ts` | What the core knows of a network: an identifier, and whether its money is real |
+| `packages/core/src/caps.ts` | Hard spending caps on a network with real funds. Constants, not settings |
+| `packages/core/src/policy.ts` | Ed25519-signed policies: signature, version, expiry, limits, allowed destinations |
+| `packages/core/src/policyfile.ts` | Loads the two files a payment server is configured with, the public key and a signed policy, and refuses to go on if the policy is not usable |
+| `packages/core/src/amount.ts` | Exact conversion between `0.01` and smallest units. Strings only, no floats |
+| `packages/core/src/provider.ts` | The adapter interface, including the two capabilities a real provider must prove |
+| `packages/core/src/engine.ts` | `pay()`, `payUpTo()` (quote first, pay only up to a maximum) and `recover()` |
+| `packages/core/src/adapters/mock.ts` | A fake provider with switchable faults |
+| `packages/x402/src/x402.ts` | x402 v2 adapter: `exact` scheme, EVM, EIP-3009. Also `quote(url)`, which reads a price and signs nothing |
+| `packages/x402/src/find.ts` | `find()`: lists payable services from a Bazaar discovery endpoint, filtered by network and maximum price. Signs nothing |
+| `packages/x402/src/networks.ts` | The networks the adapter pays on: chain ID, token contract and its signing domain, public endpoint. A fixed list |
+| `packages/x402/src/chain.ts` | Reads nonce state and block time over JSON-RPC, after checking the endpoint is the right chain. At the finalised block where funds are real |
+| `packages/cli/src/policy.ts` | `policy create`, `policy seal-key` and `policy show`. The only code that opens the sealed signing key, and only with a passphrase typed at a terminal |
+| `packages/cli/src/ledger.ts` | `ledger check <file>`: the command around `checkLedger` |
+| `packages/cli/src/init.ts` | `anchor init`: a test wallet and a rule key through the signer's own command, an env file for the payment server with no key in it, and the ignore lines. Replaces nothing |
+| `packages/cli/src/fetch.ts` | `anchor fetch <url> --max <amount>`: `@withanchor/fetch` at a command line. The content to standard output, what was paid to standard error, and an exit code that says whether money moved |
+| `packages/cli/src/cli.ts`, `signer-process.ts`, `main.ts` | The `anchor` command: `init`, `policy`, `signer`, `fetch`, `ledger`. `anchor signer` starts the signer as a process of its own |
+| `packages/signer/src/seal.ts`, `keystore.ts` | A secret sealed under a passphrase (scrypt, AES-256-GCM). The wallet keystore, which holds the wallet key and, under the same seal, the public key rules must be signed by. The sealed rule key |
+| `packages/signer/src/journal.ts` | The signer's own count: one authenticated line for each signature given, on disk before the signature is made |
+| `packages/signer/src/decide.ts` | Whether an authorisation may be signed: the pinned key, the rule, the hard caps and the totals, through the engine's own three checks. Signs nothing |
+| `packages/signer/src/signer.ts`, `http.ts` | Decide, count, then sign, and the listener on 127.0.0.1 that a payment server asks |
+| `packages/signer/src/client.ts`, `fingerprint.ts` | What a payment server holds in place of a key: a signer for the x402 adapter that asks the separate signer. All of this package that a payment server loads |
+| `packages/signer/src/commands.ts`, `prompt.ts`, `main.ts` | `signer init` and `signer start`. Both need a person at a terminal; neither takes a passphrase from anywhere else. The design is in `docs/signer.md` |
+| `packages/mcp/src/service.ts` | The payment server's work: quote, pay under the signed rule, recover on start and on a timer |
+| `packages/mcp/src/tools.ts` | The two tools, `quote` and `pay`, and the checks on their input |
+| `packages/mcp/src/stdio.ts` | MCP over standard input and output, written out by hand for two tools |
+| `packages/mcp/src/signer.ts` | The server's link to the separate signer: what the adapter signs through, and the check made before every payment |
+| `packages/mcp/src/config.ts` | Settings from the environment. No key is among them, and a wallet key in the environment stops the server. Networks with real funds have a fixed ledger each |
+| `packages/mcp/src/responses.ts` | Keeps every paid response on disk, whole, under a name the seller has no say in |
+| `packages/mcp/src/ledgers.ts` | The ledger of each network with real funds, the reading of the others' so that the hard cap total is one total, and the lock that lets one server count it at a time |
+| `packages/mcp/src/registry.ts` | A record of each ledger with real funds and how long it was. A registered ledger that is missing or shorter than recorded means no payment |
+| `packages/mcp/src/serve.ts`, `main.ts` | The server from start to end, and the entry point that says where those ledgers are kept |
+| `packages/fetch/src/index.ts` | `openAnchor()` and `anchor.fetch(url, { maxAmount })`: the payment server's work for plain code, with no MCP in it. Test networks only |
+| `examples/demo.ts` | The end-to-end story against the mock |
+| `examples/mcp-client.ts` | A whole generic MCP client for the payment server, in the official client library: list the tools, ask a price, pay. `docs/mcp-clients.md` shows it and how to configure other clients |
+| `examples/live/seller.ts`, `examples/live/pay.ts` | The live run on Base Sepolia (see `NOTES.md`). The seller is also the one the quickstart starts |
+| `examples/live/chaos.ts` | Many live payments, each with the buyer or the seller killed at a random moment, then checked against the chain |
+| `bench/run.ts`, `bench/benchmark.ts`, `bench/schedule.ts` | `npm run bench`: both payers through one seeded fault schedule, and the two results files |
+| `bench/anchor.ts`, `bench/naive.ts` | The two payers, each a process that makes one payment. The naive one is a baseline for comparison only and no package exports it |
+| `bench/world.ts`, `bench/supervisor.ts` | The local seller with its fake facilitator and fake chain, the faults, and the supervisor that kills a payer and starts it again |
+| `bench/live.ts`, `bench/live-count.ts` | `npm run bench:live`: the same two payers on Base Sepolia against the real test facilitator, and the counting of their transfers from the chain's logs. Test network only |
+| `examples/live/new-mainnet-wallet.ts` | Makes a new wallet for the networks with real funds in `.env.mainnet` and prints only its address |
 
 ## Names and publishing
 

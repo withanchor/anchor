@@ -5836,3 +5836,137 @@ Full suite on a clean copy of the commit: 436 tests, 431 pass, 0 fail, 5 skipped
 
 Not opened or used in this task: `.env`, `.env.mainnet`, `.env.first-run`,
 any ledger outside the system temp folder, any network.
+
+## 2026-12-07 — Step 8.4 was not built, and step 9.1: the README leads with the promise
+
+**Step 8.4 stopped at its proposal**
+
+The plan says to stop and propose before building approval above a set
+amount, because it may add a state. It was written up and nothing was
+built: no file in the repository changed for it. The proposal is with the
+owner. In short:
+
+- An approval has to be something an agent with the project folder cannot
+  make. So it is a small document for one payment, signed with the rule key
+  at a terminal, checked by the engine and again by the signer, and good
+  for one use.
+- Two ways to hold the payment. A new state, `held`, between `created` and
+  `authorized`: one record from the ask to the outcome, at the price of the
+  first change to the transition table and the first case in which a
+  repeated key does something. Or no new state: the first ask ends
+  `rejected` with the command to run, and the next ask, with an approval on
+  file, is a new payment. The second is recommended. It leaves the
+  invariants word for word as they are, and it can become the first later.
+- Either way it adds fields to the rule and exports to `packages/core`,
+  which is a change to propose and not to make.
+- One thing was found that should go in first, whichever is chosen. A
+  signed rule with a field the code does not know is accepted and the field
+  is ignored. Today that is harmless. A rule that says "hold above 0.10",
+  given to a signer from before the field existed, would be obeyed without
+  the hold. A rule with an unknown field should be refused. Not done:
+  it changes what `verifyPolicy` accepts.
+
+**Step 9.1: what was done**
+
+The README had grown by one section a step, in the order the steps were
+taken, and opened with the package list. It is now in the order a reader
+needs:
+
+1. The promise, in one line: it never sends a payment twice, and it always
+   finds out what happened. Then the four things that make it so, a pointer
+   to the limits, what x402 itself offers, and the status.
+2. The benchmark.
+3. The quickstart.
+4. How the signer works.
+5. Limits.
+6. The reference: everything else, as it was.
+
+The sections that only moved were moved by a script, byte for byte. What
+changed in words:
+
+| Where | What |
+|---|---|
+| The lead | New. The first line no longer lists packages |
+| The status paragraph | It ended "No real funds have been touched", which stopped being true at step 4 and was contradicted further down the same file. It now says what was paid, under which caps, and that nothing can be paid with real funds at the moment |
+| x402 and repeated payments | New, in the lead. See below |
+| The benchmark | One paragraph added: the naive payer is not x402 at its best |
+| How the signer works | The old "The signer", with two sentences in front saying why it exists |
+| Limits | The old "What this does not do yet", every item kept, sorted under six headings. New at the front: "Where the promise stops" |
+| Cross-references | "The next section", "below" and "the table above" were true of the old order. Each now names its section |
+| Contents | A line of links after the lead |
+
+**What it says of x402**
+
+The plan is exact about this and so is the README: it does not say x402 has
+no idempotency. x402 has the payment-identifier extension, with which a
+buyer sends an identifier and a seller that supports it can recognise the
+same payment coming again. The README says three things of it. It is
+optional. It is the seller's to offer; where we noted it, for four sellers
+outside this project, none declared it. And it does not help a payer that
+lost its state: a payer killed part-way does not know which identifier it
+sent, or whether it sent anything. It also says Anchor reports whether a
+seller declares the extension and does not use it.
+
+The benchmark got the matching sentence. Its naive payer does not use the
+extension and its seller does not offer it. That would not have changed the
+rows where the payer was killed, and the README says that and no more.
+
+**Where the promise stops**
+
+Writing the promise in one line made its edges plain, and they are now the
+first part of the limits:
+
+- It is about one payment, not one purchase. The `pay` tool makes a new
+  payment each time it is called.
+- It rests on the ledger file.
+- It believes the one RPC endpoint it reads.
+- Finding out takes time: a minute and a half on the test network, 16 to 21
+  minutes on four of the six networks with real funds.
+- It is about the money, not the goods. In the benchmark the answer was
+  lost after the money moved for 115 of 200 payments, and Anchor does not
+  go back for it.
+- It holds for one adapter.
+
+**Tests**
+
+Seven new ones in `packages/cli/test/readme.test.ts`, written first. Six
+failed on the README as it was.
+
+| Test | What is checked |
+|---|---|
+| The lead | The name as agreed, the promise in the first lines and before the status, and the pointer to the limits |
+| The order | Benchmark, quickstart, signer, limits, in that order and first. Every reference section still there. No two sections with one name |
+| The benchmark tables | The rows in the README are the rows in `bench/results.md` and `bench/live-results.md`, character for character |
+| x402 | The extension is named, called optional and the seller's, and said not to help a payer that lost its state. No sentence says x402 has nothing of the kind |
+| The limits | "Where the promise stops" is first, with its six items |
+| Pointers | Every section named in quotes after "see" or "under" exists, here or in the notebook. Every link in the contents leads to a heading, and every section is in the contents |
+| The name | Not the other project's |
+
+`packages/cli/test/quickstart.test.ts` still reads the quickstart's command
+lines out of the README and runs them. They did not change.
+
+**What surprised**
+
+- The status paragraph was wrong and nobody had read it since step 4. It is
+  the paragraph most likely to be quoted.
+- The README had four places that said "the next section", "below" or
+  "the table above", and each would have pointed at the wrong thing after
+  the move. The
+  pointer test is there because that will happen again.
+- The benchmark numbers were in the README by hand. They were right. They
+  are now held to the results files by a test.
+
+Full suite on a clean copy of the commit: 443 tests, 438 pass, 0 fail, 5 skipped. Typecheck clean. No mutation run: what changed is prose, and the tests that read it were seen to fail on the old text.
+
+**Not done**
+
+- The quickstart has still not been run by a person from start to end. The
+  README says so in two places.
+- No sentence in the README was checked against x402's own text of the
+  extension. What it says is what the plan says and what the official SDK
+  was seen to send (the 2026-12-05 notes).
+- The reference half was not rewritten. It is long, and some of it is the
+  notebook's material more than a README's.
+
+Not opened or used in this task: `.env`, `.env.mainnet`, `.env.first-run`,
+any ledger, any network.
