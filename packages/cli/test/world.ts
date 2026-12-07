@@ -13,6 +13,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runSigner } from '@withanchor/signer';
+import { fetchOnNewConnection } from '@withanchor/x402';
 import { FakeChain, FakeFacilitator, startSeller, type Seller } from '@withanchor/x402/testing';
 import type { CliIo } from '../src/index.ts';
 
@@ -112,9 +113,11 @@ export async function makeWorld(routes: Routes, sellerAt?: string): Promise<Worl
       // Short, for the tests in which the seller is made to hang.
       httpTimeoutMs: 2000,
       submitTimeoutMs: 1500,
+      // Only the address is changed here. The seller is reached as it is by default: a new
+      // connection for every request, never a pooled one the seller may be closing.
       fetch: (input, init) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-        return fetch(sellerAt !== undefined && url.startsWith(sellerAt) ? shop.origin + url.slice(sellerAt.length) : url, init);
+        return fetchOnNewConnection(sellerAt !== undefined && url.startsWith(sellerAt) ? shop.origin + url.slice(sellerAt.length) : url, init);
       },
     },
   };

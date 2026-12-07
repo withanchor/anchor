@@ -27,6 +27,7 @@
 import { createHash } from 'node:crypto';
 import { getAddress } from 'viem';
 import type { DeliveryRecord, ProviderAdapter, ProviderCapabilities, RecoveryContext, SignedApproval, StatusResult, SubmitRequest, SubmitResult } from '@withanchor/core';
+import { fetchOnNewConnection } from './connection.ts';
 import { networkWithId, UnknownNetwork, type X402Network } from './networks.ts';
 import { isObject, quoted, same } from './text.ts';
 
@@ -157,6 +158,7 @@ export interface QuoteOptions {
   network: string;
   /** Token contract to pay in on that network. */
   asset: string;
+  /** How the seller is reached. Default: `fetchOnNewConnection`, a new connection for every request. */
   fetch?: typeof fetch;
   /** Give up on the seller after this long. Default 30 seconds. */
   httpTimeoutMs?: number;
@@ -172,6 +174,7 @@ export interface X402Options {
   network: string;
   /** That network's token contract, as listed. Any other is refused too. */
   asset: Hex;
+  /** How the seller is reached. Default: `fetchOnNewConnection`, a new connection for every request. */
   fetch?: typeof fetch;
   /**
    * Longest an authorisation may stay valid, in seconds. Default 60. A shorter
@@ -304,7 +307,7 @@ export async function quote(url: string, options: QuoteOptions): Promise<Quote> 
   const read = await readRequirements(url, {
     network: options.network,
     asset: options.asset,
-    fetch: options.fetch ?? fetch,
+    fetch: options.fetch ?? fetchOnNewConnection,
     httpTimeoutMs: options.httpTimeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS,
   });
   if (!read.ok) {
@@ -393,7 +396,7 @@ export class X402Adapter implements ProviderAdapter {
     this.network = network;
     this.chainId = network.chainId;
     this.asset = network.token.address;
-    this.fetch = options.fetch ?? fetch;
+    this.fetch = options.fetch ?? fetchOnNewConnection;
     this.maxValiditySeconds = options.maxValiditySeconds ?? DEFAULT_MAX_VALIDITY_SECONDS;
     if (!Number.isInteger(this.maxValiditySeconds) || this.maxValiditySeconds <= 0) {
       throw new Error(`maxValiditySeconds must be a whole number of seconds above zero, got ${options.maxValiditySeconds}`);

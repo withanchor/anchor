@@ -536,7 +536,10 @@ recovery.
 `npm run policy --`, `npm run signer --` and `npm run ledger --`.
 
 `@withanchor/core` has no runtime dependencies. `@withanchor/x402` depends on
-`viem` for signing and chain reads. The official x402 and Express packages are
+`viem` for signing and chain reads, and on `undici` to reach a seller on a new
+connection for every request: a pooled connection the seller is closing at
+that moment would lose a paid request's answer, and leave its payment
+`unknown` for minutes. The official x402 and Express packages are
 dev dependencies, used by the tests and the local seller.
 
 ## What `anchor init` makes
@@ -1338,6 +1341,7 @@ anything is signed.
 | `packages/x402/src/x402.ts` | x402 v2 adapter: `exact` scheme, EVM, EIP-3009. Also `quote(url)`, which reads a price and signs nothing |
 | `packages/x402/src/find.ts` | `find()`: lists payable services from a Bazaar discovery endpoint, filtered by network and maximum price. Signs nothing |
 | `packages/x402/src/networks.ts` | The networks the adapter pays on: chain ID, token contract and its signing domain, public endpoint. A fixed list |
+| `packages/x402/src/connection.ts` | `fetchOnNewConnection`: how a seller is reached by default, on a connection that carries one request and is then closed. Nothing is retried |
 | `packages/x402/src/chain.ts` | Reads nonce state and block time over JSON-RPC, after checking the endpoint is the right chain. At the finalised block where funds are real |
 | `packages/cli/src/policy.ts` | `policy create`, `policy seal-key` and `policy show`. With `approve.ts`, the only code that opens the sealed signing key, and only with a passphrase typed at a terminal |
 | `packages/cli/src/ledger.ts` | `ledger check <file>`: the command around `checkLedger` |

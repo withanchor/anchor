@@ -56,12 +56,12 @@ import {
   signerLink,
   type PayAnswer,
 } from '@withanchor/mcp';
-import { chainReaderFor, type ChainReader } from '@withanchor/x402';
+import { chainReaderFor, fetchOnNewConnection, type ChainReader } from '@withanchor/x402';
 
 export interface AnchorOptions {
   /** The settings: the ones the payment server reads (see its `config.ts`). Default: this process's environment. */
   env?: Record<string, string | undefined>;
-  /** How the seller is reached. Default: the global `fetch`. */
+  /** How the seller is reached. Default: `fetchOnNewConnection` from `@withanchor/x402`, a new connection for every request. */
   fetch?: typeof fetch;
   /** How the chain is read, for recovery. Default: the network's RPC endpoint. */
   chain?: ChainReader;
@@ -220,7 +220,7 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
     throw new ConfigError(`on ${network.name} funds are real, and real funds are paid by the payment server only. This wrapper pays on a test network`);
   }
   const log = options.log ?? (() => {});
-  const doFetch = options.fetch ?? fetch;
+  const doFetch = options.fetch ?? fetchOnNewConnection;
   const httpTimeoutMs = options.httpTimeoutMs ?? 30_000;
   // Beside the ledger, wherever this process was started.
   const responsesDir = join(dirname(resolve(config.ledgerPath)), RESPONSES_FOLDER);
