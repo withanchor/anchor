@@ -157,11 +157,12 @@ and counts both columns; it has not been run since.
 
 ## Quickstart
 
-One payment on a test network, from a fresh clone, with no real funds. It
-takes three terminals, all in the cloned folder. Run the commands there and
-nowhere else: the packages are not published yet, so outside this folder
-`npx @withanchor/cli` finds nothing to run. The command is `withanchor`, not
-`anchor`: that name on npm belongs to an unrelated package.
+One payment on a test network, with no real funds. It takes three terminals,
+all in one folder: a fresh clone of this repository, where `npm install`
+comes first, or an empty folder of your own, where `npx @withanchor/cli`
+fetches the published packages and `npm install` is not needed. The command
+is `withanchor`, not `anchor`: that name on npm belongs to an unrelated
+package.
 
 ```bash
 npm install

@@ -68,24 +68,37 @@ function quickstartLines(): string[] {
   return lines;
 }
 
-export async function installCheck(): Promise<void> {
+/**
+ * `origin: 'registry'` (`npm run install-check -- --registry`) skips the build
+ * and installs this version of the six packages from the npm registry
+ * instead: the check after publishing, of what anyone would get.
+ */
+export async function installCheck(origin: 'tarballs' | 'registry' = 'tarballs'): Promise<void> {
   const top = mkdtempSync(join(tmpdir(), 'anchor-install-check-'));
   assert.ok(!isInside(REPO, top), 'the check folder is outside the repository');
 
-  // 1. Build and pack.
-  const built = build(undefined, log);
-  const tarballs = join(top, 'tarballs');
-  mkdirSync(tarballs);
-  for (const name of RELEASED) npm(['pack', '--silent', '--pack-destination', JSON.stringify(tarballs)], built[name]!);
-  const packed = readdirSync(tarballs).sort();
-  log(`packed ${packed.join(', ')}`);
-  assert.equal(packed.length, RELEASED.length);
+  // 1. Build and pack, or name the published versions.
+  let specs: string[];
+  if (origin === 'registry') {
+    const { version } = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8')) as { version: string };
+    specs = RELEASED.map((name) => `@withanchor/${name}@${version}`);
+    log(`installing from the npm registry: ${specs.join(', ')}`);
+  } else {
+    const built = build(undefined, log);
+    const tarballs = join(top, 'tarballs');
+    mkdirSync(tarballs);
+    for (const name of RELEASED) npm(['pack', '--silent', '--pack-destination', JSON.stringify(tarballs)], built[name]!);
+    const packed = readdirSync(tarballs).sort();
+    log(`packed ${packed.join(', ')}`);
+    assert.equal(packed.length, RELEASED.length);
+    specs = packed.map((file) => JSON.stringify(join(tarballs, file)));
+  }
 
   // 2. Install them in an empty folder.
   const project = join(top, 'project');
   mkdirSync(project);
   writeFileSync(join(project, 'package.json'), `${JSON.stringify({ name: 'install-check', private: true, type: 'module' }, null, 2)}\n`);
-  npm(['install', '--no-save', ...packed.map((file) => JSON.stringify(join(tarballs, file)))], project);
+  npm(['install', '--no-save', ...specs], project);
   const installed = join(project, 'node_modules', '@withanchor');
   assert.deepEqual(readdirSync(installed).sort(), [...RELEASED].sort());
   for (const name of RELEASED) assert.ok(!existsSync(join(installed, name, 'src')), `${name}: no TypeScript source was installed`);
@@ -202,4 +215,4 @@ export async function installCheck(): Promise<void> {
   log(`passed, on ${process.platform} with Node ${process.version}`);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) await installCheck();
+if (process.argv[1] === fileURLToPath(import.meta.url)) await installCheck(process.argv.includes('--registry') ? 'registry' : 'tarballs');
