@@ -170,7 +170,10 @@ test('step 5: a rule for that seller, signed with the rule key from step 1, and 
   const [settings] = blocks(step(5), 'bash').filter((block) => block.includes('ANCHOR_NETWORK='));
   assert.ok(settings);
   const filled = settings.replaceAll('/whole/path/to/project', project.replaceAll('\\', '/'));
-  writeFileSync(join(project, '.env.mainnet'), filled);
+  // Named for its network, like its ledger. `.env.mainnet` is the old file that held a wallet key, before the signer: the guide never names a file of its own so.
+  assert.match(GUIDE, /settings file of its own, `\.env\.base-mainnet`/);
+  assert.doesNotMatch(GUIDE, /\.env\.mainnet/);
+  writeFileSync(join(project, '.env.base-mainnet'), filled);
   const config = loadConfig(parseEnv(filled), home);
   assert.equal(config.network.name, 'base-mainnet');
   assert.equal(config.ledgerPath, join(home, 'base-mainnet.ledger.jsonl'));

@@ -127,7 +127,7 @@ rule key       ...
 The `rule key` must be the one from steps 1 and 3: the signer obeys rules
 signed by that key and no other.
 
-Then give the payment server a settings file of its own, `.env.mainnet` in
+Then give the payment server a settings file of its own, `.env.base-mainnet` in
 the project. It holds paths and no key:
 
 ```bash
@@ -149,11 +149,11 @@ elsewhere).
 
 Start the payment server from an MCP client: an agent tool
 ([agents/](agents/README.md)) with the entry `npx @withanchor/cli mcp install
-<tool> --env .env.mainnet` writes, or, in a copy of this repository, the
+<tool> --env .env.base-mainnet` writes, or, in a copy of this repository, the
 example client:
 
 ```bash
-node examples/mcp-client.ts /whole/path/to/project/.env.mainnet https://seller.example/report 0.01
+node examples/mcp-client.ts /whole/path/to/project/.env.base-mainnet https://seller.example/report 0.01
 ```
 
 The answer of `pay` has a `state`:
