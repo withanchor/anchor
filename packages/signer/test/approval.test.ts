@@ -102,7 +102,7 @@ const policy = (over: Partial<Policy> = {}): Policy => ({
 const rule = (w: World, over: Partial<Policy> = {}): SignedPolicy => signPolicy(policy(over), w.developer.privateKey);
 
 /** An approval of 0.03 to the recipient, given now, as `anchor approve` would write it. */
-const approval = (w: World, over: Partial<Approval> = {}, key: KeyObject = w.developer.privateKey): SignedApproval =>
+const approval = (w: World, over: Partial<Approval> = {}, key: KeyObject = w.developer.privateKey, now = Date.now()): SignedApproval =>
   signApproval(
     {
       id: `apr_${randomUUID()}`,
@@ -113,8 +113,9 @@ const approval = (w: World, over: Partial<Approval> = {}, key: KeyObject = w.dev
       destination: recipient,
       amount: '30000',
       asset: 'USDC',
-      approvedAt: new Date(Date.now() - 1000).toISOString(),
-      expiresAt: new Date(Date.now() + 899_000).toISOString(),
+      // One reading of the clock for both: two could differ by a millisecond, and 900 001 ms is more than the rule allows.
+      approvedAt: new Date(now - 1000).toISOString(),
+      expiresAt: new Date(now + 899_000).toISOString(),
       ...over,
     },
     key,

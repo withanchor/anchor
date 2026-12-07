@@ -1545,7 +1545,7 @@ test('the real process binds its ledger to the network, and refuses a ledger tha
 // ---------------------------------------------------------------------------
 
 /** A person's yes to one payment, as `anchor approve` writes it: signed with the key the rule is signed with. */
-const approvalOf = (over: Partial<Approval> = {}, key: KeyObject = developer.privateKey): SignedApproval =>
+const approvalOf = (over: Partial<Approval> = {}, key: KeyObject = developer.privateKey, now = Date.now()): SignedApproval =>
   signApproval(
     {
       id: `apr_${randomUUID()}`,
@@ -1556,8 +1556,9 @@ const approvalOf = (over: Partial<Approval> = {}, key: KeyObject = developer.pri
       destination: seller,
       amount: '10000',
       asset: 'USDC',
-      approvedAt: new Date(Date.now() - 1000).toISOString(),
-      expiresAt: new Date(Date.now() + 899_000).toISOString(),
+      // One reading of the clock for both: two could differ by a millisecond, and 900 001 ms is more than the rule allows.
+      approvedAt: new Date(now - 1000).toISOString(),
+      expiresAt: new Date(now + 899_000).toISOString(),
       ...over,
     },
     key,
