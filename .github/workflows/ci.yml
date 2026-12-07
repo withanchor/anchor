@@ -1,0 +1,46 @@
+# Checks run on every push and pull request.
+#
+# No secret is used, no wallet key exists here, and nothing runs on a network
+# with real funds. The tests are offline; the install check and `npm ci` reach
+# the npm registry and nothing else.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: ${{ matrix.os }}, Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        # The oldest Node the packages support, and the current one.
+        node: ['22.18.0', 'current']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Tests (includes the quickstart test and the pack test)
+        run: npm test
+      - name: Build the packages as JavaScript
+        run: npm run build
+      - name: Tests against the built JavaScript
+        run: npm run test:dist
+      - name: Offline benchmark, seed 1; fails if Anchor shows any duplicate
+        run: npm run bench -- --seed 1 --out "${{ runner.temp }}/bench"
+      - name: Install the tarballs outside the repository and run the quickstart
+        run: npm run install-check
