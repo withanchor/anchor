@@ -43,7 +43,7 @@ changes nothing. It exits 0 only when the file is clean; 1 means something is
 wrong with the file, and 3 means the file is sound and payments in it need
 recovery.
 
-`npx anchor` is the command line: `init`, `policy`, `signer` and `ledger`.
+`npx anchor` is the command line: `init`, `policy`, `signer`, `fetch` and `ledger`.
 `npm run anchor --` is the same thing, and so are the older
 `npm run policy --`, `npm run signer --` and `npm run ledger --`.
 
@@ -51,15 +51,90 @@ recovery.
 `viem` for signing and chain reads. The official x402 and Express packages are
 dev dependencies, used by the tests and the local seller.
 
-## Set up a project
+## Quickstart
+
+One payment on a test network, from a fresh clone, with no real funds. It
+takes three terminals, all in the cloned folder. Run the commands there and
+nowhere else: the packages are not published, and outside this folder
+`npx anchor` would fetch an unrelated package of the same name from npm.
 
 ```bash
+npm install
 npx anchor init
 ```
 
-Run it at a terminal, in the folder your agent works in. It makes what a
-first payment on a test network needs, and replaces nothing that is already
-there:
+`anchor init` makes a test wallet and a key for signing rules, each sealed
+under a passphrase you type, and writes the settings to `.env`. It prints the
+wallet's address. Put test USDC on Base Sepolia in that address at
+`https://faucet.circle.com` (choose Base Sepolia; the wallet needs no ETH).
+
+Then sign a rule: what may be paid, to whom, and until when. Amounts are in
+the token's smallest unit, so this one allows 0.01 USDC a payment and 0.05 in
+all, for one day, to the address the local seller below is paid at. It asks
+for the rule passphrase.
+
+```bash
+npx anchor policy create --asset USDC --max-per-payment 10000 --max-total 50000 --destination 0x000000000000000000000000000000000000dEaD --expires-in 1d
+```
+
+In a second terminal, start the signer and leave it running. It asks for the
+wallet passphrase. It holds the wallet key; nothing else does.
+
+```bash
+npx anchor signer
+```
+
+In a third, start a seller: a paid URL on localhost, built with the official
+x402 seller SDK. It settles through the public test facilitator at x402.org,
+so it needs network access.
+
+```bash
+npm run seller
+```
+
+Back in the first terminal, pay for the URL:
+
+```bash
+npx anchor fetch http://localhost:4021/report --max 0.01
+```
+
+The report is printed. Standard error says what was paid, to whom, and where
+the whole response is kept. The 0.01 test USDC goes to an address nobody
+holds the key to, which is where this seller is paid unless `PAY_TO` says
+otherwise.
+
+What happened, in order: the price was read from the seller; the rule was
+checked; the payment was written to the ledger before anything was signed;
+the signer checked the rule again for itself, counted the signature and gave
+it; the seller settled; the response was written to `.anchor/responses/`;
+and before the command ended, the chain was asked whether the transfer is
+there. The ledger says so:
+
+```bash
+npx anchor ledger check anchor.ledger.jsonl
+```
+
+To have an agent make the payment, connect an MCP client to the payment
+server with the same `.env`: `docs/mcp-clients.md` has the configuration. To
+pay from your own code, see "From plain code" below.
+
+`packages/cli/test/quickstart.test.ts` reads the command lines above out of
+this file and runs them, in order, in a clean temporary folder, through to
+one payment. In that test the passphrases are typed by the test, the seller
+is a local one with a fake facilitator and a fake chain behind it, and
+`npm install` and `npm run seller` are not run. The lines as a person runs
+them, against the real test facilitator, have not been run from start to end
+yet.
+
+If `.env` is already there and holds a test wallet's key for the older
+example scripts (see "First live run"), give the quickstart a settings file
+of its own: `npx anchor init --env .env.server`, and add `--env .env.server`
+to `anchor fetch`.
+
+## What `anchor init` makes
+
+Run it at a terminal, in the cloned folder. It makes what a first payment on
+a test network needs, and replaces nothing that is already there:
 
 | What | Where | What it is |
 |---|---|---|
@@ -186,7 +261,8 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 | `packages/cli/src/policy.ts` | `policy create`, `policy seal-key` and `policy show`. The only code that opens the sealed signing key, and only with a passphrase typed at a terminal |
 | `packages/cli/src/ledger.ts` | `ledger check <file>`: the command around `checkLedger` |
 | `packages/cli/src/init.ts` | `anchor init`: a test wallet and a rule key through the signer's own command, an env file for the payment server with no key in it, and the ignore lines. Replaces nothing |
-| `packages/cli/src/cli.ts`, `signer-process.ts`, `main.ts` | The `anchor` command: `init`, `policy`, `signer`, `ledger`. `anchor signer` starts the signer as a process of its own |
+| `packages/cli/src/fetch.ts` | `anchor fetch <url> --max <amount>`: `@withanchor/fetch` at a command line. The content to standard output, what was paid to standard error, and an exit code that says whether money moved |
+| `packages/cli/src/cli.ts`, `signer-process.ts`, `main.ts` | The `anchor` command: `init`, `policy`, `signer`, `fetch`, `ledger`. `anchor signer` starts the signer as a process of its own |
 | `packages/signer/src/seal.ts`, `keystore.ts` | A secret sealed under a passphrase (scrypt, AES-256-GCM). The wallet keystore, which holds the wallet key and, under the same seal, the public key rules must be signed by. The sealed rule key |
 | `packages/signer/src/journal.ts` | The signer's own count: one authenticated line for each signature given, on disk before the signature is made |
 | `packages/signer/src/decide.ts` | Whether an authorisation may be signed: the pinned key, the rule, the hard caps and the totals, through the engine's own three checks. Signs nothing |
@@ -204,7 +280,7 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 | `packages/fetch/src/index.ts` | `openAnchor()` and `anchor.fetch(url, { maxAmount })`: the payment server's work for plain code, with no MCP in it. Test networks only |
 | `examples/demo.ts` | The end-to-end story against the mock |
 | `examples/mcp-client.ts` | A whole generic MCP client for the payment server, in the official client library: list the tools, ask a price, pay. `docs/mcp-clients.md` shows it and how to configure other clients |
-| `examples/live/seller.ts`, `examples/live/pay.ts` | The live run on Base Sepolia (see `NOTES.md`) |
+| `examples/live/seller.ts`, `examples/live/pay.ts` | The live run on Base Sepolia (see `NOTES.md`). The seller is also the one the quickstart starts |
 | `examples/live/chaos.ts` | Many live payments, each with the buyer or the seller killed at a random moment, then checked against the chain |
 | `bench/run.ts`, `bench/benchmark.ts`, `bench/schedule.ts` | `npm run bench`: both payers through one seeded fault schedule, and the two results files |
 | `bench/anchor.ts`, `bench/naive.ts` | The two payers, each a process that makes one payment. The naive one is a baseline for comparison only and no package exports it |

@@ -6,7 +6,11 @@
  * same middleware is exercised in packages/x402/test/x402.test.ts with a fake
  * facilitator; this file only swaps in the real one.
  *
- * Run:  npm run seller      (needs PAY_TO in .env)
+ * Run:  npm run seller
+ *
+ * PAY_TO in .env is the address that receives the test USDC. Left out, it is
+ * an address nobody holds the key to, which is the one the quickstart's rule
+ * names.
  */
 import { writeSync } from 'node:fs';
 import { HTTPFacilitatorClient, x402ResourceServer } from '@x402/core/server';
@@ -15,9 +19,12 @@ import { paymentMiddleware } from '@x402/express';
 import express from 'express';
 
 const NETWORK = 'eip155:84532'; // Base Sepolia
-const payTo = process.env.PAY_TO;
-if (!payTo) throw new Error('Set PAY_TO in .env to the address that should receive the test USDC');
-const port = Number(process.env.SELLER_PORT ?? 4021);
+/** Where the test USDC goes when PAY_TO is not set. Nobody holds the key to it. */
+const DEFAULT_PAY_TO = '0x000000000000000000000000000000000000dEaD';
+const DEFAULT_PORT = 4021;
+const payTo = process.env.PAY_TO || DEFAULT_PAY_TO;
+if (!/^0x[0-9a-fA-F]{40}$/.test(payTo)) throw new Error('PAY_TO in .env is not an address: 0x and 40 hex digits');
+const port = Number(process.env.SELLER_PORT ?? DEFAULT_PORT);
 
 // Print what the facilitator answers to every verify and settle call: when the
 // call started, the HTTP status, how long it took, and the whole body. An HTTP

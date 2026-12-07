@@ -1,0 +1,154 @@
+/**
+ * `anchor fetch <url> --max <amount>`: get a URL, and pay for it under the
+ * signed rule if it asks to be paid.
+ *
+ *   anchor fetch http://localhost:4021/report --max 0.01
+ *
+ * It is `@withanchor/fetch` at a command line. It reads the settings file
+ * `anchor init` wrote (`.env`, or the one named with `--env`), loads the
+ * signed rule those settings point at, and asks the separate signer for the
+ * signature. It holds no key, and it pays on a test network only.
+ *
+ *   standard output   the content, when it is text, and nothing else
+ *   standard error    what was paid, to whom, and where the response is kept
+ *
+ *   exit 0   the content is here
+ *   exit 1   it is not, and nothing was paid
+ *   exit 2   the command or the settings could not be used
+ *   exit 3   it is not here, and the money moved or may have: do not pay again
+ */
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { parseEnv } from 'node:util';
+import { ConfigError, openAnchor, PaymentError, PolicyNotUsable, type Anchor, type AnchorOptions, type PaidResponse } from '@withanchor/fetch';
+import type { Io } from './policy.ts';
+
+export interface FetchIo extends Io {
+  /** The environment. As with Node's `--env-file`, what is set here wins over the settings file. */
+  env: Record<string, string | undefined>;
+  /** The folder the command was run in. */
+  cwd: string;
+  /** For tests: how the seller and the chain are reached, and how long to wait. Left out, the network. */
+  reach?: Pick<AnchorOptions, 'fetch' | 'chain' | 'httpTimeoutMs' | 'submitTimeoutMs'>;
+}
+
+const USAGE = `usage: anchor fetch <url> --max <amount> [--key <idempotency key>] [--env <settings file>]
+
+  --max   the most to pay, in whole tokens, such as 0.01
+  --key   one key is one payment: run again with the same key and URL and
+          nothing is paid again; what the first run bought is printed
+  --env   the settings file "anchor init" wrote. Default: .env
+
+The content goes to standard output when it is text. What was paid goes to
+standard error. Exit 0: the content is here. 1: it is not, and nothing was
+paid. 3: it is not, and the money moved or may have; do not pay again.`;
+
+class Usage extends Error {}
+
+const TEXT = /^text\/|[/+](json|xml)\b|^application\/(javascript|x-www-form-urlencoded)\b/i;
+
+/** Print the body when it is text. Returns what to say when it is not. */
+async function print(response: PaidResponse, io: Io): Promise<string | undefined> {
+  const type = response.headers.get('content-type') ?? '';
+  if (!TEXT.test(type)) {
+    const bytes = (await response.arrayBuffer()).byteLength;
+    return `the response is ${type.slice(0, 80) || 'of no stated type'}, ${bytes} bytes: not printed`;
+  }
+  const text = await response.text();
+  // One line break at the end is the terminal's, not the content's.
+  io.out(text.endsWith('\n') ? text.slice(0, -1) : text);
+  return undefined;
+}
+
+/** Run `anchor fetch ...`. Returns the exit code. */
+export async function runFetch(args: string[], io: FetchIo): Promise<number> {
+  let url: string;
+  let max: string;
+  let key: string | undefined;
+  let envPath: string;
+  try {
+    const positional: string[] = [];
+    const options = new Map<string, string>();
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i]!;
+      if (!arg.startsWith('--')) {
+        positional.push(arg);
+        continue;
+      }
+      const equals = arg.indexOf('=');
+      const name = equals < 0 ? arg : arg.slice(0, equals);
+      if (name !== '--max' && name !== '--key' && name !== '--env') throw new Usage(`unknown option ${name.slice(0, 30)}`);
+      const value = equals < 0 ? args[++i] : arg.slice(equals + 1);
+      if (value === undefined || value === '') throw new Usage(`${name} needs a value`);
+      options.set(name, value);
+    }
+    if (positional.length === 0) throw new Usage('missing the URL');
+    if (positional.length > 1) throw new Usage(`one URL at a time, got ${positional.length}`);
+    if (!options.has('--max')) throw new Usage('missing --max, the most to pay');
+    url = positional[0]!;
+    max = options.get('--max')!;
+    key = options.get('--key');
+    envPath = resolve(io.cwd, options.get('--env') ?? '.env');
+  } catch (error) {
+    if (!(error instanceof Usage)) throw error;
+    io.err(`fetch: ${error.message}`);
+    io.err(USAGE);
+    return 2;
+  }
+
+  if (!existsSync(envPath)) {
+    io.err(`fetch: ${envPath} is not there. Run "anchor init" in this folder first, or name the settings file with --env`);
+    return 2;
+  }
+  // The settings, as `node --env-file` would give them: the environment wins over the file.
+  const settings: Record<string, string | undefined> = { ...parseEnv(readFileSync(envPath, 'utf8')) };
+  for (const [name, value] of Object.entries(io.env)) if (value !== undefined) settings[name] = value;
+
+  let anchor: Anchor;
+  try {
+    anchor = await openAnchor({ env: settings, ...io.reach });
+  } catch (error) {
+    if (!(error instanceof ConfigError) && !(error instanceof PolicyNotUsable)) throw error;
+    io.err(`fetch: ${error.message}`);
+    if (error instanceof PolicyNotUsable) io.err('       Sign a rule with "anchor policy create" (run "anchor policy" for its options).');
+    return 2;
+  }
+
+  try {
+    const response = await anchor.fetch(url, { maxAmount: max, ...(key === undefined ? {} : { idempotencyKey: key }) });
+    const paid = response.payment;
+    const unprinted = await print(response, io);
+    if (unprinted) io.err(`fetch: ${unprinted}`);
+    if (!paid) {
+      io.err('fetch: the URL asked for no payment. Nothing was paid');
+      if (response.ok) return 0;
+      io.err(`fetch: the URL answered ${response.status}`);
+      return 1;
+    }
+    const what = `${paid.price} ${paid.asset} to ${paid.payTo}`;
+    io.err(paid.replayed ? `fetch: already paid with this key: ${what}. Nothing was paid now` : `fetch: paid ${what}`);
+    io.err(`       payment ${paid.reference} (${paid.state})${paid.providerReference ? `, transaction ${paid.providerReference}` : ''}`);
+    if (paid.file) io.err(`       the response is kept in ${paid.file}`);
+    return 0;
+  } catch (error) {
+    if (error instanceof PaymentError) {
+      io.err(`fetch: ${error.message}`);
+      if (error.reference) io.err(`       payment ${error.reference} (${error.state})`);
+      if (error.file) io.err(`       what arrived is kept in ${error.file}`);
+      return error.paid ? 3 : 1;
+    }
+    // What `anchor.fetch` says of its own input.
+    if (error instanceof TypeError && error.message.startsWith('anchor.fetch: ')) {
+      io.err(`fetch: ${error.message.slice('anchor.fetch: '.length)}`);
+      io.err(USAGE);
+      return 2;
+    }
+    // The URL could not be reached to be asked. Nothing was paid: payment starts after its answer.
+    const cause = error instanceof Error ? ((error.cause as Error | undefined)?.message ?? error.message) : String(error);
+    io.err(`fetch: could not get an answer from the URL (${cause.slice(0, 200)}). Nothing was paid`);
+    return 1;
+  } finally {
+    // One more look at the chain for what this run paid, then let go of the ledger.
+    await anchor.close();
+  }
+}

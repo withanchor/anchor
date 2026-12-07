@@ -10,6 +10,7 @@
   "bin": { "anchor": "./src/main.ts" },
   "dependencies": {
     "@withanchor/core": "0.0.1",
+    "@withanchor/fetch": "0.0.1",
     "@withanchor/signer": "0.0.1"
   }
 }

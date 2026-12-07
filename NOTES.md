@@ -5423,3 +5423,160 @@ skipped. Typecheck clean.
 Not opened or used in this task: `.env.mainnet`, `.env.first-run`, any
 ledger outside the system temp folder, any network, the default signer
 port, and the state folder of whoever ran the tests.
+
+## 2026-12-07 — Step 7.4: the quickstart, and the test that runs it
+
+**What was built**
+
+- `README.md`, "Quickstart": seven command lines from a fresh clone to one
+  payment on Base Sepolia. `npm install`, `anchor init`, `anchor policy
+  create`, `anchor signer`, `npm run seller`, `anchor fetch`, `anchor ledger
+  check`.
+- `packages/cli/test/quickstart.test.ts`: reads those lines out of the
+  README and runs them, in order, in a clean temporary folder, through to
+  one payment. A line the test does not know fails it.
+- `anchor fetch <url> --max <amount>` (`packages/cli/src/fetch.ts`): the
+  wrapper from 7.3 at a command line. The quickstart needed a command that
+  pays, and there was none that used the signer. The content goes to
+  standard output, what was paid to standard error. Exit 0: the content is
+  here. 1: it is not, and nothing was paid. 2: the command or the settings
+  could not be used. 3: it is not here and the money moved or may have.
+- `examples/live/seller.ts`: `PAY_TO` now has a default, an address nobody
+  holds the key to, so that the seller starts in a fresh clone and the
+  quickstart's rule can name its recipient as a literal.
+- `anchor init` now ends by naming `anchor fetch` as the fourth step.
+
+**What the test runs, and what stands in**
+
+"Exactly as written" is true of the text of each command and its arguments.
+It is not true of the world around them, because a test has no terminal, no
+faucet and no network:
+
+| In the quickstart | In the test |
+|---|---|
+| `npx anchor <args>` | `runCli(<args>)` in the test's process: the function the command's entry point calls with the same arguments. A second test checks that the entry point is what `npx anchor` runs and that it does call it |
+| The person typing two passphrases | Passphrases made up for the run |
+| `npx anchor signer`, left running in a terminal | The signer's own start, in the test's process, on a port of its own. The default port may belong to a real signer on the machine |
+| The faucet | Nothing. The fake chain does not look at balances |
+| `npm run seller` | Not run. A local seller with the same route, price, port and recipient, read out of the seller script's source, with a fake facilitator and a fake chain |
+| `npm install` | Not run. The tests run in a tree that is installed |
+
+So the test shows that the commands, with the files and defaults each leaves
+for the next, add up to one payment: the settings `init` writes point at the
+rule `policy create` writes by default, at the ledger `ledger check` is told
+to read, and at a signer that obeys that rule. That is what a quickstart
+usually gets wrong. It does not show the real facilitator, the real chain or
+the faucet.
+
+**Checked by hand**
+
+- A fresh copy of the last commit, `npm ci`, then `npx anchor`: the command
+  is there and prints its usage. In 7.1 `npm install` in the working folder
+  had not linked it, and I had not known whether a clone would. It does.
+- `npx anchor fetch` as a real process, for its usage and for a settings
+  file that is not there.
+
+**Not done: the quickstart has not been run by a person**
+
+The lines as a person runs them, with a funded test wallet, the real
+signer in a terminal and the public test facilitator, have not been run from
+start to end. Step 6.5 is the same run and is still open: it needs a person
+at a terminal. The README says so under the quickstart.
+
+**Tests**
+
+Four in `quickstart.test.ts`: the quickstart names every step in an order
+that can work, and holds no line that needs a shell to read it or that the
+test does not know; the commands not run are the ones the repository has,
+and the URL is the local seller's; run as written, the commands end in one
+payment, one transfer, one settlement, one ledger entry, `completed`; what
+they left behind is what the quickstart says, with no passphrase or private
+key in the project or in anything printed.
+
+Ten in `fetch.test.ts` for the command: its input is checked before
+anything is asked; no settings file, a wallet key in the settings, a
+real-funds network; no signer; a paid URL; a price above `--max`, another
+recipient, more than the rule; a free URL and an error status; the same
+`--key` twice, and a kept response that is gone; content that is not text;
+an outcome that is not known.
+
+These were written before the command and before the README section, and
+were seen failing first.
+
+**Mutations**
+
+| Defence removed | Caught | Tests that failed |
+|---|---|---|
+| The README's URL names another port than the seller listens on | yes | 3 of 15 |
+| The README's URL names a path the seller does not sell | yes | 2 of 15 |
+| The README's maximum is below the seller's price | yes | 2 of 15 |
+| The README's rule names another recipient than the seller's | yes | 2 of 15 |
+| The README's rule allows less a payment than the seller's price | yes | 2 of 15 |
+| The README's rule leaves out an option the command needs | yes | 2 of 15 |
+| The README does not start the signer | yes | 3 of 15 |
+| The README misspells a command | yes | 2 of 15 |
+| The README has a command the test does not know | yes | 3 of 15 |
+| The README checks a ledger file the settings do not name | yes | 1 of 15 |
+| The seller's default port moves | yes | 3 of 15 |
+| The seller's default recipient changes | yes | 2 of 15 |
+| The seller's price for the report goes up | yes | 2 of 15 |
+| Policy create writes the rule somewhere the settings do not point | yes | 10 of 15 |
+| Init names another ledger in the settings than the one it says | yes | 1 of 15 |
+| The fetch command is not wired in | yes | 11 of 15 |
+| Money that moved without content is exit code 1, as if nothing was paid | yes | 2 of 15 |
+| Content that is not text is printed to the terminal | yes | 1 of 15 |
+| An error status from a free URL is exit code 0 | yes | 1 of 15 |
+| A missing settings file is not noticed | yes | 1 of 15 |
+| Settings that cannot be used are a crash, not a message | yes | 1 of 15 |
+| The key is not passed on, so the same --key pays again | yes | 3 of 15 |
+| The command ends without asking the chain | yes | 1 of 15 |
+| A missing --max is not checked by the command | yes | 1 of 15 |
+| Two URLs are taken, and the second is dropped | yes | 1 of 15 |
+| What was paid is not said | yes | 3 of 15 |
+
+Two of these were not caught by the tests as first written: the command ending
+without asking the chain, and a missing `--max` not being checked by the
+command itself. In the first the payment was confirmed in the background
+anyway, so the test saw `completed` either way; the test now holds the chain
+back and checks that the command waits for it. In the second the wrapper
+refused the same input a moment later with another message; the test now
+reads the message. The table is the run after both were added.
+
+One line of the command was left out of this on purpose: the one that lets
+the environment win over the settings file. The tests rely on it to point
+the command at their own signer. With it removed the command would ask the
+default signer port, which may be a real signer on this machine.
+
+Full suite on a clean copy of the commit: 420 tests, 416 pass, 0 fail, 4
+skipped, before the one test above was added. The file it is in was then
+run again in the copy: 11 of 11. Typecheck clean.
+
+**What surprised me**
+
+- **Outside the clone, `npx anchor` is someone else's program.** The
+  packages are not published. In any folder that is not this repository, npx
+  would offer to fetch a package called `anchor` from npm, which is not
+  this. The quickstart now says to run every command in the cloned folder.
+  This matters for step 9 too: the command's name is taken.
+- **`policy create` names its files from the folder the process is in**, not
+  from the folder the command was told it is in. `init` takes the folder as
+  an argument; `policy` does not. For a person the two are the same. The
+  tests change the process's folder to make them the same.
+- **The settings file named a variable it must never hold.** My first check
+  that `.env` holds no key searched it for `PRIVATE_KEY` and found the
+  comment at the top that says no key belongs there. The check now reads
+  the file as settings and lists what is set.
+
+**Limits**
+
+- `anchor fetch` prints text and keeps everything else on disk. It has no
+  option to write the content to a file of the caller's choosing.
+- Every run of `anchor fetch` opens the ledger, asks the chain about what is
+  open, pays, asks the chain again and closes. That is right for one
+  payment and slow for many; many payments belong in code, with
+  `@withanchor/fetch`.
+
+Not opened or used in this task: `.env.mainnet`, `.env.first-run`, any
+ledger outside the system temp folder, the default signer port, and the
+state folder of whoever ran the tests. The network was used once, by `npm
+ci` in the fresh copy.

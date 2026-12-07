@@ -235,6 +235,8 @@ export async function runInit(args: string[], io: InitIo): Promise<number> {
     io.out('       anchor policy create --asset USDC --max-per-payment 10000 --max-total 50000 --destination <address> --expires-in 1d');
     io.out('  3. Start the signer in a terminal of its own, and leave it running');
     io.out('       anchor signer');
+    io.out('  4. Pay for a URL');
+    io.out('       anchor fetch <url> --max 0.01');
     return 0;
   } catch (error) {
     if (error instanceof Usage) {
