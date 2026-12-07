@@ -6654,3 +6654,35 @@ earlier runs was found.
 Not opened in this task: the real-funds env file, the real-funds ledgers,
 any keystore. The agent read the clone's rule, its `.mcp.json` and its test
 ledger.
+
+---
+
+## 2026-12-07 — Step 5: the feedback log
+
+Anchor 0.1.0 is public: the repository on GitHub and the six `@withanchor`
+packages on npm. The goal of step 5 is three developers who make a
+test-network payment from the quickstart without help from the owner. Where
+they get stuck becomes the next plan.
+
+**How a row gets here**
+
+- From the "I tried the quickstart" issue form, a comment, a reply to a
+  post or a message: one row per person, added when they report, updated if
+  they come back.
+- A person is named only by the handle they posted under, and only if they
+  posted in public. Anyone else is "Developer 1", "Developer 2", and so on.
+- Never a wallet address, a transaction hash, a ledger or anything from
+  `.env`, even if someone pastes one. Their words are summarised, not copied.
+- "Paid unaided" is yes only if the payment completed on the test network
+  and nobody from the project helped along the way. Help given is written
+  under "Where they got stuck", with what it was.
+
+**Count**
+
+Unaided test-network payments: 0 of 3.
+
+**Log**
+
+| # | Date | Where from | Paid unaided | Quickstart time | Where they got stuck | Setup | Link |
+|---|---|---|---|---|---|---|---|
+| | | | | | | | |
