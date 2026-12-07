@@ -1,8 +1,10 @@
 /**
  * The README, held to what it is for.
  *
- * It leads with the promise, then shows the benchmark, the quickstart, how
- * the signer works and the limits, and only then becomes a reference. The
+ * It leads with the promise, then follows PLAN-3 task 2.1: the benchmark,
+ * the quickstart, how it works, spending rules and the signer, networks,
+ * real funds, use with any agent, the risks and limits, and security,
+ * licence and contributing. Only then does it become a reference. The
  * numbers in it are the ones in the results files. Every section it points
  * at is there. And it says of x402 what is true: there is an extension for
  * recognising a repeated payment, it is optional and the seller's to offer,
@@ -49,11 +51,22 @@ test('the README leads with the promise, before any section', () => {
   assert.match(flat(LEAD), /What it does not cover is under "Limits"/);
 });
 
-test('then the benchmark, the quickstart, how the signer works, the risks and the limits, in that order, before the reference', () => {
-  assert.deepEqual(SECTIONS.slice(0, 5), ['Does it pay twice? A benchmark', 'Quickstart', 'How the signer works', 'Risks', 'Limits']);
+test('then the benchmark, the quickstart, how it works, the rules and the signer, networks, real funds, agents, risks, limits and security, in that order, before the reference', () => {
+  assert.deepEqual(SECTIONS.slice(0, 10), [
+    'Does it pay twice? A benchmark',
+    'Quickstart',
+    'How it works',
+    'Spending rules and the signer',
+    'Networks',
+    'Real funds',
+    'Use with any agent',
+    'Risks',
+    'Limits',
+    'Security, licence and contributing',
+  ]);
   assert.equal(new Set(SECTIONS).size, SECTIONS.length, 'no two sections share a name');
   // The reference is all still there.
-  for (const title of ['Run it', 'What `withanchor init` makes', 'The invariants', 'Design choices worth knowing', 'Signed spending rules', 'The payment server', 'From plain code', 'Networks', 'The x402 adapter', 'First live run', 'Layout', 'Names and publishing']) {
+  for (const title of ['Run it', 'What `withanchor init` makes', 'The invariants', 'Design choices worth knowing', 'Signed spending rules', 'The payment server', 'From plain code', 'The x402 adapter', 'First live run', 'Layout', 'Names and publishing']) {
     assert.ok(SECTIONS.includes(title), `the section "${title}" is gone`);
   }
 });
@@ -110,4 +123,24 @@ test('every section the README points at is there', () => {
 test('the name is used as agreed', () => {
   assert.doesNotMatch(README, /anchor-lang|Anchor framework/i);
   assert.match(flat(README), /Every package is marked `private`/);
+});
+
+test('every command in the README\'s code blocks names a script or a command that exists', async () => {
+  const { CLI_USAGE } = await import('@withanchor/cli');
+  const scripts = Object.keys((JSON.parse(read('package.json')) as { scripts: Record<string, string> }).scripts);
+  const lines = [...README.matchAll(/```(?:bash|sh|powershell)\n([\s\S]*?)```/g)].flatMap((m) => m[1]!.replace(/\\\n\s*/g, ' ').split('\n'));
+  let checked = 0;
+  for (const line of lines.map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))) {
+    const script = /^npm run ([\w:-]+)/.exec(line);
+    if (script) {
+      assert.ok(scripts.includes(script[1]!), `the README runs "npm run ${script[1]}", which package.json does not have`);
+      checked++;
+    }
+    const command = /^npx @withanchor\/cli ([a-z]+)/.exec(line);
+    if (command) {
+      assert.match(CLI_USAGE, new RegExp(`^  ${command[1]} `, 'm'), `the README runs "withanchor ${command[1]}", which the command does not have`);
+      checked++;
+    }
+  }
+  assert.ok(checked >= 15, `only ${checked} commands were found`);
 });
