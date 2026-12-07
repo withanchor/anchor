@@ -395,9 +395,9 @@ addresses, transaction hashes, local paths, usernames and email addresses.
 - No private key anywhere in the repository. `.env`, `*.ledger.jsonl` and
   `node_modules` were already ignored.
 - This notebook was the only file with a problem. It named the buyer test
-  wallet and the recipient address, and linked every transaction. The
-  recipient is a personal wallet. Any one of those details leads to it on a
-  block explorer: a transaction link shows both ends of the transfer.
+  wallet and the recipient address, and linked every transaction. Any one of
+  those details leads to the recipient on a block explorer: a transaction
+  link shows both ends of the transfer.
 - No local paths, usernames or email addresses in any tracked file. The
   lockfile resolves everything from the public npm registry.
 
@@ -408,9 +408,9 @@ addresses, transaction hashes, local paths, usernames and email addresses.
   second (with the facilitator's address and the amount) is enough to find
   the transfer, and the transfer names the recipient.
 - "Include transaction links" and "keep the wallet private" cannot both hold
-  for payments already sent to a personal address. Links that are safe to
-  publish need a throwaway recipient and a buyer that has never paid a
-  personal address.
+  for payments already sent to an address that is to stay private. Links
+  that are safe to publish need a throwaway recipient and a buyer that has
+  never paid such an address.
 
 **Changed, and why**
 
@@ -427,39 +427,6 @@ addresses, transaction hashes, local paths, usernames and email addresses.
 
 For live runs whose links can be published: a fresh buyer wallet and a
 throwaway recipient, funded from the faucet, never from the current buyer.
-
-
----
-
-## 2026-12-05 — Commit email hidden
-
-**Tried**
-
-```
-gh api user                      # GitHub login and numeric id, for the no-reply address
-git config --local user.email <id>+<login>@users.noreply.github.com
-git commit --amend --reset-author --no-edit
-git reflog expire --expire=now --all
-git gc --prune=now
-```
-
-**Happened**
-
-- The one commit carried a personal email address in its author and
-  committer fields, taken from the global git settings. It would have been
-  public with the repository.
-- The address is now the GitHub no-reply one, set for this repository only.
-  The global git settings are unchanged.
-- Checked afterwards: no commit object in the repository contains the old address.
-
-**Surprised us**
-
-A clean working tree is not a clean repository. Commit metadata is published
-too, and no file search finds it.
-
-**Changed, and why**
-
-No code. Repository-local git identity, and the commit rewritten once more.
 
 
 ---
@@ -2704,8 +2671,7 @@ step starts.
 ## 2026-12-06 — More networks with real funds: Arbitrum, Optimism, Avalanche, Polygon, Ethereum
 
 Not a step of the plan. Step 3 left one network with real funds, Base
-mainnet, and the wallet for it could not be funded: the exchange at hand had
-USDC withdrawals over Base suspended. So the list of networks grew by five,
+mainnet, and the wallet for it could not be funded at the time. So the list of networks grew by five,
 to give more than one way in. **Nothing was signed and nothing was sent on
 any network.** Every contact with a chain below is a read, and every contact
 with a seller is an unpaid request.
