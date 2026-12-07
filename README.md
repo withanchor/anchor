@@ -72,7 +72,7 @@ sets that up by hand. `NOTES.md` is the notebook of all of it.
 Contents: [the benchmark](#does-it-pay-twice-a-benchmark) ·
 [quickstart](#quickstart) · [how the signer works](#how-the-signer-works) ·
 [limits](#limits) · then the reference: [run it](#run-it),
-[what `anchor init` makes](#what-anchor-init-makes),
+[what `withanchor init` makes](#what-withanchor-init-makes),
 [the invariants](#the-invariants),
 [one purchase, many attempts](#one-purchase-many-attempts),
 [design choices](#design-choices-worth-knowing),
@@ -152,15 +152,16 @@ transfer stayed unpaid, and it was not counted for the last two columns.
 
 One payment on a test network, from a fresh clone, with no real funds. It
 takes three terminals, all in the cloned folder. Run the commands there and
-nowhere else: the packages are not published, and outside this folder
-`npx anchor` would fetch an unrelated package of the same name from npm.
+nowhere else: the packages are not published yet, so outside this folder
+`npx @withanchor/cli` finds nothing to run. The command is `withanchor`, not
+`anchor`: that name on npm belongs to an unrelated package.
 
 ```bash
 npm install
-npx anchor init
+npx @withanchor/cli init
 ```
 
-`anchor init` makes a test wallet and a key for signing rules, each sealed
+`withanchor init` makes a test wallet and a key for signing rules, each sealed
 under a passphrase you type, and writes the settings to `.env`. It prints the
 wallet's address. Put test USDC on Base Sepolia in that address at
 `https://faucet.circle.com` (choose Base Sepolia; the wallet needs no ETH).
@@ -171,14 +172,14 @@ all, for one day, to the address the local seller below is paid at. It asks
 for the rule passphrase.
 
 ```bash
-npx anchor policy create --asset USDC --max-per-payment 10000 --max-total 50000 --destination 0x000000000000000000000000000000000000dEaD --expires-in 1d
+npx @withanchor/cli policy create --asset USDC --max-per-payment 10000 --max-total 50000 --destination 0x000000000000000000000000000000000000dEaD --expires-in 1d
 ```
 
 In a second terminal, start the signer and leave it running. It asks for the
 wallet passphrase. It holds the wallet key; nothing else does.
 
 ```bash
-npx anchor signer
+npx @withanchor/cli signer
 ```
 
 In a third, start a seller: a paid URL on localhost, built with the official
@@ -192,7 +193,7 @@ npm run seller
 Back in the first terminal, pay for the URL:
 
 ```bash
-npx anchor fetch http://localhost:4021/report --max 0.01
+npx @withanchor/cli fetch http://localhost:4021/report --max 0.01
 ```
 
 The report is printed. Standard error says what was paid, to whom, and where
@@ -208,7 +209,7 @@ and before the command ended, the chain was asked whether the transfer is
 there. The ledger says so:
 
 ```bash
-npx anchor ledger check anchor.ledger.jsonl
+npx @withanchor/cli ledger check anchor.ledger.jsonl
 ```
 
 To have an agent make the payment, connect an MCP client to the payment
@@ -220,7 +221,7 @@ this file and runs them, in order, in a clean temporary folder, through to
 one payment. In that test the passphrases are typed by the test, the seller
 is a local one with a fake facilitator and a fake chain behind it, and
 `npm install` and `npm run seller` are not run. A person has run `init`,
-`policy create` and `signer` at a terminal once, and one `anchor fetch`
+`policy create` and `signer` at a terminal once, and one `withanchor fetch`
 then paid through the real test facilitator (see `NOTES.md`, step 6.5).
 That run used a settings file of its own and a seller started directly, so
 the lines exactly as written, from `npm install` on, have still not been
@@ -228,8 +229,8 @@ run from start to end.
 
 If `.env` is already there and holds a test wallet's key for the older
 example scripts (see "First live run"), give the quickstart a settings file
-of its own: `npx anchor init --env .env.server`, and add `--env .env.server`
-to `anchor fetch`.
+of its own: `npx @withanchor/cli init --env .env.server`, and add
+`--env .env.server` to `withanchor fetch`.
 
 ## How the signer works
 
@@ -390,7 +391,7 @@ has not been shown to do, starting with the promise at the top of this page.
   completed, and one to a recipient outside the rule was refused by the
   engine and then, asked directly, by the signer. Everything else about the
   signer is tested offline, with the person stood in for. Nothing was
-  interrupted in that run, `anchor approve` has not been run by a person,
+  interrupted in that run, `withanchor approve` has not been run by a person,
   and the quickstart exactly as written is still run only by a test.
 - **Nothing can be paid where funds are real** until a person seals that
   wallet's key into a keystore by hand. See "Real funds have their own
@@ -426,7 +427,7 @@ has not been shown to do, starting with the promise at the top of this page.
   person above a set amount is built (see "Approval above a set amount"),
   and it rests on two things. The rule passphrase: whoever has it can
   approve anything the rule's other limits allow, and can sign a new rule
-  without the line. And what `anchor approve` shows, which it reads from
+  without the line. And what `withanchor approve` shows, which it reads from
   the ledger: a ledger that was edited shows what the editor wrote, and
   that is what gets signed. Read the URL, the amount and the recipient
   before typing.
@@ -445,7 +446,7 @@ has not been shown to do, starting with the promise at the top of this page.
 - **Approvals are never tidied away.** Used and expired files stay in
   `.anchor/approvals/` until someone deletes them. More than two hundred
   newer files in the folder hide an older approval from the server.
-- **Only what the server refused can be approved.** `anchor approve` takes
+- **Only what the server refused can be approved.** `withanchor approve` takes
   the id of a refused payment. There is no approving in advance, no
   approving from another machine and no notification: a person learns that
   one is wanted from whatever the caller shows them.
@@ -531,8 +532,10 @@ changes nothing. It exits 0 only when the file is clean; 1 means something is
 wrong with the file, and 3 means the file is sound and payments in it need
 recovery.
 
-`npx anchor` is the command line: `init`, `policy`, `signer`, `fetch` and `ledger`.
-`npm run anchor --` is the same thing, and so are the older
+`withanchor` is the command line: `init`, `policy`, `signer`, `fetch`,
+`approve` and `ledger`. It is the one command of `@withanchor/cli`, so
+`npx @withanchor/cli <command>` runs it. `npm run withanchor --` is the same
+thing, and so are the older
 `npm run policy --`, `npm run signer --` and `npm run ledger --`.
 
 `@withanchor/core` has no runtime dependencies. `@withanchor/x402` depends on
@@ -542,7 +545,7 @@ that moment would lose a paid request's answer, and leave its payment
 `unknown` for minutes. The official x402 and Express packages are
 dev dependencies, used by the tests and the local seller.
 
-## What `anchor init` makes
+## What `withanchor init` makes
 
 Run it at a terminal, in the cloned folder. It makes what a first payment on
 a test network needs, and replaces nothing that is already there:
@@ -569,7 +572,7 @@ typed at a terminal and comes from nowhere else.
 A second run changes nothing and asks nothing. A keystore that is already
 there is kept, so a second project gets the same wallet. An env file that is
 already there is never replaced: if yours holds a wallet key for the example
-scripts, as `.env` in this repository does, run `npx anchor init --env
+scripts, as `.env` in this repository does, run `npx @withanchor/cli init --env
 .env.server` and the settings go there. `--dir` puts the signer's files
 somewhere else.
 
@@ -735,7 +738,7 @@ refused and recorded: nothing is signed, and the refusal names the payment
 and the command a person runs.
 
 ```bash
-npx anchor approve <payment id>
+npx @withanchor/cli approve <payment id>
 ```
 
 `approve` reads that payment from the ledger, shows what would be paid, to
@@ -917,7 +920,7 @@ rule.
 | asks for no payment | The seller's own response, as it came. Nothing is signed or recorded |
 | asks for a payment the rule and `maxAmount` allow | It is paid once. The paid response comes back, with `response.payment` saying what was paid, to whom, and where the whole response is kept |
 | asks for more than `maxAmount`, or for what the rule does not allow | `PaymentError` with `paid: false`. Nothing was signed |
-| was paid, or may have been, and the content is not here | `PaymentError` with `paid: true`. Paying again would pay twice; `anchor ledger check` and the next start find out what happened |
+| was paid, or may have been, and the content is not here | `PaymentError` with `paid: true`. Paying again would pay twice; `withanchor ledger check` and the next start find out what happened |
 
 `maxAmount` is a decimal string, never a number. `intentId` is optional and
 names the purchase ("One purchase, many attempts"). A second call with the
@@ -1345,11 +1348,11 @@ anything is signed.
 | `packages/x402/src/chain.ts` | Reads nonce state and block time over JSON-RPC, after checking the endpoint is the right chain. At the finalised block where funds are real |
 | `packages/cli/src/policy.ts` | `policy create`, `policy seal-key` and `policy show`. With `approve.ts`, the only code that opens the sealed signing key, and only with a passphrase typed at a terminal |
 | `packages/cli/src/ledger.ts` | `ledger check <file>`: the command around `checkLedger` |
-| `packages/cli/src/init.ts` | `anchor init`: a test wallet and a rule key through the signer's own command, an env file for the payment server with no key in it, and the ignore lines. Replaces nothing |
-| `packages/cli/src/fetch.ts` | `anchor fetch <url> --max <amount>`: `@withanchor/fetch` at a command line. The content to standard output, what was paid to standard error, and an exit code that says whether money moved |
-| `packages/cli/src/approve.ts` | `anchor approve <payment id>`: a person's yes to one payment the rule holds back. Shows the payment, asks for the rule passphrase at a terminal, writes one signed approval. Pays nothing |
+| `packages/cli/src/init.ts` | `withanchor init`: a test wallet and a rule key through the signer's own command, an env file for the payment server with no key in it, and the ignore lines. Replaces nothing |
+| `packages/cli/src/fetch.ts` | `withanchor fetch <url> --max <amount>`: `@withanchor/fetch` at a command line. The content to standard output, what was paid to standard error, and an exit code that says whether money moved |
+| `packages/cli/src/approve.ts` | `withanchor approve <payment id>`: a person's yes to one payment the rule holds back. Shows the payment, asks for the rule passphrase at a terminal, writes one signed approval. Pays nothing |
 | `packages/mcp/src/approvals.ts` | Where approvals are found: the folder beside the rule, read before each payment. Reading allows nothing; the engine and the signer check what is read |
-| `packages/cli/src/cli.ts`, `signer-process.ts`, `main.ts` | The `anchor` command: `init`, `policy`, `signer`, `fetch`, `approve`, `ledger`. `anchor signer` starts the signer as a process of its own |
+| `packages/cli/src/cli.ts`, `signer-process.ts`, `main.ts` | The `withanchor` command: `init`, `policy`, `signer`, `fetch`, `approve`, `ledger`. `withanchor signer` starts the signer as a process of its own |
 | `packages/signer/src/seal.ts`, `keystore.ts` | A secret sealed under a passphrase (scrypt, AES-256-GCM). The wallet keystore, which holds the wallet key and, under the same seal, the public key rules must be signed by. The sealed rule key |
 | `packages/signer/src/journal.ts` | The signer's own count: one authenticated line for each signature given, on disk before the signature is made |
 | `packages/signer/src/decide.ts` | Whether an authorisation may be signed: the pinned key, the rule, the hard caps and the totals, through the engine's own three checks. Signs nothing |
@@ -1378,11 +1381,15 @@ anything is signed.
 
 ## Names and publishing
 
-Anchor is the working product name. The npm scope `@withanchor` and the GitHub
-organisation `withanchor` are intended but not yet registered, and the name has
-not been cleared by a trademark search. Every package is marked `private`, so
-nothing can be published by accident. Remove that flag only when the name is
-settled.
+Anchor is the product name. The npm scope `@withanchor` and the GitHub
+organisation `withanchor` are registered (`DECISIONS.md`), and the name has
+not been cleared by a trademark search. The command is `withanchor`, shipped
+in `@withanchor/cli`: run it with `npx @withanchor/cli <command>`, or
+installed, as `withanchor <command>`. It is not `anchor`, which is an
+unrelated package on npm and another project's command.
+
+Every package is marked `private`, so nothing can be published by accident.
+The flag comes off only for a release.
 
 Nothing is published, and the name is not all that stands in the way:
 
@@ -1393,8 +1400,9 @@ Nothing is published, and the name is not all that stands in the way:
   and Node does not run TypeScript from inside `node_modules`. In this
   repository they are linked from `packages/`, which is why everything here
   works. A release needs a build to JavaScript, and there is none yet.
-- **`npx anchor` outside this folder is someone else's package**, and
-  `anchor` is also the name of another project's command.
+- **Six packages must be published together.** The command needs
+  `@withanchor/cli` and everything it imports: core, x402, signer, mcp and
+  fetch.
 - **`SECURITY.md` names no contact yet.** It says what to report and what
   never to send.
 

@@ -12,19 +12,19 @@ What a client has to be told is one command:
 node --env-file=/path/to/project/.env /path/to/anchor/packages/mcp/src/main.ts
 ```
 
-- `/path/to/project/.env` is the settings file `npx anchor init` made. It
-  holds whole paths, so the server finds its rule and its ledger whatever
-  folder the client starts it in.
+- `/path/to/project/.env` is the settings file `npx @withanchor/cli init`
+  made. It holds whole paths, so the server finds its rule and its ledger
+  whatever folder the client starts it in.
 - `/path/to/anchor` is where this repository is.
 
 Use whole paths for both. A client starts the server in a folder of its own
 choosing.
 
 Before the server can pay, three things are done by a person at a terminal,
-and none of them by the client: `npx anchor init`, `npx anchor policy create
-...`, and `npx anchor signer`, which is left running. Without a signer the
-server still starts and `quote` still works; `pay` answers `not_paid` and
-says why.
+and none of them by the client: `npx @withanchor/cli init`,
+`npx @withanchor/cli policy create ...`, and `npx @withanchor/cli signer`,
+which is left running. Without a signer the server still starts and `quote`
+still works; `pay` answers `not_paid` and says why.
 
 ## A client configured with a JSON file
 
@@ -126,7 +126,7 @@ answer or log line contains one.
 
 `packages/mcp/test/generic-client.test.ts` starts the server from the JSON
 block and from the command line above, exactly as they are written here with
-the two paths filled in, in a project made by `anchor init`. It lists the
+the two paths filled in, in a project made by `withanchor init`. It lists the
 tools, asks a price and pays with the official client library, and runs
 `examples/mcp-client.ts`. It also checks that the code block above is that
 file, and that no tool name, description or instruction names a model or a

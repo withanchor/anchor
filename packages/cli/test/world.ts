@@ -38,7 +38,7 @@ export interface World {
   err: string[];
   /** What a command is given: the person, the folder, and how the seller and the chain are reached. */
   io: CliIo;
-  /** How many times `anchor signer` was run. */
+  /** How many times `withanchor signer` was run. */
   signersStarted: () => number;
   close: () => Promise<void>;
 }
@@ -86,7 +86,7 @@ export async function makeWorld(routes: Routes, sellerAt?: string): Promise<Worl
     secret,
     env,
     cwd: project,
-    // `anchor signer`, in a terminal of its own and left running: here it is
+    // `withanchor signer`, in a terminal of its own and left running: here it is
     // started in this process, and this resolves once it is listening.
     signer: (args) =>
       new Promise<number>((listening) => {

@@ -2,7 +2,7 @@
  * Where a person's approvals are found: a folder beside the signed rule.
  *
  * A rule may ask for a person's approval above a set amount. The person
- * gives it at a terminal with `anchor approve`, which writes one small file
+ * gives it at a terminal with `withanchor approve`, which writes one small file
  * here for one payment, signed with the key the rule is signed with. The
  * payment server reads the folder before it pays and hands what it finds to
  * the engine, which uses the one that fits the payment exactly, if any.

@@ -1,5 +1,5 @@
 /**
- * `anchor init`: a test wallet, a rule key, settings and ignore lines.
+ * `withanchor init`: a test wallet, a rule key, settings and ignore lines.
  *
  * The command is run in-process through `runCli`, with the person at the
  * terminal stood in for, and as a real process, where there is no terminal
@@ -35,7 +35,7 @@ function place() {
 
 type Place = ReturnType<typeof place>;
 
-/** Run `anchor <args>` in a place, with a person who types the two passphrases when asked. */
+/** Run `withanchor <args>` in a place, with a person who types the two passphrases when asked. */
 async function run(at: Place, args: string[], person: { terminal?: boolean } = {}) {
   const out: string[] = [];
   const err: string[] = [];
@@ -344,7 +344,7 @@ test('bad input is refused with the usage, and a folder an env file cannot name 
   assert.deepEqual(filesOf(at.project, at.own), []);
 });
 
-test('anchor signer runs the signer as a process of its own, which still needs a person', () => {
+test('withanchor signer runs the signer as a process of its own, which still needs a person', () => {
   const at = place();
   // What is run: the signer's own entry point, with the option that keeps a debugger from being switched on from outside.
   const { command, args } = signerCommand(['start', '--port', '4999']);
@@ -371,7 +371,7 @@ test('anchor with no command, or one it does not have, says what it has', async 
   for (const args of [[], ['pay-everyone']]) {
     const ran = await run(at, args);
     assert.equal(ran.code, 2);
-    assert.match(ran.err, /usage: anchor <command>/);
+    assert.match(ran.err, /usage: withanchor <command>/);
     assert.match(ran.err, /init/);
   }
 });

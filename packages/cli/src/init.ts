@@ -1,5 +1,5 @@
 /**
- * `anchor init`: what a project needs before its first test-network payment.
+ * `withanchor init`: what a project needs before its first test-network payment.
  *
  *   a test wallet   made here and sealed under a passphrase, in the signer's
  *                   keystore. It exists in no other form.
@@ -112,7 +112,7 @@ function settingPath(path: string): string {
 function settingsText(project: string): string {
   const at = (...parts: string[]) => settingPath(join(project, ...parts));
   return [
-    '# Settings for the Anchor payment server. Made by `anchor init`.',
+    '# Settings for the Anchor payment server. Made by `withanchor init`.',
     '#',
     '# NO KEY BELONGS IN THIS FILE. The wallet key is sealed in the signer\'s keystore, and the',
     '# payment server does not start if it finds one here (EVM_PRIVATE_KEY, EVM_PRIVATE_KEY_MAINNET).',
@@ -121,7 +121,7 @@ function settingsText(project: string): string {
     `ANCHOR_NETWORK=${INIT_NETWORK}`,
     '',
     '# The signed spending rule and the public key it is checked with. Both are made by',
-    '# `anchor policy create`, at a terminal. The paths are whole, so that the server finds',
+    '# `withanchor policy create`, at a terminal. The paths are whole, so that the server finds',
     '# them whatever folder an MCP client starts it in.',
     `POLICY_FILE=${at('.anchor', 'policy.json')}`,
     `POLICY_PUBLIC_KEY_FILE=${at('.anchor', 'public-key.pem')}`,
@@ -129,7 +129,7 @@ function settingsText(project: string): string {
     '# Every payment is written here before it is sent.',
     `LEDGER_PATH=${at(INIT_LEDGER)}`,
     '',
-    '# Where the signer listens once you start it with `anchor signer`. Only this machine is accepted.',
+    '# Where the signer listens once you start it with `withanchor signer`. Only this machine is accepted.',
     `ANCHOR_SIGNER_URL=http://${SIGNER_HOST}:${DEFAULT_SIGNER_PORT}`,
     '',
   ].join('\n');
@@ -232,11 +232,11 @@ export async function runInit(args: string[], io: InitIo): Promise<number> {
     io.out(`  1. Put test USDC on Base Sepolia in the wallet${address ? ` ${address}` : ''}`);
     io.out(`       ${FAUCET_URL}   (choose Base Sepolia. No ETH is needed)`);
     io.out('  2. Sign a rule: what may be paid, to whom, and until when');
-    io.out('       anchor policy create --asset USDC --max-per-payment 10000 --max-total 50000 --destination <address> --expires-in 1d');
+    io.out('       npx @withanchor/cli policy create --asset USDC --max-per-payment 10000 --max-total 50000 --destination <address> --expires-in 1d');
     io.out('  3. Start the signer in a terminal of its own, and leave it running');
-    io.out('       anchor signer');
+    io.out('       npx @withanchor/cli signer');
     io.out('  4. Pay for a URL');
-    io.out('       anchor fetch <url> --max 0.01');
+    io.out('       npx @withanchor/cli fetch <url> --max 0.01');
     return 0;
   } catch (error) {
     if (error instanceof Usage) {

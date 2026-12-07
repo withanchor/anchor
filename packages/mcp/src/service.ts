@@ -513,7 +513,7 @@ export class PaymentService {
       ask_again: ask,
       ask_again_note: askAgainNote(ask, { derived: result.derived, ...(refused ? { nothingRecorded: true } : { attempt: result.attempt }) }),
       ...(reason ? { reason } : {}),
-      ...(needsPerson ? { approval_needed: true, approve_with: `npx anchor approve ${payment.id}` } : {}),
+      ...(needsPerson ? { approval_needed: true, approve_with: `npx @withanchor/cli approve ${payment.id}` } : {}),
       note: NOTES[payment.state] + (needsPerson ? NEEDS_A_PERSON : '') + (paid && !delivered ? ' The content did not arrive; paying again would pay twice.' : '') + (about?.note ?? ''),
       reference: payment.id,
       ...(payment.verifiedRef ?? payment.providerRef ? { provider_reference: payment.verifiedRef ?? payment.providerRef } : {}),

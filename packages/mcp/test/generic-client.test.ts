@@ -8,7 +8,7 @@
  * and uses no extension of any one client. It lists the tools, asks a price
  * and pays.
  *
- * The project is made by `anchor init`, the rule by `anchor policy create`,
+ * The project is made by `withanchor init`, the rule by `withanchor policy create`,
  * and the signer is started as a person starts it; the person is stood in
  * for. The seller is the official seller middleware on localhost. The
  * facilitator and the chain are fakes. Nothing here touches a network, and

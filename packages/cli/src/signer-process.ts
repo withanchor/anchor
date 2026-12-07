@@ -1,5 +1,5 @@
 /**
- * `anchor signer`: the separate signer, started as a process of its own.
+ * `withanchor signer`: the separate signer, started as a process of its own.
  *
  * The signer holds the wallet key, so it is not run inside this command's
  * process. It is started the way `npm run signer` starts it: with the
@@ -32,7 +32,7 @@ export function runSignerProcess(args: string[]): Promise<number> {
       resolve(code);
     };
     child.once('error', () => {
-      console.error('anchor: the signer could not be started');
+      console.error('withanchor: the signer could not be started');
       done(1);
     });
     child.once('exit', (code) => done(code ?? 1));

@@ -73,7 +73,7 @@ expired and you type "replace" when asked. The rule it replaces, and the
 public key if the signing key changes, are kept beside the new ones under a
 dated name.
 With --approve-above, a payment above that amount is refused until a person
-approves that one payment with "anchor approve <payment id>". An approval is
+approves that one payment with "withanchor approve <payment id>". An approval is
 good for 15 minutes unless --approval-lasts says otherwise. Without
 --approve-above no payment ever needs one.
 
@@ -336,7 +336,7 @@ async function create(args: string[], io: PolicyIo): Promise<number> {
     io.out('A running signer still has the old public key pinned, and refuses every rule signed with the new one.');
     io.out('Restarting it as it is does not help: the key it obeys is sealed in its keystore. Stop it, make a keystore');
     io.out(`pinned to the new key (copy ${signingKeyPath} into a new folder as ${RULE_KEY_FILE}, then run`);
-    io.out('"anchor signer init --dir <that folder>"), and restart the signer with "anchor signer start --dir <that folder>".');
+    io.out('"npx @withanchor/cli signer init --dir <that folder>"), and restart the signer with "npx @withanchor/cli signer start --dir <that folder>".');
     io.out('A payment server that is running also checks rules with the old key until it is restarted.');
   }
   return 0;

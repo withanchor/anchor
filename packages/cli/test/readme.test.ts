@@ -53,7 +53,7 @@ test('then the benchmark, the quickstart, how the signer works and the limits, i
   assert.deepEqual(SECTIONS.slice(0, 4), ['Does it pay twice? A benchmark', 'Quickstart', 'How the signer works', 'Limits']);
   assert.equal(new Set(SECTIONS).size, SECTIONS.length, 'no two sections share a name');
   // The reference is all still there.
-  for (const title of ['Run it', 'What `anchor init` makes', 'The invariants', 'Design choices worth knowing', 'Signed spending rules', 'The payment server', 'From plain code', 'Networks', 'The x402 adapter', 'First live run', 'Layout', 'Names and publishing']) {
+  for (const title of ['Run it', 'What `withanchor init` makes', 'The invariants', 'Design choices worth knowing', 'Signed spending rules', 'The payment server', 'From plain code', 'Networks', 'The x402 adapter', 'First live run', 'Layout', 'Names and publishing']) {
     assert.ok(SECTIONS.includes(title), `the section "${title}" is gone`);
   }
 });

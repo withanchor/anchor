@@ -9,12 +9,12 @@
  * What stands in for what, because a test has no terminal, no faucet and no
  * network:
  *
- *   the person             passphrases made up for the run, typed by the test
- *   `npx anchor <args>`    `runCli(<args>)` in this process: the function the
- *                          command's entry point calls with the same arguments
- *   `npx anchor signer`    the signer started in this process on a port of its
- *                          own. The default port may belong to a real signer
- *   the faucet             nothing: the fake chain does not look at balances
+ *   the person                     passphrases made up for the run, typed by the test
+ *   `npx @withanchor/cli <args>`   `runCli(<args>)` in this process: the function the
+ *                                  command's entry point calls with the same arguments
+ *   `npx @withanchor/cli signer`   the signer started in this process on a port of its
+ *                                  own. The default port may belong to a real signer
+ *   the faucet                     nothing: the fake chain does not look at balances
  *   `npm run seller`       not run. That seller settles through a real
  *                          facilitator on a real test network. A local seller
  *                          with the same route, price, port and recipient,
@@ -65,7 +65,7 @@ function commands(text: string): string[] {
   return found;
 }
 
-/** Lines of the quickstart that are not run here, and why. Anything else that is not `npx anchor ...` fails the test. */
+/** Lines of the quickstart that are not run here, and why. Anything else that is not `npx @withanchor/cli ...` fails the test. */
 const NOT_RUN: Record<string, string> = {
   'npm install': 'the tests run in a tree that is installed already',
   'npm run seller': 'it settles through a real facilitator; a local seller with the same route stands in',
@@ -96,16 +96,16 @@ after(async () => {
 
 test('the quickstart names every step, in an order that can work', () => {
   const at = (start: string) => LINES.findIndex((line) => line.startsWith(start));
-  const steps = ['npm install', 'npx anchor init', 'npx anchor policy create ', 'npx anchor signer', 'npm run seller', 'npx anchor fetch '];
+  const steps = ['npm install', 'npx @withanchor/cli init', 'npx @withanchor/cli policy create ', 'npx @withanchor/cli signer', 'npm run seller', 'npx @withanchor/cli fetch '];
   for (const step of steps) assert.ok(at(step) >= 0, `the quickstart has no "${step.trim()}" line`);
   assert.equal(at('npm install'), 0, 'npm install comes first');
-  assert.ok(at('npx anchor init') < at('npx anchor policy create '), 'init comes before the rule: it makes the key the rule is signed with');
-  assert.ok(at('npx anchor policy create ') < at('npx anchor signer'), 'the rule comes before the signer');
-  assert.ok(at('npx anchor signer') < at('npx anchor fetch '), 'the signer is running before anything is paid');
-  assert.ok(at('npm run seller') < at('npx anchor fetch '), 'the seller is running before it is asked');
+  assert.ok(at('npx @withanchor/cli init') < at('npx @withanchor/cli policy create '), 'init comes before the rule: it makes the key the rule is signed with');
+  assert.ok(at('npx @withanchor/cli policy create ') < at('npx @withanchor/cli signer'), 'the rule comes before the signer');
+  assert.ok(at('npx @withanchor/cli signer') < at('npx @withanchor/cli fetch '), 'the signer is running before anything is paid');
+  assert.ok(at('npm run seller') < at('npx @withanchor/cli fetch '), 'the seller is running before it is asked');
   // Every line is one this test runs, or one it says it does not run.
   for (const line of LINES) {
-    assert.ok(line.startsWith('npx anchor ') || line in NOT_RUN, `the quickstart has a command this test does not know how to run: ${line}`);
+    assert.ok(line.startsWith('npx @withanchor/cli ') || line in NOT_RUN, `the quickstart has a command this test does not know how to run: ${line}`);
     // Split on spaces below, which is what a shell does only when there is nothing to quote or expand.
     assert.doesNotMatch(line, /["'`\\$|&;<>(){}*?~]/, `the line needs a shell to read it: ${line}`);
   }
@@ -117,11 +117,11 @@ test('the commands that are not run here are the ones the repository has', () =>
   const root = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8'));
   assert.match(root.scripts.seller, /examples\/live\/seller\.ts$/);
   const cli = JSON.parse(readFileSync(join(REPO, 'packages', 'cli', 'package.json'), 'utf8'));
-  // `npx anchor` is this package's entry point, which hands its arguments to `runCli`.
-  assert.equal(cli.bin.anchor, './src/main.ts');
+  // `npx @withanchor/cli` runs this package's one command, `withanchor`, whose entry point hands its arguments to `runCli`.
+  assert.equal(cli.bin.withanchor, './src/main.ts');
   assert.match(readFileSync(join(REPO, 'packages', 'cli', 'src', 'main.ts'), 'utf8'), /await runCli\(process\.argv\.slice\(2\), \{/);
   // The seller the quickstart starts listens where the quickstart's URL points.
-  const urls = LINES.filter((line) => line.startsWith('npx anchor fetch ')).map((line) => line.split(/\s+/)[3]!);
+  const urls = LINES.filter((line) => line.startsWith('npx @withanchor/cli fetch ')).map((line) => line.split(/\s+/)[3]!);
   assert.ok(urls.length > 0);
   for (const url of urls) assert.ok(url.startsWith(`http://localhost:${sellerPort}/`), `${url} is not the local seller, and this test asks nothing else`);
 });
@@ -131,7 +131,7 @@ test('run as written in a clean folder, the commands end in one payment to the s
 
   for (const line of LINES) {
     if (line in NOT_RUN) continue;
-    assert.ok(line.startsWith('npx anchor '), line);
+    assert.ok(line.startsWith('npx @withanchor/cli '), line);
     const args = line.split(/\s+/).slice(2);
     // Never a request to anywhere but the local seller.
     if (args[0] === 'fetch') assert.ok(args[1]!.startsWith(`http://localhost:${sellerPort}/`), line);
@@ -146,7 +146,7 @@ test('run as written in a clean folder, the commands end in one payment to the s
   assert.equal(w.signersStarted(), 1);
 
   // The last command printed what the seller sells.
-  const paid = ran.filter((step) => step.line.startsWith('npx anchor fetch '));
+  const paid = ran.filter((step) => step.line.startsWith('npx @withanchor/cli fetch '));
   assert.equal(paid.length, 1, 'one payment in the quickstart');
   assert.deepEqual(JSON.parse(paid[0]!.out), { report: 'paid content' });
   assert.match(paid[0]!.err, /paid 0\.01 USDC/);

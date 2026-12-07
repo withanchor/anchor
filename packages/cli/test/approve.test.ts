@@ -1,9 +1,9 @@
 /**
- * `anchor approve <payment id>`, and a rule that asks for a person above a
+ * `withanchor approve <payment id>`, and a rule that asks for a person above a
  * set amount, from the first refusal to the payment and past it.
  *
- * The project is made by `anchor init` and `anchor policy create
- * --approve-above`, the signer is started as `anchor signer` starts it, and
+ * The project is made by `withanchor init` and `withanchor policy create
+ * --approve-above`, the signer is started as `withanchor signer` starts it, and
  * the person is stood in for: they type a made-up passphrase when asked.
  * The seller is the official seller middleware on localhost; the
  * facilitator and the chain are fakes. Nothing here touches a network, the
@@ -53,7 +53,7 @@ const counted = (): JournalEntry[] =>
     .slice(1)
     .map((line) => JSON.parse(line) as JournalEntry);
 
-/** Run `anchor <args>` as the given person, and say what it printed. */
+/** Run `withanchor <args>` as the given person, and say what it printed. */
 async function anchorAs(io: CliIo, ...args: string[]) {
   w.out.length = 0;
   w.err.length = 0;
@@ -85,7 +85,7 @@ function asProcess(input: string, ...args: string[]): Promise<{ status: number |
 
 /** The id in the command a refusal tells a person to run. */
 function idToApprove(err: string): string {
-  const found = /npx anchor approve ([0-9a-f-]{36})/.exec(err);
+  const found = /npx @withanchor\/cli approve ([0-9a-f-]{36})/.exec(err);
   assert.ok(found, `the refusal names no command to run:\n${err}`);
   return found[1]!;
 }
@@ -160,7 +160,7 @@ test('approve is in the usage, and what it is given is checked before anything i
     const ran = await anchor(...args);
     assert.equal(ran.code, 2, `${args.join(' ')}\n${ran.err}`);
     assert.match(ran.err, /^approve: /);
-    assert.match(ran.err, /usage: anchor approve/);
+    assert.match(ran.err, /usage: withanchor approve/);
   }
   const noSettings = await anchor('approve', randomUUID(), '--env', 'nope.env');
   assert.equal(noSettings.code, 2);
@@ -193,7 +193,7 @@ test('above the amount: refused, nothing signed, and the refusal says what a per
   assert.equal(ran.out, '');
   assert.match(ran.err, /not paid \(rejected\)/);
   assert.match(ran.err, /price 0\.03 USDC is above 0\.01 USDC, the most this rule pays without a person's approval/);
-  assert.match(ran.err, /a person can approve this one payment at a terminal: npx anchor approve [0-9a-f-]{36}$/m);
+  assert.match(ran.err, /a person can approve this one payment at a terminal: npx @withanchor\/cli approve [0-9a-f-]{36}$/m);
   firstRefused = idToApprove(ran.err);
 
   // The id is the refused payment's, and the ledger holds what was asked.
@@ -205,7 +205,7 @@ test('above the amount: refused, nothing signed, and the refusal says what a per
 
   // With the settings file named, the command is given with it, to be run as it stands.
   const named = await get('/dear', '--env', '.env');
-  assert.match(named.err, /npx anchor approve [0-9a-f-]{36} --env \.env$/m);
+  assert.match(named.err, /npx @withanchor\/cli approve [0-9a-f-]{36} --env \.env$/m);
 });
 
 test('without a person at a terminal nothing is approved: in this process, and as a real one', async () => {
@@ -245,7 +245,7 @@ test('what cannot be approved: a payment that is not there, one that was paid, o
   // To a recipient the rule does not list. No approval gets that paid.
   const toStranger = await get('/pays-a-stranger');
   assert.equal(toStranger.code, 1);
-  assert.ok(!/npx anchor approve/.test(toStranger.err), 'a person was sent to approve what the rule refuses');
+  assert.ok(!/npx @withanchor\/cli approve/.test(toStranger.err), 'a person was sent to approve what the rule refuses');
   const refused = payments().find((payment) => payment.request.destination === stranger)!;
   const noUse = await anchorAs(never, 'approve', refused.id);
   assert.equal(noUse.code, 1);

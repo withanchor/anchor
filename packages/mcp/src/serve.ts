@@ -152,7 +152,7 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
   );
   if (policy.approveAbove !== undefined) {
     log(
-      `rule: a payment above ${amount(policy.approveAbove)} needs a person's approval, given at a terminal with "anchor approve <payment id>" and good for ${approvalSeconds(policy)} seconds. ` +
+      `rule: a payment above ${amount(policy.approveAbove)} needs a person's approval, given at a terminal with "npx @withanchor/cli approve <payment id>" and good for ${approvalSeconds(policy)} seconds. ` +
         `Approvals are looked for in ${approvalsDir(config.policyFile)}`,
     );
   }

@@ -18,7 +18,7 @@
     "bench:live": "node --env-file=.env bench/live.ts",
     "find": "node examples/live/find.ts",
     "wallet:mainnet": "node examples/live/new-mainnet-wallet.ts",
-    "anchor": "node packages/cli/src/main.ts",
+    "withanchor": "node packages/cli/src/main.ts",
     "policy": "node packages/cli/src/main.ts policy",
     "ledger": "node packages/cli/src/main.ts ledger",
     "signer": "node --disable-sigusr1 packages/signer/src/main.ts"

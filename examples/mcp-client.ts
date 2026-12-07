@@ -9,7 +9,7 @@
  * the official MCP client library and nothing that belongs to one client or
  * one model: any program that speaks the protocol does the same.
  *
- * The signer must be running (`npx anchor signer`), and the rule must allow
+ * The signer must be running (`npx @withanchor/cli signer`), and the rule must allow
  * the seller. The server is given the settings file and nothing else from
  * this process's environment.
  */

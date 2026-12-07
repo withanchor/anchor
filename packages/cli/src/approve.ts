@@ -1,7 +1,7 @@
 /**
- * `anchor approve <payment id>`: a person's yes to one payment.
+ * `withanchor approve <payment id>`: a person's yes to one payment.
  *
- *   anchor approve 3f0c6a1e-...            the id a refused payment was given
+ *   withanchor approve 3f0c6a1e-...            the id a refused payment was given
  *
  * A rule may say `approveAbove`: above that amount it pays nothing on its
  * own. Such a payment is refused and recorded, and the refusal names this
@@ -55,12 +55,12 @@ export interface ApproveIo extends PolicyIo {
   cwd: string;
 }
 
-const USAGE = `usage: anchor approve <payment id> [--env <settings file>] [--signing-key <sealed file>]
+const USAGE = `usage: withanchor approve <payment id> [--env <settings file>] [--signing-key <sealed file>]
   <payment id>   the id of a payment that was refused for want of an approval.
                  The refusal gives it, and so does the ledger.
-  --env          the settings file "anchor init" wrote. Default: .env
+  --env          the settings file "withanchor init" wrote. Default: .env
   --signing-key  the sealed key rules are signed with. Default: the one in
-                 your own state folder, where "anchor policy create" keeps it
+                 your own state folder, where "withanchor policy create" keeps it
 Shows the payment, asks for the rule passphrase, and writes an approval for
 that one payment beside the rule. It needs a person at a terminal: the
 passphrase is typed there, and no option takes one. Nothing is paid by this
@@ -80,7 +80,7 @@ function lasting(seconds: number): string {
   return `${seconds} s`;
 }
 
-/** Run `anchor approve ...`. Returns the exit code. */
+/** Run `withanchor approve ...`. Returns the exit code. */
 export async function runApprove(args: string[], io: ApproveIo): Promise<number> {
   try {
     return await approve(args, io);
@@ -189,7 +189,7 @@ async function approve(args: string[], io: ApproveIo): Promise<number> {
 
   // ---- The key the rule is signed with, opened with its passphrase.
   const signingKeyPath = options.get('--signing-key') ?? defaultSealedKey(io);
-  if (!existsSync(signingKeyPath)) throw new Stop(`the sealed signing key ${signingKeyPath} is not there. It is made by "anchor policy create"; name another with --signing-key`);
+  if (!existsSync(signingKeyPath)) throw new Stop(`the sealed signing key ${signingKeyPath} is not there. It is made by "withanchor policy create"; name another with --signing-key`);
   const sealed = readSealed(signingKeyPath);
   const signingKey: KeyObject = openRuleKey(sealed, await io.secret(`Rule passphrase, to approve this payment (nothing is shown): `));
   if (fingerprintOf(createPublicKey(signingKey)) !== fingerprintOf(publicKey)) {

@@ -434,7 +434,7 @@ exported and are what the signer needs.
   on another host.
 - **Approving single payments at the terminal.** Task 8.4 (`approveAbove`)
   needs a person at a terminal, and the signer's terminal is the natural
-  place. Not here. (Built since, as `anchor approve` at the developer's own
+  place. Not here. (Built since, as `withanchor approve` at the developer's own
   terminal with the rule passphrase. The signer checks each approval against
   the pinned key and counts it in its journal: see "Approval above a set
   amount" in the README.)

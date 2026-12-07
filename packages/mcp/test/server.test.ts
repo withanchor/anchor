@@ -1188,7 +1188,8 @@ test("the server's configuration has no path to the signing key, and the server 
   const sources = readdirSync(join(import.meta.dirname, '..', 'src')).map((name) => readFileSync(join(import.meta.dirname, '..', 'src', name), 'utf8'));
   assert.ok(sources.length >= 4);
   for (const source of sources) {
-    assert.ok(!source.includes('@withanchor/cli'), 'the server imports the signing command');
+    // An import of it, that is: the server does name the command, as text, when it tells a person to approve.
+    assert.ok(!/(?:from|import\()\s*['"]@withanchor\/cli\b/.test(source), 'the server imports the signing command');
     assert.ok(!/signPolicy|createPrivateKey|generateKeyPair/.test(source), 'the server can sign or make keys');
   }
 });
@@ -1544,7 +1545,7 @@ test('the real process binds its ledger to the network, and refuses a ledger tha
 // A rule that asks for a person above a set amount
 // ---------------------------------------------------------------------------
 
-/** A person's yes to one payment, as `anchor approve` writes it: signed with the key the rule is signed with. */
+/** A person's yes to one payment, as `withanchor approve` writes it: signed with the key the rule is signed with. */
 const approvalOf = (over: Partial<Approval> = {}, key: KeyObject = developer.privateKey, now = Date.now()): SignedApproval =>
   signApproval(
     {
@@ -1579,7 +1580,7 @@ test('above the amount the rule names, pay says a person is needed and what they
   assert.equal(first.isError, true);
   assert.equal(first.json.state, 'rejected');
   assert.equal(first.json.approval_needed, true);
-  assert.equal(first.json.approve_with, `npx anchor approve ${first.json.reference}`);
+  assert.equal(first.json.approve_with, `npx @withanchor/cli approve ${first.json.reference}`);
   assert.equal(first.json.reason, "price 0.01 USDC is above 0.005 USDC, the most this rule pays without a person's approval. It needs an approval for this one payment.");
   assert.match(first.json.note, /A person can approve this one payment at a terminal, with the command in "approve_with"/);
   assert.equal(first.json.delivered, false);

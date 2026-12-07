@@ -2,16 +2,20 @@
 /**
  * Command line entry point.
  *
- *   anchor init
- *   anchor policy create --asset USDC --max-per-payment 10000 --max-total 50000 \
- *                        --destination 0x... --expires-in 1h
- *   anchor policy show --policy .anchor/policy.json --public-key .anchor/public-key.pem --decimals 6
- *   anchor signer
- *   anchor fetch http://localhost:4021/report --max 0.01
- *   anchor approve <payment id>
- *   anchor ledger check demo.ledger.jsonl
+ *   withanchor init
+ *   withanchor policy create --asset USDC --max-per-payment 10000 --max-total 50000 \
+ *                            --destination 0x... --expires-in 1h
+ *   withanchor policy show --policy .anchor/policy.json --public-key .anchor/public-key.pem --decimals 6
+ *   withanchor signer
+ *   withanchor fetch http://localhost:4021/report --max 0.01
+ *   withanchor approve <payment id>
+ *   withanchor ledger check demo.ledger.jsonl
  *
- * In this repository `anchor` is `npx anchor`, or `npm run anchor --`.
+ * The command is `withanchor`, the one `bin` of `@withanchor/cli`, so that
+ * `npx @withanchor/cli <command>` runs it without installing it. Not `anchor`:
+ * that name on npm is an unrelated package, and a Solana development tool
+ * installs a command of that name. In this repository `npm run withanchor --`
+ * is the same.
  */
 import { Interrupted, isTerminal, readLine, readSecret } from '@withanchor/signer';
 import { runCli } from './cli.ts';
@@ -32,6 +36,6 @@ try {
 } catch (error) {
   // Ctrl-C at a prompt. Anything else is the command's own to report.
   if (!(error instanceof Interrupted)) throw error;
-  console.error('anchor: stopped');
+  console.error('withanchor: stopped');
   process.exitCode = 1;
 }

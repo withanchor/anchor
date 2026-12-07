@@ -1,11 +1,11 @@
 /**
- * `anchor fetch <url> --max <amount>`: get a URL, and pay for it under the
+ * `withanchor fetch <url> --max <amount>`: get a URL, and pay for it under the
  * signed rule if it asks to be paid.
  *
- *   anchor fetch http://localhost:4021/report --max 0.01
+ *   withanchor fetch http://localhost:4021/report --max 0.01
  *
  * It is `@withanchor/fetch` at a command line. It reads the settings file
- * `anchor init` wrote (`.env`, or the one named with `--env`), loads the
+ * `withanchor init` wrote (`.env`, or the one named with `--env`), loads the
  * signed rule those settings point at, and asks the separate signer for the
  * signature. It holds no key, and it pays on a test network only.
  *
@@ -32,7 +32,7 @@ export interface FetchIo extends Io {
   reach?: Pick<AnchorOptions, 'fetch' | 'chain' | 'httpTimeoutMs' | 'submitTimeoutMs'>;
 }
 
-const USAGE = `usage: anchor fetch <url> --max <amount> [--intent <name>] [--env <settings file>]
+const USAGE = `usage: withanchor fetch <url> --max <amount> [--intent <name>] [--env <settings file>]
 
   --max     the most to pay, in whole tokens, such as 0.01
   --intent  your name for this purchase, such as order-17. Run again with
@@ -42,7 +42,7 @@ const USAGE = `usage: anchor fetch <url> --max <amount> [--intent <name>] [--env
             Without it, the purchase is the URL at its price: run again
             while a payment is open and nothing is sent, after it completed
             and it is bought again
-  --env     the settings file "anchor init" wrote. Default: .env
+  --env     the settings file "withanchor init" wrote. Default: .env
 
 The content goes to standard output when it is text. What was paid goes to
 standard error, with whether it is safe to run again. Exit 0: the content is
@@ -66,7 +66,7 @@ async function print(response: PaidResponse, io: Io): Promise<string | undefined
   return undefined;
 }
 
-/** Run `anchor fetch ...`. Returns the exit code. */
+/** Run `withanchor fetch ...`. Returns the exit code. */
 export async function runFetch(args: string[], io: FetchIo): Promise<number> {
   let url: string;
   let max: string;
@@ -105,7 +105,7 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
   }
 
   if (!existsSync(envPath)) {
-    io.err(`fetch: ${envPath} is not there. Run "anchor init" in this folder first, or name the settings file with --env`);
+    io.err(`fetch: ${envPath} is not there. Run "npx @withanchor/cli init" in this folder first, or name the settings file with --env`);
     return 2;
   }
   // The settings, as `node --env-file` would give them: the environment wins over the file.
@@ -118,7 +118,7 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
   } catch (error) {
     if (!(error instanceof ConfigError) && !(error instanceof PolicyNotUsable)) throw error;
     io.err(`fetch: ${error.message}`);
-    if (error instanceof PolicyNotUsable) io.err('       Sign a rule with "anchor policy create" (run "anchor policy" for its options).');
+    if (error instanceof PolicyNotUsable) io.err('       Sign a rule with "npx @withanchor/cli policy create" (run "npx @withanchor/cli policy" for its options).');
     return 2;
   }
 

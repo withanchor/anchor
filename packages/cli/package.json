@@ -9,7 +9,7 @@
   "engines": { "node": ">=22.18" },
   "files": ["src"],
   "exports": { ".": "./src/index.ts" },
-  "bin": { "anchor": "./src/main.ts" },
+  "bin": { "withanchor": "./src/main.ts" },
   "dependencies": {
     "@withanchor/core": "0.0.1",
     "@withanchor/fetch": "0.0.1",

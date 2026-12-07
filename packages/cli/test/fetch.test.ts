@@ -1,8 +1,8 @@
 /**
- * `anchor fetch <url> --max <amount>`: the command around `@withanchor/fetch`.
+ * `withanchor fetch <url> --max <amount>`: the command around `@withanchor/fetch`.
  *
- * The project is made by `anchor init` and `anchor policy create`, the signer
- * is started as `anchor signer` starts it, and the person is stood in for.
+ * The project is made by `withanchor init` and `withanchor policy create`, the signer
+ * is started as `withanchor signer` starts it, and the person is stood in for.
  * The seller is the official seller middleware on localhost; the facilitator
  * and the chain are fakes. Nothing here touches a network.
  */
@@ -29,7 +29,7 @@ let sellerRequests = 0;
 
 const payments = () => Ledger.read(join(w.project, INIT_LEDGER), networkNamed('base-sepolia'));
 const kept = () => (existsSync(join(w.project, '.anchor', 'responses')) ? readdirSync(join(w.project, '.anchor', 'responses')) : []);
-/** Run `anchor <args>` and say what it printed. */
+/** Run `withanchor <args>` and say what it printed. */
 async function anchor(...args: string[]) {
   w.out.length = 0;
   w.err.length = 0;
@@ -91,7 +91,7 @@ test('fetch is in the usage, and what it is given is checked before anything is 
     const ran = await anchor(...args);
     assert.equal(ran.code, 2, `${args.join(' ')}\n${ran.err}`);
     assert.match(ran.err, /^fetch: /, args.join(' '));
-    assert.match(ran.err, /usage: anchor fetch/);
+    assert.match(ran.err, /usage: withanchor fetch/);
     assert.equal(ran.out, '');
   }
   assert.equal(sellerRequests, 0);
@@ -107,7 +107,7 @@ test('with no settings file it says to run init, and with a wallet key in the se
   const missing = await anchor('fetch', `${w.shop.origin}/report`, '--max', '0.01', '--env', 'nope.env');
   assert.equal(missing.code, 2);
   assert.match(missing.err, /nope\.env is not there/);
-  assert.match(missing.err, /anchor init/);
+  assert.match(missing.err, /Run "npx @withanchor\/cli init"/);
 
   // A made-up key, in a settings file of its own. The value is never printed.
   const key = generatePrivateKey();
