@@ -644,6 +644,8 @@ payment to ask for.
 |---|---|---|---|
 | OpenAI Codex CLI | [codex.md](docs/agents/codex.md) | `codex` | documented |
 | ChatGPT desktop app | [chatgpt-desktop.md](docs/agents/chatgpt-desktop.md) | `codex` | documented |
+| Claude Code | [claude-code.md](docs/agents/claude-code.md) | `claude-code` | documented |
+| Claude Desktop | [claude-desktop.md](docs/agents/claude-desktop.md) | `claude-desktop` | documented |
 | Cursor | [cursor.md](docs/agents/cursor.md) | `cursor` | documented |
 | VS Code with GitHub Copilot agent mode | [vscode.md](docs/agents/vscode.md) | `vscode` | documented |
 | Windsurf | [windsurf.md](docs/agents/windsurf.md) | `windsurf` | documented |

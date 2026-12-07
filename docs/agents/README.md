@@ -24,6 +24,8 @@ the file.
 |---|---|---|---|
 | OpenAI Codex CLI | [codex.md](codex.md) | `codex` | documented |
 | ChatGPT desktop app | [chatgpt-desktop.md](chatgpt-desktop.md) | `codex` | documented |
+| Claude Code | [claude-code.md](claude-code.md) | `claude-code` | documented |
+| Claude Desktop | [claude-desktop.md](claude-desktop.md) | `claude-desktop` | documented |
 | Cursor | [cursor.md](cursor.md) | `cursor` | documented |
 | VS Code with GitHub Copilot agent mode | [vscode.md](vscode.md) | `vscode` | documented |
 | Windsurf | [windsurf.md](windsurf.md) | `windsurf` | documented |

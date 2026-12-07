@@ -61,7 +61,7 @@ export interface AgentTool {
   /** Fields the tool's documentation asks for besides the command and its arguments. */
   extra?: Record<string, unknown>;
   /** Where the configuration file is. `project` is the folder the command is run in. */
-  file: (where: { home: string; project: string; env: Record<string, string | undefined>; path: typeof posix }) => string;
+  file: (where: { home: string; project: string; env: Record<string, string | undefined>; path: typeof posix; platform: string }) => string;
   /** Whether the file belongs to the project (`project`) or to the person, for every project (`user`). */
   scope: 'project' | 'user';
 }
@@ -73,6 +73,26 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
     format: 'codex-toml',
     scope: 'user',
     file: ({ home, env, path }) => path.join(env.CODEX_HOME || path.join(home, '.codex'), 'config.toml'),
+  },
+  {
+    id: 'claude-code',
+    title: 'Claude Code',
+    format: 'mcpServers',
+    extra: { type: 'stdio' },
+    scope: 'project',
+    file: ({ project, path }) => path.join(project, '.mcp.json'),
+  },
+  {
+    id: 'claude-desktop',
+    title: 'Claude Desktop',
+    format: 'mcpServers',
+    scope: 'user',
+    file: ({ home, env, path, platform }) =>
+      platform === 'win32'
+        ? path.join(env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'Claude', 'claude_desktop_config.json')
+        : platform === 'darwin'
+          ? path.join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json')
+          : path.join(home, '.config', 'Claude', 'claude_desktop_config.json'),
   },
   {
     id: 'cursor',
@@ -319,7 +339,7 @@ async function install(args: string[], io: McpIo): Promise<number> {
   const path = platform === 'win32' ? win32 : posix;
   const home = io.env.HOME || io.env.USERPROFILE || homedir();
   const named = values.get('--file');
-  const file = named ? (isAbsolute(named) ? named : resolve(io.cwd, named)) : tool.file({ home, project: resolve(io.cwd), env: io.env, path });
+  const file = named ? (isAbsolute(named) ? named : resolve(io.cwd, named)) : tool.file({ home, project: resolve(io.cwd), env: io.env, path, platform });
   const command = serverCommand(settings.path, flags.has('--local'));
   const before = existsSync(file) ? readFileSync(file, 'utf8') : undefined;
 

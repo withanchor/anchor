@@ -60,6 +60,13 @@ const npx = () => ({ command: 'npx', args: ['-y', `@withanchor/cli@${cliVersion(
 function expectedFile(id: string, w: ReturnType<typeof world>): string {
   const files: Record<string, string> = {
     codex: join(w.home, '.codex', 'config.toml'),
+    'claude-code': join(w.project, '.mcp.json'),
+    'claude-desktop':
+      process.platform === 'win32'
+        ? join(w.home, 'AppData', 'Roaming', 'Claude', 'claude_desktop_config.json')
+        : process.platform === 'darwin'
+          ? join(w.home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json')
+          : join(w.home, '.config', 'Claude', 'claude_desktop_config.json'),
     cursor: join(w.project, '.cursor', 'mcp.json'),
     vscode: join(w.home, '.copilot', 'mcp-config.json'),
     windsurf: process.platform === 'win32' ? join(w.home, 'AppData', 'Roaming', 'devin', 'mcp_config.json') : join(w.home, '.config', 'devin', 'mcp_config.json'),
@@ -75,7 +82,7 @@ function expectedFile(id: string, w: ReturnType<typeof world>): string {
 function expectedEntry(id: string, envFile: string): unknown {
   const { command, args } = npx();
   const base = { command, args: [...args, envFile] };
-  if (id === 'cursor') return { type: 'stdio', ...base };
+  if (id === 'cursor' || id === 'claude-code') return { type: 'stdio', ...base };
   if (id === 'vscode') return { type: 'stdio', ...base, tools: ['*'] };
   if (id === 'cline') return { ...base, disabled: false };
   if (id === 'opencode') return { type: 'local', command: [command, ...args, envFile], enabled: true };
@@ -138,6 +145,17 @@ test('the paths follow the operating system named, and the tools\' own settings 
   assert.ok(windows.out.join('\n').includes('C:\\Users\\someone\\AppData\\Roaming\\devin\\mcp_config.json'));
   assert.equal(await run(['mcp', 'install', 'vscode', '--print'], windows.io), 0);
   assert.ok(windows.out.join('\n').includes('C:\\Users\\someone\\.copilot\\mcp-config.json'));
+
+  // Claude Desktop keeps its file in a different place on each system.
+  assert.equal(await run(['mcp', 'install', 'claude-desktop', '--print'], windows.io), 0, windows.err.join('\n'));
+  assert.ok(windows.out.join('\n').includes('C:\\Users\\someone\\AppData\\Roaming\\Claude\\claude_desktop_config.json'));
+  const mac = world({ platform: 'darwin' });
+  mac.io.env = { HOME: '/Users/someone' };
+  assert.equal(await run(['mcp', 'install', 'claude-desktop', '--print'], mac.io), 0, mac.err.join('\n'));
+  assert.ok(mac.out.join('\n').includes('/Users/someone/Library/Application Support/Claude/claude_desktop_config.json'));
+  w.out.length = 0;
+  assert.equal(await run(['mcp', 'install', 'claude-desktop', '--print'], w.io), 0, w.err.join('\n'));
+  assert.ok(w.out.join('\n').includes('/home/someone/.config/Claude/claude_desktop_config.json'));
 });
 
 test('install writes the entry beside what is there, and a second run changes nothing', async () => {
