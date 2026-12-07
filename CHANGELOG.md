@@ -47,7 +47,7 @@ License 2.0: `@withanchor/core`, `@withanchor/x402`, `@withanchor/signer`,
 - **A guide to paying with real funds**, `docs/mainnet.md`, whose steps
   that need no real money are run by a test.
 - **Agent tool pages** in `docs/agents/`, each marked documented or
-  verified. None is verified yet.
+  verified. Claude Code is verified; the rest are documented.
 
 ### Known limits
 

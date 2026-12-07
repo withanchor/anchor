@@ -1,1 +1,16 @@
-[]
+[
+  {
+    "tool": "Claude Code",
+    "version": "2.1.337",
+    "date": "2026-12-07",
+    "os": "Windows 11",
+    "tools": [
+      "quote",
+      "pay",
+      "read"
+    ],
+    "network": "base-sepolia",
+    "reference": "b07dcc45-9eb4-4d33-a5f3-a9800615e1a4",
+    "entry": "npx @withanchor/cli mcp install claude-code --local, in a fresh clone"
+  }
+]

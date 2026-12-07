@@ -644,7 +644,7 @@ payment to ask for.
 |---|---|---|---|
 | OpenAI Codex CLI | [codex.md](docs/agents/codex.md) | `codex` | documented |
 | ChatGPT desktop app | [chatgpt-desktop.md](docs/agents/chatgpt-desktop.md) | `codex` | documented |
-| Claude Code | [claude-code.md](docs/agents/claude-code.md) | `claude-code` | documented |
+| Claude Code | [claude-code.md](docs/agents/claude-code.md) | `claude-code` | verified |
 | Claude Desktop | [claude-desktop.md](docs/agents/claude-desktop.md) | `claude-desktop` | documented |
 | Cursor | [cursor.md](docs/agents/cursor.md) | `cursor` | documented |
 | VS Code with GitHub Copilot agent mode | [vscode.md](docs/agents/vscode.md) | `vscode` | documented |
@@ -660,7 +660,8 @@ payment to ask for.
 "Verified" means a real session in that tool listed the tools and made a
 test-network payment, recorded in `docs/evidence/agents.json`; a test fails
 if a tool is called verified without it. "Documented" means written from the
-tool's documentation and not yet run. No tool is verified yet.
+tool's documentation and not yet run. Claude Code is the one tool verified so
+far.
 
 Code that does not use MCP pays through the fetch wrapper instead, on the
 test network: see "From plain code". The tools themselves are under "The

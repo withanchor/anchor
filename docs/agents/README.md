@@ -24,7 +24,7 @@ the file.
 |---|---|---|---|
 | OpenAI Codex CLI | [codex.md](codex.md) | `codex` | documented |
 | ChatGPT desktop app | [chatgpt-desktop.md](chatgpt-desktop.md) | `codex` | documented |
-| Claude Code | [claude-code.md](claude-code.md) | `claude-code` | documented |
+| Claude Code | [claude-code.md](claude-code.md) | `claude-code` | verified |
 | Claude Desktop | [claude-desktop.md](claude-desktop.md) | `claude-desktop` | documented |
 | Cursor | [cursor.md](cursor.md) | `cursor` | documented |
 | VS Code with GitHub Copilot agent mode | [vscode.md](vscode.md) | `vscode` | documented |
@@ -42,7 +42,7 @@ the file.
 | verified | A real session in that tool listed the tools and made a test-network payment. Recorded in [`docs/evidence/agents.json`](../evidence/agents.json) with the tool, its version, the date and the operating system |
 | documented | The configuration is written from the tool's documentation, as read on the date its page gives, and has not been run |
 
-No tool is verified yet. A test fails if a tool is called verified here or in
+Claude Code is the one tool verified so far. A test fails if a tool is called verified here or in
 the main README without an entry in `docs/evidence/agents.json`, and if an
 entry there is for a tool not called verified. What does not change with the
 tool: a generic MCP client, with nothing of any one tool, is started from the

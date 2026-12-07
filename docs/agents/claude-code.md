@@ -1,6 +1,6 @@
 # Claude Code
 
-Status: **documented**. Written from [the tool's documentation](https://code.claude.com/docs/en/mcp) as read on 2026-12-07, and not yet seen working in a real session. [README.md](README.md) says what makes a tool verified.
+Status: **verified**. Written from [the tool's documentation](https://code.claude.com/docs/en/mcp) as read on 2026-12-07, and seen working in a real session on 2026-12-07: Claude Code 2.1.337 on Windows 11 listed the tools `quote`, `pay` and `read` and paid 0.01 test USDC on Base Sepolia, confirmed on chain (entry in [`docs/evidence/agents.json`](../evidence/agents.json)). The entry was the one `mcp install claude-code --local` writes, since the packages were not yet published. [README.md](README.md) says what makes a tool verified.
 
 ## Add the server
 
