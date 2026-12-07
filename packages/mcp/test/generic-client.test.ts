@@ -67,7 +67,10 @@ before(async () => {
   chain = new FakeChain();
   facilitator = new FakeFacilitator(chain);
   shop = await startSeller(facilitator, [
+    // One report for each way of starting the server: each is a purchase of its own.
     { path: '/report', price: '$0.01', payTo: seller, body: { report: 'the answer is 42' } },
+    { path: '/another-report', price: '$0.01', payTo: seller, body: { report: 'the answer is 42' } },
+    { path: '/a-third-report', price: '$0.01', payTo: seller, body: { report: 'the answer is 42' } },
     { path: '/pays-a-stranger', price: '$0.01', payTo: stranger, body: {} },
   ]);
 
@@ -159,7 +162,7 @@ const json = (result: unknown): Record<string, any> => {
 const counted = () => readFileSync(join(stateDir(ownEnv), JOURNAL_FILE), 'utf8').trimEnd().split('\n').length - 1;
 
 /** List, quote and pay, as any client would. Returns what the server said of itself. */
-async function listQuotePay(started: Started) {
+async function listQuotePay(started: Started, path: string) {
   const { client, log } = await connect(started);
   try {
     const { tools } = await client.listTools();
@@ -169,7 +172,7 @@ async function listQuotePay(started: Started) {
       assert.equal(tool.inputSchema.additionalProperties, false);
     }
 
-    const report = `${shop.origin}/report`;
+    const report = `${shop.origin}${path}`;
     const quote = json(await client.callTool({ name: 'quote', arguments: { url: report } }));
     assert.equal(quote.status, 'priced');
     assert.equal(quote.price, '0.01');
@@ -208,7 +211,7 @@ test('started from the JSON block in the docs, a generic client lists the tools,
   // The block as written names the two paths and nothing of this machine.
   assert.match(block, /"--env-file=\/path\/to\/project\/\.env", "\/path\/to\/anchor\/packages\/mcp\/src\/main\.ts"/);
 
-  const said = await listQuotePay({ command: server.command, args: server.args });
+  const said = await listQuotePay({ command: server.command, args: server.args }, '/report');
   assert.match(said.log, /on base-sepolia/);
   assert.match(said.log, /This server holds no wallet key/);
 });
@@ -219,7 +222,7 @@ test('started from the command line in the docs, the same', async () => {
   const [, after] = filled(lines[0]!).split(' -- ');
   assert.ok(after, 'the server\'s command follows --');
   const [command, ...args] = after.trim().split(/\s+/);
-  await listQuotePay({ command: command!, args });
+  await listQuotePay({ command: command!, args }, '/another-report');
 
   // The bare command the docs lead with is the same one.
   const bare = blocks('').map((block) => block.trim()).find((block) => block.startsWith('node --env-file='));
@@ -239,7 +242,7 @@ test('the code block in the docs is the example client, and the example client r
   const before = { signed: counted(), moved: chain.transfers };
   // Not waited for in one piece: the signer and the seller it needs live in this process.
   const ran = await new Promise<{ status: number; stdout: string; stderr: string }>((done) => {
-    execFile(process.execPath, [EXAMPLE, envFile, `${shop.origin}/report`, '0.01'], { encoding: 'utf8', cwd: tmpdir(), timeout: 60_000 }, (error, stdout, stderr) =>
+    execFile(process.execPath, [EXAMPLE, envFile, `${shop.origin}/a-third-report`, '0.01'], { encoding: 'utf8', cwd: tmpdir(), timeout: 60_000 }, (error, stdout, stderr) =>
       done({ status: error ? 1 : 0, stdout, stderr }),
     );
   });

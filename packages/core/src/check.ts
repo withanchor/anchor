@@ -22,7 +22,8 @@
  *                         payment under a key already used (I6), an event
  *                         that starts from a state the payment is not in, a
  *                         fact that is not a fact, an approval recorded on
- *                         the wrong event or for a second payment
+ *                         the wrong event or for a second payment, a
+ *                         second open attempt at one intent (I7)
  *   unfinished-last-line  bytes after the last line ending: a line whose
  *                         writer died, or has not finished yet
  *   network               the file is bound to two networks, has a binding
@@ -97,6 +98,8 @@ interface Followed {
   at: string;
   /** Set once a line about this payment was a finding: what state it is in is then not known. */
   lost: boolean;
+  /** The intent it is an attempt at, if its request names one. */
+  intentId?: string;
 }
 
 const isState = (value: unknown): value is State => typeof value === 'string' && Object.hasOwn(TRANSITIONS, value);
@@ -151,6 +154,8 @@ export function checkLedger(path: string, options: LedgerCheckOptions = {}): Led
   const keys = new Map<string, string>();
   /** Approval id -> the payment it authorised. */
   const approvals = new Map<string, string>();
+  /** Intent id -> its one attempt whose outcome is open (I7). */
+  const openByIntent = new Map<string, string>();
   let bound: string | undefined;
 
   for (const [index, line] of lines.entries()) {
@@ -227,7 +232,8 @@ export function checkLedger(path: string, options: LedgerCheckOptions = {}): Led
         continue;
       }
       keys.set(key, id);
-      payments.set(id, { state: 'created', submissions: 0, line: number, at, lost: false });
+      const intentId = (event.request as { intentId?: unknown }).intentId;
+      payments.set(id, { state: 'created', submissions: 0, line: number, at, lost: false, ...(typeof intentId === 'string' ? { intentId } : {}) });
       continue;
     }
     if (event.from === null) {
@@ -249,6 +255,13 @@ export function checkLedger(path: string, options: LedgerCheckOptions = {}): Led
       illegal('submitted twice (I3)');
       continue;
     }
+    if (event.to === 'submitting' && payment.intentId !== undefined) {
+      const holder = openByIntent.get(payment.intentId);
+      if (holder !== undefined && holder !== id) {
+        illegal(`sent while payment ${holder}, for the same intent ${payment.intentId}, is still open (I7)`);
+        continue;
+      }
+    }
     if (typeof approvalId === 'string') {
       const holder = approvals.get(approvalId);
       if (holder !== undefined) {
@@ -259,6 +272,10 @@ export function checkLedger(path: string, options: LedgerCheckOptions = {}): Led
     }
     if (event.to === 'submitting') payment.submissions += 1;
     payment.state = event.to;
+    if (payment.intentId !== undefined) {
+      if (NEEDS_RECOVERY.has(payment.state)) openByIntent.set(payment.intentId, id);
+      else if (openByIntent.get(payment.intentId) === id) openByIntent.delete(payment.intentId);
+    }
     payment.line = number;
     payment.at = at;
   }

@@ -8,6 +8,7 @@ import { Ledger, type Payment, type PaymentRequest, type QuotedPaymentRequest } 
 import type { Network } from './network.ts';
 import { evaluate, verifyApproval, verifyPolicy, type Decision, type Policy, type SignedApproval, type SignedPolicy } from './policy.ts';
 import type { ProviderAdapter, QuoteResult } from './provider.ts';
+import { askAgain, DERIVED_INTENT, intentIdFor, intentStatus, MAX_ATTEMPTS, type AskAgain } from './intent.ts';
 import { NEEDS_RECOVERY } from './state.ts';
 
 export interface EngineOptions {
@@ -81,6 +82,59 @@ export interface QuotedPayResult {
   approvalNeeded?: true;
 }
 
+/**
+ * A purchase to pay for, attempt by attempt (`Engine.payIntent`). Either
+ * `maxAmount`, and the provider is asked the price, or `amount` and
+ * `destination`, a price the caller already has.
+ */
+export type IntentPaymentRequest = {
+  agentId: string;
+  asset: string;
+  /** What is being paid for. */
+  resource: string;
+  /**
+   * The purchase, as the caller names it: 1 to 100 printable characters,
+   * no spaces, no `#`, not starting with `derived:`. Absent: derived from
+   * what is bought, once the recipient and the amount are known.
+   */
+  intentId?: string;
+  /** Default GET, the only method paid for today. */
+  method?: 'GET';
+  /** SHA-256 of the request body in lower-case hex. Default: of the empty body. */
+  bodySha256?: string;
+  /** As on `QuotedPaymentRequest`. */
+  approvals?: readonly SignedApproval[];
+  /** Attempts the purchase may make. Default `MAX_ATTEMPTS`; 1 turns the retry off. */
+  maxAttempts?: number;
+} & ({ maxAmount: string; amount?: undefined; destination?: undefined } | { amount: string; destination: string; maxAmount?: undefined });
+
+/** What `payIntent` returns. `askAgain` says whether asking again is safe; see `intent.ts`. */
+export interface IntentPayResult {
+  /** Absent only when no price could be had for a purchase that names no intent: nothing then says what it would have been. */
+  intentId?: string;
+  derived: boolean;
+  outcome:
+    | 'paid' //          a payment was made now (or recorded and refused by the rule); see its state
+    | 'in-progress' //   another attempt is open, or another call was paying for it at the same moment; nothing was sent
+    | 'already-paid' //  a caller's intent that completed; nothing was sent
+    | 'attempts-used' // its last attempts all failed, as many as allowed; nothing was sent
+    | 'no-price'; //     no price could be had; nothing was recorded
+  /** The payment made now; or the open, completed or last failed one. Absent for no-price. */
+  payment?: Payment;
+  /** For `paid`: which attempt of this purchase, from 1. */
+  attempt?: number;
+  askAgain?: AskAgain;
+  reason?: string;
+  approvalNeeded?: true;
+}
+
+const EMPTY_SHA256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+/** Printable, no space, no # (which names later attempts). */
+const CALLER_INTENT = /^[\x21\x22\x24-\x7E]{1,100}$/;
+
+/** What a call that found another one paying for the same intent waits to hear from it. */
+type Decided = { intentId?: string; paymentId?: string };
+
 /** Why a payment was not authorised. */
 type Refusal = { reason: string; approvalNeeded?: true };
 
@@ -122,6 +176,12 @@ export class Engine {
    * recovery must not treat them as one while the call is still open.
    */
   private readonly inFlight = new Set<string>();
+  /**
+   * Intents a call in this process is deciding about right now, from before
+   * it asks the price until its payment is on disk. Another call for the same
+   * intent waits for that and sends nothing.
+   */
+  private readonly deciding = new Map<string, Promise<Decided>>();
   /** The recovery run in progress, if there is one. Runs never overlap. */
   private recovering?: Promise<Payment[]>;
   /** The network the ledger is bound to, which is also the provider's if it states one. */
@@ -223,6 +283,157 @@ export class Engine {
     // Only now is it known what an approval would have to be for.
     const approval = refusal === undefined ? this.approvalFor(request.approvals, priced, signedPolicy.policy) : undefined;
     return this.execute(approval === undefined ? priced : { ...priced, approval }, signedPolicy, refusal);
+  }
+
+  /**
+   * Pay for a purchase, one attempt at a time. What a call does depends on
+   * the purchase's last attempt; the table is in `intent.ts`:
+   *
+   *   none, or the last was refused        pay: attempt 1
+   *   one is open (its money may move)     send nothing; return it
+   *   completed                            a caller's id: send nothing and
+   *                                        return it. A derived id: pay
+   *                                        again, a new purchase
+   *   failed, fewer than maxAttempts       pay: the retry
+   *   failed maxAttempts times in a row    send nothing
+   *
+   * A retry is a new payment with its own reference, made only after the
+   * last one was proven not to have moved money: the engine still never
+   * sends one payment twice (I3), and the rule's total counts every attempt.
+   *
+   * Between reading how the purchase stands and writing the new payment
+   * nothing is waited for, and a second call for the same purchase that
+   * comes while the first is asking the price waits for the first and sends
+   * nothing. So two calls at the same moment make one payment.
+   */
+  async payIntent(request: IntentPaymentRequest, signedPolicy: SignedPolicy): Promise<IntentPayResult> {
+    const given = request.intentId;
+    if (given !== undefined && (typeof given !== 'string' || !CALLER_INTENT.test(given) || given.startsWith(DERIVED_INTENT))) {
+      throw new TypeError('payIntent: an intent id is 1 to 100 printable characters, with no spaces and no #, and does not start with derived:');
+    }
+    const maxAttempts = request.maxAttempts ?? MAX_ATTEMPTS;
+    if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 100) throw new TypeError('payIntent: maxAttempts is a whole number from 1 to 100');
+    const method = request.method ?? 'GET';
+    if (method !== 'GET') throw new TypeError('payIntent: GET is the only method paid for');
+    const bodySha256 = request.bodySha256 ?? EMPTY_SHA256;
+    if (typeof bodySha256 !== 'string' || !/^[0-9a-f]{64}$/.test(bodySha256)) throw new TypeError('payIntent: bodySha256 is 64 lower-case hex characters');
+    if (typeof request.resource !== 'string' || request.resource === '') throw new TypeError('payIntent: a resource is needed');
+    const fixed = request.amount !== undefined || request.destination !== undefined;
+    if (fixed ? request.maxAmount !== undefined || typeof request.amount !== 'string' || typeof request.destination !== 'string' : typeof request.maxAmount !== 'string') {
+      throw new TypeError('payIntent: give either maxAmount, or amount and destination');
+    }
+
+    const derivedFrom = (destination: string, amount: string) =>
+      intentIdFor({ destination, resource: request.resource, method, bodySha256, amount, asset: request.asset });
+    // Known before the price is asked, except for a derived id with no price yet: then the purchase is what is asked for.
+    const known = given ?? (fixed ? derivedFrom(request.destination!, request.amount!) : undefined);
+    const guard = known !== undefined ? `intent ${known}` : `ask ${request.asset} ${method} ${bodySha256} ${request.resource}`;
+
+    const other = this.deciding.get(guard);
+    if (other) {
+      const seen = await other;
+      const payment = seen.paymentId === undefined ? undefined : this.ledger.get(seen.paymentId);
+      const intentId = seen.intentId ?? known;
+      return {
+        ...(intentId === undefined ? {} : { intentId }),
+        derived: given === undefined,
+        outcome: 'in-progress',
+        ...(payment ? { payment, askAgain: askAgain(payment) } : {}),
+        reason: 'another call was paying for this at the same moment. This call sent nothing',
+      };
+    }
+
+    // A purchase that must not be paid now is answered from the ledger, before anyone is asked anything.
+    const stands = (intentId: string): IntentPayResult | undefined => {
+      const status = intentStatus(this.ledger.all(), intentId, maxAttempts);
+      const answer = (outcome: IntentPayResult['outcome'], payment: Payment | undefined, reason: string): IntentPayResult => ({
+        intentId,
+        derived: status.derived,
+        outcome,
+        ...(payment ? { payment, askAgain: askAgain(payment) } : {}),
+        reason,
+      });
+      if (status.next === 'in-progress') return answer('in-progress', status.open, 'a payment for this is still in progress. Nothing was sent');
+      if (status.next === 'already-paid') return answer('already-paid', status.completed, 'this was already paid. Nothing was sent');
+      if (status.next === 'attempts-used') return answer('attempts-used', status.payments.at(-1), `its last ${status.failedInARow} attempts failed. Nothing was sent`);
+      return undefined;
+    };
+    if (known !== undefined) {
+      const settled = stands(known);
+      if (settled) return settled;
+    }
+
+    let decide!: (seen: Decided) => void;
+    this.deciding.set(guard, new Promise<Decided>((resolve) => (decide = resolve)));
+    let seen: Decided = known === undefined ? {} : { intentId: known };
+    try {
+      let amount: string;
+      let destination: string;
+      if (fixed) {
+        amount = request.amount!;
+        destination = request.destination!;
+      } else {
+        if (!this.provider.quote) throw new Error(`provider ${this.provider.name} cannot quote a price`);
+        const nothing = (reason: string): IntentPayResult => ({ ...(known === undefined ? {} : { intentId: known }), derived: given === undefined, outcome: 'no-price', reason });
+        if (!WHOLE_UNITS.test(request.maxAmount!)) return nothing('maxAmount must be a non-negative integer string of smallest units');
+        let quote: QuoteResult;
+        try {
+          quote = await withTimeout(this.provider.quote(request.resource), this.submitTimeoutMs);
+        } catch (error) {
+          return nothing(`no price: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        if (quote.status !== 'priced') return nothing(quote.reason);
+        if (!WHOLE_UNITS.test(quote.amount)) return nothing('no price: the provider quoted an amount that is not a whole number of smallest units');
+        amount = quote.amount;
+        destination = quote.destination;
+      }
+
+      // From here until the payment is on disk, nothing waits.
+      const intentId = known ?? derivedFrom(destination, amount);
+      seen = { intentId };
+      const settled = stands(intentId);
+      if (settled) {
+        if (settled.payment) seen.paymentId = settled.payment.id;
+        return settled;
+      }
+      const status = intentStatus(this.ledger.all(), intentId, maxAttempts);
+      const attempt = status.next === 'retry' ? status.failedInARow + 1 : 1;
+      // Each attempt is a payment of its own, with its own key (I6): the id, then the id and #2, #3...
+      let n = status.payments.length + 1;
+      const keyFor = (count: number) => (count === 1 ? intentId : `${intentId}#${count}`);
+      while (this.ledger.findByKey(keyFor(n))) n += 1;
+      const priced: PaymentRequest = {
+        idempotencyKey: keyFor(n),
+        agentId: request.agentId,
+        destination,
+        amount,
+        asset: request.asset,
+        resource: request.resource,
+        ...(fixed ? {} : { maxAmount: request.maxAmount }),
+        intentId,
+      };
+      const refusal =
+        !fixed && BigInt(amount) > BigInt(request.maxAmount!) ? `price ${amount} is above the caller's maximum of ${request.maxAmount}` : undefined;
+      const approval = refusal === undefined ? this.approvalFor(request.approvals, priced, signedPolicy.policy) : undefined;
+      // `execute` writes the payment and runs up to the provider call before it returns its promise.
+      const running = this.execute(approval === undefined ? priced : { ...priced, approval }, signedPolicy, refusal);
+      seen.paymentId = this.ledger.findByKey(priced.idempotencyKey)?.id;
+      decide(seen);
+      const result = await running;
+      return {
+        intentId,
+        derived: status.derived,
+        outcome: 'paid',
+        payment: result.payment,
+        attempt,
+        askAgain: askAgain(result.payment),
+        ...(result.reason === undefined ? {} : { reason: result.reason }),
+        ...(result.approvalNeeded ? { approvalNeeded: true as const } : {}),
+      };
+    } finally {
+      decide(seen);
+      this.deciding.delete(guard);
+    }
   }
 
   /**

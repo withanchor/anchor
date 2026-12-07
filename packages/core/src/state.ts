@@ -15,6 +15,9 @@
  *  I5  `unknown` is left only on evidence from the provider (a verified event),
  *      never on a guess, a timer or a retry.
  *  I6  One idempotency key maps to one payment, for ever.
+ *  I7  One intent has at most one payment in `submitting`, `submitted` or
+ *      `unknown`. A purchase is tried again only once its last attempt is
+ *      final, so no two attempts at it can both move money.
  */
 
 export type State =

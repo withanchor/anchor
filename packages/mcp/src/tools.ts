@@ -5,8 +5,8 @@
  * and no input of either tool reaches it. Inputs are checked here, strictly:
  * anything that is not exactly what a tool takes is refused, not ignored.
  */
-import { unitsFromDecimal } from '@withanchor/core';
-import type { PaymentService } from './service.ts';
+import { MAX_ATTEMPTS, unitsFromDecimal } from '@withanchor/core';
+import { intentIdProblem, type PaymentService } from './service.ts';
 
 export interface ToolDefinition {
   name: string;
@@ -46,8 +46,12 @@ export function toolDefinitions(service: PaymentService): ToolDefinition[] {
         `Pay for a URL and return its content. The price is read from the seller. The payment is made only if the price is at most ` +
         `max_amount and the spending rule signed by the developer allows that recipient and amount; this tool cannot change the rule. ` +
         `A refusal says why, and nothing is signed. A refusal with "approval_needed": true means the rule asks for a person's approval above a set amount: ` +
-        `only a person at a terminal can give it, with the command in "approve_with", and until then calling again changes nothing. Every call is a new payment: after an answer whose state is "submitted", ` +
-        `"completed" or "unknown", do not call again for the same thing. The whole response is saved to a file on the machine ` +
+        `only a person at a terminal can give it, with the command in "approve_with", and until then calling again changes nothing. ` +
+        `Calls for the same purchase are one purchase, named by intent_id, or, without one, by the URL, the recipient and the price: ` +
+        `while a payment for it may still move money, calling again sends nothing and says how it stands; after one that failed, calling again is the retry, ` +
+        `up to ${MAX_ATTEMPTS} attempts; after one that completed, calling again with the same intent_id pays nothing, while without one it buys the same thing again. ` +
+        `Every answer has "ask_again": "safe" (no money moved), "check-status" (money may have moved: do not pay again, call again to see how it stands) or "done", ` +
+        `and "ask_again_note", which says the same in words. The whole response is saved to a file on the machine ` +
         `this server runs on. A small one is also returned in "content". A large one is not: the answer then has "truncated": true, ` +
         `its size, type, sha256 and the file's path, with a "preview" that is only the first bytes and is not the response. ` +
         `Paying again does not fetch it again; it pays again.`,
@@ -56,6 +60,12 @@ export function toolDefinitions(service: PaymentService): ToolDefinition[] {
         properties: {
           url,
           max_amount: { type: 'string', description: `The most to pay, in ${label}, as a decimal string such as "0.05". A string, not a number.` },
+          intent_id: {
+            type: 'string',
+            description:
+              'Optional. Your own name for this purchase, 1 to 100 printable characters with no spaces and no #, such as "order-17". ' +
+              'Give the same one to ask again about the same purchase: it is never paid twice, and once paid it is not paid again. One intent_id is for one URL.',
+          },
         },
         required: ['url', 'max_amount'],
         additionalProperties: false,
@@ -69,7 +79,7 @@ function inputs(args: unknown, allowed: string[]): Record<string, unknown> {
   if (args === undefined || args === null) return {};
   if (typeof args !== 'object' || Array.isArray(args)) throw new InvalidInput('the arguments must be an object');
   const extra = Object.keys(args).filter((key) => !allowed.includes(key));
-  if (extra.length > 0) throw new InvalidInput(`this tool takes only ${allowed.join(' and ')}`);
+  if (extra.length > 0) throw new InvalidInput(`this tool takes only ${allowed.length > 2 ? `${allowed.slice(0, -1).join(', ')} and ${allowed.at(-1)}` : allowed.join(' and ')}`);
   return args as Record<string, unknown>;
 }
 
@@ -118,10 +128,15 @@ export async function callTool(service: PaymentService, name: string, args: unkn
       const quote = await service.quote(url);
       return answer(quote, quote.status === 'unavailable' && quote.cause === 'error');
     }
-    const given = inputs(args, ['url', 'max_amount']);
+    const given = inputs(args, ['url', 'max_amount', 'intent_id']);
     const url = urlOf(given);
     const maximum = maximumOf(given, service.unit.decimals);
-    const paid = await service.pay(url, maximum);
+    const intentId = given.intent_id;
+    if (intentId !== undefined) {
+      const problem = intentIdProblem(intentId);
+      if (problem !== undefined) throw new InvalidInput(`intent_id: ${problem}`);
+    }
+    const paid = await service.pay(url, maximum, intentId === undefined ? {} : { intentId: intentId as string });
     log(`pay: ${paid.state}${paid.reference ? ` ${paid.reference}` : ''}${paid.reason ? ` (${paid.reason})` : ''}`);
     return answer(paid, !paid.delivered);
   } catch (error) {

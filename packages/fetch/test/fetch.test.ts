@@ -224,16 +224,16 @@ test('a price above maxAmount is refused, unpaid', async () => {
   assert.equal(existsSync(w.responses), false);
 });
 
-test('the same idempotency key does not pay again: it hands back what the first call bought', async () => {
+test('the same intentId does not pay again: it hands back what the first call bought', async () => {
   const w = await world();
   const url = `${shop.origin}/report`;
-  const first = await w.anchor.fetch(url, { maxAmount: '0.05', idempotencyKey: 'order-1001' });
+  const first = await w.anchor.fetch(url, { maxAmount: '0.05', intentId: 'order-1001' });
   const body = await first.text();
   assert.equal(chain.transfers, 1);
   const asked = sellerRequests;
 
   for (let again = 0; again < 3; again += 1) {
-    const repeat = await w.anchor.fetch(url, { maxAmount: '0.05', idempotencyKey: 'order-1001' });
+    const repeat = await w.anchor.fetch(url, { maxAmount: '0.05', intentId: 'order-1001' });
     assert.equal(repeat.status, 200);
     assert.equal(await repeat.text(), body);
     assert.equal(repeat.headers.get('content-type'), 'application/json');
@@ -247,15 +247,15 @@ test('the same idempotency key does not pay again: it hands back what the first 
   assert.equal(sellerRequests, asked);
   assert.equal(w.payments().length, 1);
 
-  // The maximum is a limit, not part of what the key stands for: another one changes nothing.
-  const otherMaximum = await w.anchor.fetch(url, { maxAmount: '9', idempotencyKey: 'order-1001' });
+  // The maximum is a limit, not part of what the intent stands for: another one changes nothing.
+  const otherMaximum = await w.anchor.fetch(url, { maxAmount: '9', intentId: 'order-1001' });
   assert.equal(await otherMaximum.text(), body);
   assert.equal(otherMaximum.payment!.replayed, true);
   assert.equal(chain.transfers, 1);
 
-  // The key belongs to the URL it paid for. For another URL it buys nothing and hands nothing back:
+  // The intent belongs to the URL it paid for. For another URL it buys nothing and hands nothing back:
   // one URL's content under another's name would be a wrong answer with a receipt.
-  await rejects(w.anchor.fetch(`${shop.origin}/pricey`, { maxAmount: '9', idempotencyKey: 'order-1001' }), (error) => {
+  await rejects(w.anchor.fetch(`${shop.origin}/pricey`, { maxAmount: '9', intentId: 'order-1001' }), (error) => {
     assert.equal(error.state, 'not_paid');
     assert.equal(error.paid, false);
     assert.match(error.message, /already has a payment, for another URL/);
@@ -270,27 +270,29 @@ test('the same idempotency key does not pay again: it hands back what the first 
   await w.anchor.close();
   const later = await openAnchor({ env: w.env(w.signer.url), chain });
   opened.push(later);
-  const replayed = await later.fetch(url, { maxAmount: '0.05', idempotencyKey: 'order-1001' });
+  const replayed = await later.fetch(url, { maxAmount: '0.05', intentId: 'order-1001' });
   assert.equal(await replayed.text(), body);
   assert.equal(replayed.payment!.state, 'completed');
   assert.equal(chain.transfers, 1);
   assert.equal(signatures, 1);
 
-  // Another key is another payment.
-  const next = await later.fetch(url, { maxAmount: '0.05', idempotencyKey: 'order-1002' });
+  // Another intent is another payment.
+  const next = await later.fetch(url, { maxAmount: '0.05', intentId: 'order-1002' });
   assert.equal(next.payment!.replayed, false);
   assert.equal(chain.transfers, 2);
 });
 
-test('two calls at once with one key make one payment', async () => {
+test('two calls at once for the same purchase make one payment, with an intentId or without one', async () => {
+  for (const intent of [{ intentId: 'same-moment' }, {}]) {
   const w = await world();
   const url = `${shop.origin}/report`;
+  const before = { transfers: chain.transfers, signatures };
   const both = await Promise.allSettled([
-    w.anchor.fetch(url, { maxAmount: '0.05', idempotencyKey: 'same-moment' }),
-    w.anchor.fetch(url, { maxAmount: '0.05', idempotencyKey: 'same-moment' }),
+    w.anchor.fetch(url, { maxAmount: '0.05', ...intent }),
+    w.anchor.fetch(url, { maxAmount: '0.05', ...intent }),
   ]);
-  assert.equal(chain.transfers, 1);
-  assert.equal(signatures, 1);
+  assert.equal(chain.transfers, before.transfers + 1, JSON.stringify(intent));
+  assert.equal(signatures, before.signatures + 1);
   assert.equal(w.payments().length, 1);
   // One of them has the content. The other has it too, or was told the payment exists and is not to be made again.
   const answers = both.filter((result) => result.status === 'fulfilled');
@@ -299,15 +301,18 @@ test('two calls at once with one key make one payment', async () => {
     if (result.status === 'rejected') {
       assert.ok(result.reason instanceof PaymentError);
       assert.equal(result.reason.paid, true);
+      assert.equal(result.reason.askAgain, 'check-status');
     }
+  }
+  await w.anchor.close();
   }
 });
 
-test('two calls at once with one key and two URLs make one payment, and only its URL gets the content', async () => {
+test('two calls at once with one intentId and two URLs make one payment, and only its URL gets the content', async () => {
   const w = await world();
   const [report, text] = await Promise.allSettled([
-    w.anchor.fetch(`${shop.origin}/report`, { maxAmount: '0.05', idempotencyKey: 'one-key-two-urls' }),
-    w.anchor.fetch(`${shop.origin}/text`, { maxAmount: '0.05', idempotencyKey: 'one-key-two-urls' }),
+    w.anchor.fetch(`${shop.origin}/report`, { maxAmount: '0.05', intentId: 'one-key-two-urls' }),
+    w.anchor.fetch(`${shop.origin}/text`, { maxAmount: '0.05', intentId: 'one-key-two-urls' }),
   ]);
   assert.equal(chain.transfers, 1);
   assert.equal(signatures, 1);
@@ -333,23 +338,27 @@ test('two calls at once with one key and two URLs make one payment, and only its
   }
 });
 
-test('a key whose payment was refused stays refused, and a new key can try again', async () => {
+test('a payment refused before anything was sent is not an attempt: the same intentId can try again and is paid', async () => {
   const w = await world();
   const url = `${shop.origin}/report`;
-  await rejects(w.anchor.fetch(url, { maxAmount: '0.001', idempotencyKey: 'too-low' }), (error) => assert.equal(error.state, 'rejected'));
-  const asked = sellerRequests;
-  // The same key with a maximum that would do: the key has its payment, and it was refused.
-  await rejects(w.anchor.fetch(url, { maxAmount: '0.05', idempotencyKey: 'too-low' }), (error) => {
+  await rejects(w.anchor.fetch(url, { maxAmount: '0.001', intentId: 'too-low' }), (error) => {
     assert.equal(error.state, 'rejected');
     assert.equal(error.paid, false);
-    assert.match(error.reason ?? '', /above the caller's maximum/);
+    assert.equal(error.askAgain, 'safe');
+    assert.match(error.askAgainNote, /[Ss]afe to ask again/);
+    assert.match(error.reason ?? '', /above your maximum/);
   });
-  assert.equal(sellerRequests, asked);
   assert.equal(chain.transfers, 0);
 
-  const paid = await w.anchor.fetch(url, { maxAmount: '0.05', idempotencyKey: 'high-enough' });
+  // The same intent with a maximum that will do.
+  const paid = await w.anchor.fetch(url, { maxAmount: '0.05', intentId: 'too-low' });
   assert.deepEqual(await paid.json(), { report: 'the answer is 42' });
+  assert.equal(paid.payment!.attempt, 1, 'the refused one was not an attempt');
+  assert.equal(paid.payment!.intentId, 'too-low');
+  // Paid on the seller's word, or already confirmed: either way, not to be paid for again.
+  assert.equal(paid.payment!.askAgain, paid.payment!.state === 'completed' ? 'done' : 'check-status');
   assert.equal(chain.transfers, 1);
+  assert.deepEqual(w.payments().map((p) => [p.state, p.request.intentId]), [['rejected', 'too-low'], ['completed', 'too-low']]);
 });
 
 test('what the rule does not allow is not paid: another recipient, or more than the rule', async () => {
@@ -370,7 +379,7 @@ test('what the rule does not allow is not paid: another recipient, or more than 
 
 test('a large response and a response that is not JSON come back whole', async () => {
   const w = await world();
-  const big = await w.anchor.fetch(`${shop.origin}/big`, { maxAmount: '0.05', idempotencyKey: 'big-one' });
+  const big = await w.anchor.fetch(`${shop.origin}/big`, { maxAmount: '0.05', intentId: 'big-one' });
   assert.deepEqual(await big.json(), { filler: BIG });
   const text = await w.anchor.fetch(`${shop.origin}/text`, { maxAmount: '0.05' });
   assert.equal(text.headers.get('content-type'), 'text/plain');
@@ -378,7 +387,7 @@ test('a large response and a response that is not JSON come back whole', async (
   assert.equal(chain.transfers, 2);
 
   // The large one again, by its key: from the file, every byte.
-  const again = await w.anchor.fetch(`${shop.origin}/big`, { maxAmount: '0.05', idempotencyKey: 'big-one' });
+  const again = await w.anchor.fetch(`${shop.origin}/big`, { maxAmount: '0.05', intentId: 'big-one' });
   assert.equal((await again.text()).length, JSON.stringify({ filler: BIG }).length);
   assert.equal(chain.transfers, 2);
 });
@@ -386,11 +395,11 @@ test('a large response and a response that is not JSON come back whole', async (
 test('a kept file that was changed or removed is not handed back as the purchase, and is not paid for again', async () => {
   const w = await world();
   const url = `${shop.origin}/report`;
-  const first = await w.anchor.fetch(url, { maxAmount: '0.05', idempotencyKey: 'kept' });
+  const first = await w.anchor.fetch(url, { maxAmount: '0.05', intentId: 'kept' });
   const file = first.payment!.file!;
 
   writeFileSync(file, '{"report":"something else"}');
-  await rejects(w.anchor.fetch(url, { maxAmount: '0.05', idempotencyKey: 'kept' }), (error) => {
+  await rejects(w.anchor.fetch(url, { maxAmount: '0.05', intentId: 'kept' }), (error) => {
     assert.equal(error.paid, true);
     assert.match(error.message, /not what the ledger recorded/);
     assert.match(error.message, /Paying again would pay twice/);
@@ -398,7 +407,7 @@ test('a kept file that was changed or removed is not handed back as the purchase
   });
 
   rmSync(file);
-  await rejects(w.anchor.fetch(url, { maxAmount: '0.05', idempotencyKey: 'kept' }), (error) => {
+  await rejects(w.anchor.fetch(url, { maxAmount: '0.05', intentId: 'kept' }), (error) => {
     assert.equal(error.paid, true);
     assert.match(error.message, /not on disk any more/);
   });
@@ -411,16 +420,21 @@ test('a payment whose outcome is not known says so, is never made again, and is 
   const url = `${shop.origin}/report`;
   // The transfer happens, and the seller never answers.
   facilitator.mode = 'hang_after_execute';
-  await rejects(w.anchor.fetch(url, { maxAmount: '0.05', idempotencyKey: 'lost-answer' }), (error) => {
+  await rejects(w.anchor.fetch(url, { maxAmount: '0.05', intentId: 'lost-answer' }), (error) => {
     assert.equal(error.state, 'unknown');
     assert.equal(error.paid, true, 'money may have moved');
     assert.match(error.message, /Do not pay again/);
+    assert.equal(error.askAgain, 'check-status');
+    assert.match(error.askAgainNote, /Do not ask to pay for this again/);
   });
   assert.equal(chain.transfers, 1);
   facilitator.mode = 'ok';
 
-  // Asked again with the same key: no second payment, whatever state recovery has reached.
-  await rejects(w.anchor.fetch(url, { maxAmount: '0.05', idempotencyKey: 'lost-answer' }), (error) => assert.equal(error.paid, true));
+  // Asked again with the same intent: no second payment, whatever state recovery has reached.
+  await rejects(w.anchor.fetch(url, { maxAmount: '0.05', intentId: 'lost-answer' }), (error) => {
+    assert.equal(error.paid, true);
+    assert.match(error.message, /a payment for this is still in progress|paid, and the content did not arrive/);
+  });
   assert.equal(chain.transfers, 1);
   assert.equal(signatures, 1);
 
@@ -429,10 +443,10 @@ test('a payment whose outcome is not known says so, is never made again, and is 
   assert.deepEqual(w.payments().map((p) => [p.state, p.delivered]), [['completed', false]]);
   assert.equal(chain.transfers, 1);
 
-  // Later, with the same key: it is known to be paid now, and the content never came.
+  // Later, with the same intent: it is known to be paid now, and the content never came.
   const later = await openAnchor({ env: w.env(w.signer.url), chain });
   opened.push(later);
-  await rejects(later.fetch(url, { maxAmount: '0.05', idempotencyKey: 'lost-answer' }), (error) => {
+  await rejects(later.fetch(url, { maxAmount: '0.05', intentId: 'lost-answer' }), (error) => {
     assert.equal(error.state, 'completed');
     assert.equal(error.paid, true);
     assert.match(error.message, /paid, and the content did not arrive. Paying again would pay twice/);
@@ -444,7 +458,7 @@ test('a payment whose outcome is not known says so, is never made again, and is 
 test('a response cut short is not handed back as the purchase, and what arrived is kept', async () => {
   // A ceiling far below the size of the response.
   const w = await world({ settings: { MAX_RESPONSE_BYTES: '1000' } });
-  await rejects(w.anchor.fetch(`${shop.origin}/big`, { maxAmount: '0.05', idempotencyKey: 'cut-short' }), (error) => {
+  await rejects(w.anchor.fetch(`${shop.origin}/big`, { maxAmount: '0.05', intentId: 'cut-short' }), (error) => {
     assert.equal(error.paid, true);
     assert.match(error.message, /paid, and the content is incomplete: 1000 bytes arrived/);
     assert.equal(dirname(error.file!), w.responses);
@@ -452,8 +466,8 @@ test('a response cut short is not handed back as the purchase, and what arrived 
     assert.ok(error.reference);
   });
   assert.equal(chain.transfers, 1);
-  // The key has its payment. Asking again does not pay again and does not pass the part off as the whole.
-  await rejects(w.anchor.fetch(`${shop.origin}/big`, { maxAmount: '0.05', idempotencyKey: 'cut-short' }), (error) => {
+  // The intent has its payment. Asking again does not pay again and does not pass the part off as the whole.
+  await rejects(w.anchor.fetch(`${shop.origin}/big`, { maxAmount: '0.05', intentId: 'cut-short' }), (error) => {
     assert.equal(error.paid, true);
     assert.match(error.message, /incomplete/);
   });
@@ -461,19 +475,19 @@ test('a response cut short is not handed back as the purchase, and what arrived 
   assert.equal(signatures, 1);
 });
 
-test('a key that has paid is answered from the ledger with no signer running', async () => {
+test('an intent that has paid is answered from the ledger with no signer running', async () => {
   const w = await world();
   const url = `${shop.origin}/report`;
-  const first = await w.anchor.fetch(url, { maxAmount: '0.05', idempotencyKey: 'signer-gone' });
+  const first = await w.anchor.fetch(url, { maxAmount: '0.05', intentId: 'signer-gone' });
   const body = await first.text();
   // The signer goes away.
   w.signer.close();
-  const again = await w.anchor.fetch(url, { maxAmount: '0.05', idempotencyKey: 'signer-gone' });
+  const again = await w.anchor.fetch(url, { maxAmount: '0.05', intentId: 'signer-gone' });
   assert.equal(await again.text(), body);
   assert.equal(again.payment!.replayed, true);
   assert.equal(chain.transfers, 1);
   // A new payment has nothing to sign it, and says so.
-  await rejects(w.anchor.fetch(url, { maxAmount: '0.05', idempotencyKey: 'signer-gone-2' }), (error) => {
+  await rejects(w.anchor.fetch(url, { maxAmount: '0.05', intentId: 'signer-gone-2' }), (error) => {
     assert.equal(error.state, 'not_paid');
     assert.equal(error.paid, false);
   });
@@ -583,9 +597,12 @@ test('what it is given is checked before anything is asked of anyone', async () 
     [url, undefined],
     [url, { maxAmount: '0.05', method: 'POST', body: 'x' }],
     [url, { maxAmount: '0.05', headers: { authorization: 'x' } }],
-    [url, { maxAmount: '0.05', idempotencyKey: '' }],
-    [url, { maxAmount: '0.05', idempotencyKey: 'has a space' }],
-    [url, { maxAmount: '0.05', idempotencyKey: 7 }],
+    [url, { maxAmount: '0.05', intentId: '' }],
+    [url, { maxAmount: '0.05', intentId: 'has a space' }],
+    [url, { maxAmount: '0.05', intentId: 7 }],
+    [url, { maxAmount: '0.05', intentId: 'order#2' }],
+    [url, { maxAmount: '0.05', intentId: 'derived:abc' }],
+    [url, { maxAmount: '0.05', idempotencyKey: 'the old name' }],
     ['file:///etc/passwd', { maxAmount: '0.05' }],
     ['not a url', { maxAmount: '0.05' }],
     [new URL(url), { maxAmount: '0.05' }],

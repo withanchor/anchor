@@ -269,8 +269,10 @@ test('the tool list is exactly quote and pay', async () => {
   assert.deepEqual(quote!.inputSchema.required, ['url']);
   assert.deepEqual(Object.keys(quote!.inputSchema.properties!), ['url']);
   assert.deepEqual(pay!.inputSchema.required, ['url', 'max_amount']);
-  assert.deepEqual(Object.keys(pay!.inputSchema.properties!), ['url', 'max_amount']);
+  assert.deepEqual(Object.keys(pay!.inputSchema.properties!), ['url', 'max_amount', 'intent_id']);
   assert.equal((pay!.inputSchema.properties!.max_amount as { type: string }).type, 'string', 'an amount is never a JSON number');
+  assert.equal((pay!.inputSchema.properties!.intent_id as { type: string }).type, 'string');
+  assert.match(pay!.description!, /ask_again/);
   assert.equal(quote!.inputSchema.additionalProperties, false);
   assert.equal(pay!.inputSchema.additionalProperties, false);
 
@@ -442,7 +444,7 @@ test('there is no tool that creates, changes or widens a rule', async () => {
   for (const args of smuggled) {
     const answer = await call(client, 'pay', args);
     assert.equal(answer.isError, true);
-    assert.match(answer.text, /takes only url and max_amount/);
+    assert.match(answer.text, /takes only url, max_amount and intent_id/);
   }
 
   // And a large maximum does not lift the rule.
@@ -456,12 +458,60 @@ test('there is no tool that creates, changes or widens a rule', async () => {
   await client.close();
 });
 
+test('two pay calls at once for the same URL make one payment; the second says so and sends nothing', async () => {
+  const { service, ledger } = await world();
+  const client = await connect(service);
+  const [a, b] = await Promise.all([call(client, 'pay', { url: report, max_amount: '0.01' }), call(client, 'pay', { url: report, max_amount: '0.01' })]);
+  const [paid, other] = a.json.replayed ? [b, a] : [a, b];
+  assert.equal(paid.json.state, 'submitted', paid.text);
+  assert.equal(paid.json.delivered, true);
+  assert.equal(other.json.replayed, true, other.text);
+  assert.equal(other.json.reference, paid.json.reference);
+  assert.equal(other.json.intent_id, paid.json.intent_id);
+  assert.match(other.json.intent_id, /^derived:[0-9a-f]{64}$/);
+  assert.equal(other.json.ask_again, 'check-status');
+  assert.match(other.json.ask_again_note, /Do not ask to pay for this again/);
+  assert.equal(signatures, 1);
+  assert.equal(chain.transfers, 1);
+  assert.equal(ledger.all().length, 1);
+  await client.close();
+});
+
+test('pay with an intent_id: asked again it pays nothing, says how it stands, and is refused for another URL', async () => {
+  const { service, ledger } = await world();
+  const client = await connect(service);
+  const first = await call(client, 'pay', { url: report, max_amount: '0.01', intent_id: 'order-17' });
+  assert.equal(first.json.state, 'submitted', first.text);
+  assert.equal(first.json.intent_id, 'order-17');
+  assert.equal(first.json.attempt, 1);
+  assert.equal(first.json.ask_again, 'check-status');
+  const asked = sellerRequests;
+  const again = await call(client, 'pay', { url: report, max_amount: '0.01', intent_id: 'order-17' });
+  assert.equal(again.json.replayed, true);
+  assert.equal(again.json.reference, first.json.reference);
+  // Still open, or confirmed by the chain in the meantime: either way nothing is sent.
+  assert.match(again.json.note, /A payment for this is still in progress|This was already paid/);
+  assert.equal(sellerRequests, asked, 'the seller was not asked');
+  const elsewhere = await call(client, 'pay', { url: `${shop.origin}/pays-a-stranger`, max_amount: '0.01', intent_id: 'order-17' });
+  assert.equal(elsewhere.json.state, 'not_paid');
+  assert.match(elsewhere.json.reason, /another URL/);
+  assert.equal(elsewhere.json.ask_again, 'safe');
+  for (const intent_id of ['', 'has space', 'order#2', 'derived:abc', 7]) {
+    const bad = await call(client, 'pay', { url: report, max_amount: '0.01', intent_id });
+    assert.equal(bad.isError, true);
+    assert.match(bad.text, /Invalid input: intent_id/, String(intent_id));
+  }
+  assert.equal(signatures, 1);
+  assert.equal(ledger.all().length, 1);
+  await client.close();
+});
+
 test('two pay calls at once cannot exceed the budget together', async () => {
   const { service, ledger } = await world({ rule: { maxTotal: '10000' } }); // room for exactly one report
   const client = await connect(service);
   const [a, b] = await Promise.all([
-    call(client, 'pay', { url: report, max_amount: '0.01' }),
-    call(client, 'pay', { url: report, max_amount: '0.01' }),
+    call(client, 'pay', { url: report, max_amount: '0.01', intent_id: 'first' }),
+    call(client, 'pay', { url: report, max_amount: '0.01', intent_id: 'second' }),
   ]);
   assert.deepEqual([a.json.state, b.json.state].sort(), ['rejected', 'submitted']);
   const refused = a.json.state === 'rejected' ? a : b;
@@ -482,10 +532,19 @@ test('an outcome that is not known is reported as such, and counts against the b
   assert.equal(answer.json.delivered, false);
   assert.match(answer.json.note, /Do not pay again/);
 
+  assert.equal(answer.json.ask_again, 'check-status');
+
   facilitator.mode = 'ok';
-  const again = await call(client, 'pay', { url: report, max_amount: '0.01' });
+  // The same purchase: it is still open, so nothing is sent.
+  const same = await call(client, 'pay', { url: report, max_amount: '0.01' });
+  assert.equal(same.json.state, 'unknown');
+  assert.equal(same.json.replayed, true);
+  assert.equal(same.json.ask_again, 'check-status');
+  // Another purchase: the open one counts against the total.
+  const again = await call(client, 'pay', { url: report, max_amount: '0.01', intent_id: 'another' });
   assert.equal(again.json.state, 'rejected');
   assert.match(again.json.reason, /total budget/);
+  assert.equal(again.json.ask_again, 'safe');
   assert.equal(signatures, 1);
   await client.close();
 });
@@ -900,7 +959,7 @@ test('no tool input, setting or environment variable changes the caps', async ()
   for (const extra of [{ hard_caps: false }, { max_per_payment: '5' }, { network: 'base-sepolia' }, { caps: 'off' }, { real_funds: false }]) {
     const answer = await call(client, 'pay', { url: dear, max_amount: '0.5', ...extra });
     assert.equal(answer.isError, true);
-    assert.match(answer.text, /Invalid input: this tool takes only url and max_amount/);
+    assert.match(answer.text, /Invalid input: this tool takes only url, max_amount and intent_id/);
   }
   assert.equal(ledger.all().length, 0, 'a refused input reaches no ledger');
   const large = await call(client, 'pay', { url: dear, max_amount: '1000000' });
@@ -1281,13 +1340,19 @@ test('the real process has no key in its environment: it pays through the signer
     // The signer stops. The server is still there, and can still say what a thing costs.
     running.close();
     const asked = sellerRequests;
-    const unsigned = await call(client, 'pay', { url: report, max_amount: '0.01' });
+    // The same purchase is still open (submitted, the chain not reachable here): it is the answer, signer or not.
+    const open = await call(client, 'pay', { url: report, max_amount: '0.01' });
+    assert.equal(open.json.state, 'submitted', open.text);
+    assert.equal(open.json.replayed, true);
+    assert.equal(open.json.ask_again, 'check-status');
+    // A new purchase has nothing to sign it.
+    const unsigned = await call(client, 'pay', { url: report, max_amount: '0.01', intent_id: 'a-new-one' });
     assert.equal(unsigned.isError, true);
     assert.equal(unsigned.json.state, 'not_paid', unsigned.text);
     assert.match(unsigned.json.reason, /the signer at http:\/\/127\.0\.0\.1:\d+ does not answer/);
     assert.equal(sellerRequests, asked, 'the seller was not asked for anything');
     assert.equal((await call(client, 'quote', { url: report })).json.price, '0.01');
-    outputs.push(paid.text, elsewhere.text, unsigned.text);
+    outputs.push(paid.text, elsewhere.text, open.text, unsigned.text);
   } finally {
     await client.close();
   }

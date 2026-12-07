@@ -58,7 +58,7 @@
 import { closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, openSync, readFileSync, writeSync } from 'node:fs';
 import { assertNetwork, LedgerNetworkMismatch, type Network } from './network.ts';
 import type { SignedApproval } from './policy.ts';
-import { assertTransition, type Source, type State } from './state.ts';
+import { assertTransition, NEEDS_RECOVERY, type Source, type State } from './state.ts';
 
 /** Added to a ledger's path: the file beside it where its unfinished last lines are kept once they are taken out. */
 export const TORN_SUFFIX = '.torn';
@@ -85,6 +85,15 @@ export interface PaymentRequest {
    * ignores it.
    */
   approval?: SignedApproval;
+  /**
+   * The purchase this payment is an attempt at (see `intent.ts`). Every
+   * attempt at the same purchase carries the same id: one the caller gave,
+   * or one derived from what is bought (`derived:` and a hash). Absent on
+   * payments made without one, so every ledger written before it reads as
+   * it did. While one attempt at an intent is in `submitting`, `submitted`
+   * or `unknown`, no other may enter `submitting` (I7).
+   */
+  intentId?: string;
 }
 
 /**
@@ -216,6 +225,8 @@ export class Ledger {
   private readonly byKey = new Map<string, string>();
   /** Approval id -> the payment it authorised. An approval pays once. */
   private readonly approvals = new Map<string, string>();
+  /** Intent id -> its one attempt whose outcome is open (I7). */
+  private readonly openByIntent = new Map<string, string>();
   readonly path: string;
   /** The network this ledger is bound to. Undefined for a ledger opened without one. */
   readonly network?: Network;
@@ -425,6 +436,20 @@ export class Ledger {
     if (holder !== undefined) throw new Error(`ledger: approval ${event.approvalId} was already used, by payment ${holder}`);
   }
 
+  /**
+   * I7: an attempt at an intent enters `submitting` only while no other
+   * attempt at it is open. A log that says otherwise is refused, as one
+   * with a second `submitting` is.
+   */
+  private assertOneOpenAttempt(payment: Payment | undefined, to: State): void {
+    const intentId = payment?.request.intentId;
+    if (to !== 'submitting' || typeof intentId !== 'string') return;
+    const holder = this.openByIntent.get(intentId);
+    if (holder !== undefined && holder !== payment!.id) {
+      throw new Error(`ledger: payment ${payment!.id} cannot be sent while payment ${holder}, for the same intent ${intentId}, is still open (I7)`);
+    }
+  }
+
   private apply(event: LedgerEvent): void {
     this.assertApproval(event);
     let payment = this.payments.get(event.paymentId);
@@ -453,7 +478,13 @@ export class Ledger {
       if (event.from !== payment.state) {
         throw new Error(`ledger: event ${event.seq} expects ${event.from} but payment is ${payment.state}`);
       }
+      this.assertOneOpenAttempt(payment, event.to);
       payment.state = event.to;
+    }
+    const intentId = payment.request.intentId;
+    if (typeof intentId === 'string') {
+      if (NEEDS_RECOVERY.has(payment.state)) this.openByIntent.set(intentId, payment.id);
+      else if (this.openByIntent.get(intentId) === payment.id) this.openByIntent.delete(intentId);
     }
     if (event.to === 'submitting') {
       payment.submissions += 1;
@@ -511,6 +542,7 @@ export class Ledger {
       if (event.to === 'submitting' && current.submissions >= 1) {
         throw new Error(`ledger: payment ${current.id} submitted twice (I3)`);
       }
+      this.assertOneOpenAttempt(current, event.to);
     }
     if (this.fd === undefined) throw new Error(`ledger: ${this.path} was opened for reading only`);
     this.writeLine(this.fd, JSON.stringify(event));

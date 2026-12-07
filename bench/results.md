@@ -47,23 +47,23 @@ seed and the same number of payments give this file again, byte for byte.
   comes, up to three times. The client draws a new nonce for every payment
   it signs.
 - Anchor's payer first asks the chain about anything a former life left
-  open, then pays under the payment's idempotency key. When all the
-  payments are over, the fake chain's clock is moved on an hour, which
-  stands in for waiting out the 60-second authorisations, and each ledger
-  is recovered once more.
+  open, then pays for the payment's intent with the engine's payIntent.
+  When all the payments are over, the fake chain's clock is moved on an
+  hour, which stands in for waiting out the 60-second authorisations, and
+  each ledger is recovered once more.
 - Anchor's payer is then asked again for every payment it has not said it
-  completed, as a caller would ask. It makes a new payment, under a new
-  key, only where its ledger shows the last one as `failed` on the chain's
-  evidence: the authorisation has expired and the chain shows it was never
-  used. In every other case it sends nothing. Then the wait and the
-  recovery again, and one more round of asking: three asks at most, as the
-  naive payer has three tries. No fault is placed on the later asks. A
-  payer started after the clock was moved has its own clock moved by as
-  much, so that what it signs is valid on that chain.
+  completed, as a caller would ask, for the same intent. The engine makes a
+  new payment for it only where the ledger shows the last attempt as
+  `failed`: here, on the chain's evidence, the authorisation has expired
+  and the chain shows it was never used. In every other case it sends
+  nothing. Then the wait and the recovery again, and one more round of
+  asking: three asks at most, as the naive payer has three tries. No fault
+  is placed on the later asks. A payer started after the clock was moved
+  has its own clock moved by as much, so that what it signs is valid on
+  that chain.
 - 57 of Anchor's 200 intended payments were made again, in 57 new
-  payments. The engine did not make them: the payer did, by calling the
-  engine with a new idempotency key. The first payment stays in the ledger
-  as `failed`.
+  payments, each a new attempt at the same intent with its own reference.
+  The first payment stays in the ledger as `failed`.
 - The naive payer is not asked again. Its three tries are inside its one
   ask, and it keeps nothing that could tell a second ask what the first
   one did.

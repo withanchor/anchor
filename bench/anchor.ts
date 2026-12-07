@@ -2,21 +2,15 @@
  * Anchor's payer, as the benchmark runs it: one process, one payment.
  *
  * It does what a process using the engine does. It opens its ledger, asks
- * the chain about every payment a former life left open, and then pays under
- * the idempotency key it was given. If the ledger already holds a payment
- * for that key it sends nothing.
- *
- * With one exception, which is the safe way to try again. If the payment the
- * ledger holds for that key ended as `failed` on the chain's evidence (a
- * verified event: the authorisation expired and the chain shows its nonce
- * was never used), the money did not move and never can under that
- * authorisation. The payer then makes a new payment for the same purpose,
- * under the key with `#2` added, and after that one `#3`. Three attempts in
- * all. A payment in any other state is never made again: not one whose
- * outcome is unknown, not one the adapter only reported as failed.
+ * the chain about every payment a former life left open, and then pays for
+ * the intent it was given with `Engine.payIntent`, which decides from the
+ * intent's last attempt (see `intent.ts` in core): while one is open, or
+ * once one completed, it sends nothing; after one that failed, the money did
+ * not move and never can under that authorisation, and it makes a new
+ * payment for the same intent, up to three in all.
  *
  *   node bench/anchor.ts --ledger <file> --url <paid URL> --pay-to <address> --amount <units>
- *                        --key <idempotency key> --budget <units> [--pause-at intent|recovery]
+ *                        --intent <intent id> --budget <units> [--pause-at intent|recovery]
  *   node bench/anchor.ts --ledger <file> --recover
  *
  * The wallet is EVM_PRIVATE_KEY, a TEST wallet, and the chain is read at
@@ -28,7 +22,7 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { writeSync } from 'node:fs';
 import { privateKeyToAccount } from 'viem/accounts';
-import { Engine, Ledger, signPolicy, TERMINAL, type Payment } from '@withanchor/core';
+import { Engine, intentStatus, Ledger, signPolicy, TERMINAL, type Payment } from '@withanchor/core';
 import { chainReaderFor, networkNamed, nonceFor, X402Adapter, type ChainReader } from '@withanchor/x402';
 
 const TESTNET = networkNamed('base-sepolia'); // Not a setting.
@@ -69,18 +63,14 @@ if (aheadMs !== 0) {
   });
 }
 
-/** How many payments are made for one purpose at most: the first, and one more after each that the chain shows failed. */
-const ATTEMPTS = 3;
-const provenFailed = (payment: Payment) => payment.state === 'failed' && payment.history.some((event) => event.kind === undefined && event.to === 'failed' && event.source === 'verified');
-
 const ledger = new Ledger(needed('--ledger'), TESTNET);
-const idempotencyKey = option('--key');
+const intentId = option('--intent');
 
 // For the fault "killed during recovery": stop at the moment the chain is
 // asked about this payment, which is after recovery has written down that
 // it does not know the outcome and before it has an answer.
 const reader = chainReaderFor(TESTNET, process.env.RPC_URL ?? TESTNET.rpcUrl);
-const mine = idempotencyKey === undefined ? undefined : ledger.findByKey(idempotencyKey)?.id;
+const mine = intentId === undefined ? undefined : intentStatus(ledger.all(), intentId).open?.id;
 const chain: ChainReader = {
   authorizationUsed: (token, authorizer, nonce) =>
     pauseAt === 'recovery' && mine !== undefined && nonce === nonceFor(mine) ? pause('recovery') : reader.authorizationUsed(token, authorizer, nonce),
@@ -133,24 +123,15 @@ if (args.includes('--recover')) {
     },
     developer.privateKey,
   );
-  // Which attempt this is. Recovery has just run, so the ledger says of every
-  // earlier attempt what the chain says. Only one the chain shows failed is
-  // passed over; at any other, this stops, and the engine sends nothing.
-  const first = needed('--key');
-  const keyOf = (attempt: number) => (attempt === 1 ? first : `${first}#${attempt}`);
-  let attempt = 1;
-  while (attempt < ATTEMPTS) {
-    const made = ledger.findByKey(keyOf(attempt));
-    if (!made || !provenFailed(made)) break;
-    attempt += 1;
-  }
-  const { payment, replayed } = await engine.pay(
-    { idempotencyKey: keyOf(attempt), agentId: 'bench', destination: payTo, amount, asset: 'USDC', resource: needed('--url') },
-    policy,
-  );
+  // Recovery has just run, so the ledger says of every earlier attempt what the chain says.
+  const result = await engine.payIntent({ agentId: 'bench', asset: 'USDC', resource: needed('--url'), amount, destination: payTo, intentId: needed('--intent') }, policy);
+  const payment = result.payment!;
+  // Which attempt the payment described is: the failed ones before it, plus one.
+  const attempts = intentStatus(ledger.all(), result.intentId!).payments.filter((made: Payment) => made.state !== 'rejected');
+  const attempt = result.attempt ?? attempts.findIndex((made: Payment) => made.id === payment.id) + 1;
   const said: string[] = [payment.state];
   if (attempt > 1) said.push(`attempt ${attempt}`);
-  if (replayed) said.push('nothing sent: the ledger already had this payment');
+  if (result.outcome !== 'paid') said.push('nothing sent: the ledger already had this payment');
   say(`result ${said.join(', ')}`);
 }
 ledger.close();

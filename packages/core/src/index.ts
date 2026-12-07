@@ -7,5 +7,6 @@ export * from './caps.ts';
 export * from './policyfile.ts';
 export * from './amount.ts';
 export * from './provider.ts';
+export * from './intent.ts';
 export * from './engine.ts';
 export * from './adapters/mock.ts';

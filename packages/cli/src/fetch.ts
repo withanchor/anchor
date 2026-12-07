@@ -32,16 +32,22 @@ export interface FetchIo extends Io {
   reach?: Pick<AnchorOptions, 'fetch' | 'chain' | 'httpTimeoutMs' | 'submitTimeoutMs'>;
 }
 
-const USAGE = `usage: anchor fetch <url> --max <amount> [--key <idempotency key>] [--env <settings file>]
+const USAGE = `usage: anchor fetch <url> --max <amount> [--intent <name>] [--env <settings file>]
 
-  --max   the most to pay, in whole tokens, such as 0.01
-  --key   one key is one payment: run again with the same key and URL and
-          nothing is paid again; what the first run bought is printed
-  --env   the settings file "anchor init" wrote. Default: .env
+  --max     the most to pay, in whole tokens, such as 0.01
+  --intent  your name for this purchase, such as order-17. Run again with
+            the same name and URL: once paid, nothing is paid again and what
+            was bought is printed; while a payment is open, nothing is sent;
+            after one failed, it is tried again, up to 3 attempts in all.
+            Without it, the purchase is the URL at its price: run again
+            while a payment is open and nothing is sent, after it completed
+            and it is bought again
+  --env     the settings file "anchor init" wrote. Default: .env
 
 The content goes to standard output when it is text. What was paid goes to
-standard error. Exit 0: the content is here. 1: it is not, and nothing was
-paid. 3: it is not, and the money moved or may have; do not pay again.`;
+standard error, with whether it is safe to run again. Exit 0: the content is
+here. 1: it is not, and nothing was paid. 3: it is not, and the money moved
+or may have; do not pay again.`;
 
 class Usage extends Error {}
 
@@ -64,7 +70,7 @@ async function print(response: PaidResponse, io: Io): Promise<string | undefined
 export async function runFetch(args: string[], io: FetchIo): Promise<number> {
   let url: string;
   let max: string;
-  let key: string | undefined;
+  let intent: string | undefined;
   let envPath: string;
   let envNamed: string | undefined;
   try {
@@ -78,7 +84,7 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
       }
       const equals = arg.indexOf('=');
       const name = equals < 0 ? arg : arg.slice(0, equals);
-      if (name !== '--max' && name !== '--key' && name !== '--env') throw new Usage(`unknown option ${name.slice(0, 30)}`);
+      if (name !== '--max' && name !== '--intent' && name !== '--env') throw new Usage(`unknown option ${name.slice(0, 30)}`);
       const value = equals < 0 ? args[++i] : arg.slice(equals + 1);
       if (value === undefined || value === '') throw new Usage(`${name} needs a value`);
       options.set(name, value);
@@ -88,7 +94,7 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
     if (!options.has('--max')) throw new Usage('missing --max, the most to pay');
     url = positional[0]!;
     max = options.get('--max')!;
-    key = options.get('--key');
+    intent = options.get('--intent');
     envNamed = options.get('--env');
     envPath = resolve(io.cwd, envNamed ?? '.env');
   } catch (error) {
@@ -117,7 +123,7 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
   }
 
   try {
-    const response = await anchor.fetch(url, { maxAmount: max, ...(key === undefined ? {} : { idempotencyKey: key }) });
+    const response = await anchor.fetch(url, { maxAmount: max, ...(intent === undefined ? {} : { intentId: intent }) });
     const paid = response.payment;
     const unprinted = await print(response, io);
     if (unprinted) io.err(`fetch: ${unprinted}`);
@@ -128,14 +134,16 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
       return 1;
     }
     const what = `${paid.price} ${paid.asset} to ${paid.payTo}`;
-    io.err(paid.replayed ? `fetch: already paid with this key: ${what}. Nothing was paid now` : `fetch: paid ${what}`);
-    io.err(`       payment ${paid.reference} (${paid.state})${paid.providerReference ? `, transaction ${paid.providerReference}` : ''}`);
+    io.err(paid.replayed ? `fetch: already paid for this purchase: ${what}. Nothing was paid now` : `fetch: paid ${what}`);
+    io.err(`       payment ${paid.reference} (${paid.state})${paid.attempt !== undefined && paid.attempt > 1 ? `, attempt ${paid.attempt}` : ''}${paid.providerReference ? `, transaction ${paid.providerReference}` : ''}`);
     if (paid.file) io.err(`       the response is kept in ${paid.file}`);
+    io.err(`       ${paid.askAgainNote}`);
     return 0;
   } catch (error) {
     if (error instanceof PaymentError) {
       io.err(`fetch: ${error.message}`);
-      if (error.reference) io.err(`       payment ${error.reference} (${error.state})`);
+      if (error.reference) io.err(`       payment ${error.reference} (${error.state})${error.attempt !== undefined ? `, attempt ${error.attempt}` : ''}`);
+      io.err(`       ${error.askAgainNote}`);
       // The rule asks a person. Said with the settings file this run used, so the command can be run as it stands.
       if (error.approveWith) {
         io.err(`       a person can approve this one payment at a terminal: ${error.approveWith}${envNamed === undefined ? '' : ` --env ${envNamed}`}`);

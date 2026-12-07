@@ -22,11 +22,14 @@
  *   Anything else                         throws `PaymentError`, which says
  *                                         whether money moved.
  *
- * A call with an `idempotencyKey` that already has a payment makes no
- * request and no payment. It hands back what that payment bought, read from
- * the file it was kept in and checked against the hash the ledger recorded.
- * A key belongs to the URL it paid for: given with another URL it throws,
- * unpaid.
+ * Calls for the same purchase are one purchase: the `intentId` the caller
+ * gives, or, without one, the URL, the recipient and the price. A call whose
+ * purchase has a payment still open, or (with an `intentId`) one that
+ * completed, makes no request and no payment: a completed one hands back what
+ * it bought, read from the file it was kept in and checked against the hash
+ * the ledger recorded. After a payment that failed, the call is the retry, up
+ * to three attempts. An `intentId` belongs to the URL it paid for: given
+ * with another URL it throws, unpaid.
  *
  * The paid response is written to disk, whole, before it is handed over, in
  * `.anchor/responses/` beside the ledger. What is returned is read from
@@ -39,8 +42,20 @@
 import { createHash } from 'node:crypto';
 import { openAsBlob, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { Ledger, loadPolicyForStart, unitsFromDecimal, type Payment } from '@withanchor/core';
-import { approvalsDir, ConfigError, keptFileFor, loadConfig, mediaTypeOfKept, PaymentService, readApprovals, RESPONSES_FOLDER, signerLink, type PayAnswer } from '@withanchor/mcp';
+import { intentStatus, Ledger, loadPolicyForStart, unitsFromDecimal, type AskAgain, type Payment } from '@withanchor/core';
+import {
+  approvalsDir,
+  ConfigError,
+  intentIdProblem,
+  keptFileFor,
+  loadConfig,
+  mediaTypeOfKept,
+  PaymentService,
+  readApprovals,
+  RESPONSES_FOLDER,
+  signerLink,
+  type PayAnswer,
+} from '@withanchor/mcp';
 import { chainReaderFor, type ChainReader } from '@withanchor/x402';
 
 export interface AnchorOptions {
@@ -62,12 +77,16 @@ export interface FetchOptions {
   /** The most to pay, in whole tokens, as a decimal string such as `"0.05"`. A string, not a number: an amount never passes through a float. */
   maxAmount: string;
   /**
-   * One key, one payment. A second call with the same key does not pay
-   * again: it returns what the first one bought. A key is for one URL; with
-   * another URL it is an error, and nothing is paid. Left out, every call
-   * that meets a price is a new payment.
+   * Your name for this purchase: 1 to 100 printable characters, no spaces,
+   * no `#`. A call with the same one never pays twice: while its payment
+   * is open it throws, saying the outcome is not known yet; once paid it
+   * returns what was bought and pays nothing; after a failed payment it is
+   * the retry, up to three attempts. One `intentId` is for one URL. Left
+   * out, the purchase is named by the URL, the recipient and the price: a
+   * call while a payment for the same is open pays nothing, and a call after
+   * it completed buys it again.
    */
-  idempotencyKey?: string;
+  intentId?: string;
 }
 
 /** What was paid for a response. */
@@ -83,8 +102,16 @@ export interface PaymentInfo {
   payTo: string;
   /** The provider's own reference: for x402, the transaction hash once one is known. */
   providerReference?: string;
-  /** True when the idempotency key already had this payment and nothing was paid now. */
+  /** True when this purchase already had this payment and nothing was paid now. */
   replayed: boolean;
+  /** The purchase: the `intentId` given, or the one derived from the URL, the recipient and the price. */
+  intentId?: string;
+  /** Which attempt at the purchase this payment was, from 1. */
+  attempt?: number;
+  /** `done` once paid; `check-status` while the chain has not confirmed it yet. Never `safe`: this payment went out. */
+  askAgain: AskAgain;
+  /** What asking again would do, in plain words. */
+  askAgainNote: string;
   /** Where the whole response is kept. */
   file?: string;
   /** SHA-256 of the response, in hex. */
@@ -98,8 +125,9 @@ export type PaidResponse = Response & { payment?: PaymentInfo };
  * The URL asked for payment and no paid response can be handed over.
  *
  * `paid` says which side of the line this is. False: nothing was paid, and
- * it is safe to try again with a new key. True: the money moved, or may
- * have, and the content is not here; paying again would pay twice.
+ * it is safe to ask again. True: the money moved, or may have, and the
+ * content is not here; paying again would pay twice. `askAgain` and
+ * `askAgainNote` say the same with what asking again would do.
  */
 export class PaymentError extends Error {
   readonly state: PayAnswer['state'];
@@ -113,11 +141,21 @@ export class PaymentError extends Error {
   /**
    * Set when the payment was refused for want of a person's approval and for
    * nothing else: the command a person runs at a terminal to approve this
-   * one payment. After it, fetch again with a new key or none: a key that
-   * was refused stays refused.
+   * one payment. After it, fetch again, with the same `intentId` or none.
    */
   readonly approveWith?: string;
-  constructor(message: string, about: { state: PayAnswer['state']; paid: boolean; reason?: string; reference?: string; file?: string; approveWith?: string }) {
+  /** The purchase, when one was named or derived. */
+  readonly intentId?: string;
+  /** Which attempt at the purchase the payment was, from 1. */
+  readonly attempt?: number;
+  /** `safe`: no money moved. `check-status`: it may have; do not pay again, ask how it stands. `done`: paid. */
+  readonly askAgain: AskAgain;
+  /** The same, in plain words. */
+  readonly askAgainNote: string;
+  constructor(
+    message: string,
+    about: { state: PayAnswer['state']; paid: boolean; reason?: string; reference?: string; file?: string; approveWith?: string; intentId?: string; attempt?: number; askAgain: AskAgain; askAgainNote: string },
+  ) {
     super(message);
     this.name = 'PaymentError';
     this.state = about.state;
@@ -126,6 +164,10 @@ export class PaymentError extends Error {
     this.reference = about.reference;
     this.file = about.file;
     this.approveWith = about.approveWith;
+    this.intentId = about.intentId;
+    this.attempt = about.attempt;
+    this.askAgain = about.askAgain;
+    this.askAgainNote = about.askAgainNote;
   }
 }
 
@@ -139,7 +181,7 @@ export interface Anchor {
 /** States in which the money has moved or may have: not to be paid for again. */
 const MAY_HAVE_PAID = new Set<PayAnswer['state']>(['authorized', 'submitting', 'unknown', 'submitted', 'completed']);
 
-function checked(url: unknown, options: unknown): { url: string; maxAmount: string; idempotencyKey?: string } {
+function checked(url: unknown, options: unknown): { url: string; maxAmount: string; intentId?: string } {
   if (typeof url !== 'string' || url.length > 2048) throw new TypeError('anchor.fetch: the URL must be a string');
   let parsed: URL | undefined;
   try {
@@ -149,18 +191,17 @@ function checked(url: unknown, options: unknown): { url: string; maxAmount: stri
   }
   if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) throw new TypeError('anchor.fetch: the URL must be an http or https URL');
   if (typeof options !== 'object' || options === null) throw new TypeError('anchor.fetch: give { maxAmount }, the most to pay, as a decimal string such as "0.05"');
-  const extra = Object.keys(options).filter((key) => key !== 'maxAmount' && key !== 'idempotencyKey');
+  const extra = Object.keys(options).filter((key) => key !== 'maxAmount' && key !== 'intentId');
   // A method, a body or headers would be dropped without a word otherwise.
-  if (extra.length > 0) throw new TypeError(`anchor.fetch: takes only maxAmount and idempotencyKey, not ${extra.slice(0, 3).join(', ')}. It makes GET requests`);
-  const { maxAmount, idempotencyKey } = options as Record<string, unknown>;
+  if (extra.length > 0) throw new TypeError(`anchor.fetch: takes only maxAmount and intentId, not ${extra.slice(0, 3).join(', ')}. It makes GET requests`);
+  const { maxAmount, intentId } = options as Record<string, unknown>;
   // A number is refused even when it looks harmless: amounts never pass through a float.
   if (typeof maxAmount !== 'string' || maxAmount.length > 60 || !/^\d+(\.\d+)?$/.test(maxAmount)) {
     throw new TypeError('anchor.fetch: maxAmount must be a decimal number written as a string, such as "0.05"');
   }
-  if (idempotencyKey !== undefined && (typeof idempotencyKey !== 'string' || !/^[\x21-\x7E]{1,200}$/.test(idempotencyKey))) {
-    throw new TypeError('anchor.fetch: idempotencyKey must be 1 to 200 printable characters with no spaces');
-  }
-  return { url, maxAmount, ...(idempotencyKey === undefined ? {} : { idempotencyKey }) };
+  const problem = intentId === undefined ? undefined : intentIdProblem(intentId);
+  if (problem !== undefined) throw new TypeError(`anchor.fetch: intentId: ${problem}`);
+  return { url, maxAmount, ...(intentId === undefined ? {} : { intentId: intentId as string }) };
 }
 
 /**
@@ -229,6 +270,10 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
     payTo: answer.pay_to!,
     ...(answer.provider_reference ? { providerReference: answer.provider_reference } : {}),
     replayed: answer.replayed === true,
+    ...(answer.intent_id ? { intentId: answer.intent_id } : {}),
+    ...(answer.attempt !== undefined ? { attempt: answer.attempt } : {}),
+    askAgain: answer.ask_again,
+    askAgainNote: answer.ask_again_note,
     ...(file ? { file } : {}),
     ...(answer.sha256 ? { sha256: answer.sha256 } : {}),
   });
@@ -241,6 +286,11 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
       ...(answer.reference ? { reference: answer.reference } : {}),
       ...(file ? { file } : {}),
       ...(answer.approve_with ? { approveWith: answer.approve_with } : {}),
+      ...(answer.intent_id ? { intentId: answer.intent_id } : {}),
+      ...(answer.attempt !== undefined ? { attempt: answer.attempt } : {}),
+      // Content that did not arrive for a payment that went through: asking again pays nothing more, but it cannot bring the content either.
+      askAgain: answer.ask_again,
+      askAgainNote: answer.ask_again_note,
     });
 
   /** Turn what `pay` said into the response, or into the error that says why there is none. */
@@ -248,7 +298,8 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
     const paid = answer.state === 'submitted' || answer.state === 'completed';
     if (!paid) {
       const why = answer.reason ? `: ${answer.reason}` : '';
-      throw refuse(answer, MAY_HAVE_PAID.has(answer.state) ? `the payment's outcome is not known yet (${answer.state})${why}. Do not pay again for this` : `not paid (${answer.state})${why}`);
+      const open = answer.replayed && MAY_HAVE_PAID.has(answer.state) ? 'a payment for this is still in progress, and ' : '';
+      throw refuse(answer, MAY_HAVE_PAID.has(answer.state) ? `${open}the payment's outcome is not known yet (${answer.state})${why}. Do not pay again for this` : `not paid (${answer.state})${why}`);
     }
     if (!answer.delivered) throw refuse(answer, 'paid, and the content did not arrive. Paying again would pay twice');
     if (answer.incomplete) throw refuse(answer, `paid, and the content is incomplete: ${answer.bytes_received} bytes arrived. Paying again would pay twice`, answer.file);
@@ -259,9 +310,9 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
     if (answer.replayed) {
       // Nothing was fetched now. What the payment bought is on disk under its reference, or it is nowhere.
       file = keptFileFor(responsesDir, answer.reference!);
-      if (!file) throw refuse(answer, 'this key has already paid, and what it bought is not on disk any more. Paying again would pay twice');
+      if (!file) throw refuse(answer, 'this purchase has already been paid, and what it bought is not on disk any more. Paying again would pay twice');
       if (!answer.sha256 || createHash('sha256').update(readFileSync(file)).digest('hex') !== answer.sha256) {
-        throw refuse(answer, 'this key has already paid, and the file kept for it is not what the ledger recorded. Paying again would pay twice', file);
+        throw refuse(answer, 'this purchase has already been paid, and the file kept for it is not what the ledger recorded. Paying again would pay twice', file);
       }
       contentType = mediaTypeOfKept(file);
       body = await openAsBlob(file);
@@ -278,19 +329,6 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
     return response;
   }
 
-  /**
-   * A key belongs to the URL it paid for. Given with another URL it buys
-   * nothing and hands nothing back: one URL's content under another's name
-   * would be a wrong answer with a receipt.
-   */
-  function forAnotherUrl(key: string | undefined, url: string): PaymentError | undefined {
-    const known = key === undefined ? undefined : ledger.findByKey(key);
-    const resource = known?.request.resource;
-    if (!known || resource === undefined || resource === url) return undefined;
-    const reason = 'this idempotency key already has a payment, for another URL. One key is one payment: use another key for another URL';
-    return new PaymentError(`not paid: ${reason}`, { state: 'not_paid', paid: false, reason, reference: known.id });
-  }
-
   let closed = false;
 
   return {
@@ -300,13 +338,13 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
       // The amount must be one the token can express, before anything is asked of anyone.
       if ((given.maxAmount.split('.')[1] ?? '').length > token.decimals) throw new TypeError(`anchor.fetch: maxAmount has more than ${token.decimals} decimal places`);
       if (BigInt(unitsFromDecimal(given.maxAmount, token.decimals)) <= 0n) throw new TypeError('anchor.fetch: maxAmount must be above zero');
-      const key = given.idempotencyKey === undefined ? {} : { idempotencyKey: given.idempotencyKey };
+      const intent = given.intentId === undefined ? {} : { intentId: given.intentId };
 
-      // A key that has a payment gets that payment. The seller is not asked anything.
-      if (given.idempotencyKey !== undefined && ledger.findByKey(given.idempotencyKey)) {
-        const other = forAnotherUrl(given.idempotencyKey, given.url);
-        if (other) throw other;
-        return respond(await service.pay(given.url, given.maxAmount, key));
+      // A purchase that has payments is answered from them, or refused for another URL. The seller is not asked anything first.
+      if (given.intentId !== undefined && intentStatus(ledger.all(), given.intentId).payments.length > 0) {
+        const next = intentStatus(ledger.all(), given.intentId).next;
+        const elsewhere = intentStatus(ledger.all(), given.intentId).payments.some((payment) => payment.request.resource !== undefined && payment.request.resource !== given.url);
+        if (elsewhere || (next !== 'pay' && next !== 'retry')) return respond(await service.pay(given.url, given.maxAmount, intent));
       }
 
       // Ask, unpaid. Whatever is not a request for payment is the answer.
@@ -314,11 +352,7 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
       if (first.status !== 402) return first;
       void first.body?.cancel().catch(() => {});
 
-      const answer = await service.pay(given.url, given.maxAmount, key);
-      // Another call got there with this key while this one was asking the price. Was it for this URL?
-      const other = answer.replayed ? forAnotherUrl(given.idempotencyKey, given.url) : undefined;
-      if (other) throw other;
-      return respond(answer);
+      return respond(await service.pay(given.url, given.maxAmount, intent));
     },
 
     async close() {

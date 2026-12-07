@@ -289,7 +289,7 @@ function spec(payer: Payer, index: number, life: number): LifeSpec {
   const stop = pause === undefined ? [] : ['--pause-at', pause];
   return payer === 'naive'
     ? { script: NAIVE, args: ['--url', resource, ...stop], env }
-    : { script: ANCHOR, args: ['--ledger', ledgerPath, '--url', resource, '--pay-to', payTo!, '--amount', AMOUNT, '--key', keyOf(index), '--budget', budget, ...stop], env };
+    : { script: ANCHOR, args: ['--ledger', ledgerPath, '--url', resource, '--pay-to', payTo!, '--amount', AMOUNT, '--intent', keyOf(index), '--budget', budget, ...stop], env };
 }
 
 async function runPayer(payer: Payer): Promise<{ made: Made[]; boundaries: bigint[] }> {

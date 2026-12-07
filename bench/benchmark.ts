@@ -162,7 +162,7 @@ async function runPayer(payer: Payer, faults: Fault[], options: BenchmarkOptions
       ? { script: NAIVE, args: ['--url', lane.url, ...stop], env }
       : {
           script: ANCHOR,
-          args: ['--ledger', ledgerOf(lane), '--url', lane.url, '--pay-to', world.payTo, '--amount', PRICE, '--key', keyOf(index), '--budget', budget, ...stop],
+          args: ['--ledger', ledgerOf(lane), '--url', lane.url, '--pay-to', world.payTo, '--amount', PRICE, '--intent', keyOf(index), '--budget', budget, ...stop],
           env: anchorEnv(),
         };
   };
@@ -247,12 +247,12 @@ async function runPayer(payer: Payer, faults: Fault[], options: BenchmarkOptions
     accounted();
 
     // Read the ledgers, as a reader that writes nothing.
-    const recorded = new Map(used.flatMap((lane) => Ledger.read(ledgerOf(lane), TESTNET)).map((payment) => [payment.request.idempotencyKey, payment]));
+    const recorded = used.flatMap((lane) => Ledger.read(ledgerOf(lane), TESTNET));
     return {
       onChain: world.chain.log.length,
       entries: made.map(({ transfers }, index) => {
         // Every payment the ledger holds for this intended payment: the first, and any made after it.
-        const attempts = [keyOf(index), ...Array.from({ length: ASKS - 1 }, (_, n) => `${keyOf(index)}#${n + 2}`)].flatMap((key) => recorded.get(key) ?? []);
+        const attempts = recorded.filter((payment) => payment.request.intentId === keyOf(index));
         if (attempts.length === 0) throw new Error(`benchmark fault: no ledger holds payment ${index}`);
         const nonces = new Set<string>(attempts.map((payment) => nonceFor(payment.id)));
         if (transfers.some((transfer) => !nonces.has(transfer.nonce))) {
@@ -396,23 +396,23 @@ export function render(results: Results): string {
     '  comes, up to three times. The client draws a new nonce for every payment',
     '  it signs.',
     '- Anchor\'s payer first asks the chain about anything a former life left',
-    '  open, then pays under the payment\'s idempotency key. When all the',
-    '  payments are over, the fake chain\'s clock is moved on an hour, which',
-    '  stands in for waiting out the 60-second authorisations, and each ledger',
-    '  is recovered once more.',
+    '  open, then pays for the payment\'s intent with the engine\'s payIntent.',
+    '  When all the payments are over, the fake chain\'s clock is moved on an',
+    '  hour, which stands in for waiting out the 60-second authorisations, and',
+    '  each ledger is recovered once more.',
     '- Anchor\'s payer is then asked again for every payment it has not said it',
-    '  completed, as a caller would ask. It makes a new payment, under a new',
-    '  key, only where its ledger shows the last one as `failed` on the chain\'s',
-    '  evidence: the authorisation has expired and the chain shows it was never',
-    '  used. In every other case it sends nothing. Then the wait and the',
-    '  recovery again, and one more round of asking: three asks at most, as the',
-    '  naive payer has three tries. No fault is placed on the later asks. A',
-    '  payer started after the clock was moved has its own clock moved by as',
-    '  much, so that what it signs is valid on that chain.',
+    '  completed, as a caller would ask, for the same intent. The engine makes a',
+    '  new payment for it only where the ledger shows the last attempt as',
+    '  `failed`: here, on the chain\'s evidence, the authorisation has expired',
+    '  and the chain shows it was never used. In every other case it sends',
+    '  nothing. Then the wait and the recovery again, and one more round of',
+    '  asking: three asks at most, as the naive payer has three tries. No fault',
+    '  is placed on the later asks. A payer started after the clock was moved',
+    '  has its own clock moved by as much, so that what it signs is valid on',
+    '  that chain.',
     `- ${results.anchorMadeAgain.intents} of Anchor's ${results.payments} intended payments were made again, in ${results.anchorMadeAgain.payments} new`,
-    '  payments. The engine did not make them: the payer did, by calling the',
-    '  engine with a new idempotency key. The first payment stays in the ledger',
-    '  as `failed`.',
+    '  payments, each a new attempt at the same intent with its own reference.',
+    '  The first payment stays in the ledger as `failed`.',
     '- The naive payer is not asked again. Its three tries are inside its one',
     '  ask, and it keeps nothing that could tell a second ask what the first',
     '  one did.',

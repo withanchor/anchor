@@ -17,8 +17,10 @@ Anchor does neither.
 1. **The intent is on disk before anything is sent.** One line in an
    append-only ledger, written through to the disk, with everything needed to
    recognise the payment later.
-2. **A payment is sent at most once.** There is no retry and no failover,
-   whatever came back.
+2. **A payment is sent at most once.** No payment is sent again, whatever
+   came back, and there is no failover. A purchase is tried again, as a new
+   payment, only once its last attempt is known not to have moved money (see
+   "One purchase, many attempts").
 3. **No answer means `unknown`, and never "failed".** A payment that may have
    moved money counts against the budget until it is known not to have.
 4. **`unknown` is settled by evidence.** On start and on a timer, recovery
@@ -26,7 +28,7 @@ Anchor does neither.
    `completed`. Expired unused: `failed`, and it can never execute. Recovery
    reads; it sends nothing.
 
-These are six invariants in one file, `packages/core/src/state.ts`, each with
+These are seven invariants in one file, `packages/core/src/state.ts`, each with
 a test (see "The invariants"). The benchmark below is the same promise put to
 200 payments and a schedule of faults, beside a payer that has none of this.
 
@@ -72,6 +74,7 @@ Contents: [the benchmark](#does-it-pay-twice-a-benchmark) ·
 [limits](#limits) · then the reference: [run it](#run-it),
 [what `anchor init` makes](#what-anchor-init-makes),
 [the invariants](#the-invariants),
+[one purchase, many attempts](#one-purchase-many-attempts),
 [design choices](#design-choices-worth-knowing),
 [signed spending rules](#signed-spending-rules),
 [the payment server](#the-payment-server),
@@ -113,11 +116,12 @@ and pays as if for the first time.
 them at a second try: the ones killed before they were sent and the ones the
 facilitator did not broadcast. Its ledger had each of those as `failed`, on
 the chain's evidence that the authorisation had expired unused, and only then
-did the payer make a new payment for the same purpose, under a new key. A
-payment whose outcome is not known is never made again. The second try waits
-for the first to expire: a minute and a half on a real chain, a moved clock
-here. The retry is the benchmark payer's, in `bench/anchor.ts`; the engine
-does not make a payment again by itself.
+did the engine make a new payment for the same purchase, with a reference of
+its own. A payment whose outcome is not known is never made again. The second
+try waits for the first to expire: a minute and a half on a real chain, a
+moved clock here. The retry is the engine's `payIntent`, which the
+benchmark's payer calls as any caller would; it is described under "One
+purchase, many attempts".
 
 **Delivered** is the other side, and there Anchor's figure is the lower one.
 For 115 payments the answer was lost after the money had moved. Anchor paid
@@ -315,13 +319,17 @@ has not been shown to do, starting with the promise at the top of this page.
 
 ### Where the promise stops
 
-- **It is about one payment, not one purchase.** One payment, under one
-  idempotency key, is never sent twice, across timeouts, crashes and
-  restarts. A caller that asks for a second payment gets one. The `pay` tool
-  takes a URL and a maximum and makes up its own key each time, so an agent
-  that calls it again after an answer it did not like, or after its own
-  timeout, pays again, within the rule's budget. `anchor.fetch` takes a key;
-  the `pay` tool does not yet.
+- **A purchase is what the caller says it is.** One payment is never sent
+  twice, across timeouts, crashes and restarts, and one purchase (an intent)
+  has at most one payment whose money may still move. Which calls are the
+  same purchase is the caller's to say, with an intent id. Without one, the
+  purchase is the URL, the recipient and the price: a seller that changes
+  its price while a payment is open makes a new purchase, which the open
+  payment does not hold back, and a purchase that completed is bought again
+  when asked for again. A retry needs the last attempt proven failed, which
+  on x402 means waiting for its authorisation to expire: minutes, not
+  seconds. Calls at the same moment are held together within one process;
+  a ledger has one writer.
 - **It rests on the ledger file.** The record of what was sent is one file
   on one disk. A payer whose ledger is lost or put back to an older copy
   knows no more than a payer that never had one. The signer's own count
@@ -577,6 +585,7 @@ The state machine in `packages/core/src/state.ts` is the product. Everything els
 | I4 | `submitting` is on disk before the provider is called | `Ledger.append` (fsync), `Engine.pay` | "a crash mid-submit is recovered from disk" |
 | I5 | `unknown` is resolved only by evidence from the provider | `assertTransition` | "unknown is resolved only by a verified event" |
 | I6 | One idempotency key maps to one payment | `Engine.pay`, `Ledger.create` | "the same idempotency key never acts twice" |
+| I7 | One intent has at most one payment in `submitting`, `submitted` or `unknown` | `Engine.payIntent`, `Ledger.append`, `Ledger.apply`, `checkLedger` | "the ledger refuses a second open attempt for one intent" |
 
 ```
 created ──> authorized ──> submitting ──> submitted ──> completed
@@ -586,11 +595,41 @@ created ──> authorized ──> submitting ──> submitted ──> complete
                                                (verified events only)
 ```
 
+## One purchase, many attempts
+
+A payment is one attempt to pay. An intent is the purchase the attempts are
+for: an id the caller gives (`intent_id` on the `pay` tool, `intentId` in
+`anchor.fetch`, `--intent` on the command line), or, without one, an id
+derived from the recipient, the URL, the method, the body and the amount.
+`Engine.payIntent` decides from the intent's last attempt
+(`packages/core/src/intent.ts`):
+
+| The last attempt | A call for the intent |
+|---|---|
+| none | pays: attempt 1 |
+| `submitting`, `submitted` or `unknown` | sends nothing, and returns that attempt: "a payment for this is still in progress" |
+| `completed` | an intent id of the caller's: sends nothing and returns it. A derived one: pays again, since buying the same thing twice on purpose is allowed |
+| `failed` | pays again: the retry, a new payment with its own reference, up to 3 attempts |
+| `failed` 3 times in a row | sends nothing |
+| `rejected` | pays: a payment the rule refused tried nothing, and is not an attempt |
+
+A payment that failed moved no money: the chain showed its authorisation
+expired unused, or the adapter was certain it was never sent. The rule's
+total counts every attempt whose money may have moved. Two calls for the
+same purchase at the same moment make one payment: the second waits for the
+first to record its payment and sends nothing.
+
+Every answer says whether asking again is safe: `ask_again` is `safe` (no
+money moved), `check-status` (money may have moved: do not pay again; asking
+again for the same purchase sends nothing and says how it stands) or `done`,
+with the same in plain words in `ask_again_note`.
+
 ## Design choices worth knowing
 
 - **Recovery asks, it never resends.** A timed-out payment becomes `unknown` and
-  is resolved by `getStatus`. There is no automatic retry of money movement and
-  no failover between providers.
+  is resolved by `getStatus`. No payment is ever sent again, and there is no
+  failover between providers. A new attempt at the same purchase is a new
+  payment, made only once the last one is known to have failed.
 - **`not_found` is only trusted if the provider earns it.** An adapter sets
   `capabilities.authoritativeStatus` to say that "no record" means "never
   received". If it cannot promise that, the payment stays `unknown`.
@@ -707,8 +746,9 @@ pipe or by an agent's tool it stops before it has read or written anything.
 The next time the same URL is asked for at the same price, it is paid. That
 is a new payment with a new id; the refused one stays refused, because
 `rejected` is final. There is no state in which a payment waits: a payment
-is refused, or it goes ahead. After approving, ask again with a new
-idempotency key or none, since a key that was refused replays its refusal.
+is refused, or it goes ahead. After approving, ask again with the same intent
+id or none: a refused payment is not an attempt, and does not hold the
+purchase back.
 
 What an approval is, and is not:
 
@@ -749,11 +789,13 @@ it gets two tools and nothing else:
 | Tool | Input | What it does |
 |---|---|---|
 | `quote` | `url` | Reads the price of a paid URL. Pays nothing, signs nothing, records nothing |
-| `pay` | `url`, `max_amount` | Reads the price, and pays only if it is at most `max_amount` and the signed rule allows the recipient and the amount. Returns the payment's state, its reference and the content that was paid for |
+| `pay` | `url`, `max_amount`, and `intent_id` if wanted | Reads the price, and pays only if it is at most `max_amount` and the signed rule allows the recipient and the amount. Returns the payment's state, its reference, the content that was paid for, the intent and attempt, and whether asking again is safe |
 
 `max_amount` is in whole tokens, as a decimal string such as `"0.05"`. A JSON
 number is refused: an amount never passes through a float. The tools answer
-in JSON text.
+in JSON text. `intent_id` names the purchase, as described in "One purchase,
+many attempts": 1 to 100 printable characters, no spaces, no `#`. One
+`intent_id` is for one URL; given with another, nothing is paid.
 
 **What was paid for is kept.** The whole paid response is written to disk as
 it arrives, before `pay` answers, at `.anchor/responses/<payment
@@ -874,13 +916,15 @@ rule.
 | asks for more than `maxAmount`, or for what the rule does not allow | `PaymentError` with `paid: false`. Nothing was signed |
 | was paid, or may have been, and the content is not here | `PaymentError` with `paid: true`. Paying again would pay twice; `anchor ledger check` and the next start find out what happened |
 
-`maxAmount` is a decimal string, never a number. `idempotencyKey` is
-optional: one key is one payment, so a second call with the same key and URL
-makes no request and no payment, in this process or a later one. It hands
-back what the first call bought, read from the file it was kept in and
-checked against the hash in the ledger. A key given with another URL is an
-error, and nothing is paid. Without a key, every call that meets a price is a
-new payment.
+`maxAmount` is a decimal string, never a number. `intentId` is optional and
+names the purchase ("One purchase, many attempts"). A second call with the
+same `intentId` and URL makes no request and no payment while its payment is
+open or once it completed, in this process or a later one; a completed one
+hands back what the first call bought, read from the file it was kept in and
+checked against the hash in the ledger. After a failed payment it is the
+retry. An `intentId` given with another URL is an error, and nothing is paid.
+Without one, the purchase is the URL at its price. `response.payment` and
+`PaymentError` carry `intentId`, `attempt`, `askAgain` and `askAgainNote`.
 
 What it does not do:
 

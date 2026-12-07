@@ -86,7 +86,7 @@ test('fetch is in the usage, and what it is given is checked before anything is 
     ['fetch', url, '--max', '0'],
     ['fetch', url, '--max', '0.0000001'],
     ['fetch', 'ftp://example.com/x', '--max', '0.01'],
-    ['fetch', url, '--max', '0.01', '--key', 'has a space'],
+    ['fetch', url, '--max', '0.01', '--intent', 'has a space'],
   ]) {
     const ran = await anchor(...args);
     assert.equal(ran.code, 2, `${args.join(' ')}\n${ran.err}`);
@@ -200,15 +200,15 @@ test('a URL that asks for nothing is fetched and nothing is paid; an error statu
   assert.equal(payments().length, count, 'nothing was recorded');
 });
 
-test('the same --key does not pay again, and a paid response that is gone is exit code 3', async () => {
+test('the same --intent does not pay again, and a paid response that is gone is exit code 3', async () => {
   const before = w.chain.transfers;
   const url = `${w.shop.origin}/report`;
-  const first = await anchor('fetch', url, '--max', '0.01', '--key', 'order-7');
+  const first = await anchor('fetch', url, '--max', '0.01', '--intent', 'order-7');
   assert.equal(first.code, 0, first.err);
   assert.equal(w.chain.transfers, before + 1);
   const asked = sellerRequests;
 
-  const again = await anchor('fetch', url, '--max', '0.01', '--key', 'order-7');
+  const again = await anchor('fetch', url, '--max', '0.01', '--intent', 'order-7');
   assert.equal(again.code, 0, again.err);
   assert.equal(again.out, first.out);
   assert.match(again.err, /already paid/);
@@ -217,10 +217,10 @@ test('the same --key does not pay again, and a paid response that is gone is exi
   assert.equal(sellerRequests, asked, 'the seller was not asked');
 
   // The kept file is gone: the money moved and the content is not here.
-  const payment = payments().find((p) => p.request.idempotencyKey === 'order-7')!;
+  const payment = payments().find((p) => p.request.intentId === 'order-7')!;
   const file = kept().find((name) => name.startsWith(payment.id))!;
   rmSync(join(w.project, '.anchor', 'responses', file));
-  const gone = await anchor('fetch', url, '--max', '0.01', '--key', 'order-7');
+  const gone = await anchor('fetch', url, '--max', '0.01', '--intent', 'order-7');
   assert.equal(gone.code, 3, gone.err);
   assert.match(gone.err, /would pay twice/);
   assert.equal(gone.out, '');
@@ -239,13 +239,13 @@ test('content that is not text is kept, not printed', async () => {
 test('an outcome that is not known is exit code 3, and is not paid again', async () => {
   const before = w.chain.transfers;
   w.facilitator.mode = 'hang_after_execute';
-  const ran = await anchor('fetch', `${w.shop.origin}/report`, '--max', '0.01', '--key', 'no-answer');
+  const ran = await anchor('fetch', `${w.shop.origin}/report`, '--max', '0.01', '--intent', 'no-answer');
   // The seller never answered. The money moved; the command cannot know that yet, or has just found out from the chain.
   assert.equal(ran.code, 3, ran.err);
   assert.match(ran.err, /[Dd]o not pay again|would pay twice/);
   assert.equal(w.chain.transfers, before + 1);
   w.facilitator.mode = 'ok';
-  const again = await anchor('fetch', `${w.shop.origin}/report`, '--max', '0.01', '--key', 'no-answer');
+  const again = await anchor('fetch', `${w.shop.origin}/report`, '--max', '0.01', '--intent', 'no-answer');
   assert.equal(again.code, 3, again.err);
   assert.equal(w.chain.transfers, before + 1, 'not paid a second time');
 });
@@ -270,7 +270,7 @@ test('the command does not end before the chain has been asked about what it pai
   w.io.reach = { ...reach, chain: slow };
   try {
     let ended = false;
-    const running = anchor('fetch', `${w.shop.origin}/report`, '--max', '0.01', '--key', 'slow-chain').then((ran) => {
+    const running = anchor('fetch', `${w.shop.origin}/report`, '--max', '0.01', '--intent', 'slow-chain').then((ran) => {
       ended = true;
       return ran;
     });
@@ -278,11 +278,11 @@ test('the command does not end before the chain has been asked about what it pai
     await new Promise((resolve) => setTimeout(resolve, 1500));
     assert.equal(ended, false, 'the command is still waiting for the chain');
     assert.ok(asked > 0);
-    assert.equal(payments().find((p) => p.request.idempotencyKey === 'slow-chain')!.state, 'submitted');
+    assert.equal(payments().find((p) => p.request.intentId === 'slow-chain')!.state, 'submitted');
     open();
     const ran = await running;
     assert.equal(ran.code, 0, ran.err);
-    assert.equal(payments().find((p) => p.request.idempotencyKey === 'slow-chain')!.state, 'completed');
+    assert.equal(payments().find((p) => p.request.intentId === 'slow-chain')!.state, 'completed');
   } finally {
     open();
     w.io.reach = reach;

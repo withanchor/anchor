@@ -8,8 +8,23 @@
  * wallet key is in this process. It holds no key that can write a rule, and
  * nothing here can change the rule it was given.
  */
-import { randomUUID, type KeyObject } from 'node:crypto';
-import { decimalFromUnits, Engine, unitsFromDecimal, type Ledger, type Payment, type SignedApproval, type SignedPolicy } from '@withanchor/core';
+import type { KeyObject } from 'node:crypto';
+import {
+  askAgain,
+  decimalFromUnits,
+  DERIVED_INTENT,
+  Engine,
+  intentStatus,
+  MAX_ATTEMPTS,
+  NEEDS_RECOVERY,
+  unitsFromDecimal,
+  type AskAgain,
+  type IntentPayResult,
+  type Ledger,
+  type Payment,
+  type SignedApproval,
+  type SignedPolicy,
+} from '@withanchor/core';
 import { X402Adapter, type ChainReader, type Offer, type TypedDataSigner } from '@withanchor/x402';
 import { DEFAULT_CEILING_BYTES, DEFAULT_INLINE_BYTES, isText, keepResponse, previewOf, type KeptResponse } from './responses.ts';
 
@@ -94,19 +109,47 @@ export type QuoteAnswer =
 /** What a caller may say about one call to `pay`, beyond the URL and the maximum. */
 export interface PayOptions {
   /**
-   * One key, one payment (I6). A call with a key that already has a payment
-   * answers with that payment and does nothing else: no price is asked, no
-   * signer is asked and nothing is sent. Left out, every call is a new
-   * payment with a key of its own. The `pay` tool never gives one.
+   * The purchase this call is for. Every call for the same purchase is
+   * answered from its last attempt, as `Engine.payIntent` does: while one
+   * is open, or once one completed, nothing is asked of anyone and nothing
+   * is sent; after a failed one, the call is the retry, up to
+   * `MAX_ATTEMPTS`. One intent is one URL. Left out, the intent is derived
+   * from the URL, the recipient and the price.
    */
-  idempotencyKey?: string;
+  intentId?: string;
+}
+
+/**
+ * Why a caller's intent id cannot be used, or undefined if it can: 1 to 100
+ * printable characters, no spaces, no `#`, not starting with `derived:`.
+ * The engine refuses the same ones; this says so before anything is asked.
+ */
+export function intentIdProblem(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !/^[\x21\x22\x24-\x7E]{1,100}$/.test(value)) return 'an intent id is 1 to 100 printable characters, with no spaces and no #';
+  if (value.startsWith(DERIVED_INTENT)) return `an intent id of your own cannot start with ${DERIVED_INTENT}`;
+  return undefined;
 }
 
 export interface PayAnswer {
   /** The payment's state in the ledger, or `not_paid` when no payment was even recorded. */
   state: Payment['state'] | 'not_paid';
-  /** True when the idempotency key already had a payment and this call did nothing. The content is not handed over again here. */
+  /**
+   * True when this call sent nothing because of what its intent already
+   * had: an open payment, a completed one, or no attempts left. The payment
+   * described is that one. Its content is not handed over again here.
+   */
   replayed?: boolean;
+  /** The purchase this call was for: the caller's own id, or one derived from the URL, the recipient and the price. */
+  intent_id?: string;
+  /** Which attempt at the purchase the payment described is, from 1. */
+  attempt?: number;
+  /**
+   * Whether asking again is safe. `safe`: no money moved. `check-status`:
+   * money may have moved; do not pay again, ask how it stands. `done`: paid.
+   */
+  ask_again: AskAgain;
+  /** The same, in plain words, with what asking again would do. */
+  ask_again_note: string;
   /** Why it was refused, declined or left open. Absent when it went through. */
   reason?: string;
   /**
@@ -212,6 +255,18 @@ const NOTES: Record<PayAnswer['state'], string> = {
 function afterFirstSentence(reason: string | undefined): string {
   const at = reason?.indexOf('. ') ?? -1;
   return at < 0 ? '' : ` ${reason!.slice(at + 2)}.`;
+}
+
+/** Whether asking again is safe, in plain words, and what it would do. */
+function askAgainNote(ask: AskAgain, about: { derived: boolean; attempt?: number; used?: boolean; nothingRecorded?: boolean }): string {
+  const again = about.derived ? 'Asking again for the same URL at the same price' : 'Asking again with the same intent id';
+  if (ask === 'check-status') return `Do not ask to pay for this again: the money may have moved. ${again} sends nothing while this payment is open, and says how it stands.`;
+  if (ask === 'done') return about.derived ? 'Paid. Asking again for the same URL buys it again.' : 'Paid. Asking again with the same intent id returns this payment and pays nothing.';
+  if (about.nothingRecorded) return 'Safe to ask again: nothing was paid.';
+  if (about.used) return `Safe to ask again, no money moved, but this purchase has used all ${MAX_ATTEMPTS} of its attempts: ${again.toLowerCase()} sends nothing. Give a new intent id to try again.`;
+  if (about.attempt !== undefined && about.attempt >= MAX_ATTEMPTS) return `No money moved. That was the last of its ${MAX_ATTEMPTS} attempts: ${again.toLowerCase()} sends nothing. Give a new intent id to try again.`;
+  if (about.attempt !== undefined) return `Safe to ask again: no money moved. ${again} is attempt ${about.attempt + 1} of ${MAX_ATTEMPTS}.`;
+  return 'Safe to ask again: nothing was paid.';
 }
 export class PaymentService {
   private readonly adapter: X402Adapter;
@@ -321,15 +376,28 @@ export class PaymentService {
     };
   }
 
-  /** What the ledger already holds for a key, as an answer. Nothing is asked of anyone. */
-  private replay(payment: Payment): PayAnswer {
+  /** What the ledger already holds for an intent, as an answer. Nothing was asked of anyone and nothing was sent. */
+  private replay(payment: Payment, result: Pick<IntentPayResult, 'intentId' | 'derived' | 'outcome' | 'reason'>): PayAnswer {
     const reason = [...payment.history].reverse().find((event) => event.note !== undefined)?.note;
     const notPaid = payment.state === 'rejected' || payment.state === 'failed' || payment.state === 'unknown';
+    const ask = askAgain(payment);
+    const why =
+      result.outcome === 'in-progress'
+        ? 'A payment for this is still in progress.'
+        : result.outcome === 'already-paid'
+          ? 'This was already paid.'
+          : result.outcome === 'attempts-used'
+            ? `Its last ${MAX_ATTEMPTS} attempts failed.`
+            : '';
     return {
       state: payment.state,
       replayed: true,
+      ...(result.intentId ? { intent_id: result.intentId } : {}),
+      attempt: this.attemptOf(payment),
+      ask_again: ask,
+      ask_again_note: askAgainNote(ask, { derived: result.derived, attempt: this.attemptOf(payment), used: result.outcome === 'attempts-used' }),
       ...(notPaid && reason ? { reason } : {}),
-      note: `${NOTES[payment.state]} This is the payment already recorded for this idempotency key; nothing was done now.`,
+      note: `${why ? `${why} ` : ''}${NOTES[payment.state]} This is the payment already recorded for this purchase; nothing was sent now.`,
       reference: payment.id,
       ...(payment.verifiedRef ?? payment.providerRef ? { provider_reference: payment.verifiedRef ?? payment.providerRef } : {}),
       price: this.human(payment.request.amount),
@@ -342,18 +410,44 @@ export class PaymentService {
     };
   }
 
+  /** An intent given with a URL other than the one its payments are for: nothing is paid and nothing is handed over. */
+  private forAnotherUrl(intentId: string, payment: Payment): PayAnswer {
+    const reason = 'this intent id already has a payment, for another URL. One intent is one purchase: use another intent id for another URL';
+    return { state: 'not_paid', reason, note: 'Nothing was paid now.', reference: payment.id, intent_id: intentId, delivered: false, ask_again: 'safe', ask_again_note: askAgainNote('safe', { derived: false, nothingRecorded: true }) };
+  }
+
+  /** Which attempt at its purchase a payment is: failed ones before it since the last that completed, plus one. */
+  private attemptOf(payment: Payment): number | undefined {
+    const intentId = payment.request.intentId;
+    if (intentId === undefined) return undefined;
+    let attempt = 0;
+    for (const other of intentStatus(this.ledger.all(), intentId).payments) {
+      if (other.state === 'completed' && other.id !== payment.id) attempt = 0;
+      else if (other.state === 'failed' || other.id === payment.id) attempt += 1;
+      if (other.id === payment.id) return attempt;
+    }
+    return undefined;
+  }
+
   /**
    * Pay for a URL, at most `maxAmount` (a decimal string in whole tokens,
-   * already validated). Every call is a new payment with its own idempotency
-   * key, unless the caller gives one. The rule is the one this server was
-   * started with; the caller has no say in it.
+   * already validated), as one attempt at a purchase (see `PayOptions`).
+   * The rule is the one this server was started with; the caller has no say
+   * in it.
    */
   async pay(url: string, maxAmount: string, options: PayOptions = {}): Promise<PayAnswer> {
     const maxUnits = unitsFromDecimal(maxAmount, this.decimals);
-    const idempotencyKey = options.idempotencyKey ?? randomUUID();
-    // I6, before anything else: a key that has a payment gets that payment, with or without a signer.
-    const known = options.idempotencyKey === undefined ? undefined : this.ledger.findByKey(idempotencyKey);
-    if (known) return this.replay(known);
+    const { intentId } = options;
+    const problem = intentId === undefined ? undefined : intentIdProblem(intentId);
+    if (problem !== undefined) throw new TypeError(`pay: ${problem}`);
+    if (intentId !== undefined) {
+      const status = intentStatus(this.ledger.all(), intentId);
+      // One intent is one URL: another URL's content under this one's name would be a wrong answer with a receipt.
+      const elsewhere = status.payments.find((payment) => payment.request.resource !== undefined && payment.request.resource !== url);
+      if (elsewhere) return this.forAnotherUrl(intentId, elsewhere);
+      // An intent that must not be paid now is answered from the ledger, with or without a signer.
+      if (status.next !== 'pay' && status.next !== 'retry') return this.answer(url, maxUnits, await this.engine.payIntent({ agentId: this.signedPolicy.policy.agentId, asset: this.assetLabel, resource: url, maxAmount: maxUnits, intentId }, this.signedPolicy));
+    }
     // Is there a signer, and is it the one this rule is for? Asked first, so
     // that a payment is not recorded and authorised with nothing to sign it.
     // The signer can still go away after this; the payment then ends `failed`.
@@ -366,21 +460,35 @@ export class PaymentService {
       }
       if (reason !== undefined) {
         this.log(`pay: not paid, ${reason}`);
-        return { state: 'not_paid', reason, note: NO_SIGNER, delivered: false };
+        // A payment for this URL that is still open is the answer, signer or not: saying "no payment was made" would be untrue.
+        const open = intentId === undefined ? this.ledger.all().filter((payment) => payment.request.resource === url && NEEDS_RECOVERY.has(payment.state)).at(-1) : undefined;
+        if (open) return this.replay(open, { intentId: open.request.intentId, derived: open.request.intentId?.startsWith(DERIVED_INTENT) ?? true, outcome: 'in-progress' });
+        return { state: 'not_paid', reason, note: NO_SIGNER, ...(intentId ? { intent_id: intentId } : {}), delivered: false, ask_again: 'safe', ask_again_note: 'Safe to ask again: nothing was paid. It will say the same until a person starts the signer.' };
       }
     }
     const approvals = this.approvalsFor(url);
-    const result = await this.engine.payUpTo(
-      { idempotencyKey, agentId: this.signedPolicy.policy.agentId, asset: this.assetLabel, resource: url, maxAmount: maxUnits, ...(approvals.length > 0 ? { approvals } : {}) },
+    const result = await this.engine.payIntent(
+      { agentId: this.signedPolicy.policy.agentId, asset: this.assetLabel, resource: url, maxAmount: maxUnits, ...(intentId === undefined ? {} : { intentId }), ...(approvals.length > 0 ? { approvals } : {}) },
       this.signedPolicy,
     );
     // Do not make the caller wait for the chain, and do not leave it to the timer either.
     void this.recover();
+    return this.answer(url, maxUnits, result);
+  }
 
+  /** What `pay` says about what the engine did. */
+  private answer(url: string, maxUnits: string, result: IntentPayResult): PayAnswer {
     const payment = result.payment;
-    if (!payment) return { state: 'not_paid', reason: result.reason, note: NOTES.not_paid, delivered: false };
-    // Another call with the same key got there while this one was asking the price.
-    if (result.replayed) return this.replay(payment);
+    const intent = result.intentId === undefined ? {} : { intent_id: result.intentId };
+    if (!payment) {
+      const note = result.outcome === 'in-progress' ? 'Another call was paying for this at the same moment; this one sent nothing, and that one recorded no payment.' : NOTES.not_paid;
+      return { state: 'not_paid', ...(result.reason ? { reason: result.reason } : {}), note, ...intent, delivered: false, ask_again: 'safe', ask_again_note: askAgainNote('safe', { derived: result.derived, nothingRecorded: true }) };
+    }
+    if (result.outcome !== 'paid') {
+      // Another call for this intent, with another URL, got there first.
+      if (payment.request.resource !== undefined && payment.request.resource !== url) return this.forAnotherUrl(result.intentId!, payment);
+      return this.replay(payment, result);
+    }
 
     const delivery = this.deliveries.get(payment.id);
     this.deliveries.delete(payment.id);
@@ -396,8 +504,14 @@ export class PaymentService {
         : result.reason;
     const paid = payment.state === 'submitted' || payment.state === 'completed';
     const about = delivered ? describe(delivery, this.inlineBytes, this.ceilingBytes) : undefined;
+    const ask = result.askAgain ?? askAgain(payment);
+    const refused = payment.state === 'rejected';
     return {
       state: payment.state,
+      ...intent,
+      ...(refused ? {} : { attempt: result.attempt }),
+      ask_again: ask,
+      ask_again_note: askAgainNote(ask, { derived: result.derived, ...(refused ? { nothingRecorded: true } : { attempt: result.attempt }) }),
       ...(reason ? { reason } : {}),
       ...(needsPerson ? { approval_needed: true, approve_with: `npx anchor approve ${payment.id}` } : {}),
       note: NOTES[payment.state] + (needsPerson ? NEEDS_A_PERSON : '') + (paid && !delivered ? ' The content did not arrive; paying again would pay twice.' : '') + (about?.note ?? ''),

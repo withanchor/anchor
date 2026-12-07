@@ -247,8 +247,8 @@ async function server(over: Record<string, string> = {}) {
   transport.stderr!.on('data', (chunk) => (log += chunk));
   const client = new Client({ name: 'the-agent', version: '0.0.0' });
   await client.connect(transport);
-  const pay = async (url: string, max = '1') => {
-    const result = (await client.callTool({ name: 'pay', arguments: { url, max_amount: max } })) as { content: Array<{ text: string }> };
+  const pay = async (url: string, max = '1', intent?: string) => {
+    const result = (await client.callTool({ name: 'pay', arguments: { url, max_amount: max, ...(intent === undefined ? {} : { intent_id: intent }) } })) as { content: Array<{ text: string }> };
     return JSON.parse(result.content[0]!.text) as { state: string; reason?: string; note: string };
   };
   return { pay, close: () => client.close(), log: () => log };
@@ -482,7 +482,8 @@ test('attempt: delete the ledger. The server counts nothing and lets the payment
   // The server's ledger knows of one payment, the signer of two signatures. The signer's count is the one that holds.
   const behind = await server();
   try {
-    const answer = await behind.pay(`${shop.origin}/report`);
+    // A second report, which the agent names as a purchase of its own: the first one is still open.
+    const answer = await behind.pay(`${shop.origin}/report`, '1', 'a-second-report');
     assert.equal(answer.state, 'failed', JSON.stringify(answer));
     assert.match(answer.reason!, /signer refused: .*would exceed the total budget/);
   } finally {

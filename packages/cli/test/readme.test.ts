@@ -84,7 +84,7 @@ test('the limits say where the promise stops, first', () => {
   const limits = README.slice(README.indexOf('\n## Limits\n'), README.indexOf('\n## Run it\n'));
   assert.deepEqual(headings(limits, '###')[0], 'Where the promise stops');
   const first = flat(limits.slice(limits.indexOf('### Where the promise stops'), limits.indexOf('### What has been run')));
-  for (const said of [/one payment, not one purchase/, /It rests on the ledger file/, /It believes the chain it is shown/, /Finding out takes time/, /about the money, not the goods/, /It holds for one adapter/]) {
+  for (const said of [/A purchase is what the caller says it is/,/It rests on the ledger file/, /It believes the chain it is shown/, /Finding out takes time/, /about the money, not the goods/, /It holds for one adapter/]) {
     assert.match(first, said);
   }
 });

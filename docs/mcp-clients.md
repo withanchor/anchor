@@ -108,12 +108,16 @@ try {
 |---|---|
 | `tools/list` | `quote` and `pay`, each with a JSON schema that takes no extra property |
 | `quote` with `url` | JSON text: the price, who would be paid, the network. Nothing is paid, signed or recorded |
-| `pay` with `url` and `max_amount` | JSON text: the payment's `state`, its `reference`, and the content when it arrived. `max_amount` is a decimal string such as `"0.05"`; a JSON number is refused |
+| `pay` with `url`, `max_amount`, and `intent_id` if wanted | JSON text: the payment's `state`, its `reference`, the content when it arrived, the `intent_id` and `attempt`, and `ask_again`. `max_amount` is a decimal string such as `"0.05"`; a JSON number is refused |
 
 `isError` is true on a `pay` answer whenever the content did not arrive, so a
 client that only looks at that flag does not take a refusal for a purchase.
-The `state` says which it was. After `submitted`, `completed` or `unknown`,
-do not call `pay` again for the same thing: every call is a new payment.
+The `state` says which it was, and `ask_again` whether calling `pay` again is
+safe: `safe` (no money moved), `check-status` (money may have moved: a call
+for the same purchase sends nothing and says how it stands) or `done`, with
+the same in plain words in `ask_again_note`. A purchase is the `intent_id`
+when one is given, otherwise the URL at its price; see "One purchase, many
+attempts" in the README.
 
 The server writes its log to standard error. It never holds a key, and no
 answer or log line contains one.
