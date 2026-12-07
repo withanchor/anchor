@@ -6594,3 +6594,63 @@ Not opened in this task: the real-funds env file, the first-run env file,
 the real-funds ledger. The agent read the settings file `init` wrote (no
 key in it), counted the lines of the signer's journal, and read the test
 ledger this run made.
+
+
+---
+
+## 2026-12-07 — Task 0A.6: a person runs the quickstart, approve and the wrong passphrases; Claude Code verified
+
+The owner, at their own terminals on Windows 11, on Base Sepolia. Every
+passphrase was typed by them. A fresh clone of this repository and an empty
+state folder (`LOCALAPPDATA` pointed at a new folder), so that nothing from
+earlier runs was found.
+
+**Happened**
+
+- **The quickstart, exactly as written, from `npm install`:** one payment,
+  settled by the public test facilitator, `ledger check` clean. About 6
+  minutes against a target of 5; `npm install` alone took 60 s. This is the
+  first time the lines were run by a person from start to end.
+- **`approve`:** a rule with `--approve-above 5000` replaced the first one
+  (`--replace`; the old one kept as `policy.json.replaced-<time>`, the
+  rule-key fingerprint unchanged). Asking for the 0.01 report was refused
+  with the `approve` command to run; `approve` showed the URL, amount,
+  recipient, network and the 15-minute window, and paid nothing; the next
+  ask paid once; the one after was refused, "it has already been used".
+  Ledger clean: 5 payments, 2 completed, 3 rejected.
+- **Wrong passphrases:** `init` with one too short, and with two that differ,
+  said so and made nothing (both folders empty afterwards). `policy create
+  --replace` and `approve` with a wrong rule passphrase refused and changed
+  nothing (same hash for the rule, no new `.replaced-` file, no new
+  approval). The signer refused a mistyped wallet passphrase twice and did
+  not listen.
+- **Claude Code 2.1.337:** `mcp install claude-code --local` wrote the
+  project's `.mcp.json`; Claude Code asked to approve the server, listed
+  `quote`, `pay` and `read`, and on the plain request quoted and paid 0.01.
+  The payment completed and the chain confirmed it (a `verified` reference
+  in the ledger). Recorded in `docs/evidence/agents.json`; Claude Code is
+  now the one tool marked verified.
+
+**What surprised**
+
+- `fetch`, and the `pay` tool's answer, say `submitted` while `ledger check`
+  a moment later says `completed`: the chain is asked after the answer is
+  written. The README's "before the command ended, the chain was asked" is
+  true and still reads as if the answer would say `completed`.
+- `init`'s refusals begin `signer:` (it makes the keystore through the
+  signer's code), though the person ran `init`.
+- A signer from an earlier run was still listening on port 4025. The clone's
+  signer could not have started beside it, and the clone's commands would
+  have reached the old one. Checking the port first caught it.
+
+**Not done**
+
+- No other agent tool was run: Codex CLI, Cursor and VS Code are still
+  documented only.
+- The two small fixes above are not made.
+- The entry Claude Code ran was this checkout's (`--local`), not the
+  published `npx @withanchor/cli@<version>`, which does not exist yet.
+
+Not opened in this task: the real-funds env file, the real-funds ledgers,
+any keystore. The agent read the clone's rule, its `.mcp.json` and its test
+ledger.
