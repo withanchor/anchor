@@ -83,9 +83,22 @@ export type QuoteAnswer =
     }
   | { status: 'unavailable'; url: string; cause: 'not_payable' | 'unsupported' | 'error'; reason: string; x402_version?: number; offered?: Offer[] };
 
+/** What a caller may say about one call to `pay`, beyond the URL and the maximum. */
+export interface PayOptions {
+  /**
+   * One key, one payment (I6). A call with a key that already has a payment
+   * answers with that payment and does nothing else: no price is asked, no
+   * signer is asked and nothing is sent. Left out, every call is a new
+   * payment with a key of its own. The `pay` tool never gives one.
+   */
+  idempotencyKey?: string;
+}
+
 export interface PayAnswer {
   /** The payment's state in the ledger, or `not_paid` when no payment was even recorded. */
   state: Payment['state'] | 'not_paid';
+  /** True when the idempotency key already had a payment and this call did nothing. The content is not handed over again here. */
+  replayed?: boolean;
   /** Why it was refused, declined or left open. Absent when it went through. */
   reason?: string;
   /** What to make of the state, in a sentence. */
@@ -178,6 +191,7 @@ const NOTES: Record<PayAnswer['state'], string> = {
 export class PaymentService {
   private readonly adapter: X402Adapter;
   private readonly engine: Engine;
+  private readonly ledger: Ledger;
   private readonly signedPolicy: SignedPolicy;
   private readonly assetLabel: string;
   private readonly decimals: number;
@@ -195,6 +209,7 @@ export class PaymentService {
     this.ceilingBytes = options.maxResponseBytes ?? DEFAULT_CEILING_BYTES;
     const { responsesDir } = options;
     this.signedPolicy = options.signedPolicy;
+    this.ledger = options.ledger;
     this.assetLabel = options.assetLabel;
     this.decimals = options.decimals;
     this.recoverEveryMs = options.recoverEveryMs ?? 15_000;
@@ -279,14 +294,39 @@ export class PaymentService {
     };
   }
 
+  /** What the ledger already holds for a key, as an answer. Nothing is asked of anyone. */
+  private replay(payment: Payment): PayAnswer {
+    const reason = [...payment.history].reverse().find((event) => event.note !== undefined)?.note;
+    const notPaid = payment.state === 'rejected' || payment.state === 'failed' || payment.state === 'unknown';
+    return {
+      state: payment.state,
+      replayed: true,
+      ...(notPaid && reason ? { reason } : {}),
+      note: `${NOTES[payment.state]} This is the payment already recorded for this idempotency key; nothing was done now.`,
+      reference: payment.id,
+      ...(payment.verifiedRef ?? payment.providerRef ? { provider_reference: payment.verifiedRef ?? payment.providerRef } : {}),
+      price: this.human(payment.request.amount),
+      asset: this.assetLabel,
+      amount_units: payment.request.amount,
+      pay_to: payment.request.destination,
+      delivered: payment.delivered,
+      // What arrived then, as the ledger recorded it. The content is on disk, under the reference.
+      ...(payment.delivery ? { sha256: payment.delivery.sha256, ...(payment.delivery.complete ? { bytes: payment.delivery.bytes } : { incomplete: true, bytes_received: payment.delivery.bytes }) } : {}),
+    };
+  }
+
   /**
    * Pay for a URL, at most `maxAmount` (a decimal string in whole tokens,
    * already validated). Every call is a new payment with its own idempotency
-   * key. The rule is the one this server was started with; the caller has no
-   * say in it.
+   * key, unless the caller gives one. The rule is the one this server was
+   * started with; the caller has no say in it.
    */
-  async pay(url: string, maxAmount: string): Promise<PayAnswer> {
+  async pay(url: string, maxAmount: string, options: PayOptions = {}): Promise<PayAnswer> {
     const maxUnits = unitsFromDecimal(maxAmount, this.decimals);
+    const idempotencyKey = options.idempotencyKey ?? randomUUID();
+    // I6, before anything else: a key that has a payment gets that payment, with or without a signer.
+    const known = options.idempotencyKey === undefined ? undefined : this.ledger.findByKey(idempotencyKey);
+    if (known) return this.replay(known);
     // Is there a signer, and is it the one this rule is for? Asked first, so
     // that a payment is not recorded and authorised with nothing to sign it.
     // The signer can still go away after this; the payment then ends `failed`.
@@ -303,7 +343,7 @@ export class PaymentService {
       }
     }
     const result = await this.engine.payUpTo(
-      { idempotencyKey: randomUUID(), agentId: this.signedPolicy.policy.agentId, asset: this.assetLabel, resource: url, maxAmount: maxUnits },
+      { idempotencyKey, agentId: this.signedPolicy.policy.agentId, asset: this.assetLabel, resource: url, maxAmount: maxUnits },
       this.signedPolicy,
     );
     // Do not make the caller wait for the chain, and do not leave it to the timer either.
@@ -311,6 +351,8 @@ export class PaymentService {
 
     const payment = result.payment;
     if (!payment) return { state: 'not_paid', reason: result.reason, note: NOTES.not_paid, delivered: false };
+    // Another call with the same key got there while this one was asking the price.
+    if (result.replayed) return this.replay(payment);
 
     const delivery = this.deliveries.get(payment.id);
     this.deliveries.delete(payment.id);

@@ -1,6 +1,6 @@
 # Anchor
 
-Anchor is an open-source payments engine. Packages: `@withanchor/core`, `@withanchor/x402`, `@withanchor/cli`, `@withanchor/signer` and `@withanchor/mcp`.
+Anchor is an open-source payments engine. Packages: `@withanchor/core`, `@withanchor/x402`, `@withanchor/cli`, `@withanchor/signer`, `@withanchor/mcp` and `@withanchor/fetch`.
 
 Prototype of the core transaction engine: a developer-signed spending policy,
 a durable record of intent, one provider call, and recovery that never pays
@@ -201,6 +201,7 @@ created ──> authorized ──> submitting ──> submitted ──> complete
 | `packages/mcp/src/responses.ts` | Keeps every paid response on disk, whole, under a name the seller has no say in |
 | `packages/mcp/src/ledgers.ts` | The ledger of each network with real funds, the reading of the others' so that the hard cap total is one total, and the lock that lets one server count it at a time |
 | `packages/mcp/src/serve.ts`, `main.ts` | The server from start to end, and the entry point that says where those ledgers are kept |
+| `packages/fetch/src/index.ts` | `openAnchor()` and `anchor.fetch(url, { maxAmount })`: the payment server's work for plain code, with no MCP in it. Test networks only |
 | `examples/demo.ts` | The end-to-end story against the mock |
 | `examples/mcp-client.ts` | A whole generic MCP client for the payment server, in the official client library: list the tools, ask a price, pay. `docs/mcp-clients.md` shows it and how to configure other clients |
 | `examples/live/seller.ts`, `examples/live/pay.ts` | The live run on Base Sepolia (see `NOTES.md`) |
@@ -394,6 +395,61 @@ The protocol layer is written out in `packages/mcp/src/stdio.ts` and is not
 taken from an SDK, so the server depends only on the engine, the adapter, the
 signer's client and `viem`. The tests drive it with the official MCP client
 SDK, which is a dev dependency.
+
+## From plain code
+
+`@withanchor/fetch` is the same thing without the protocol, for a script or a
+service that has no MCP client in it:
+
+```ts
+import { openAnchor, PaymentError } from '@withanchor/fetch';
+
+const anchor = await openAnchor(); // the payment server's settings, from the environment
+try {
+  const response = await anchor.fetch('https://example.com/report', { maxAmount: '0.05' });
+  console.log(await response.text());
+  console.log(response.payment); // absent when the URL asked for nothing
+} catch (error) {
+  if (!(error instanceof PaymentError)) throw error;
+  console.error(error.message, error.paid ? '(do not pay again for this)' : '(nothing was paid)');
+} finally {
+  await anchor.close();
+}
+```
+
+It reads the settings the payment server reads, loads the same signed rule,
+keeps the same kind of ledger and asks the same separate signer for each
+signature. It holds no wallet key, and nothing given to `fetch` reaches the
+rule.
+
+| The URL | What comes back |
+|---|---|
+| asks for no payment | The seller's own response, as it came. Nothing is signed or recorded |
+| asks for a payment the rule and `maxAmount` allow | It is paid once. The paid response comes back, with `response.payment` saying what was paid, to whom, and where the whole response is kept |
+| asks for more than `maxAmount`, or for what the rule does not allow | `PaymentError` with `paid: false`. Nothing was signed |
+| was paid, or may have been, and the content is not here | `PaymentError` with `paid: true`. Paying again would pay twice; `anchor ledger check` and the next start find out what happened |
+
+`maxAmount` is a decimal string, never a number. `idempotencyKey` is
+optional: one key is one payment, so a second call with the same key and URL
+makes no request and no payment, in this process or a later one. It hands
+back what the first call bought, read from the file it was kept in and
+checked against the hash in the ledger. A key given with another URL is an
+error, and nothing is paid. Without a key, every call that meets a price is a
+new payment.
+
+What it does not do:
+
+- **Only GET.** A method, a body or headers given to `fetch` are refused, not
+  dropped.
+- **Only test networks.** Where funds are real, `openAnchor` throws. Real
+  funds are paid by the payment server and by nothing else.
+- **The seller's status and headers are not kept for a paid response.** What
+  comes back is read from the kept file: status 200 and the content type it
+  was saved as.
+- **A ledger has one writer.** A script that runs beside a payment server
+  needs a ledger of its own (`LEDGER_PATH`). Two processes on one ledger file
+  do not see each other's payments, and the totals each counts would be
+  short. The signer's own count still holds across both.
 
 ## The signer
 

@@ -1,0 +1,15 @@
+{
+  "name": "@withanchor/fetch",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Anchor for plain code: fetch a paid URL under a signed spending rule, without an MCP client.",
+  "license": "Apache-2.0",
+  "engines": { "node": ">=22.18" },
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": {
+    "@withanchor/core": "0.0.1",
+    "@withanchor/mcp": "0.0.1",
+    "@withanchor/x402": "0.0.1"
+  }
+}

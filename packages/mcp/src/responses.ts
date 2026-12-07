@@ -16,7 +16,7 @@
  *   - A file is never written over.
  */
 import { createHash } from 'node:crypto';
-import { closeSync, fsyncSync, mkdirSync, openSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, fsyncSync, mkdirSync, openSync, readdirSync, unlinkSync, writeSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 /** The most of a paid response handed back inline, when nothing else is set. */
@@ -81,6 +81,30 @@ export function isText(mediaType: string): boolean {
 export function fileNameFor(reference: string, mediaType: string): string {
   const stem = /^[A-Za-z0-9][A-Za-z0-9_-]{7,79}$/.test(reference) ? reference : createHash('sha256').update(reference).digest('hex');
   return `${stem}.${extensionFor(mediaType)}`;
+}
+
+/**
+ * Where the response kept for a payment is, if one was kept in `dir`: the
+ * file named by the payment's reference, whatever its extension. Undefined
+ * when there is none. The name is worked out from the reference alone, as it
+ * was when the file was written, and is never taken from a caller.
+ */
+export function keptFileFor(dir: string, reference: string): string | undefined {
+  const stem = fileNameFor(reference, UNKNOWN_TYPE).slice(0, -'bin'.length);
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return undefined;
+  }
+  const name = names.find((entry) => entry.startsWith(stem) && /^[a-z0-9]+$/.test(entry.slice(stem.length)));
+  return name === undefined ? undefined : resolve(dir, name);
+}
+
+/** The content type a kept file was saved as, from its extension. The fixed list, read backwards; `application/octet-stream` for anything else. */
+export function mediaTypeOfKept(path: string): string {
+  const extension = path.slice(path.lastIndexOf('.') + 1);
+  return Object.entries(EXTENSIONS).find(([, known]) => known === extension)?.[0] ?? UNKNOWN_TYPE;
 }
 
 export interface KeepOptions {

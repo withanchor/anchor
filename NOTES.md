@@ -5281,3 +5281,145 @@ ledger outside the system temp folder, any network, the default signer
 port, and the state folder of whoever ran the tests. `.env` was read once,
 by a script that printed nothing of it, to check that none of its values
 is in the commit.
+
+## 2026-12-07 — Step 7.3: `anchor.fetch`, for code with no MCP in it
+
+**What was built**
+
+- `packages/fetch`, the package `@withanchor/fetch`: `openAnchor()` and
+  `anchor.fetch(url, { maxAmount, idempotencyKey? })`. It is the payment
+  server's work without the protocol: the same settings, the same signed
+  rule, the same ledger, the same engine and the same separate signer. It
+  holds no key.
+- `packages/mcp/src/service.ts`: `pay` takes an optional idempotency key. A
+  key that already has a payment is answered from the ledger before anything
+  else is asked, the signer included. The MCP tools give no key, so nothing
+  changes for them.
+- `packages/mcp/src/responses.ts`: finding the file a payment's response was
+  kept in, from its reference.
+
+Nothing in `packages/core` changed, so nothing was proposed first.
+
+**What it does**
+
+| The URL | What comes back |
+|---|---|
+| asks for no payment | The seller's own response, with its own status and headers. Nothing is signed or recorded |
+| asks for a payment the rule and `maxAmount` allow | Paid once. A response read from the file the content was kept in, with `payment` on it |
+| asks for more than `maxAmount`, or for what the rule does not allow | `PaymentError`, `paid: false` |
+| was paid, or may have been, and the content is not here | `PaymentError`, `paid: true` |
+
+`PaymentError.paid` is the one thing a caller has to read. False means try
+again with a new key if you like. True means the money moved or may have,
+and paying again would pay twice.
+
+**Decisions that were mine**
+
+- **A key belongs to one URL.** The same key with another URL throws,
+  unpaid. My first version handed back what the key had bought at the first
+  URL, whatever URL it was given with. That is one URL's content under
+  another's name, with a receipt. The same key with another `maxAmount` is
+  still a replay: the maximum is a limit, not part of what was bought.
+- **A replay reads the kept file and checks its hash against the ledger.** A
+  file that was changed or removed is not handed back, and is not paid for
+  again: it is `PaymentError` with `paid: true`.
+- **Only GET, and options are refused, not dropped.** `fetch(url, { method:
+  'POST', body })` would otherwise make a GET and say nothing.
+- **`maxAmount` is a string.** A number is refused even when it looks
+  harmless.
+- **Test networks only.** `openAnchor` throws where funds are real. Real
+  funds are paid by the payment server and by nothing else.
+- **`close()` asks the chain once more** and waits for the answer, so a
+  script that pays and exits leaves `completed` in its ledger and not
+  `submitted`.
+
+**Tests**
+
+Seventeen, in `packages/fetch/test/fetch.test.ts`. The four the plan names:
+a free resource passes through unpaid, with the seller's own headers still
+on it; a priced resource is paid once (one signature, one settlement, one
+transfer, one ledger entry); a price above `maxAmount` is refused with no
+signature; a repeated call with the same key does not pay again, in the same
+process or in a later one, and the seller is not asked.
+
+The rest: two calls at once with one key make one payment; with one key and
+two URLs, one payment, and only its URL gets content; a refused key stays
+refused; the rule's own refusals; a large response and one that is not JSON;
+a kept file changed or removed; an unknown outcome is never paid again and is
+settled by the chain; a response cut short is not handed back as the whole; a
+paid key is answered with no signer running; no signer means nothing paid and
+nothing recorded; real-funds networks, a wallet key in the settings and an
+edited rule are refused; input is checked before anything is asked; close
+waits for the chain.
+
+**Mutations**
+
+The first tests passed on their first full run, so nothing here was seen red
+before it was green, except the two tests for a key used with another URL,
+which were written and seen failing before that rule existed. Each line
+below is one change to the wrapper or the service, made in a copy, with the
+tests run against it.
+
+| Defence removed | Caught | Tests that failed |
+|---|---|---|
+| A response that asks for nothing is paid for anyway | yes | 2 of 17 |
+| A key that has a payment is not looked up before the seller is asked | yes | 2 of 17 |
+| The idempotency key is not passed on, so every call is a new payment | yes | 7 of 17 |
+| The service ignores the key it is given | yes | 7 of 17 |
+| The service asks the signer before it looks the key up | yes | 1 of 17 |
+| A replayed payment is answered as if it had just been made | yes | 1 of 17 |
+| The kept file is handed back without its hash being checked | yes | 1 of 17 |
+| A missing kept file is not noticed | yes | 1 of 17 |
+| A payment that was not made is returned as a response | yes | 2 of 17 |
+| An unknown outcome is reported as not paid | yes | 2 of 17 |
+| It opens where funds are real | yes | 1 of 17 |
+| A number is taken as the maximum | yes | 1 of 17 |
+| A method or a body is dropped without a word | yes | 1 of 17 |
+| Closing does not ask the chain | yes | 1 of 17 |
+| Responses are kept in the folder the process was started in | yes | 1 of 17 |
+| The maximum is not checked against the token's decimal places | yes | 1 of 17 |
+| A maximum of zero is taken | yes | 1 of 17 |
+| An incomplete response is handed back as the purchase | yes | 1 of 17 |
+| A paid response that did not arrive is handed back empty | yes | 1 of 17 |
+| A key is handed what it bought at another URL | yes | 2 of 17 |
+| A call that lost the race for its key is handed the other URL's content | yes | 1 of 17 |
+
+Four of these were not caught by the tests as first written: the signer
+asked before the key is looked up, close not asking the chain, an incomplete
+response handed back, and a response that never arrived handed back empty.
+Four tests were added or extended, and the table is the run after that. The
+last of the four changes only the message: without that line the caller
+still gets `PaymentError` with `paid: true`, from a later check.
+
+Full suite on a clean copy of the commit: 406 tests, 402 pass, 0 fail, 4
+skipped. Typecheck clean.
+
+**What surprised me**
+
+- **Replaying is more than not paying.** Not paying again was already the
+  engine's doing (I6). Handing the content back needed two things nothing
+  had: a way from a payment to its kept file, and a decision about a file
+  that is no longer what was paid for.
+- **The paid response is not the seller's response.** The adapter reads the
+  body to disk before anything is handed over, so what `fetch` returns is
+  made from the file: status 200 and the content type it was saved as. The
+  seller's other headers are gone. This is said in the README.
+
+**Not shown, and limits**
+
+- **Two processes on one ledger.** A ledger has one writer, by convention
+  and not by a lock. A script run beside a payment server on the same ledger
+  file would not see the server's payments, and the totals each counts
+  against the rule would be short. The signer's own count still holds across
+  both, because every signature is counted there. The README tells a script
+  to use a ledger of its own. Nothing enforces it.
+- **A key is compared with the URL as a string.** `http://a/x` and
+  `http://a/x?` are two URLs to it.
+- **`@withanchor/fetch` depends on `@withanchor/mcp`** for the service. The
+  service is not MCP-specific and may belong in a package of its own. Not
+  moved here.
+- **Nothing was run against a real seller or a real chain.**
+
+Not opened or used in this task: `.env.mainnet`, `.env.first-run`, any
+ledger outside the system temp folder, any network, the default signer
+port, and the state folder of whoever ran the tests.
