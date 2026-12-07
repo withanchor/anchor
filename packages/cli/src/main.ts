@@ -13,7 +13,7 @@
  *
  * In this repository `anchor` is `npx anchor`, or `npm run anchor --`.
  */
-import { Interrupted, isTerminal, readSecret } from '@withanchor/signer';
+import { Interrupted, isTerminal, readLine, readSecret } from '@withanchor/signer';
 import { runCli } from './cli.ts';
 import { runSignerProcess } from './signer-process.ts';
 
@@ -24,6 +24,7 @@ try {
     // A passphrase is typed at a terminal, by a person, and comes from nowhere else.
     terminal: isTerminal(),
     secret: readSecret,
+    line: readLine,
     env: process.env,
     cwd: process.cwd(),
     signer: runSignerProcess,

@@ -137,6 +137,48 @@ test('init: makes the keystore, the sealed rule key and an empty count, and show
   assert.deepEqual(readdirSync(dir).map((name) => readFileSync(join(dir, name), 'utf8')), before);
 });
 
+test('init: before the first prompt it says which passphrases are coming and what each protects', async () => {
+  /** What the person sees, in order: lines, and `? question` for each prompt. */
+  const transcript = async (args: string[]) => {
+    const seen: string[] = [];
+    const code = await runSigner(args, {
+      out: (line) => seen.push(line),
+      secret: async (question) => {
+        seen.push(`? ${question}`);
+        return typedSecret(question);
+      },
+      line: async () => '',
+      terminal: true,
+      execArgv: [],
+      env: {},
+      serving: async () => {},
+    });
+    const first = seen.findIndex((line) => line.startsWith('? '));
+    return { code, seen: seen.join('\n'), before: seen.slice(0, Math.max(first, 0)).join('\n') };
+  };
+
+  const dir = join(folder(), 'state');
+  const both = await transcript(['init', '--dir', dir]);
+  assert.equal(both.code, 0, both.seen);
+  assert.match(both.before, /two new passphrases/i);
+  assert.match(both.before, /rule passphrase[^\n]*rule key/i);
+  assert.match(both.before, /wallet passphrase[^\n]*wallet key/i);
+  assert.match(both.before, /different/i);
+  assert.match(both.before, /cannot be recovered/i);
+  assert.match(both.before, /at least 14 characters/);
+  assert.ok(!both.seen.includes(RULE_PASSPHRASE) && !both.seen.includes(WALLET_PASSPHRASE));
+
+  // Around a rule key that is already there: its passphrase is asked for, and only the wallet's is new.
+  rmSync(join(dir, KEYSTORE_FILE));
+  rmSync(join(dir, JOURNAL_FILE));
+  const one = await transcript(['init', '--dir', dir]);
+  assert.equal(one.code, 0, one.seen);
+  assert.match(one.before, /rule passphrase you chose/i);
+  assert.match(one.before, /one new passphrase/i);
+  assert.match(one.before, /wallet passphrase[^\n]*wallet key/i);
+  assert.match(one.before, /cannot be recovered/i);
+});
+
 test('init: a short passphrase, or two that differ, makes nothing', async () => {
   const short = join(folder(), 'state');
   const tooShort = await run(['init', '--dir', short], { secret: () => 'short' });

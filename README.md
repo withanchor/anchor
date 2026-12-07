@@ -544,7 +544,12 @@ a test network needs, and replaces nothing that is already there:
 | Settings | `.env`, in the project | For the payment server, on Base Sepolia. Whole paths to the rule, the public key and the ledger, and the signer's address. No key |
 | Ignore lines | `.gitignore`, in the project | For every file above, the ledger and `.anchor/`. Lines are only ever added |
 
-It asks for two passphrases, twice each, and prints the wallet's address and
+Before the first prompt it says what is coming: a rule passphrase, which
+protects the rule key, and a wallet passphrase, which protects the wallet
+key. Make them different, at least 14 characters each; several random words
+from a password manager do well. Neither can be recovered by anyone.
+
+It asks for the two passphrases, twice each, and prints the wallet's address and
 where to get test USDC for it (`https://faucet.circle.com`, Base Sepolia; the
 wallet needs no ETH). It prints no key and no passphrase. Run by a script,
 through a pipe or by an agent's tool it makes no wallet: a passphrase is
@@ -652,6 +657,15 @@ sign a rule. Seal it under a passphrase with
 `npm run policy -- seal-key --from .anchor/signing-key.pem`. That leaves the
 plain file where it is; delete it yourself once the sealed key has signed a
 rule.
+
+`create` does not write over a rule that is there. Over a rule still in
+force it needs `--replace`; over one that has expired it asks, and goes on
+only if you type `replace`. The rule it replaces is kept beside the new one
+as `policy.json.replaced-<time>`, and never deleted. If the new rule is
+signed with another key, the old public key is kept the same way, and
+`create` says so plainly: a running signer still has the old key pinned in
+its keystore and refuses rules signed with the new one, until it is
+restarted from a keystore made with the new key.
 
 Each new rule for the same id gets the next version number, and once a
 version has been used for a payment every older one is refused. `show` prints

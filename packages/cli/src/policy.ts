@@ -22,10 +22,15 @@
  * that can run this command and read every file it leaves can therefore not
  * sign a rule. `show` signs nothing and needs nobody.
  *
+ * `create` never writes over a rule without being told to. Over a rule that
+ * is still in force it needs `--replace`; over one that has expired, a
+ * person typing "replace" will do. The rule and public key it replaces are
+ * kept beside the new ones under a dated name, and never deleted.
+ *
  * Amounts are whole numbers of the asset's smallest unit, as everywhere else.
  */
 import { createPrivateKey, createPublicKey, generateKeyPairSync, verify, type KeyObject } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { approvalSeconds, canonical, decimalFromUnits, PolicyNotUsable, readPublicKey, readSignedPolicy, signPolicy, type Policy } from '@withanchor/core';
 import { fingerprintOf, MIN_PASSPHRASE_LENGTH, openRuleKey, readSealed, RULE_KEY_FILE, SealError, sealRuleKey, spaced, stateDir, writeSealed } from '@withanchor/signer';
@@ -42,6 +47,8 @@ export interface PolicyIo extends Io {
   terminal: boolean;
   /** Ask for something that must not be shown as it is typed. Only ever called when `terminal` is true. */
   secret: (question: string) => Promise<string>;
+  /** Ask a question whose answer may be shown. Only ever called when `terminal` is true. Without it, nothing is asked. */
+  line?: (question: string) => Promise<string>;
   /** Read for where the user's own state folder is, and for nothing else. */
   env: Record<string, string | undefined>;
 }
@@ -52,7 +59,7 @@ const USAGE = `usage:
                 (--expires-in <30m|12h|7d> | --expires-at <ISO time>)
                 [--approve-above <units>] [--approval-lasts <15m|1h>]
                 [--agent <id>] [--id <policy id>] [--version <n>] [--not-before <ISO time>]
-                [--signing-key <sealed file>] [--public-key <file>] [--out <file>]
+                [--signing-key <sealed file>] [--public-key <file>] [--out <file>] [--replace]
   policy seal-key --from <signing key in PEM form> [--out <sealed file>]
   policy show   --policy <file> [--public-key <file>] [--decimals <n>]
 
@@ -61,6 +68,10 @@ places, so 0.01 USDC is 10000).
 
 Defaults: --public-key .anchor/public-key.pem, --out .anchor/policy.json,
 --agent agent, --id pol_<agent>, --not-before now.
+A rule already at --out is not replaced unless --replace is given, or it has
+expired and you type "replace" when asked. The rule it replaces, and the
+public key if the signing key changes, are kept beside the new ones under a
+dated name.
 With --approve-above, a payment above that amount is refused until a person
 approves that one payment with "anchor approve <payment id>". An approval is
 good for 15 minutes unless --approval-lasts says otherwise. Without
@@ -82,7 +93,7 @@ class NoTerminal extends Error {}
 
 type Options = Map<string, string[]>;
 
-function parse(args: string[], known: Record<string, 'one' | 'many'>): Options {
+function parse(args: string[], known: Record<string, 'one' | 'many' | 'flag'>): Options {
   const options: Options = new Map();
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
@@ -90,6 +101,11 @@ function parse(args: string[], known: Record<string, 'one' | 'many'>): Options {
     const equals = arg.indexOf('=');
     const name = equals < 0 ? arg : arg.slice(0, equals);
     if (!(name in known)) throw new Usage(`unknown option ${name}`);
+    if (known[name] === 'flag') {
+      if (equals >= 0) throw new Usage(`${name} takes no value`);
+      options.set(name, []);
+      continue;
+    }
     const value = equals < 0 ? args[++i] : arg.slice(equals + 1);
     if (value === undefined || value === '') throw new Usage(`${name} needs a value`);
     // An option that takes one value keeps the last one given.
@@ -199,6 +215,7 @@ async function create(args: string[], io: PolicyIo): Promise<number> {
     '--expires-in': 'one',
     '--expires-at': 'one',
     '--not-before': 'one',
+    '--replace': 'flag',
   });
   const one = (name: string, fallback: string) => options.get(name)?.[0] ?? fallback;
   const now = io.now?.() ?? new Date();
@@ -234,11 +251,8 @@ async function create(args: string[], io: PolicyIo): Promise<number> {
   // The engine refuses a version older than one it has used, so a new rule
   // for the same id must move the version up. The file being replaced says
   // where it stands.
-  let previous = 0;
-  if (existsSync(outPath)) {
-    const existing = readSignedPolicy(outPath).policy;
-    if (existing.id === id) previous = existing.version;
-  }
+  const existing = existsSync(outPath) ? readSignedPolicy(outPath).policy : undefined;
+  const previous = existing?.id === id ? existing.version : 0;
   let version = previous + 1;
   if (options.has('--version')) {
     const given = options.get('--version')![0]!;
@@ -265,27 +279,46 @@ async function create(args: string[], io: PolicyIo): Promise<number> {
   // Signing takes a person. Nothing is asked, and nothing below is written, without one.
   needPerson(io, 'create');
   const madeKey = !existsSync(signingKeyPath);
+  // A key in plain text is one the agent can sign with. It is not used, and not touched.
+  if (!madeKey && isPlainKey(signingKeyPath)) {
+    throw new Stop(
+      `${signingKeyPath} is a signing key in plain text. Whoever can read it can sign a rule, so rules are not signed with it. ` +
+        `Seal it under a passphrase with: policy seal-key --from ${signingKeyPath}`,
+    );
+  }
+  const sealedKey = madeKey ? undefined : readSealed(signingKeyPath);
+
+  // ---- What is already there, and whether it may be replaced. Settled before any passphrase is asked.
+  // The sealed key names its fingerprint in the clear, so a change of key is known before it is opened.
+  const oldKey = existsSync(publicKeyPath) ? publicKeyFingerprint(publicKeyPath) : undefined;
+  const signingWith = sealedKey === undefined ? undefined : String(sealedKey.about.fingerprint ?? '');
+  const keyChanges = oldKey !== undefined && oldKey !== signingWith;
+  if ((existing !== undefined || keyChanges) && !options.has('--replace')) {
+    await mayReplace({ io, now, outPath, existing, publicKeyPath, oldKey, keyChanges });
+  }
+
   let signingKey: KeyObject;
-  if (madeKey) {
+  if (sealedKey === undefined) {
     const passphrase = await newPassphrase(io);
     signingKey = generateKeyPairSync('ed25519').privateKey;
     writeSealed(signingKeyPath, sealRuleKey(signingKey, passphrase));
   } else {
-    // A key in plain text is one the agent can sign with. It is not used, and not touched.
-    if (isPlainKey(signingKeyPath)) {
-      throw new Stop(
-        `${signingKeyPath} is a signing key in plain text. Whoever can read it can sign a rule, so rules are not signed with it. ` +
-          `Seal it under a passphrase with: policy seal-key --from ${signingKeyPath}`,
-      );
-    }
-    signingKey = openRuleKey(readSealed(signingKeyPath), await io.secret(`Rule passphrase, for ${signingKeyPath} (nothing is shown): `));
+    signingKey = openRuleKey(sealedKey, await io.secret(`Rule passphrase, for ${signingKeyPath} (nothing is shown): `));
   }
-
   const publicKey = createPublicKey(signingKey);
+  const newKey = fingerprintOf(publicKey);
+  // Opening the key shows what it is. A change of key that was not agreed to above is not made.
+  if (oldKey !== undefined && oldKey !== newKey && !keyChanges) throw new Stop(`${signingKeyPath} does not hold the key it names. Nothing was changed`);
+
+  // ---- What is replaced is kept under a dated name before anything is written over it.
+  const keptRule = existing === undefined ? undefined : keep(outPath, now);
+  const keptKey = oldKey !== undefined && oldKey !== newKey ? keep(publicKeyPath, now) : undefined;
   write(publicKeyPath, publicKey.export({ type: 'spki', format: 'pem' }) as string);
   write(outPath, JSON.stringify(signPolicy(policy, signingKey), null, 2) + '\n');
 
   io.out(`signed rule    ${outPath}  (${id}, version ${version})`);
+  if (keptRule) io.out(`               the rule it replaces is kept at ${keptRule}`);
+  if (keptKey) io.out(`               the public key it replaces is kept at ${keptKey}`);
   io.out(`public key     ${publicKeyPath}`);
   io.out(`signing key    ${signingKeyPath}  (${madeKey ? 'created now, sealed under the passphrase you typed' : 'already there, sealed, reused'})`);
   io.out(`rule key       ${spaced(fingerprintOf(publicKey))}`);
@@ -296,7 +329,69 @@ async function create(args: string[], io: PolicyIo): Promise<number> {
   io.out('Settings for the payment server. It needs these two files and nothing else:');
   io.out(`  POLICY_FILE=${outPath}`);
   io.out(`  POLICY_PUBLIC_KEY_FILE=${publicKeyPath}`);
+  if (keptKey) {
+    io.out('');
+    io.out(`THE RULE KEY HAS CHANGED, from ${oldKey === 'unreadable' ? 'a public key file that cannot be read' : spaced(oldKey!)}`);
+    io.out(`                            to   ${spaced(newKey)}`);
+    io.out('A running signer still has the old public key pinned, and refuses every rule signed with the new one.');
+    io.out('Restarting it as it is does not help: the key it obeys is sealed in its keystore. Stop it, make a keystore');
+    io.out(`pinned to the new key (copy ${signingKeyPath} into a new folder as ${RULE_KEY_FILE}, then run`);
+    io.out('"anchor signer init --dir <that folder>"), and restart the signer with "anchor signer start --dir <that folder>".');
+    io.out('A payment server that is running also checks rules with the old key until it is restarted.');
+  }
   return 0;
+}
+
+/** The fingerprint of the public key in a file, or 'unreadable'. Never what the file holds. */
+function publicKeyFingerprint(path: string): string {
+  try {
+    return fingerprintOf(readPublicKey(path));
+  } catch {
+    return 'unreadable';
+  }
+}
+
+/** Copy a file that is about to be replaced to `<file>.replaced-<time>`, never over another copy. Returns where. */
+function keep(path: string, now: Date): string {
+  const stamp = now.toISOString().replace(/\.\d{3}Z$/, 'Z').replaceAll(':', '-');
+  let target = `${path}.replaced-${stamp}`;
+  for (let n = 2; existsSync(target); n++) target = `${path}.replaced-${stamp}-${n}`;
+  copyFileSync(path, target, constants.COPYFILE_EXCL);
+  return target;
+}
+
+interface Replacing {
+  io: PolicyIo;
+  now: Date;
+  outPath: string;
+  existing: Policy | undefined;
+  publicKeyPath: string;
+  oldKey: string | undefined;
+  keyChanges: boolean;
+}
+
+/**
+ * Without --replace: a rule still in force (or not yet started) is never
+ * replaced, and one that has expired only if the person types "replace".
+ * Throws if it may not be replaced; nothing has been written by then.
+ */
+async function mayReplace(at: Replacing): Promise<void> {
+  const { io, now, outPath, existing } = at;
+  if (existing !== undefined && now.getTime() < Date.parse(existing.expiresAt)) {
+    throw new Stop(
+      `${outPath} already holds a rule (${existing.id}, version ${existing.version}) that is in force until ${existing.expiresAt}. Nothing was changed. ` +
+        'To replace it, run this again with --replace; the old rule is kept beside the new one under a dated name',
+    );
+  }
+  if (existing !== undefined) io.out(`${outPath} holds a rule (${existing.id}, version ${existing.version}) that expired at ${existing.expiresAt}.`);
+  if (at.keyChanges) {
+    const was = at.oldKey === 'unreadable' ? 'a public key that cannot be read' : `the public key ${spaced(at.oldKey!)}`;
+    io.out(`${at.publicKeyPath} holds ${was}, and the new rule would be signed with another key.`);
+  }
+  io.out('What is replaced is kept beside the new files under a dated name, and is not deleted.');
+  if (io.line === undefined) throw new Stop('there is nobody to ask whether to replace it. Nothing was changed. To replace it, run this again with --replace');
+  const answer = await io.line('Type "replace" to replace it: ');
+  if (answer !== 'replace') throw new Stop('not replaced. Nothing was changed');
 }
 
 function remaining(ms: number): string {

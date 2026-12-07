@@ -171,6 +171,36 @@ test('nothing it prints is a secret', async () => {
   assert.doesNotMatch(printed, /PRIVATE KEY/);
 });
 
+test('before the first prompt it says what each passphrase protects, that they differ, that they cannot be recovered, and how long', async () => {
+  const at = place();
+  // One transcript, in the order the person sees it: lines printed and questions asked.
+  const seen: string[] = [];
+  const code = await runCli(['init'], {
+    out: (line) => seen.push(line),
+    err: (line) => seen.push(line),
+    terminal: true,
+    secret: async (question) => {
+      seen.push(`? ${question}`);
+      return /rule/i.test(question) ? RULE_PASSPHRASE : WALLET_PASSPHRASE;
+    },
+    env: at.env,
+    cwd: at.project,
+    signer: async () => assert.fail('init does not start the signer'),
+  });
+  assert.equal(code, 0, seen.join('\n'));
+  const first = seen.findIndex((line) => line.startsWith('? '));
+  assert.ok(first > 0, 'nothing was said before the first prompt');
+  const before = seen.slice(0, first).join('\n');
+
+  assert.match(before, /two (new )?passphrases/i, 'it says two are coming');
+  assert.match(before, /wallet passphrase[^\n]*wallet key/i, 'what the wallet passphrase protects');
+  assert.match(before, /rule passphrase[^\n]*(rule key|spending rules)/i, 'what the rule passphrase protects');
+  assert.match(before, /different/i, 'that they should differ');
+  assert.match(before, /cannot be recovered|can recover/i, 'that they cannot be recovered');
+  assert.match(before, /at least 14 characters/, 'the minimum length');
+  for (const secret of [RULE_PASSPHRASE, WALLET_PASSPHRASE]) assert.ok(!seen.join('\n').includes(secret), 'a passphrase was printed');
+});
+
 test('the ignore lines cover every file it makes, even with the signer\'s files kept in the project', async (t) => {
   const git = spawnSync('git', ['--version'], { encoding: 'utf8' });
   if (git.status !== 0) return t.skip('git is not installed');

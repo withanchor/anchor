@@ -39,11 +39,12 @@ function workspace() {
  * Run the command with its output captured and a person stood in for. The
  * person types `PASSPHRASE` at every prompt unless `typed` says otherwise.
  */
-async function run(args: string[], now: Date = T0, person: { terminal?: boolean; typed?: string[]; env?: Record<string, string> } = {}) {
+async function run(args: string[], now: Date = T0, person: { terminal?: boolean; typed?: string[]; answers?: string[]; env?: Record<string, string> } = {}) {
   const out: string[] = [];
   const err: string[] = [];
   const asked: string[] = [];
   const typed = person.typed ? [...person.typed] : undefined;
+  const answers = [...(person.answers ?? [])];
   const code = await runPolicy(args, {
     out: (line) => out.push(line),
     err: (line) => err.push(line),
@@ -52,6 +53,11 @@ async function run(args: string[], now: Date = T0, person: { terminal?: boolean;
     secret: async (question) => {
       asked.push(question);
       return typed ? (typed.shift() ?? '') : PASSPHRASE;
+    },
+    // A question whose answer may be shown. Unless the test gives answers, the person just presses Enter.
+    line: async (question) => {
+      asked.push(question);
+      return answers.shift() ?? '';
     },
     env: person.env ?? {},
   });
@@ -134,7 +140,7 @@ test('policy create: the signing key is sealed in its own file, made once, and o
   assertNoSecret(first.out + first.err + first.asked.join('\n'), w.signingKey);
 
   // A second rule is signed with the same key, opened with the passphrase; the key file is never rewritten.
-  const again = await run(createArgs(w, ['--max-total', '90000']));
+  const again = await run(createArgs(w, ['--max-total', '90000', '--replace']));
   assert.equal(again.code, 0, again.err);
   assert.equal(again.asked.length, 1);
   assert.match(again.asked[0]!, /^Rule passphrase/);
@@ -145,7 +151,7 @@ test('policy create: the signing key is sealed in its own file, made once, and o
 
   // The wrong passphrase signs nothing and changes nothing.
   const ruleBefore = readFileSync(w.policy, 'utf8');
-  const wrong = await run(createArgs(w, ['--max-total', '999999']), T0, { typed: ['not the passphrase, at all'] });
+  const wrong = await run(createArgs(w, ['--max-total', '999999', '--replace']), T0, { typed: ['not the passphrase, at all'] });
   assert.equal(wrong.code, 1);
   assert.match(wrong.err, /the passphrase is wrong, or the file has been changed/);
   assert.equal(readFileSync(w.policy, 'utf8'), ruleBefore);
@@ -198,6 +204,120 @@ test('policy create needs a person at a terminal: without one nothing is asked, 
 
   // Reading a rule needs nobody.
   assert.equal((await run(['show', '--policy', w.policy, '--public-key', w.publicKey], T0, { terminal: false })).code, 0);
+});
+
+/** Every file in a folder with its content, so that any change shows. */
+const contents = (dir: string) => new Map(readdirSync(dir).sort().map((name) => [name, readFileSync(join(dir, name), 'utf8')]));
+
+test('policy create over a rule still in force: refused without --replace, nothing asked and nothing changed', async () => {
+  const w = workspace();
+  assert.equal((await run(createArgs(w))).code, 0);
+  const before = contents(join(w.dir, 'server'));
+  const keyBefore = readFileSync(w.signingKey, 'utf8');
+
+  // Half an hour later the rule still has half an hour to run.
+  const second = await run(createArgs(w, ['--max-total', '90000']), new Date(T0.getTime() + 1_800_000));
+  assert.equal(second.code, 1, second.out);
+  assert.match(second.err, /already holds a rule.*in force until 2026-12-05T13:00:00.000Z/s);
+  assert.match(second.err, /--replace/);
+  assert.equal(second.asked.length, 0, 'a passphrase or a question was asked before the refusal');
+  assert.deepEqual(contents(join(w.dir, 'server')), before, 'the rule or the public key was changed');
+  assert.equal(readFileSync(w.signingKey, 'utf8'), keyBefore);
+
+  // A rule that has not started yet is in force too, as far as replacing it goes.
+  const early = workspace();
+  assert.equal((await run(createArgs(early, ['--not-before', '2026-12-05T12:30:00Z']))).code, 0);
+  const earlyBefore = contents(join(early.dir, 'server'));
+  const refused = await run(createArgs(early));
+  assert.equal(refused.code, 1);
+  assert.deepEqual(contents(join(early.dir, 'server')), earlyBefore);
+});
+
+test('policy create --replace keeps the old rule beside the new one, under a dated name, and never deletes it', async () => {
+  const w = workspace();
+  assert.equal((await run(createArgs(w))).code, 0);
+  const oldRule = readFileSync(w.policy, 'utf8');
+  const oldPublic = readFileSync(w.publicKey, 'utf8');
+  const at = new Date('2026-12-05T12:30:45Z');
+
+  const replaced = await run(createArgs(w, ['--max-total', '20000', '--replace']), at);
+  assert.equal(replaced.code, 0, replaced.err);
+  const kept = join(w.dir, 'server', 'policy.json.replaced-2026-12-05T12-30-45Z');
+  assert.equal(readFileSync(kept, 'utf8'), oldRule, 'the old rule is kept as it was');
+  assert.ok(replaced.out.includes(kept), 'it says where the old rule is');
+  const now = JSON.parse(readFileSync(w.policy, 'utf8')) as SignedPolicy;
+  assert.equal(now.policy.maxTotal, '20000');
+  assert.equal(now.policy.version, 2);
+  // Same signing key: the public key is the same, is not copied, and nothing is said about the signer.
+  assert.equal(readFileSync(w.publicKey, 'utf8'), oldPublic);
+  assert.deepEqual([...contents(join(w.dir, 'server')).keys()], ['policy.json', 'policy.json.replaced-2026-12-05T12-30-45Z', 'public-key.pem']);
+  assert.doesNotMatch(replaced.out, /pinned/);
+
+  // A second replacement in the same second does not write over the first one kept.
+  const again = await run(createArgs(w, ['--max-total', '30000', '--replace']), at);
+  assert.equal(again.code, 0, again.err);
+  assert.equal(readFileSync(kept, 'utf8'), oldRule);
+  const names = [...contents(join(w.dir, 'server')).keys()].filter((name) => name.startsWith('policy.json.replaced-'));
+  assert.equal(names.length, 2);
+  assertNoSecret(replaced.out + replaced.err + again.out + again.err, w.signingKey);
+});
+
+test('policy create over an expired rule asks first, and replaces it only if the person types "replace"', async () => {
+  const w = workspace();
+  assert.equal((await run(createArgs(w))).code, 0); // good for one hour from T0
+  const before = contents(join(w.dir, 'server'));
+  const later = new Date(T0.getTime() + 2 * 3_600_000);
+
+  for (const answer of ['', 'y', 'yes', 'Replace ']) {
+    const declined = await run(createArgs(w), later, { answers: [answer] });
+    assert.equal(declined.code, 1, `answer ${JSON.stringify(answer)}`);
+    assert.match(declined.asked[0]!, /Type "replace"/);
+    assert.match(declined.out, /expired at 2026-12-05T13:00:00.000Z/);
+    assert.match(declined.err, /not replaced/);
+    assert.equal(declined.asked.length, 1, 'a passphrase was asked for after the person said no');
+    assert.deepEqual(contents(join(w.dir, 'server')), before);
+  }
+
+  const confirmed = await run(createArgs(w), later, { answers: ['replace'] });
+  assert.equal(confirmed.code, 0, confirmed.err);
+  assert.match(confirmed.asked[0]!, /Type "replace"/);
+  assert.match(confirmed.asked[1]!, /^Rule passphrase/);
+  assert.equal(readFileSync(join(w.dir, 'server', 'policy.json.replaced-2026-12-05T14-00-00Z'), 'utf8'), before.get('policy.json'));
+  assert.equal((JSON.parse(readFileSync(w.policy, 'utf8')) as SignedPolicy).policy.version, 2);
+
+  // With nobody to ask a question of, an expired rule is not replaced without --replace.
+  const noQuestion = workspace();
+  assert.equal((await run(createArgs(noQuestion))).code, 0);
+  const keep = contents(join(noQuestion.dir, 'server'));
+  const out: string[] = [];
+  const code = await runPolicy(createArgs(noQuestion), { out: (line) => out.push(line), err: (line) => out.push(line), now: () => later, terminal: true, secret: async () => PASSPHRASE, env: {} });
+  assert.equal(code, 1, out.join('\n'));
+  assert.match(out.join('\n'), /--replace/);
+  assert.deepEqual(contents(join(noQuestion.dir, 'server')), keep);
+});
+
+test('a new rule key: the old public key is kept too, and it says a running signer still has the old one pinned', async () => {
+  const w = workspace();
+  assert.equal((await run(createArgs(w))).code, 0);
+  const oldPublic = readFileSync(w.publicKey, 'utf8');
+  const otherKey = join(w.dir, 'other-keys', 'rule-key.sealed.json');
+  const withOtherKey = (extra: string[]) => [...createArgs(w, extra).filter((arg) => arg !== w.signingKey && arg !== '--signing-key'), '--signing-key', otherKey];
+
+  // A new key behind a rule in force is refused like any replacement, and no key is made.
+  const refused = await run(withOtherKey([]));
+  assert.equal(refused.code, 1);
+  assert.ok(!existsSync(otherKey), 'a signing key was made for a rule that was refused');
+  assert.equal(readFileSync(w.publicKey, 'utf8'), oldPublic);
+
+  const replaced = await run(withOtherKey(['--replace']));
+  assert.equal(replaced.code, 0, replaced.err);
+  assert.notEqual(readFileSync(w.publicKey, 'utf8'), oldPublic);
+  assert.equal(readFileSync(join(w.dir, 'server', 'public-key.pem.replaced-2026-12-05T12-00-00Z'), 'utf8'), oldPublic, 'the old public key is kept');
+  assert.ok(existsSync(join(w.dir, 'server', 'policy.json.replaced-2026-12-05T12-00-00Z')));
+  assert.match(replaced.out, /rule key has changed/i);
+  assert.match(replaced.out, /running signer still has the old public key pinned/);
+  assert.match(replaced.out, /restart/i);
+  assert.ok(replaced.out.includes(spaced(fingerprintOf(createPublicKey(oldPublic)))), 'the old key is named, so the person can tell which signer is meant');
 });
 
 test('a signing key in plain text is refused, and policy seal-key seals it without changing it', async () => {
@@ -329,7 +449,7 @@ test('an older version is rejected once a newer one has been used', async () => 
   await run(createArgs(w));
   const older = join(w.dir, 'server', 'policy.v1.json');
   copyFileSync(w.policy, older); // someone keeps the looser, older rule around
-  await run(createArgs(w, ['--max-total', '20000'])); // version 2, tighter
+  await run(createArgs(w, ['--max-total', '20000', '--replace'])); // version 2, tighter
 
   const provider = new MockProvider();
   const ledger = new Ledger(join(w.dir, 'versions.ledger.jsonl'));
@@ -353,7 +473,7 @@ test('an older version is rejected once a newer one has been used', async () => 
   ledger.close();
 
   // The command refuses to write a version that is not above the one in the file.
-  const backwards = await run(createArgs(w, ['--version', '2']));
+  const backwards = await run(createArgs(w, ['--version', '2', '--replace']));
   assert.equal(backwards.code, 2);
   assert.match(backwards.err, /version must be above 2/);
 });
@@ -447,7 +567,7 @@ test('a rule file with a field this version does not know is not shown as usable
 
   // A new rule over it would take its version from a file this version cannot read in full.
   const before = readFileSync(w.policy, 'utf8');
-  const again = await run(createArgs(w));
+  const again = await run(createArgs(w, ['--replace']));
   assert.equal(again.code, 1, again.out);
   assert.match(again.err, /does not know.*holdAbove/);
   assert.equal(readFileSync(w.policy, 'utf8'), before);

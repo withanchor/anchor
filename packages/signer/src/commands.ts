@@ -111,6 +111,39 @@ async function newPassphrase(io: SignerIo, what: string): Promise<string> {
   return first;
 }
 
+/**
+ * What a person is told before the first passphrase prompt of `init`: how
+ * many are coming, what each one protects, that they should differ, how long
+ * they must be, and that none can be recovered. It names no passphrase.
+ */
+function passphraseGuide(haveRuleKey: boolean, ruleKeyPath: string): string[] {
+  const wallet = '  wallet passphrase  protects the wallet key, which signs payments. The signer asks for it each time it starts.';
+  const rule = '  rule passphrase    protects the rule key, which signs spending rules. "policy create" and "approve" ask for it.';
+  const lines = haveRuleKey
+    ? [
+        `You will be asked for the rule passphrase you chose before, for ${ruleKeyPath},`,
+        'then for one new passphrase, typed twice:',
+        wallet,
+        '',
+        'Make it different from the rule passphrase, so that whoever learns one does not have both.',
+      ]
+    : [
+        'You will be asked for two new passphrases, each typed twice:',
+        rule,
+        wallet,
+        '',
+        'Make the two different, so that whoever learns one does not have both.',
+      ];
+  return [
+    ...lines,
+    `Each must be at least ${MIN_PASSPHRASE_LENGTH} characters. Nothing you type is shown. Several random words are`,
+    'a good choice; a password manager can make one and keep it for you.',
+    'A passphrase cannot be recovered, by you or by anyone: write it down or keep it in a password manager.',
+    'Without the wallet passphrase the wallet and what it holds are lost; without the rule passphrase no new rule can be signed.',
+    '',
+  ];
+}
+
 async function init(options: Options, io: SignerIo): Promise<number> {
   const keystorePath = join(options.dir, KEYSTORE_FILE);
   const ruleKeyPath = join(options.dir, RULE_KEY_FILE);
@@ -118,13 +151,17 @@ async function init(options: Options, io: SignerIo): Promise<number> {
   if (existsSync(keystorePath)) throw new Stop(`${keystorePath} is already there. A keystore is never replaced; use another folder with --dir, or move the old one away yourself`);
   if (existsSync(journalPath)) throw new Stop(`${journalPath} is already there without its keystore. It is another keystore's count; move it away yourself`);
 
+  // ---- Before the first prompt: what is coming, and what each passphrase is for.
+  const haveRuleKey = existsSync(ruleKeyPath);
+  for (const line of passphraseGuide(haveRuleKey, ruleKeyPath)) io.out(line);
+
   // ---- Everything is asked before anything is written.
   // The key to pin comes out of the sealed rule key, or is made here. It is
   // never read from a public key file: a file could have been swapped a
   // moment ago, and the pin would then be someone else's key for good.
   let ruleKey: KeyObject;
   let ruleSealed;
-  if (existsSync(ruleKeyPath)) {
+  if (haveRuleKey) {
     ruleKey = openRuleKey(readSealed(ruleKeyPath), await io.secret(`Rule passphrase, for ${ruleKeyPath} (nothing is shown): `));
   } else {
     ruleKey = generateKeyPairSync('ed25519').privateKey;
