@@ -882,7 +882,7 @@ test('the 2.00 total is one total: choosing another network does not start it ag
     for (const network of REAL_FUNDS.filter((n) => n !== MAINNET)) {
       // The server's own configuration for that network, in that home, with nothing in its own ledger.
       const f = files();
-      const config = loadConfig({ POLICY_FILE: f.policyFile, POLICY_PUBLIC_KEY_FILE: f.publicKeyFile, ANCHOR_NETWORK: network.name }, home);
+      const config = loadConfig({ POLICY_FILE: f.policyFile, POLICY_PUBLIC_KEY_FILE: f.publicKeyFile, ANCHOR_NETWORK: network.name, ALLOW_UNTESTED_NETWORKS: '1' }, home);
       assert.equal(config.ledgerPath, join(home, ledgerNameFor(network)));
       const ledger = new Ledger(config.ledgerPath, network);
       const { service } = mainnetWorld({}, network, { ledger, countedElsewhere: countedOnOtherNetworks(network, home) });
@@ -932,7 +932,7 @@ test('no tool input, setting or environment variable changes the caps', async ()
   // in it becomes a setting, and the payment is refused the same.
   const names = ['ANCHOR_MAX_PER_PAYMENT', 'ANCHOR_MAX_TOTAL', 'ANCHOR_HARD_CAPS', 'ANCHOR_DISABLE_CAPS', 'HARD_CAPS', 'MAX_PER_PAYMENT', 'MAX_TOTAL', 'DISABLE_HARD_CAPS', 'MAINNET_CAPS', 'NODE_ENV'];
   const f = files();
-  const onMainnet = { POLICY_FILE: f.policyFile, POLICY_PUBLIC_KEY_FILE: f.publicKeyFile, RPC_URL: 'unused', ANCHOR_NETWORK: 'base-mainnet' };
+  const onMainnet = { POLICY_FILE: f.policyFile, POLICY_PUBLIC_KEY_FILE: f.publicKeyFile, RPC_URL: 'unused', ANCHOR_NETWORK: 'base-mainnet', ALLOW_UNTESTED_NETWORKS: '1' };
   const plain = loadConfig(onMainnet, f.dir);
   const before = Object.fromEntries(names.map((name) => [name, process.env[name]]));
   try {
@@ -1202,7 +1202,7 @@ test('the server takes no wallet key: one in its environment stops it, and its s
   const mainnetKey = generatePrivateKey();
   for (const network of ['base-sepolia', 'base-mainnet', 'polygon']) {
     const { LEDGER_PATH: _ledger, ...shared } = settings;
-    const base = network === 'base-sepolia' ? settings : { ...shared, ANCHOR_NETWORK: network };
+    const base = network === 'base-sepolia' ? settings : { ...shared, ANCHOR_NETWORK: network, ALLOW_UNTESTED_NETWORKS: '1' };
     for (const [name, value] of [['EVM_PRIVATE_KEY', walletKey], ['EVM_PRIVATE_KEY_MAINNET', mainnetKey], ['EVM_PRIVATE_KEY', '0x1234'], ['EVM_PRIVATE_KEY_MAINNET', 'x']] as const) {
       assert.throws(() => loadConfig({ ...base, [name]: value }, f.dir), (error: Error) => {
         assert.ok(error instanceof ConfigError, `${network} ${name}`);
@@ -1438,8 +1438,9 @@ test('the real process refuses to start with a rule or a key it should not use',
 test('the network setting: the test network unless mainnet is asked for by name', () => {
   const f = files();
   const { RPC_URL: _rpc, ...settings } = env(f, 'unused');
-  // Mainnet does not take a ledger path.
-  const { LEDGER_PATH: _ledger, ...shared } = settings;
+  // Mainnet does not take a ledger path. Every network with real funds is untested today, and is asked for as such.
+  const { LEDGER_PATH: _ledger, ...rest } = settings;
+  const shared = { ...rest, ALLOW_UNTESTED_NETWORKS: '1' };
 
   const testnet = loadConfig(settings);
   assert.equal(testnet.network, networkNamed('base-sepolia'));

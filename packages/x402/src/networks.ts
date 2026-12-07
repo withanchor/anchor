@@ -71,7 +71,17 @@ export interface X402Network extends Network {
    * Ethereum, a few seconds on Avalanche and Polygon.
    */
   readonly readAt: 'latest' | 'finalized';
+  /**
+   * Whether it may be used, by the evidence. `test`: no real funds, always
+   * usable. `proven`: a real payment through the separate signer is recorded
+   * in `docs/evidence/<name>.json`; usable. `untested`: configured, with no
+   * such payment recorded; refused unless ALLOW_UNTESTED_NETWORKS=1. A test
+   * fails if a network is marked proven without its evidence file.
+   */
+  readonly support: NetworkSupport;
 }
+
+export type NetworkSupport = 'test' | 'proven' | 'untested';
 
 function frozen(network: X402Network): X402Network {
   Object.freeze(network.token);
@@ -90,6 +100,7 @@ export const NETWORKS: Readonly<Record<string, X402Network>> = Object.freeze(
       logRange: 200,
       explorerUrl: 'https://sepolia.basescan.org',
       readAt: 'latest',
+      support: 'test',
     }),
     'base-mainnet': frozen({
       name: 'base-mainnet',
@@ -101,6 +112,7 @@ export const NETWORKS: Readonly<Record<string, X402Network>> = Object.freeze(
       logRange: 200,
       explorerUrl: 'https://basescan.org',
       readAt: 'finalized',
+      support: 'untested',
     }),
     'arbitrum-one': frozen({
       name: 'arbitrum-one',
@@ -112,6 +124,7 @@ export const NETWORKS: Readonly<Record<string, X402Network>> = Object.freeze(
       logRange: 200,
       explorerUrl: 'https://arbiscan.io',
       readAt: 'finalized',
+      support: 'untested',
     }),
     optimism: frozen({
       name: 'optimism',
@@ -123,6 +136,7 @@ export const NETWORKS: Readonly<Record<string, X402Network>> = Object.freeze(
       logRange: 200,
       explorerUrl: 'https://optimistic.etherscan.io',
       readAt: 'finalized',
+      support: 'untested',
     }),
     avalanche: frozen({
       name: 'avalanche',
@@ -135,6 +149,7 @@ export const NETWORKS: Readonly<Record<string, X402Network>> = Object.freeze(
       logRange: 100,
       explorerUrl: 'https://snowtrace.io',
       readAt: 'finalized',
+      support: 'untested',
     }),
     polygon: frozen({
       name: 'polygon',
@@ -148,6 +163,7 @@ export const NETWORKS: Readonly<Record<string, X402Network>> = Object.freeze(
       logRange: 100,
       explorerUrl: 'https://polygonscan.com',
       readAt: 'finalized',
+      support: 'untested',
     }),
     ethereum: frozen({
       name: 'ethereum',
@@ -161,6 +177,7 @@ export const NETWORKS: Readonly<Record<string, X402Network>> = Object.freeze(
       logRange: 200,
       explorerUrl: 'https://etherscan.io',
       readAt: 'finalized',
+      support: 'untested',
     }),
   }),
 );
@@ -180,4 +197,29 @@ export function networkNamed(name: string): X402Network {
 /** The setting whose CAIP-2 id this is, or undefined if it is not on the list. */
 export function networkWithId(id: string): X402Network | undefined {
   return Object.values(NETWORKS).find((network) => network.id === id);
+}
+
+/** The setting that lets an untested network be used. Only the value "1" does. */
+export const ALLOW_UNTESTED_NETWORKS = 'ALLOW_UNTESTED_NETWORKS';
+
+/** The network is configured but untested, and ALLOW_UNTESTED_NETWORKS=1 was not given. The message is safe to print. */
+export class UntestedNetwork extends Error {}
+
+/** Why an untested network is refused, and what would allow it. */
+export function untestedRefusal(network: X402Network): string {
+  return (
+    `${network.name} is configured but untested: no real payment through the separate signer has been recorded on it. ` +
+    'Its settings were looked up and checked against the token contract, but a mistake in them (the token, its signing domain, the block reads) ' +
+    `would first show up as real money paid. To use it anyway, set ${ALLOW_UNTESTED_NETWORKS}=1 where this process starts`
+  );
+}
+
+/**
+ * The network, if it may be used with these settings. A test network and a
+ * proven one always may; an untested one only with ALLOW_UNTESTED_NETWORKS=1.
+ * Throws `UntestedNetwork` otherwise.
+ */
+export function usableNetwork(network: X402Network, env: Readonly<Record<string, string | undefined>>): X402Network {
+  if (network.support === 'untested' && env[ALLOW_UNTESTED_NETWORKS] !== '1') throw new UntestedNetwork(untestedRefusal(network));
+  return network;
 }

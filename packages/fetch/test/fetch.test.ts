@@ -561,7 +561,7 @@ test('it holds no key and does not open where funds are real or beside a wallet 
   // Real funds are paid by the payment server only.
   const { LEDGER_PATH: _ledger, ...shared } = settings;
   for (const network of ['base-mainnet', 'polygon', 'ethereum']) {
-    await assert.rejects(openAnchor({ env: { ...shared, ANCHOR_NETWORK: network }, chain }), (error: Error) => error instanceof ConfigError && /real funds are paid by the payment server only/.test(error.message), network);
+    await assert.rejects(openAnchor({ env: { ...shared, ANCHOR_NETWORK: network, ALLOW_UNTESTED_NETWORKS: '1' }, chain }), (error: Error) => error instanceof ConfigError && /real funds are paid by the payment server only/.test(error.message), network);
   }
   // A wallet key in the settings: refused, as the server refuses it, and never repeated.
   const key = generatePrivateKey();

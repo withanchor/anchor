@@ -419,12 +419,13 @@ async function startServer(home: string, network: X402Network) {
       },
       pinned: developer.publicKey,
       realFunds: true,
+      allowUntested: true,
       journal,
     }),
     { port: 0 },
   );
   const child = spawn(process.execPath, [entry, home], {
-    env: { ...env, ANCHOR_NETWORK: network.name, ANCHOR_SIGNER_URL: signer.url, POLICY_FILE: policyFile, POLICY_PUBLIC_KEY_FILE: publicKeyFile, RPC_URL: rpc.url },
+    env: { ...env, ANCHOR_NETWORK: network.name, ALLOW_UNTESTED_NETWORKS: '1', ANCHOR_SIGNER_URL: signer.url, POLICY_FILE: policyFile, POLICY_PUBLIC_KEY_FILE: publicKeyFile, RPC_URL: rpc.url },
   });
   let stderr = '';
   child.stderr.on('data', (chunk) => (stderr += chunk));

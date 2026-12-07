@@ -26,6 +26,8 @@ export interface SignerParts {
   /** The public key rules must be signed by. Fixed for the life of this signer. */
   pinned: KeyObject;
   realFunds: boolean;
+  /** Sign on a network that is configured but untested. Only the person starting the signer says so, with ALLOW_UNTESTED_NETWORKS=1. */
+  allowUntested?: boolean;
   journal: Journal;
   now?: () => Date;
   /** Where a line about each decision goes. Never a key, never a signature. */
@@ -63,7 +65,9 @@ export class Signer {
   info(): SignerInfo {
     return {
       address: this.parts.address,
-      networks: Object.values(NETWORKS).filter((network) => network.realFunds === this.parts.realFunds).map((network) => network.id),
+      networks: Object.values(NETWORKS)
+        .filter((network) => network.realFunds === this.parts.realFunds && (network.support !== 'untested' || this.parts.allowUntested === true))
+        .map((network) => network.id),
       ruleKey: this.ruleKey,
       realFunds: this.parts.realFunds,
     };
@@ -82,6 +86,7 @@ export class Signer {
       address: this.parts.address,
       pinned: this.parts.pinned,
       realFunds: this.parts.realFunds,
+      allowUntested: this.parts.allowUntested === true,
       now: this.now(),
       entries: this.parts.journal.entries,
     });

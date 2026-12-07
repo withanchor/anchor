@@ -266,13 +266,33 @@ test('the mainnet env file and the ledger of every network with real funds are i
 // The settings
 // ---------------------------------------------------------------------------
 
+test('a network with real funds that is configured but untested stops the server, unless ALLOW_UNTESTED_NETWORKS=1', () => {
+  const f = files();
+  const home = tmp('home-');
+  const base = { POLICY_FILE: f.policyFile, POLICY_PUBLIC_KEY_FILE: f.publicKeyFile };
+  for (const network of REAL_FUNDS.filter((n) => n.support === 'untested')) {
+    for (const allow of [undefined, '', '0', 'true', 'yes']) {
+      const env = { ...base, ANCHOR_NETWORK: network.name, ...(allow === undefined ? {} : { ALLOW_UNTESTED_NETWORKS: allow }) };
+      assert.throws(() => loadConfig(env, home), (error: Error) => {
+        assert.ok(error instanceof ConfigError, network.name);
+        assert.match(error.message, new RegExp(`${network.name} is configured but untested`));
+        assert.match(error.message, /set ALLOW_UNTESTED_NETWORKS=1/);
+        return true;
+      });
+    }
+    assert.equal(loadConfig({ ...base, ANCHOR_NETWORK: network.name, ALLOW_UNTESTED_NETWORKS: '1' }, home).network, network);
+  }
+  // The test network needs no such setting.
+  assert.equal(loadConfig(base, home).network, TESTNET);
+});
+
 test('on mainnet the ledger is not a setting, and no wallet variable is taken on any network', () => {
   const f = files();
   const home = tmp('home-');
   const mainnetKey = generatePrivateKey();
   const testKey = generatePrivateKey();
   const base = { POLICY_FILE: f.policyFile, POLICY_PUBLIC_KEY_FILE: f.publicKeyFile };
-  const mainnet = { ...base, ANCHOR_NETWORK: 'base-mainnet' };
+  const mainnet = { ...base, ANCHOR_NETWORK: 'base-mainnet', ALLOW_UNTESTED_NETWORKS: '1' };
   const noKey = (error: Error) => {
     assert.ok(error instanceof ConfigError);
     assert.ok(!error.message.includes(mainnetKey.slice(2)) && !error.message.includes(testKey.slice(2)), 'a refusal quoted a key');
@@ -322,7 +342,7 @@ test('every network with real funds has a ledger of its own, and takes no wallet
 
   const paths = new Set<string>();
   for (const network of REAL_FUNDS) {
-    const env = { ...base, ANCHOR_NETWORK: network.name };
+    const env = { ...base, ANCHOR_NETWORK: network.name, ALLOW_UNTESTED_NETWORKS: '1' };
     const config = loadConfig(env, home);
     assert.equal(config.network, network);
     assert.equal(config.rpcUrl, network.rpcUrl);
@@ -469,7 +489,7 @@ test('the server refuses to start from an env file that holds a wallet key, on a
   // A mainnet env file as the wallet script writes it, with a key in it: refused on mainnet and on the test network.
   const mainnetKey = generatePrivateKey();
   const mainnetEnvFile = join(f.dir, '.env.mainnet');
-  const mainnetSettings = ['ANCHOR_NETWORK=base-mainnet', `ANCHOR_SIGNER_URL=${NO_SIGNER}`, `POLICY_FILE=${f.policyFile}`, `POLICY_PUBLIC_KEY_FILE=${f.publicKeyFile}`, `RPC_URL=${rpc}`, ''].join('\n').replaceAll('\\', '/');
+  const mainnetSettings = ['ANCHOR_NETWORK=base-mainnet', 'ALLOW_UNTESTED_NETWORKS=1', `ANCHOR_SIGNER_URL=${NO_SIGNER}`, `POLICY_FILE=${f.policyFile}`, `POLICY_PUBLIC_KEY_FILE=${f.publicKeyFile}`, `RPC_URL=${rpc}`, ''].join('\n').replaceAll('\\', '/');
   writeFileSync(mainnetEnvFile, `EVM_PRIVATE_KEY_MAINNET=${mainnetKey}\n${mainnetSettings}`);
   for (const more of [{}, { ANCHOR_NETWORK: 'base-sepolia' }] as Array<Record<string, string>>) {
     const crossed = start([mainnetEnvFile], more);
@@ -510,7 +530,7 @@ test('on mainnet the real process keeps one ledger, and checks the chain can be 
   const start = (home: string, rpcUrl: string, more: Record<string, string> = {}) =>
     new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
       const child = own(spawn(process.execPath, [entry, home], {
-        env: clean({ ANCHOR_NETWORK: 'base-mainnet', ANCHOR_SIGNER_URL: NO_SIGNER, POLICY_FILE: f.policyFile, POLICY_PUBLIC_KEY_FILE: f.publicKeyFile, RPC_URL: rpcUrl, ...more }),
+        env: clean({ ANCHOR_NETWORK: 'base-mainnet', ALLOW_UNTESTED_NETWORKS: '1', ANCHOR_SIGNER_URL: NO_SIGNER, POLICY_FILE: f.policyFile, POLICY_PUBLIC_KEY_FILE: f.publicKeyFile, RPC_URL: rpcUrl, ...more }),
       }));
       let stdout = '';
       let stderr = '';
@@ -590,7 +610,7 @@ test('the real process on another network with real funds: its own ledger, the s
   const start = (network: string, home: string, rpcUrl: string, more: Record<string, string> = {}) =>
     new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
       const child = own(spawn(process.execPath, [entry, home], {
-        env: clean({ ANCHOR_NETWORK: network, ANCHOR_SIGNER_URL: NO_SIGNER, POLICY_FILE: f.policyFile, POLICY_PUBLIC_KEY_FILE: f.publicKeyFile, RPC_URL: rpcUrl, ...more }),
+        env: clean({ ANCHOR_NETWORK: network, ALLOW_UNTESTED_NETWORKS: '1', ANCHOR_SIGNER_URL: NO_SIGNER, POLICY_FILE: f.policyFile, POLICY_PUBLIC_KEY_FILE: f.publicKeyFile, RPC_URL: rpcUrl, ...more }),
       }));
       let stdout = '';
       let stderr = '';

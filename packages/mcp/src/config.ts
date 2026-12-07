@@ -48,7 +48,7 @@
  */
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { networkNamed, UnknownNetwork, type X402Network } from '@withanchor/x402';
+import { networkNamed, UnknownNetwork, UntestedNetwork, usableNetwork, type X402Network } from '@withanchor/x402';
 import { DEFAULT_SIGNER_URL, signerOrigin } from '@withanchor/signer/client';
 import { ledgerNameFor, OLD_MAINNET_LEDGER, realFundsLedgers } from './ledgers.ts';
 import { DEFAULT_CEILING_BYTES, DEFAULT_INLINE_BYTES } from './responses.ts';
@@ -119,15 +119,20 @@ export function loadConfig(env: Env, home: string = HOME): ServerConfig {
   const told = Object.keys(env).find((name) => /^((POLICY|ANCHOR|DEVELOPER)_)?SIGNING_KEY(_FILE|_PATH)?$/i.test(name) && env[name]);
   if (told) throw new ConfigError(`${told} is set. The payment server must not be told where the signing key is; it needs POLICY_FILE and POLICY_PUBLIC_KEY_FILE only`);
 
+  // Before anything else: a key here is the mistake to report, whatever else is wrong.
+  refuseWalletKey(env);
+
   let network: X402Network;
   try {
-    network = networkNamed(env.ANCHOR_NETWORK || DEFAULT_NETWORK);
+    // A network with real funds is used only once a real payment through the
+    // signer is on record for it, or when the person says so.
+    network = usableNetwork(networkNamed(env.ANCHOR_NETWORK || DEFAULT_NETWORK), env);
   } catch (error) {
     if (error instanceof UnknownNetwork) throw new ConfigError(`${error.message} (ANCHOR_NETWORK)`);
+    if (error instanceof UntestedNetwork) throw new ConfigError(error.message);
     throw error;
   }
 
-  refuseWalletKey(env);
 
   let signerUrl: string;
   try {

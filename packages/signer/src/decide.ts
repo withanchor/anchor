@@ -17,7 +17,7 @@
 import type { KeyObject } from 'node:crypto';
 import { getAddress } from 'viem';
 import { checkHardCaps, evaluate, verifyPolicy, type Payment, type PaymentRequest, type SignedApproval, type SignedPolicy } from '@withanchor/core';
-import { networkWithId, type X402Network } from '@withanchor/x402';
+import { networkWithId, untestedRefusal, type X402Network } from '@withanchor/x402';
 import type { JournalEntry, NewEntry } from './journal.ts';
 
 type Hex = `0x${string}`;
@@ -50,6 +50,8 @@ export interface DecideContext {
   pinned: KeyObject;
   /** Whether the keystore is for real funds. */
   realFunds: boolean;
+  /** Whether a network that is configured but untested may be signed on: ALLOW_UNTESTED_NETWORKS=1 where the signer was started. */
+  allowUntested?: boolean;
   now: Date;
   /** Every signature given so far. */
   entries: readonly JournalEntry[];
@@ -165,6 +167,7 @@ export function decide(request: SignRequest, context: DecideContext): SignDecisi
   if (!network) return no(`network ${request.network.slice(0, 40).replace(/[^\x21-\x7e]/g, '?')} is not one this signer signs on`);
   if (network.realFunds && !context.realFunds) return no(`${network.name} has real funds, and this keystore is for test networks`);
   if (!network.realFunds && context.realFunds) return no(`${network.name} is a test network, and this keystore is for real funds`);
+  if (network.support === 'untested' && !context.allowUntested) return no(untestedRefusal(network));
 
   if (auth.from.toLowerCase() !== context.address.toLowerCase()) return no('the authorisation is from another wallet than this signer holds');
 

@@ -671,7 +671,7 @@ test('the inline limit and the ceiling are settings, with defaults of 16 kB and 
 
   // Where funds are real the folder is beside the ledgers, and is not a setting.
   const home = mkdtempSync(join(tmpdir(), 'kept-home-'));
-  const real = loadConfig({ ...base, ANCHOR_NETWORK: 'base-mainnet', RESPONSES_DIR: '/somewhere/else' }, home);
+  const real = loadConfig({ ...base, ANCHOR_NETWORK: 'base-mainnet', ALLOW_UNTESTED_NETWORKS: '1', RESPONSES_DIR: '/somewhere/else' }, home);
   assert.equal(real.network, networkNamed('base-mainnet'));
   assert.equal(real.responsesDir, join(home, '.anchor', 'responses'));
 });

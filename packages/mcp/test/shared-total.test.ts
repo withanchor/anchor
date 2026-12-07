@@ -447,12 +447,13 @@ test('the real process takes the step alone too: with the lock held, pay is refu
       },
       pinned: developer.publicKey,
       realFunds: true,
+      allowUntested: true,
       journal,
     }),
     { port: 0 },
   );
   const child = own(spawn(process.execPath, [entry, home], {
-    env: { ...env, ANCHOR_NETWORK: 'arbitrum-one', ANCHOR_SIGNER_URL: signer.url, POLICY_FILE: policyFile, POLICY_PUBLIC_KEY_FILE: publicKeyFile, RPC_URL: rpc.url },
+    env: { ...env, ANCHOR_NETWORK: 'arbitrum-one', ALLOW_UNTESTED_NETWORKS: '1', ANCHOR_SIGNER_URL: signer.url, POLICY_FILE: policyFile, POLICY_PUBLIC_KEY_FILE: publicKeyFile, RPC_URL: rpc.url },
   }));
   let stderr = '';
   child.stderr.on('data', (chunk) => (stderr += chunk));

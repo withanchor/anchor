@@ -72,6 +72,9 @@ async function world(options: { realFunds?: boolean; now?: () => Date; parts?: P
         },
     pinned: developer.publicKey,
     realFunds: options.realFunds ?? false,
+    // The networks with real funds are all untested today. The tests below
+    // check the other refusals there; the untested refusal has a test of its own.
+    allowUntested: options.realFunds ?? false,
     journal,
     log: (line) => logs.push(line),
     ...(options.now ? { now: options.now } : {}),
@@ -340,7 +343,7 @@ test('the decision alone, which signs nothing: within the caps a real-funds paym
   const developer = generateKeyPairSync('ed25519');
   const address = privateKeyToAccount(generatePrivateKey()).address;
   const signed = signPolicy(policy({ maxPerPayment: '1000000', maxTotal: '100000000' }), developer.privateKey);
-  const context = { address, pinned: developer.publicKey, realFunds: true, now: new Date(), entries: [] };
+  const context = { address, pinned: developer.publicKey, realFunds: true, allowUntested: true, now: new Date(), entries: [] };
   const auth = (value: string) => ({ from: address, to: recipient, value, validAfter: '0', validBefore: String(seconds() + 60), nonce: nonce() });
 
   assert.equal(decide({ network: REAL_NETWORK, authorization: auth('100000'), rule: signed }, context).allowed, true);
@@ -348,6 +351,22 @@ test('the decision alone, which signs nothing: within the caps a real-funds paym
   assert.equal(above.allowed, false);
   // The same amount on a test network is the rule's business alone.
   assert.equal(decide({ network: TEST_NETWORK, authorization: auth('100001'), rule: signed }, { ...context, realFunds: false }).allowed, true);
+});
+
+test('on a network that is configured but untested nothing is signed, unless the signer was started allowing it', async () => {
+  const strict = await world({ realFunds: true, parts: { allowUntested: false } });
+  const allowing = await world({ realFunds: true });
+  try {
+    assert.equal(networkWithId(REAL_NETWORK)!.support, 'untested');
+    refused(await ask(strict, authorization(strict), rule(strict), REAL_NETWORK), /base-mainnet is configured but untested.*ALLOW_UNTESTED_NETWORKS=1/);
+    assert.deepEqual(strict.signer.info().networks, [], 'it offers no untested network');
+    assert.ok(allowing.signer.info().networks.includes(REAL_NETWORK));
+    // Allowed, the payment meets the other checks, here the hard cap. Still nothing is signed by a test.
+    refused(await ask(allowing, authorization(allowing, { value: '100001' }), rule(allowing, { maxPerPayment: '1000000', maxTotal: '100000000' }), REAL_NETWORK), /hard cap/);
+  } finally {
+    strict.close();
+    allowing.close();
+  }
 });
 
 test('a keystore signs on networks of its own kind only', async () => {

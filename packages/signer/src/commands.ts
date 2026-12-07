@@ -17,6 +17,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, posix, win32 } from 'node:path';
 import { decimalFromUnits, HARD_CAPS } from '@withanchor/core';
+import { ALLOW_UNTESTED_NETWORKS, NETWORKS } from '@withanchor/x402';
 import { DEFAULT_SIGNER_PORT, listen } from './http.ts';
 import { Journal, JournalError } from './journal.ts';
 import { spaced } from './fingerprint.ts';
@@ -229,12 +230,14 @@ async function start(options: Options, io: SignerIo): Promise<number> {
     journal = Journal.create(journalPath, { key: keystore.journalKey, keystoreId: keystore.id });
   }
 
+  const allowUntested = io.env[ALLOW_UNTESTED_NETWORKS] === '1';
   try {
     const signer = new Signer({
       address: keystore.address,
       signTypedData: keystore.signTypedData,
       pinned: keystore.pinned,
       realFunds: keystore.realFunds,
+      allowUntested,
       journal,
       log: (line) => io.out(`${new Date().toISOString()}  ${line}`),
     });
@@ -242,6 +245,14 @@ async function start(options: Options, io: SignerIo): Promise<number> {
     io.out(`rule key   ${spaced(keystore.fingerprint)}`);
     io.out('           Rules signed by this key are obeyed, and no others. It was sealed in the keystore; no file changes it.');
     if (keystore.realFunds) {
+      const untested = Object.values(NETWORKS).filter((network) => network.support === 'untested').map((network) => network.name);
+      if (untested.length > 0) {
+        io.out(
+          allowUntested
+            ? `untested   ALLOW_UNTESTED_NETWORKS=1: signs on ${untested.join(', ')} too, where no real payment through a signer has been recorded`
+            : `untested   not signed on: ${untested.join(', ')}. No real payment through a signer is recorded there. ALLOW_UNTESTED_NETWORKS=1 allows them`,
+        );
+      }
       for (const [asset, cap] of Object.entries(HARD_CAPS)) {
         io.out(`hard caps  ${decimalFromUnits(cap.maxPerPayment, cap.decimals)} ${asset} a payment, ${decimalFromUnits(cap.maxTotal, cap.decimals)} ${asset} in total. No rule raises them`);
       }

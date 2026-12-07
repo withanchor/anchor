@@ -953,15 +953,30 @@ What it does not do:
 The network is a setting. `packages/x402/src/networks.ts` lists the seven the
 adapter pays on, and nothing in the environment can add one or change one:
 
-| Name | Chain ID | USDC contract | Signing domain | Funds |
-|---|---|---|---|---|
-| `base-sepolia` | 84532 | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` | `USDC`, version `2` | test |
-| `base-mainnet` | 8453 | `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` | `USD Coin`, version `2` | real |
-| `arbitrum-one` | 42161 | `0xaf88d065e77c8cC2239327C5EDb3A432268e5831` | `USD Coin`, version `2` | real |
-| `optimism` | 10 | `0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85` | `USD Coin`, version `2` | real |
-| `avalanche` | 43114 | `0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E` | `USD Coin`, version `2` | real |
-| `polygon` | 137 | `0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359` | `USD Coin`, version `2` | real |
-| `ethereum` | 1 | `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48` | `USD Coin`, version `2` | real |
+| Name | Chain ID | USDC contract | Signing domain | Funds | Use |
+|---|---|---|---|---|---|
+| `base-sepolia` | 84532 | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` | `USDC`, version `2` | test | test network |
+| `base-mainnet` | 8453 | `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` | `USD Coin`, version `2` | real | configured, untested |
+| `arbitrum-one` | 42161 | `0xaf88d065e77c8cC2239327C5EDb3A432268e5831` | `USD Coin`, version `2` | real | configured, untested |
+| `optimism` | 10 | `0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85` | `USD Coin`, version `2` | real | configured, untested |
+| `avalanche` | 43114 | `0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E` | `USD Coin`, version `2` | real | configured, untested |
+| `polygon` | 137 | `0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359` | `USD Coin`, version `2` | real | configured, untested |
+| `ethereum` | 1 | `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48` | `USD Coin`, version `2` | real | configured, untested |
+
+The last column says whether a network may be used, and it rests on evidence:
+
+| Use | Meaning | What happens |
+|---|---|---|
+| test network | No real funds | Used |
+| proven | A real payment through the separate signer is recorded in `docs/evidence/<name>.json` | Used |
+| configured, untested | Addresses are set and checked against the token contract, and no real payment through the signer has been made | Refused, by the payment server and by the signer, unless `ALLOW_UNTESTED_NETWORKS=1` is set where that process starts |
+
+On an untested network a mistake in the settings would first show up as real
+money paid, which is why it is refused unless asked for. No network with real
+funds is proven yet: the payment on Base on 6 December 2026 was signed by a
+key in the project folder, not by the separate signer, so it does not count.
+A test fails if a network is marked proven without its evidence file, and
+another fails if this table and the code disagree.
 
 Where each value was looked up, and how to check it again by hand, is in
 `NOTES.md`: under step 3.1 for the two Base networks, and under "More
@@ -1169,6 +1184,12 @@ the networks with real funds have their own:
   one it pays on.
 - `.env.mainnet` and each of those ledgers are git-ignored, by name as well
   as by pattern, and a test checks it.
+- Every network with real funds is "configured, untested" today (see
+  [Networks](#networks)). The server does not start on one, and the signer
+  signs nothing on one, unless `ALLOW_UNTESTED_NETWORKS=1` is set where each
+  is started: in the server's env file, and in the terminal the person starts
+  the signer from. The first recorded payment through the signer on a
+  network needs it too; its evidence file is what makes the network proven.
 
 **Nothing can be paid where funds are real at the moment.** The one real
 payment so far was made by a server that read its wallet key from
