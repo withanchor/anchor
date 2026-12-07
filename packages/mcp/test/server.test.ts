@@ -25,7 +25,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { PassThrough } from 'node:stream';
-import { after, before, beforeEach, test } from 'node:test';
+import { after, afterEach, before, beforeEach, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
@@ -36,6 +36,7 @@ import { NETWORKS, networkNamed, nonceFor, type TypedDataSigner, type X402Networ
 import { FakeChain, FakeFacilitator, NETWORK, OTHER_NETWORK, startSeller, USDC, type Seller } from '@withanchor/x402/testing';
 import { fingerprintOf, Journal, listen, Signer, type Listening } from '@withanchor/signer';
 import { approvalsDir, ConfigError, countedOnOtherNetworks, ledgerNameFor, loadConfig, PaymentService, readApprovals, runServer, signerLink, type PaymentServiceOptions } from '../src/index.ts';
+import { endChildren, onEnd, REAL_PROCESS } from './processes.ts';
 
 const walletKey = generatePrivateKey();
 const buyer = privateKeyToAccount(walletKey);
@@ -113,6 +114,9 @@ after(() => {
   shop.close();
   for (const listening of listeners) listening.close();
 });
+
+// Whatever a test started and left running is ended when it ends, however it ended. See processes.ts.
+afterEach(endChildren);
 
 beforeEach(() => {
   facilitator.mode = 'ok';
@@ -1185,7 +1189,7 @@ test('the server takes no wallet key: one in its environment stops it, and its s
   }
 });
 
-test('the real process: an MCP client lists the tools, quotes and is refused over the limit; no output holds a key', async () => {
+test('the real process: an MCP client lists the tools, quotes and is refused over the limit; no output holds a key', REAL_PROCESS, async () => {
   const f = files();
   const running = await startSigner();
   const transport = new StdioClientTransport({
@@ -1194,6 +1198,7 @@ test('the real process: an MCP client lists the tools, quotes and is refused ove
     env: env(f, await deadRpc(), { RECOVER_EVERY_SECONDS: '1', ANCHOR_SIGNER_URL: running.url }),
     stderr: 'pipe',
   });
+  onEnd(() => transport.close());
   let stderr = '';
   transport.stderr!.on('data', (chunk) => (stderr += chunk));
   const client = new Client({ name: 'test-client', version: '0.0.0' });
@@ -1240,7 +1245,7 @@ test('the real process: an MCP client lists the tools, quotes and is refused ove
   assertNoSecret(readFileSync(f.ledgerPath, 'utf8'), f, 'the ledger');
 });
 
-test('the real process has no key in its environment: it pays through the signer, and with the signer gone it pays nothing', async () => {
+test('the real process has no key in its environment: it pays through the signer, and with the signer gone it pays nothing', REAL_PROCESS, async () => {
   const f = files();
   const running = await startSigner();
   const childEnv = env(f, await deadRpc(), { RECOVER_EVERY_SECONDS: '1', ANCHOR_SIGNER_URL: running.url });
@@ -1249,6 +1254,7 @@ test('the real process has no key in its environment: it pays through the signer
     assert.ok(!/[0-9a-fA-F]{64}/.test(value), `${name} holds something shaped like a key`);
   }
   const transport = new StdioClientTransport({ command: process.execPath, args: [MAIN], env: childEnv, stderr: 'pipe' });
+  onEnd(() => transport.close());
   let stderr = '';
   transport.stderr!.on('data', (chunk) => (stderr += chunk));
   const client = new Client({ name: 'test-client', version: '0.0.0' });
@@ -1302,7 +1308,7 @@ test('the real process has no key in its environment: it pays through the signer
   assertNoSecret(readFileSync(f.ledgerPath, 'utf8'), f, 'the ledger');
 });
 
-test('the real process starts with no signer running, and says so', async () => {
+test('the real process starts with no signer running, and says so', REAL_PROCESS, async () => {
   const f = files();
   const child = spawnSync(process.execPath, [MAIN], { env: { ...process.env, ...env(f, await deadRpc()) }, input: '', encoding: 'utf8', timeout: 20_000 });
   assert.equal(child.status, 0, child.stderr);
@@ -1313,7 +1319,7 @@ test('the real process starts with no signer running, and says so', async () => 
   assertNoSecret(child.stderr, f, 'the server log');
 });
 
-test('the real process refuses to start with a rule or a key it should not use', async () => {
+test('the real process refuses to start with a rule or a key it should not use', REAL_PROCESS, async () => {
   const rpc = await deadRpc();
   const start = (f: ReturnType<typeof files>, more: Record<string, string> = {}) =>
     spawnSync(process.execPath, [MAIN], { env: { ...process.env, ...env(f, rpc, more) }, input: '', encoding: 'utf8', timeout: 20_000 });
@@ -1410,7 +1416,7 @@ test('the network setting: the test network unless mainnet is asked for by name'
   assert.equal(others.length + 1, REAL_FUNDS.length, 'every network with real funds is covered here');
 });
 
-test('an unknown network is rejected at start', async () => {
+test('an unknown network is rejected at start', REAL_PROCESS, async () => {
   const f = files();
   const rpc = await deadRpc();
   for (const name of ['base', 'mainnet', 'Base-Mainnet', 'bsc', 'arbitrum', 'Polygon', 'eip155:8453', '8453', ' base-mainnet']) {
@@ -1427,7 +1433,7 @@ test('an unknown network is rejected at start', async () => {
   assertNoSecret(child.stderr, f, 'the refusal');
 });
 
-test('the real process binds its ledger to the network, and refuses a ledger that belongs to another', async () => {
+test('the real process binds its ledger to the network, and refuses a ledger that belongs to another', REAL_PROCESS, async () => {
   const rpc = await deadRpc();
   const start = (f: ReturnType<typeof files>, more: Record<string, string> = {}) =>
     spawnSync(process.execPath, [MAIN], { env: { ...process.env, ...env(f, rpc, more) }, input: '', encoding: 'utf8', timeout: 20_000 });

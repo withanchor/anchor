@@ -25,12 +25,13 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { test } from 'node:test';
+import { afterEach, test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { Ledger, signPolicy, TORN_SUFFIX } from '@withanchor/core';
 import { NETWORKS, networkNamed } from '@withanchor/x402';
 import { FakeRpc } from '@withanchor/x402/testing';
 import { ConfigError, countedOnOtherNetworks, HOME, ledgerNameFor, loadConfig, realFundsLedgers, RESPONSES_FOLDER } from '../src/index.ts';
+import { endChildren, own, REAL_PROCESS, SYNC_LIMIT } from './processes.ts';
 
 const REPO = join(import.meta.dirname, '..', '..', '..');
 const MAIN = join(import.meta.dirname, '..', 'src', 'main.ts');
@@ -51,7 +52,7 @@ const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const tmp = (prefix: string) => mkdtempSync(join(tmpdir(), prefix));
 /** Where no signer listens. No server started here reaches a signer a person may be running. */
 const NO_SIGNER = 'http://127.0.0.1:9';
-const hasGit = spawnSync('git', ['-C', REPO, 'rev-parse', '--is-inside-work-tree'], { encoding: 'utf8' }).stdout?.trim() === 'true';
+const hasGit = spawnSync('git', ['-C', REPO, 'rev-parse', '--is-inside-work-tree'], { encoding: 'utf8', timeout: SYNC_LIMIT }).stdout?.trim() === 'true';
 
 /** The real files, as they were before this file ran. */
 const REAL = [join(REPO, '.env.mainnet'), join(REPO, OLD_MAINNET_LEDGER), ...REAL_FUNDS.map((network) => join(REPO, ledgerNameFor(network)))];
@@ -106,10 +107,13 @@ async function deadRpc(): Promise<string> {
 // The wallet script
 // ---------------------------------------------------------------------------
 
-const runScript = (cwd: string, args: string[] = []) => spawnSync(process.execPath, [SCRIPT, ...args], { cwd, env: clean(), encoding: 'utf8', timeout: 30_000 });
+const runScript = (cwd: string, args: string[] = []) => spawnSync(process.execPath, [SCRIPT, ...args], { cwd, env: clean(), encoding: 'utf8', timeout: SYNC_LIMIT });
+
+// Whatever a test started and left running is ended when it ends, however it ended. See processes.ts.
+afterEach(endChildren);
 const keyIn = (path: string) => /^EVM_PRIVATE_KEY_MAINNET=(0x[0-9a-fA-F]{64})$/m.exec(readFileSync(path, 'utf8'))?.[1] as `0x${string}` | undefined;
 
-test('the wallet script output contains an address and no key', () => {
+test('the wallet script output contains an address and no key', REAL_PROCESS, () => {
   const dir = tmp('wallet-');
   const target = join(dir, 'mainnet.env');
   const made = runScript(dir, [target]);
@@ -144,7 +148,7 @@ test('the wallet script output contains an address and no key', () => {
   });
 });
 
-test('the wallet script never replaces a wallet, and never writes into a test-network file', () => {
+test('the wallet script never replaces a wallet, and never writes into a test-network file', REAL_PROCESS, () => {
   const dir = tmp('wallet-');
   const target = join(dir, 'mainnet.env');
   const first = runScript(dir, [target]);
@@ -199,7 +203,7 @@ test('the wallet script never replaces a wallet, and never writes into a test-ne
   assert.notEqual(other.stdout.trim(), first.stdout.trim());
 });
 
-test('with no argument the wallet script writes .env.mainnet in the folder it is run from', () => {
+test('with no argument the wallet script writes .env.mainnet in the folder it is run from', REAL_PROCESS, () => {
   // Run from a temporary folder, never from the repository.
   const dir = tmp('wallet-cwd-');
   const made = runScript(dir);
@@ -208,9 +212,9 @@ test('with no argument the wallet script writes .env.mainnet in the folder it is
   assert.ok(keyIn(join(dir, '.env.mainnet')));
 });
 
-test('the wallet script will not write a key into a file git could commit', { skip: !hasGit && 'git is not available' }, () => {
+test('the wallet script will not write a key into a file git could commit', { ...REAL_PROCESS, skip: !hasGit && 'git is not available' }, () => {
   const dir = tmp('wallet-git-');
-  assert.equal(spawnSync('git', ['init', '-q'], { cwd: dir }).status, 0);
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: dir, timeout: SYNC_LIMIT }).status, 0);
 
   const exposed = runScript(dir, ['.env.mainnet']);
   assert.equal(exposed.status, 1);
@@ -227,8 +231,8 @@ test('the wallet script will not write a key into a file git could commit', { sk
 // Git
 // ---------------------------------------------------------------------------
 
-test('the mainnet env file and the ledger of every network with real funds are ignored by git', { skip: !hasGit && 'not a git checkout' }, () => {
-  const ignored = (path: string) => spawnSync('git', ['-C', REPO, 'check-ignore', '-q', path]).status === 0;
+test('the mainnet env file and the ledger of every network with real funds are ignored by git', { ...REAL_PROCESS, skip: !hasGit && 'not a git checkout' }, () => {
+  const ignored = (path: string) => spawnSync('git', ['-C', REPO, 'check-ignore', '-q', path], { timeout: SYNC_LIMIT }).status === 0;
   assert.equal(HOME.replace(/[\\/]+$/, '').toLowerCase(), REPO.replace(/[\\/]+$/, '').toLowerCase(), 'the server keeps those ledgers at the root of the repository');
   assert.equal(ledgerNameFor(MAINNET), 'base-mainnet.ledger.jsonl');
   const ledgers = [...REAL_FUNDS.map(ledgerNameFor), OLD_MAINNET_LEDGER];
@@ -254,7 +258,7 @@ test('the mainnet env file and the ledger of every network with real funds are i
   assert.ok(rules.includes('.anchor/responses/'), 'the folder of paid responses is not named in .gitignore');
 
   // And none is tracked.
-  const tracked = spawnSync('git', ['-C', REPO, 'ls-files', '--', '.env.mainnet', ...ledgers], { encoding: 'utf8' }).stdout;
+  const tracked = spawnSync('git', ['-C', REPO, 'ls-files', '--', '.env.mainnet', ...ledgers], { encoding: 'utf8', timeout: SYNC_LIMIT }).stdout;
   assert.equal(tracked.trim(), '');
 });
 
@@ -412,7 +416,7 @@ test('what the other networks with real funds have counted is read from their le
 // The real process
 // ---------------------------------------------------------------------------
 
-test('the server refuses to start from an env file that holds a wallet key, on any network', async () => {
+test('the server refuses to start from an env file that holds a wallet key, on any network', REAL_PROCESS, async () => {
   const f = files();
   const rpc = await deadRpc();
   const testKey = generatePrivateKey();
@@ -493,7 +497,7 @@ test('the server refuses to start from an env file that holds a wallet key, on a
   assert.equal(existsSync(join(f.dir, 'fresh.ledger.jsonl')), false);
 });
 
-test('on mainnet the real process keeps one ledger, and checks the chain can be read at a finalised block before serving', async () => {
+test('on mainnet the real process keeps one ledger, and checks the chain can be read at a finalised block before serving', REAL_PROCESS, async () => {
   // The real entry point keeps the mainnet ledger at the root of the
   // repository. This test must never open that file, so it starts the same
   // server code through an entry of its own that keeps it in a temporary
@@ -505,9 +509,9 @@ test('on mainnet the real process keeps one ledger, and checks the chain can be 
   const f = files();
   const start = (home: string, rpcUrl: string, more: Record<string, string> = {}) =>
     new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
-      const child = spawn(process.execPath, [entry, home], {
+      const child = own(spawn(process.execPath, [entry, home], {
         env: clean({ ANCHOR_NETWORK: 'base-mainnet', ANCHOR_SIGNER_URL: NO_SIGNER, POLICY_FILE: f.policyFile, POLICY_PUBLIC_KEY_FILE: f.publicKeyFile, RPC_URL: rpcUrl, ...more }),
-      });
+      }));
       let stdout = '';
       let stderr = '';
       child.stdout.on('data', (chunk) => (stdout += chunk));
@@ -577,7 +581,7 @@ test('on mainnet the real process keeps one ledger, and checks the chain can be 
   }
 });
 
-test('the real process on another network with real funds: its own ledger, the same caps, and the others counted', async () => {
+test('the real process on another network with real funds: its own ledger, the same caps, and the others counted', REAL_PROCESS, async () => {
   const entryDir = tmp('entry-');
   const entry = join(entryDir, 'entry.ts');
   writeFileSync(entry, `import { serve } from ${JSON.stringify(pathToFileURL(SERVE).href)};\nawait serve({ env: process.env, home: process.argv[2] });\n`);
@@ -585,9 +589,9 @@ test('the real process on another network with real funds: its own ledger, the s
   const f = files();
   const start = (network: string, home: string, rpcUrl: string, more: Record<string, string> = {}) =>
     new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
-      const child = spawn(process.execPath, [entry, home], {
+      const child = own(spawn(process.execPath, [entry, home], {
         env: clean({ ANCHOR_NETWORK: network, ANCHOR_SIGNER_URL: NO_SIGNER, POLICY_FILE: f.policyFile, POLICY_PUBLIC_KEY_FILE: f.publicKeyFile, RPC_URL: rpcUrl, ...more }),
-      });
+      }));
       let stdout = '';
       let stderr = '';
       child.stdout.on('data', (chunk) => (stdout += chunk));

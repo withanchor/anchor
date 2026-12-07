@@ -23,13 +23,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
-import { test } from 'node:test';
+import { afterEach, test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { COUNTS_AS_SPENT, Ledger, signPolicy, type Payment } from '@withanchor/core';
 import { NETWORKS, networkNamed, type TypedDataSigner, type X402Network } from '@withanchor/x402';
 import { FakeChain, FakeRpc } from '@withanchor/x402/testing';
 import { Journal, listen, Signer } from '@withanchor/signer';
 import { ledgerNameFor, PaymentService, sharedTotal, TOTAL_LOCK } from '../src/index.ts';
+import { endChildren, own, REAL_PROCESS, SYNC_LIMIT } from './processes.ts';
 
 const REPO = join(import.meta.dirname, '..', '..', '..');
 const SERVE = join(import.meta.dirname, '..', 'src', 'serve.ts');
@@ -44,7 +45,10 @@ const developer = generateKeyPairSync('ed25519');
 const allowed = privateKeyToAccount(generatePrivateKey()).address;
 const stranger = privateKeyToAccount(generatePrivateKey()).address;
 const tmp = (prefix: string) => mkdtempSync(join(tmpdir(), prefix));
-const hasGit = spawnSync('git', ['-C', REPO, 'rev-parse', '--is-inside-work-tree'], { encoding: 'utf8' }).stdout?.trim() === 'true';
+const hasGit = spawnSync('git', ['-C', REPO, 'rev-parse', '--is-inside-work-tree'], { encoding: 'utf8', timeout: SYNC_LIMIT }).stdout?.trim() === 'true';
+
+// Whatever a test started and left running is ended when it ends, however it ended. See processes.ts.
+afterEach(endChildren);
 
 const counted = (payments: readonly Payment[]) => payments.filter((p) => COUNTS_AS_SPENT.has(p.state)).reduce((sum, p) => sum + BigInt(p.request.amount), 0n);
 
@@ -178,7 +182,7 @@ test('a lock that stays held is waited for, then given up on: the section does n
 
 /** The id of a process that has ended. */
 function endedProcess(): number {
-  const ended = spawnSync(process.execPath, ['-e', '']);
+  const ended = spawnSync(process.execPath, ['-e', ''], { timeout: SYNC_LIMIT });
   assert.equal(ended.status, 0);
   return ended.pid;
 }
@@ -243,10 +247,10 @@ test('a lock left by a process that has ended: the refusal names the file, says 
   assert.deepEqual(readdirSync(home), [TOTAL_LOCK]);
 });
 
-test('a lock whose process is running says so, and does not say it was left behind', async () => {
+test('a lock whose process is running says so, and does not say it was left behind', REAL_PROCESS, async () => {
   const home = tmp('lock-');
   const lock = join(home, TOTAL_LOCK);
-  const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  const other = own(spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' }));
   try {
     await new Promise((resolve, reject) => other.once('spawn', resolve).once('error', reject));
     const held = `${JSON.stringify({ pid: other.pid, started: '2026-12-01T10:00:00.000Z', taken: '2026-12-01T10:05:00.000Z' })}\n`;
@@ -292,9 +296,9 @@ test('on a network without real funds there is no total to share, and no lock', 
   assert.deepEqual(readdirSync(home), []);
 });
 
-test('the lock file is ignored by git, by name', { skip: !hasGit && 'not a git checkout' }, () => {
+test('the lock file is ignored by git, by name', { ...REAL_PROCESS, skip: !hasGit && 'not a git checkout' }, () => {
   assert.equal(TOTAL_LOCK, 'real-funds.lock');
-  assert.equal(spawnSync('git', ['-C', REPO, 'check-ignore', '-q', TOTAL_LOCK]).status, 0);
+  assert.equal(spawnSync('git', ['-C', REPO, 'check-ignore', '-q', TOTAL_LOCK], { timeout: SYNC_LIMIT }).status, 0);
   assert.ok(readFileSync(join(REPO, '.gitignore'), 'utf8').split(/\r?\n/).includes(TOTAL_LOCK));
 });
 
@@ -304,7 +308,7 @@ test('the lock file is ignored by git, by name', { skip: !hasGit && 'not a git c
 
 /** Start one engine process on a network, for these folders. It says `ready`, takes a start time, and prints its results. */
 function engineProcess(network: X402Network, homes: string[]) {
-  const child = spawn(process.execPath, [CHILD, network.name, ...homes], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = own(spawn(process.execPath, [CHILD, network.name, ...homes], { stdio: ['pipe', 'pipe', 'pipe'] }));
   const lines = createInterface({ input: child.stdout });
   let stderr = '';
   child.stderr.on('data', (chunk) => (stderr += chunk));
@@ -320,7 +324,7 @@ function engineProcess(network: X402Network, homes: string[]) {
   return { ready, results, start: (at: number) => child.stdin.end(`${at}\n`) };
 }
 
-test('two processes on two networks paying at the same moment do not pass the total together', async () => {
+test('two processes on two networks paying at the same moment do not pass the total together', REAL_PROCESS, async () => {
   // Several times over, each in a folder of its own where exactly one more payment fits.
   const homes = Array.from({ length: 6 }, homeWithOnePaymentLeft);
   const onArbitrum = engineProcess(ARBITRUM, homes);
@@ -407,7 +411,7 @@ test('a payment service that cannot take the step alone pays nothing', async () 
   }
 });
 
-test('the real process takes the step alone too: with the lock held, pay is refused and nothing is signed', async () => {
+test('the real process takes the step alone too: with the lock held, pay is refused and nothing is signed', REAL_PROCESS, async () => {
   // The same server code as the real entry point, with its ledgers in a temporary folder. See mainnet-files.test.ts.
   const dir = tmp('entry-');
   const entry = join(dir, 'entry.ts');
@@ -447,9 +451,9 @@ test('the real process takes the step alone too: with the lock held, pay is refu
     }),
     { port: 0 },
   );
-  const child = spawn(process.execPath, [entry, home], {
+  const child = own(spawn(process.execPath, [entry, home], {
     env: { ...env, ANCHOR_NETWORK: 'arbitrum-one', ANCHOR_SIGNER_URL: signer.url, POLICY_FILE: policyFile, POLICY_PUBLIC_KEY_FILE: publicKeyFile, RPC_URL: rpc.url },
-  });
+  }));
   let stderr = '';
   child.stderr.on('data', (chunk) => (stderr += chunk));
   const closed = new Promise<number | null>((resolve) => child.on('close', resolve));
