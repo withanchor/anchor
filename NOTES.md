@@ -5037,3 +5037,146 @@ Not opened or used in this task: `.env.mainnet`, `.env.first-run`, any
 ledger outside the system temp folder, any network. `.env` was read once,
 by a script that printed nothing of it, to check that none of its values
 is in the commit.
+
+## 2026-12-07 — Step 6.5 was not run, and step 7.1: `anchor init`
+
+**Step 6.5 first: not run**
+
+The live run through the signer needs a signer that a person started. The
+developer said one was running. Nothing listened on the signer's port, and
+there was no keystore in the state folder, so there was nothing to pay
+through. The run was not made, and no stand-in was used for it: a signer
+started by the one who is meant to be bound by it would show nothing. Step
+6.5 is still open, and its commit has not been made. What it needs is in
+the hand-over note for step 6.
+
+The developer then asked for the rest of the plan to be worked through
+unattended. Steps 7 onward follow.
+
+**Step 7.1: what was built**
+
+`anchor init`, and with it the `anchor` command itself.
+
+- `packages/cli/src/cli.ts` is the one command: `init`, `policy`, `signer`,
+  `ledger`. `main.ts` is a thin shell, and the package has a `bin`, so
+  `npx anchor` works in this repository. `npm run policy --` and the others
+  still work.
+- `packages/cli/src/init.ts` makes, in order: the signer's keystore with a
+  new test wallet, the sealed rule key, the signer's empty count (all three
+  by calling the signer's own `init`), then an env file for the payment
+  server, then the ignore lines.
+- `anchor signer` starts the signer as a process of its own, with the
+  option that keeps a debugger from being switched on from outside, as
+  `npm run signer` does. The command only waits for it.
+
+**Where this differs from the plan's sentence**
+
+The plan says: a test wallet (encrypted), a rule key pair, a `.env` for Base
+Sepolia, and the ignore lines.
+
+- **The wallet is the signer's keystore, outside the project.** After step
+  6 an encrypted wallet anywhere else would be a second way to hold a key.
+- **The rule key pair is the sealed key and its pin.** The public half is
+  sealed into the keystore. It is not written as a file until a rule is
+  signed, when `policy create` writes it beside the rule.
+- **The `.env` holds no key.** It is the payment server's settings. The
+  paths in it are whole paths, because an MCP client starts the server in a
+  folder of its own choosing.
+- **`--env` names another file.** This repository's own `.env` holds the
+  test wallet's key for the example scripts. `init` leaves it alone, says
+  that it holds a wallet key without repeating anything from it, and says
+  to run again with `--env .env.server`.
+
+**Tests**
+
+`packages/cli/test/init.test.ts`, 13 tests. The four the plan names:
+
+| The plan's test | What is checked |
+|---|---|
+| A clean folder produces every file | The three signer files in the state folder and the two project files, and no others. The keystore opens with the passphrase typed, is for a test network, and is pinned to the rule key made beside it |
+| A second run changes nothing | Every file under both folders is compared by size, time and content. Nothing is asked. A third run with no terminal also changes nothing |
+| No secret in output | The two passphrases, the wallet key in three spellings, the key of the count, and the rule key in three encodings are searched for in everything printed and in both project files |
+| The ignore lines cover every secret file | The signer's files are put inside the project under a folder no line names, the files the server and `policy create` leave later are added, and `git check-ignore` is asked about each. `git status` then shows `.gitignore` and nothing else |
+
+And: the settings, read as Node reads an env file, are accepted by the
+payment server's own `loadConfig`; an env file that is already there is
+never replaced, whether it holds a wallet key or something else; a
+`.gitignore` only gains lines; an existing keystore is kept for a second
+project; no terminal means no wallet and no file, in-process and as a real
+process with passphrases piped in; a short or mistyped passphrase makes
+nothing; a folder whose name an env file cannot hold is refused before
+anything is made; `anchor signer` passes the signer's own refusals and
+exit codes through.
+
+This repository's own `.gitignore` already held every line `init` adds, and
+a test now says so.
+
+**The tests passed the first time they ran, which proves little**
+
+The command was written before its test, so there was no failing run
+first: the plan's first rule was not followed for this task. Thirteen of
+thirteen passed when the test was first run. That shows the test and the
+code agree, not that the test can fail. So each defence was taken out in
+turn, in a copy:
+
+| Defence removed | Caught | Tests that failed |
+|---|---|---|
+| Init makes a wallet with nobody at a terminal | yes | 1 of 13 |
+| Init writes the settings over a file that is there | yes | 3 of 13 |
+| Init writes the settings without the flag that refuses an existing file | NO | none |
+| Init rewrites .gitignore when nothing is missing | yes | 1 of 13 |
+| Init adds every ignore line again | yes | 2 of 13 |
+| The ignore lines lack the keystore | yes | 1 of 13 |
+| The ignore lines lack the sealed rule key | yes | 1 of 13 |
+| The ignore lines lack the signer's count | yes | 1 of 13 |
+| The ignore lines lack the ledger | yes | 1 of 13 |
+| The ignore lines lack .env | yes | 1 of 13 |
+| The ignore lines lack the server's own env file | yes | 1 of 13 |
+| The ignore lines lack .anchor/ | yes | 1 of 13 |
+| The settings name relative paths | yes | 2 of 13 |
+| The settings name a network with real funds | yes | 2 of 13 |
+| A wallet key in an existing env file goes unremarked | yes | 1 of 13 |
+| A folder with a # in its name is written into the env file | yes | 1 of 13 |
+| Init makes a new keystore beside one that is there | yes | 3 of 13 |
+| Anchor signer runs the signer without the debugger option | yes | 1 of 13 |
+| Init prints no faucet link | yes | 1 of 13 |
+| Init prints no wallet address | yes | 1 of 13 |
+
+The one not caught is the flag that makes the write of the env file fail if
+the file exists. The check two lines above it already skips the write in
+that case; the flag only matters if a file appears between the check and
+the write. No test makes that happen. It stays, as the second of two.
+
+**How the suite was run**
+
+On a copy: the last commit with this task's files over it. Typecheck
+clean; 384 tests, 380 pass, none fail, 4 skipped, three of them tests that
+need a git checkout. The first copy was made with a relative path, which
+left its links to the workspace packages pointing nowhere, and every file
+failed to load. That run is not a result. The copy was made again with a
+whole path.
+
+**What surprised me**
+
+- **`npm install` did not make the new command.** After the `bin` was
+  added, `npm install` said "up to date" and linked nothing. `npm rebuild`
+  did. Whether a fresh clone gets the command from `npm install` alone is
+  checked in step 7.4, where the quickstart depends on it.
+- **The command's name is not ours alone.** An unrelated Solana project
+  installs a command called `anchor`. Inside this repository `npx anchor`
+  is this one. It is on the list for the release check in step 9.2.
+
+**Not shown**
+
+- **Nobody has typed at the real prompt yet.** Every test stands in for the
+  person. `init` at a real terminal, and `anchor signer` with Ctrl-C
+  reaching both it and the signer it started, have been run by nobody.
+- **The faucet link is a constant.** Nothing checks that the page is there
+  or hands out test USDC for Base Sepolia.
+- **The ignore lines are checked with git.** Where git is not installed
+  that test is skipped.
+
+Not opened or used in this task: `.env.mainnet`, `.env.first-run`, any
+ledger outside the system temp folder, any network, and the state folder
+of whoever ran the tests. `.env` was read once, by a script that printed
+nothing of it, to check that none of its values is in the commit.
