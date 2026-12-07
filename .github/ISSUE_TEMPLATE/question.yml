@@ -1,0 +1,19 @@
+name: Question
+description: Something the README and the docs do not answer.
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Never paste a key, a passphrase, a keystore, an env file or a ledger file. A security problem goes to security@withanchor.dev (SECURITY.md).
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+    validations:
+      required: true
+  - type: textarea
+    id: looked
+    attributes:
+      label: Where you looked
+      description: The README section or doc page, so that it can be made clearer.

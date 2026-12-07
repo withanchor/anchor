@@ -1,0 +1,51 @@
+name: Bug report
+description: Something did not do what the README or the docs say.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. Before you write anything below:
+
+        - **Never paste a key, a passphrase, a keystore, an env file or a ledger file.** None is needed. If one was pasted by mistake, delete the issue and treat the key as known to others.
+        - A security problem goes to security@withanchor.dev, not here. See SECURITY.md.
+        - If money may have moved, do not pay again while you wait: a payment that is `unknown` is settled by the chain, and the server asks it on start.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: The commands you ran, in order
+      description: Leave out any value that is secret. Addresses and transaction hashes are public and help.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: ledger-check
+    attributes:
+      label: Output of `npx @withanchor/cli ledger check <ledger file>`
+      description: The check's output only, which names states and counts. Not the ledger file itself.
+      render: text
+  - type: input
+    id: network
+    attributes:
+      label: Network
+      placeholder: base-sepolia
+  - type: input
+    id: versions
+    attributes:
+      label: Anchor version, Node version, operating system
+      placeholder: 0.1.0, Node 22.18.0, Windows 11
+    validations:
+      required: true
+  - type: checkboxes
+    id: nothing-secret
+    attributes:
+      label: Before sending
+      options:
+        - label: Nothing above is a key, a passphrase, a keystore, an env file or a ledger file.
+          required: true

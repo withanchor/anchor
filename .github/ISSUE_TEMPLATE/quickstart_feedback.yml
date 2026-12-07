@@ -1,0 +1,33 @@
+name: I tried the quickstart
+description: How the test-network quickstart went for you, good or bad.
+labels: [quickstart-feedback]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for trying it. This is what decides what gets fixed next. Never paste a key, a passphrase, a keystore, an env file or a ledger file.
+  - type: dropdown
+    id: result
+    attributes:
+      label: Did you make a test-network payment?
+      options:
+        - Yes, without help
+        - Yes, with help
+        - No
+    validations:
+      required: true
+  - type: input
+    id: time
+    attributes:
+      label: About how long it took, from the first command to the payment
+      placeholder: 15 minutes
+  - type: textarea
+    id: stuck
+    attributes:
+      label: Where you got stuck, or what was unclear
+      description: The step, the command, and what it printed (with anything secret left out).
+  - type: input
+    id: setup
+    attributes:
+      label: Operating system, Node version, and the agent tool or code you used
+      placeholder: macOS 15, Node 24, Cursor
