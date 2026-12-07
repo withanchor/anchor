@@ -41,8 +41,8 @@ README's "Limits" section has the details.
   settings are right, not that every case there has been seen. Base Sepolia
   (test funds) and Base are the networks used by default; the other five
   with real funds are "configured, untested" and refused unless you set
-  `ALLOW_UNTESTED_NETWORKS=1`. On an
-  untested network a wrong setting would first show up as money paid.
+  `ALLOW_UNTESTED_NETWORKS=1`. On an untested network a wrong setting
+  would first show up as money paid.
 - **Hash lookup on public endpoints.** Whether a payment completed is decided
   from the chain's own record of the authorisation, never from a transaction
   hash. Some public endpoints refuse the log search that finds a hash, so the
