@@ -14,6 +14,7 @@
     "@withanchor/core": "0.1.0",
     "@withanchor/fetch": "0.1.0",
     "@withanchor/mcp": "0.1.0",
-    "@withanchor/signer": "0.1.0"
+    "@withanchor/signer": "0.1.0",
+    "@withanchor/x402": "0.1.0"
   }
 }
