@@ -1,0 +1,124 @@
+/**
+ * What would ship, if anything were shipped.
+ *
+ * Nothing is published. Every package is marked private, and this file
+ * holds that until someone decides otherwise. It also asks npm what a
+ * tarball of each package would hold today, so that the day the flag comes
+ * off, what goes out is the source and nothing that was lying beside it:
+ * no tests, no notebook, no plan, no ledger, no env file.
+ *
+ * `npm pack --dry-run` makes no tarball and asks the network for nothing.
+ */
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+const REPO = join(import.meta.dirname, '..', '..', '..');
+
+interface Manifest {
+  name: string;
+  version: string;
+  private?: boolean;
+  files?: string[];
+  exports?: Record<string, string>;
+  bin?: Record<string, string>;
+  dependencies?: Record<string, string>;
+}
+const manifestOf = (dir: string) => JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as Manifest;
+
+const ROOT = manifestOf(REPO);
+const PACKAGES = readdirSync(join(REPO, 'packages'))
+  .filter((name) => existsSync(join(REPO, 'packages', name, 'package.json')))
+  .sort()
+  .map((name) => ({ name, dir: join(REPO, 'packages', name), manifest: manifestOf(join(REPO, 'packages', name)) }));
+
+/** What each package may ship besides its `src` folder. One file: the fakes `@withanchor/x402/testing` exports. */
+const BESIDES_SRC: Record<string, string[]> = { x402: ['test/fakes.ts'] };
+
+/** A name that must never be in a tarball, whatever else is: settings, ledgers, the notebook, anything a key is kept in. */
+const NEVER = /(^|\/)\.env|\.jsonl(\.torn)?$|NOTES|\.keystore\.json$|\.sealed\.json$|signing-key|\.pem$|(^|\/)\.anchor\/|(^|\/)real-funds\./i;
+
+/** Ask npm what it would pack in `dir`. Undefined when npm cannot be run here. */
+function wouldPack(dir: string): string[] | undefined {
+  const run = spawnSync('npm pack --dry-run --json --ignore-scripts', {
+    cwd: dir,
+    shell: true,
+    encoding: 'utf8',
+    // Nothing of npm's is written to the home of whoever runs the tests, and nothing is looked up.
+    env: { ...process.env, npm_config_cache: mkdtempSync(join(tmpdir(), 'npm-cache-')), npm_config_logs_max: '0', npm_config_update_notifier: 'false', npm_config_offline: 'true' },
+  });
+  if (run.error || run.status !== 0) return undefined;
+  try {
+    const [packed] = JSON.parse(run.stdout) as [{ files: { path: string }[] }];
+    return packed.files.map((file) => file.path.replaceAll('\\', '/')).sort();
+  } catch {
+    return undefined;
+  }
+}
+const npmRuns = wouldPack(PACKAGES[0].dir) !== undefined;
+
+test('nothing can be published by accident: every package is private, and so is the root', () => {
+  assert.equal(ROOT.private, true, 'the root');
+  assert.deepEqual(PACKAGES.map((pkg) => pkg.name), ['cli', 'core', 'fetch', 'mcp', 'signer', 'x402'], 'a new package needs a line here and a look at what it ships');
+  for (const { name, manifest } of PACKAGES) {
+    assert.equal(manifest.private, true, name);
+    assert.equal(manifest.name, `@withanchor/${name}`);
+    assert.equal(manifest.version, ROOT.version, `${name} has the version of the root`);
+    // One package depends on exactly the version of another that is beside it.
+    for (const [dependency, range] of Object.entries(manifest.dependencies ?? {})) {
+      if (dependency.startsWith('@withanchor/')) assert.equal(range, ROOT.version, `${name} -> ${dependency}`);
+    }
+  }
+});
+
+test('each package names what it ships: its source, and everything it exports is in that', () => {
+  for (const { name, manifest } of PACKAGES) {
+    assert.deepEqual(manifest.files, ['src', ...(BESIDES_SRC[name] ?? [])], `${name}: "files"`);
+    const reachable = [...Object.values(manifest.exports ?? {}), ...Object.values(manifest.bin ?? {})];
+    assert.ok(reachable.length > 0, `${name} exports nothing`);
+    for (const target of reachable) {
+      const path = target.replace(/^\.\//, '');
+      assert.ok(manifest.files!.some((entry) => path === entry || path.startsWith(`${entry}/`)), `${name} exports ${target}, which it does not ship`);
+      assert.ok(existsSync(join(REPO, 'packages', name, path)), `${name} exports ${target}, which is not there`);
+    }
+    for (const [command, target] of Object.entries(manifest.bin ?? {})) {
+      // A checkout on Windows may end its lines with CRLF; what is checked here is that the line is there.
+      assert.match(readFileSync(join(REPO, 'packages', name, target), 'utf8'), /^#!\/usr\/bin\/env node\r?\n/, `the ${command} command has no first line that says how to run it`);
+    }
+  }
+  // The root is a workspace and is never the thing shipped. If it is packed all the same, it is this much.
+  assert.deepEqual(ROOT.files, ['README.md', 'SECURITY.md']);
+});
+
+test('what npm would pack from each package is its source and nothing that lay beside it', { skip: !npmRuns && 'npm cannot be run here' }, () => {
+  for (const { name, dir } of PACKAGES) {
+    const packed = wouldPack(dir)!;
+    assert.ok(packed, name);
+    assert.ok(packed.includes('package.json'));
+    assert.ok(packed.includes('src/index.ts'), `${name} ships no src/index.ts`);
+    const allowed = new Set(['package.json', 'README.md', 'LICENSE', ...(BESIDES_SRC[name] ?? [])]);
+    for (const path of packed) {
+      assert.ok(path.startsWith('src/') || allowed.has(path), `${name} would ship ${path}`);
+      assert.doesNotMatch(path, NEVER, `${name} would ship ${path}`);
+    }
+    // Every source file is there: the list is not narrower than the folder.
+    const count = (folder: string): number => readdirSync(folder, { withFileTypes: true }).reduce((sum, entry) => sum + (entry.isDirectory() ? count(join(folder, entry.name)) : 1), 0);
+    assert.equal(packed.filter((path) => path.startsWith('src/')).length, count(join(dir, 'src')), `${name}: every file under src`);
+  }
+});
+
+test('what npm would pack from the root is three files, whatever else is in the folder', { skip: !npmRuns && 'npm cannot be run here' }, () => {
+  // The root folder holds the notebook, ledgers of live runs and files that are not in git at all.
+  // npm does not read git's exclude file, so without a list in package.json it would pack what git never tracked.
+  const packed = wouldPack(REPO)!;
+  assert.ok(packed);
+  const allowed = new Set(['package.json', 'README.md', 'SECURITY.md', 'LICENSE']);
+  for (const path of packed) {
+    assert.ok(allowed.has(path), `the root would ship ${path}`);
+    assert.doesNotMatch(path, NEVER);
+  }
+  assert.ok(packed.includes('README.md') && packed.includes('SECURITY.md') && packed.includes('package.json'));
+});

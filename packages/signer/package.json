@@ -5,7 +5,9 @@
   "type": "module",
   "description": "Anchor signer: a separate process that holds the wallet key and signs only what a rule signed by the pinned key allows.",
   "license": "Apache-2.0",
+  "keywords": ["payments", "x402", "idempotency", "recovery", "agents", "signer", "keystore", "spending-policy"],
   "engines": { "node": ">=22.18" },
+  "files": ["src"],
   "exports": { ".": "./src/index.ts", "./client": "./src/client.ts" },
   "dependencies": {
     "@withanchor/core": "0.0.1",

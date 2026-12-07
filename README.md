@@ -1228,3 +1228,22 @@ organisation `withanchor` are intended but not yet registered, and the name has
 not been cleared by a trademark search. Every package is marked `private`, so
 nothing can be published by accident. Remove that flag only when the name is
 settled.
+
+Nothing is published, and the name is not all that stands in the way:
+
+- **The licence is not decided.** Apache 2.0 is proposed, and the `license`
+  field in each `package.json` already says so. There is no `LICENSE` file
+  until it is settled.
+- **The packages cannot run once installed.** They are TypeScript source,
+  and Node does not run TypeScript from inside `node_modules`. In this
+  repository they are linked from `packages/`, which is why everything here
+  works. A release needs a build to JavaScript, and there is none yet.
+- **`npx anchor` outside this folder is someone else's package**, and
+  `anchor` is also the name of another project's command.
+- **`SECURITY.md` names no contact yet.** It says what to report and what
+  never to send.
+
+Each `package.json` lists what its package would ship (`files`): the `src`
+folder, and for `@withanchor/x402` the test fakes it exports. A test asks
+npm what it would pack from each package and from the root, and fails if
+anything else is in it (`packages/cli/test/release.test.ts`).

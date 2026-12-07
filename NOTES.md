@@ -5970,3 +5970,243 @@ Full suite on a clean copy of the commit: 443 tests, 438 pass, 0 fail, 5 skipped
 
 Not opened or used in this task: `.env`, `.env.mainnet`, `.env.first-run`,
 any ledger, any network.
+
+## 2026-12-07 — Step 9.2: the release check. Nothing was published
+
+**What was asked**
+
+Look through the whole history for anything that must not become public and
+report it, without rewriting anything. Ask npm what each package would
+ship. Add `SECURITY.md` and package metadata. Leave every package private,
+publish nothing, push nothing, and stop at the licence.
+
+**The licence is not decided**
+
+Apache 2.0 is proposed and not decided, and this task does not decide it.
+One thing to know when deciding: every `package.json` already says
+`"license": "Apache-2.0"`. No `LICENSE` file exists. Neither was changed. If the answer is Apache 2.0, a
+`LICENSE` file is what is missing; if it is anything else, six fields are
+wrong.
+
+**The history**
+
+53 commits before this one, one branch, no tag, no remote. Every line ever added was
+read by a script; values from `.env` and from the private notebook were
+compared and never printed.
+
+| Looked for | Found |
+|---|---|
+| A file that must never be committed: an env file, a ledger, the private notebook, a keystore, a sealed key, a planning or instruction file, a client's configuration | None, in any commit |
+| A private key in PEM form | None |
+| The test wallet's key, from `.env` | Not in history |
+| Any 64-digit hex value, which is what a wallet key looks like | 16, and each is accounted for: 9 are transaction hashes of test-network runs, in explorer links in this notebook, and 7 are the tokens' domain separators as read from each chain, in a test |
+| The key for real funds | Its file was not opened, so it was not compared by value. It would be one of the 16 above, and none of them is a key |
+| A passphrase | 10 different ones, all in tests, all made up there and saying so |
+| An email address in a file | None. The commits carry the hosting service's no-reply address |
+| A path on the machine this was written on | None. Four made-up ones in a test |
+| A name the repository agreed not to hold | None, in files or in commit messages |
+
+**Addresses in the history**
+
+32 different ones:
+
+| How many | What they are |
+|---|---|
+| 7 | The USDC contracts in the network list. Public |
+| 5 | Plainly made up for tests: zeros and a digit |
+| 1 | The burn address the quickstart's seller is paid at |
+| 5 | Sellers in a saved answer from the public discovery directory, kept as a test fixture |
+| 12 | In this notebook, from live runs: ten sellers' payment addresses, as their own public answers gave them, and two facilitators' sending addresses |
+| 2 | **The test wallet's own address and the throwaway recipient of the first reruns.** In this notebook, in the entries of 2026-12-05; the recipient is also the destination in one command-line test |
+
+The last two are there on purpose. The entries they are in were written
+under the decision of 2026-12-05: a fresh buyer wallet, a recipient whose
+key was thrown away, funded from a faucet, so that their transactions could
+be linked. They are a test wallet and a dead address on a test network.
+
+Compared against the private notebook, these are **not** in the history:
+the first buyer wallet and the recipient that the rebuild of 2026-12-05 took
+out, the wallet for real funds, the facilitator that settled the one real
+payment, and any transaction on a network with real funds.
+
+**What the git folder holds that the branch does not**
+
+A push sends what a branch reaches. A copy of the folder sends everything
+in `.git`. That folder also holds 7 old commits no branch reaches: five
+earlier versions of commits that were later replaced, and the two halves
+of a stash from 2026-12-05. They were read too, and compared with the
+key in `.env` and with every address and hash that is in the private
+notebook and not in the branch, 122 values in all. None is in them, and
+their trees name no file that must not be committed. They do hold earlier
+versions of this notebook, with the same test-network links.
+
+So: push the branch, and never hand anyone the folder.
+
+**What this notebook holds that today's rule would keep out**
+
+The rule the later steps were written under is stricter than the one the
+first steps were: no wallet address, transaction hash, nonce, block number,
+payment id or clock time of a live run in this file. The entries from
+2026-12-05 and the morning of 2026-12-06 were written before it and hold
+the test wallet's address (three times), the throwaway recipient (four), 9
+links to test-network transactions, sellers' addresses, and some clock
+times. Nothing in them leads to a wallet with real funds or to a person, as
+far as the comparison above can show.
+
+Whether to take them out is the owner's to decide, and there are two
+different things that could be meant. Editing the entries takes them out of
+the file and leaves them in the history. Taking them out of the history
+means rewriting it. Neither was done.
+
+**What would ship**
+
+`npm pack --dry-run` in each package, before this task:
+
+| Package | Files | Besides the source |
+|---|---|---|
+| `@withanchor/core` | 19 | 6 test files |
+| `@withanchor/x402` | 15 | 7 test files and a fixture |
+| `@withanchor/signer` | 17 | 4 test files |
+| `@withanchor/mcp` | 19 | 7 test files |
+| `@withanchor/fetch` | 3 | 1 test file |
+| `@withanchor/cli` | 15 | 6 test files |
+| the root | 124 | Everything: this notebook, the benchmark, the examples, every package again, and four files git does not track |
+
+The last line is the one that mattered. The root folder holds files that
+are kept out of git by git's own exclude file, which is not `.gitignore`.
+npm reads `.gitignore` and does not read that file, so a tarball of the
+root would have held what the repository never has. The root is private
+and is not what would be published, but `npm pack` does not ask.
+
+Now each `package.json` has a `files` list, and the root has one too:
+
+| Package | Files | Every file that would ship |
+|---|---|---|
+| `@withanchor/core` | 13 | `package.json`, `src/adapters/mock.ts`, `src/amount.ts`, `src/caps.ts`, `src/check.ts`, `src/engine.ts`, `src/index.ts`, `src/ledger.ts`, `src/network.ts`, `src/policy.ts`, `src/policyfile.ts`, `src/provider.ts`, `src/state.ts` |
+| `@withanchor/x402` | 8 | `package.json`, `src/chain.ts`, `src/find.ts`, `src/index.ts`, `src/networks.ts`, `src/text.ts`, `src/x402.ts`, `test/fakes.ts` |
+| `@withanchor/signer` | 13 | `package.json`, `src/client.ts`, `src/commands.ts`, `src/decide.ts`, `src/fingerprint.ts`, `src/http.ts`, `src/index.ts`, `src/journal.ts`, `src/keystore.ts`, `src/main.ts`, `src/prompt.ts`, `src/seal.ts`, `src/signer.ts` |
+| `@withanchor/mcp` | 12 | `package.json`, `src/config.ts`, `src/index.ts`, `src/ledgers.ts`, `src/main.ts`, `src/registry.ts`, `src/responses.ts`, `src/serve.ts`, `src/service.ts`, `src/signer.ts`, `src/stdio.ts`, `src/tools.ts` |
+| `@withanchor/fetch` | 2 | `package.json`, `src/index.ts` |
+| `@withanchor/cli` | 9 | `package.json`, `src/cli.ts`, `src/fetch.ts`, `src/index.ts`, `src/init.ts`, `src/ledger.ts`, `src/main.ts`, `src/policy.ts`, `src/signer-process.ts` |
+| the root, `anchor` | 3 | `README.md`, `SECURITY.md`, `package.json` |
+
+`test/fakes.ts` ships with `@withanchor/x402` because the package exports
+it as `@withanchor/x402/testing`, and the other packages' tests use it.
+
+Also added to each package: `keywords`. Not added: `repository`, `homepage`
+and `bugs`. They would name an organisation that is not registered, and an
+address that is not ours yet should not be written down as ours.
+
+**What stands between this and a release**
+
+None of these was fixed here. Each is a decision or a piece of work of its
+own.
+
+1. **The packages cannot run once installed.** They are TypeScript source,
+   run by Node's type stripping, and Node does not strip types for files
+   under `node_modules`. Tried in an empty folder with one typed file
+   installed as a package: `ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`.
+   Inside this repository it works because the packages are linked from
+   `packages/`, not copied. A release needs a build to JavaScript with type
+   declarations, and `exports` and `bin` pointed at what it makes. There is
+   none.
+2. **The licence**, above.
+3. **The names.** The scope and the organisation are not registered and
+   the name is not cleared. The unscoped name `anchor` on npm is someone
+   else's package, which is why the README says to run `npx anchor` only
+   inside the clone. And the command this installs is called `anchor`,
+   which is also the name of another project's command-line tool; the two
+   cannot be installed side by side under that name.
+4. **`@withanchor/x402/testing` imports what the package does not
+   declare**: the official x402 seller packages and Express, which are dev
+   dependencies of the root. Installed alone, that export would not load.
+5. **`@withanchor/mcp` declares `viem` and no longer imports it.** The
+   server has held no key since step 6.3. Its tests still use it.
+6. **No package has a README or a licence file of its own.** npm puts
+   those in a tarball from the package's folder, and the folders have
+   neither.
+7. **`SECURITY.md` names no contact.** It says so, and says what to do if
+   it is read in public like that. A channel has to be chosen before the
+   repository is public.
+8. **The packages depend on each other at exactly `0.0.1`.** Right for
+   now, and something a first release has to choose again.
+9. **The notebook**, above.
+10. **Line endings.** The file behind the `anchor` command starts with the
+    line that says to run it with Node. Git holds it with LF endings. A
+    fresh checkout on Windows with git's default setting, and `git archive`
+    there, give CRLF, and a tarball packed from that would carry a first
+    line that does not work on Linux or macOS. Pack from a checkout with LF
+    endings, or add a `.gitattributes` that says so. Not added here: it
+    changes how every checkout of the repository behaves.
+
+**The README**
+
+"Names and publishing" now says what stands in the way besides the name:
+the licence, the build, the command's name and the missing contact, and
+that a test holds what would ship.
+
+**`SECURITY.md`**
+
+New. It says this is an unaudited prototype and what the hard caps are;
+what we want to hear about, as the seven things that must stay true; what
+is already known and written under "Limits" in the README; that the
+reporting channel is not set up; and never to send a key, a passphrase, a
+keystore, an env file or a real-funds ledger in a report.
+
+**Tests**
+
+Four new ones in `packages/cli/test/release.test.ts`, written first. Three
+failed before the lists were added.
+
+| Test | What is checked |
+|---|---|
+| Private | The root and all six packages are marked private. Each has the root's version and depends on its neighbours at exactly that version. A seventh package fails the test until it is looked at |
+| What each package names | `files` is `src`, and for x402 the fakes as well. Everything a package exports or installs as a command is inside that list and exists. The command's file says how to run it |
+| What npm would pack from each | Asked of npm itself. Only `package.json`, the source and the one allowed file; every file under `src` is there; no env file, ledger, notebook, keystore or sealed key by name |
+| What npm would pack from the root | Three files, whatever else is in the folder |
+
+**What surprised**
+
+- The root. Nobody packs a workspace root, so nobody had asked what it
+  would hold.
+- Type stripping stops at `node_modules`. Everything in this repository
+  runs as TypeScript, and none of it would run installed.
+- The new test failed on the clean copy and passed in the working folder.
+  It asked for the command's first line to end in LF. The copy is made with
+  `git archive`, which on this machine gives CRLF, as a fresh checkout
+  would. The test now takes either, and the difference became finding 10.
+  A run in the working folder alone would have missed it.
+- The first version of the "never" pattern refused `src/journal.ts`: it
+  matched any name with "journal" in it. It now matches data files and not
+  source.
+
+**Mutations**
+
+Each line is one thing taken out of a copy of the package files, and whether the test noticed.
+
+| Defence removed | Caught | Tests that failed |
+|---|---|---|
+| A package is no longer marked private | yes | 1 of 4 |
+| The root is no longer marked private | yes | 1 of 4 |
+| A package has no list of what it ships, so its tests ship | yes | 2 of 4 |
+| A package lists its tests to ship | yes | 2 of 4 |
+| A package exports a file it does not ship | yes | 1 of 4 |
+| The root has no list, so the notebook and everything beside it would be packed | yes | 2 of 4 |
+| One package depends on a range of another, not on the version beside it | yes | 1 of 4 |
+
+Full suite on a clean copy of the commit: 447 tests, 442 pass, 0 fail, 5 skipped. Typecheck clean.
+
+**Not done**
+
+- Nothing was published, pushed or registered. `private` is on every
+  package. No history was rewritten.
+- The licence was not chosen, and no `LICENSE` file was added.
+- Whether the scope is free on npm was not looked up. That would be a
+  request to a service outside, about a name that is not public yet.
+- `.env.mainnet`, `.env.first-run` and the real-funds ledger were not
+  opened, so nothing in them was compared with the history by value.
+- None of the ten things above was fixed.
+
+Not opened or used in this task: `.env.mainnet`, `.env.first-run`, any
+ledger, any network. `.env` was read by the scan script to compare its
+values with the history; no value was printed.

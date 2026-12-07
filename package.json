@@ -6,6 +6,7 @@
   "description": "Anchor: open-source payments engine. Signed spending rules, durable intent, recovery without duplicate payments.",
   "engines": { "node": ">=22.18" },
   "workspaces": ["packages/*"],
+  "files": ["README.md", "SECURITY.md"],
   "scripts": {
     "test": "node --test packages/*/test/*.test.ts bench/test/*.test.ts",
     "typecheck": "tsc",

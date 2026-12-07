@@ -5,6 +5,8 @@
   "type": "module",
   "description": "Anchor core: transaction state machine, operational ledger, signed spending policies and the payment engine.",
   "license": "Apache-2.0",
+  "keywords": ["payments", "x402", "idempotency", "recovery", "agents", "ledger", "state-machine", "spending-policy"],
   "engines": { "node": ">=22.18" },
+  "files": ["src"],
   "exports": { ".": "./src/index.ts" }
 }

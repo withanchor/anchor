@@ -5,7 +5,9 @@
   "type": "module",
   "description": "Anchor command line: set up a test wallet, sign and inspect spending rules, start the signer, and check a ledger file.",
   "license": "Apache-2.0",
+  "keywords": ["payments", "x402", "idempotency", "recovery", "agents", "cli", "usdc"],
   "engines": { "node": ">=22.18" },
+  "files": ["src"],
   "exports": { ".": "./src/index.ts" },
   "bin": { "anchor": "./src/main.ts" },
   "dependencies": {

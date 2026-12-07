@@ -5,7 +5,9 @@
   "type": "module",
   "description": "Anchor for plain code: fetch a paid URL under a signed spending rule, without an MCP client.",
   "license": "Apache-2.0",
+  "keywords": ["payments", "x402", "idempotency", "recovery", "agents", "fetch", "usdc"],
   "engines": { "node": ">=22.18" },
+  "files": ["src"],
   "exports": { ".": "./src/index.ts" },
   "dependencies": {
     "@withanchor/core": "0.0.1",
