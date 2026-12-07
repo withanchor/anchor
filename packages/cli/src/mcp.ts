@@ -1,0 +1,372 @@
+/**
+ * `withanchor mcp`: the payment server, for an agent tool to start.
+ *
+ *   withanchor mcp [--env <settings file>]
+ *   withanchor mcp install <tool> [--env <settings file>] [--print] [--local] [--file <config file>]
+ *
+ * `mcp` starts the payment server on standard input and output, with the
+ * settings `withanchor init` wrote. It works in the folder that file is in,
+ * whatever folder the agent tool started it in, so that the ledger and the
+ * paid responses land in the project and not wherever the tool happens to
+ * run. Nothing is written to standard output but the protocol.
+ *
+ * `mcp install` adds the server to an agent tool's configuration: one entry,
+ * named `anchor`, that runs `withanchor mcp --env <the settings file>`. The
+ * entry holds a command and a path, and no setting: the settings stay in
+ * their own file, so no key, passphrase or token can reach the tool's
+ * configuration through it. An entry that is already there and differs is
+ * replaced only when the person at the terminal says so; `--print` shows
+ * the change and makes none.
+ *
+ * Where each tool keeps its configuration, and in what form, is from each
+ * tool's own documentation, read on the date in `CONFIG_FORMATS_READ`. These
+ * formats change: docs/agents/ says, for each tool, whether a real session
+ * has been seen to use the entry.
+ */
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, isAbsolute, posix, resolve, win32 } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseEnv } from 'node:util';
+import { cliVersion } from './version.ts';
+import type { PolicyIo } from './policy.ts';
+
+export interface McpIo extends PolicyIo {
+  /** The folder the command was run in. */
+  cwd: string;
+  /** The operating system the paths are for. Default: this one. */
+  platform?: string;
+  /**
+   * Start the payment server with these settings, working in this folder,
+   * and resolve when it stops. The real one serves on this process's
+   * standard input and output.
+   */
+  serveMcp?: (env: Record<string, string | undefined>, folder: string) => Promise<number>;
+}
+
+/** When the configuration formats below were read from each tool's documentation. */
+export const CONFIG_FORMATS_READ = '2026-12-07';
+
+/** The name the server is given in every tool's configuration. */
+export const SERVER_NAME = 'anchor';
+
+type Format = 'mcpServers' | 'opencode' | 'codex-toml';
+
+export interface AgentTool {
+  /** What is typed after `mcp install`. */
+  id: string;
+  /** The tool's name, as its makers write it. */
+  title: string;
+  format: Format;
+  /** Fields the tool's documentation asks for besides the command and its arguments. */
+  extra?: Record<string, unknown>;
+  /** Where the configuration file is. `project` is the folder the command is run in. */
+  file: (where: { home: string; project: string; env: Record<string, string | undefined>; path: typeof posix }) => string;
+  /** Whether the file belongs to the project (`project`) or to the person, for every project (`user`). */
+  scope: 'project' | 'user';
+}
+
+export const AGENT_TOOLS: readonly AgentTool[] = [
+  {
+    id: 'codex',
+    title: 'OpenAI Codex CLI (and the ChatGPT desktop app, which reads the same file)',
+    format: 'codex-toml',
+    scope: 'user',
+    file: ({ home, env, path }) => path.join(env.CODEX_HOME || path.join(home, '.codex'), 'config.toml'),
+  },
+  {
+    id: 'cursor',
+    title: 'Cursor',
+    format: 'mcpServers',
+    extra: { type: 'stdio' },
+    scope: 'project',
+    file: ({ project, path }) => path.join(project, '.cursor', 'mcp.json'),
+  },
+  {
+    id: 'vscode',
+    title: 'VS Code with GitHub Copilot agent mode',
+    format: 'mcpServers',
+    extra: { type: 'stdio', tools: ['*'] },
+    scope: 'user',
+    file: ({ home, env, path }) => path.join(env.COPILOT_HOME || path.join(home, '.copilot'), 'mcp-config.json'),
+  },
+  {
+    id: 'windsurf',
+    title: 'Windsurf',
+    format: 'mcpServers',
+    scope: 'user',
+    file: ({ home, env, path }) =>
+      path === win32
+        ? path.join(env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'devin', 'mcp_config.json')
+        : path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'devin', 'mcp_config.json'),
+  },
+  {
+    id: 'cline',
+    title: 'Cline (command line)',
+    format: 'mcpServers',
+    extra: { disabled: false },
+    scope: 'user',
+    file: ({ home, env, path }) => env.CLINE_MCP_SETTINGS_PATH || path.join(home, '.cline', 'data', 'settings', 'cline_mcp_settings.json'),
+  },
+  {
+    id: 'gemini-cli',
+    title: 'Gemini CLI',
+    format: 'mcpServers',
+    scope: 'user',
+    file: ({ home, path }) => path.join(home, '.gemini', 'settings.json'),
+  },
+  {
+    id: 'antigravity',
+    title: 'Antigravity',
+    format: 'mcpServers',
+    scope: 'user',
+    file: ({ home, path }) => path.join(home, '.gemini', 'config', 'mcp_config.json'),
+  },
+  {
+    id: 'opencode',
+    title: 'OpenCode',
+    format: 'opencode',
+    scope: 'project',
+    file: ({ project, path }) => path.join(project, 'opencode.json'),
+  },
+];
+
+const USAGE = `usage: withanchor mcp [--env <settings file>]
+       withanchor mcp install <tool> [--env <settings file>] [--print] [--local] [--file <config file>]
+
+  mcp            start the payment server for an agent tool, on standard input and output
+  mcp install    add the payment server to an agent tool's configuration
+
+  --env     the settings file "withanchor init" wrote. Default: .env
+  --print   show what would be written, and where, and change nothing
+  --local   run this copy of the command, not the published one from npx
+  --file    the tool's configuration file, if it is not where the tool keeps it by default
+
+  tools: ${AGENT_TOOLS.map((tool) => tool.id).join(', ')}`;
+
+class Usage extends Error {}
+class Stop extends Error {}
+
+/** Run `mcp ...`. Returns the exit code. */
+export async function runMcp(args: string[], io: McpIo): Promise<number> {
+  try {
+    if (args[0] === 'install') return await install(args.slice(1), io);
+    return await start(args, io);
+  } catch (error) {
+    if (error instanceof Usage) {
+      io.err(`mcp: ${error.message}`);
+      io.err(USAGE);
+      return 2;
+    }
+    if (error instanceof Stop) {
+      io.err(`mcp: ${error.message}`);
+      return 1;
+    }
+    throw error;
+  }
+}
+
+function options(args: string[], names: { values: string[]; flags: string[] }): { positional: string[]; values: Map<string, string>; flags: Set<string> } {
+  const positional: string[] = [];
+  const values = new Map<string, string>();
+  const flags = new Set<string>();
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (!arg.startsWith('--')) {
+      positional.push(arg);
+      continue;
+    }
+    const equals = arg.indexOf('=');
+    const name = equals < 0 ? arg : arg.slice(0, equals);
+    if (names.flags.includes(name)) {
+      if (equals >= 0) throw new Usage(`${name} takes no value`);
+      flags.add(name);
+      continue;
+    }
+    if (!names.values.includes(name)) throw new Usage(`unknown option ${name.slice(0, 30)}`);
+    const value = equals < 0 ? args[++i] : arg.slice(equals + 1);
+    if (value === undefined || value === '') throw new Usage(`${name} needs a value`);
+    values.set(name, value);
+  }
+  return { positional, values, flags };
+}
+
+/** The settings file, whole, and what it holds. Refused if it is not there or holds a wallet key. */
+function settingsFile(named: string | undefined, io: McpIo): { path: string; values: Record<string, string> } {
+  const path = resolve(io.cwd, named ?? '.env');
+  if (!existsSync(path)) throw new Usage(`${path} is not there. Run "npx @withanchor/cli init" in the project first, or name the settings file with --env`);
+  const values = parseEnv(readFileSync(path, 'utf8')) as Record<string, string>;
+  // The server would refuse to start beside one anyway; an agent tool's configuration must never point at one.
+  for (const name of ['EVM_PRIVATE_KEY', 'EVM_PRIVATE_KEY_MAINNET']) {
+    if (values[name] !== undefined) throw new Stop(`${path} holds a wallet key (${name}). The payment server does not start beside one: give it a settings file of its own, as "withanchor init --env .env.server" makes`);
+  }
+  if (values.POLICY_FILE === undefined) throw new Stop(`${path} does not look like the payment server's settings: it has no POLICY_FILE. Name the file "withanchor init" wrote with --env`);
+  return { path, values };
+}
+
+async function start(args: string[], io: McpIo): Promise<number> {
+  const { positional, values } = options(args, { values: ['--env'], flags: [] });
+  if (positional.length > 0) throw new Usage(`unexpected argument ${positional[0]!.slice(0, 30)}`);
+  const settings = settingsFile(values.get('--env'), io);
+  if (!io.serveMcp) throw new Stop('the payment server cannot be started from here');
+  // As `node --env-file` gives them: the environment wins over the file.
+  const env: Record<string, string | undefined> = { ...settings.values };
+  for (const [name, value] of Object.entries(io.env)) if (value !== undefined) env[name] = value;
+  return io.serveMcp(env, dirname(settings.path));
+}
+
+/** The command and arguments an agent tool runs to start the server. */
+export function serverCommand(envFile: string, local: boolean): { command: string; args: string[] } {
+  if (!local) return { command: 'npx', args: ['-y', `@withanchor/cli@${cliVersion()}`, 'mcp', '--env', envFile] };
+  // This copy: the runtime that runs it now, and its own entry point beside this file (`main.ts` here, `main.js` once built).
+  const main = fileURLToPath(new URL(`./main${import.meta.url.endsWith('.ts') ? '.ts' : '.js'}`, import.meta.url));
+  return { command: process.execPath, args: [main, 'mcp', '--env', envFile] };
+}
+
+/** The entry for one tool, as an object, in that tool's own shape. */
+export function entryFor(tool: AgentTool, command: { command: string; args: string[] }): Record<string, unknown> {
+  if (tool.format === 'opencode') return { type: 'local', command: [command.command, ...command.args], enabled: true };
+  const extra = tool.extra ?? {};
+  const { type, ...rest } = extra as { type?: string };
+  return { ...(type === undefined ? {} : { type }), command: command.command, args: command.args, ...rest };
+}
+
+const tomlString = (value: string): string => JSON.stringify(value);
+
+/** The Codex table for the entry. Startup gets a minute: the first `npx` download can take longer than Codex's default. */
+export function codexTable(command: { command: string; args: string[] }): string {
+  return [
+    `[mcp_servers.${SERVER_NAME}]`,
+    `command = ${tomlString(command.command)}`,
+    `args = [${command.args.map(tomlString).join(', ')}]`,
+    'startup_timeout_sec = 60',
+    '',
+  ].join('\n');
+}
+
+/** The lines of the `anchor` table in a Codex file, with its sub-tables, or undefined. */
+function codexTableIn(text: string): { start: number; end: number; body: string } | undefined {
+  const lines = text.split('\n');
+  const header = new RegExp(`^\\s*\\[\\s*mcp_servers\\.(?:${SERVER_NAME}|"${SERVER_NAME}")\\s*\\]\\s*(#.*)?$`);
+  const sub = new RegExp(`^\\s*\\[\\s*mcp_servers\\.(?:${SERVER_NAME}|"${SERVER_NAME}")\\.`);
+  const start = lines.findIndex((line) => header.test(line.replace(/\r$/, '')));
+  if (start < 0) return undefined;
+  let end = start + 1;
+  while (end < lines.length && !(/^\s*\[/.test(lines[end]!) && !sub.test(lines[end]!))) end++;
+  // Blank lines at the end belong to the gap before the next table, not to this one.
+  while (end > start + 1 && lines[end - 1]!.trim() === '') end--;
+  return { start, end, body: `${lines.slice(start, end).join('\n').replace(/\r/g, '')}\n` };
+}
+
+interface Change {
+  /** The text the file would hold. */
+  after: string;
+  /** What is there now under the name, if anything, and whether it is the same. */
+  existing: 'none' | 'same' | 'different';
+  /** The entry alone, to show. */
+  shown: string;
+}
+
+/** What the file would hold with the entry in it. Refuses a file it cannot read safely. */
+export function changeFor(tool: AgentTool, before: string | undefined, command: { command: string; args: string[] }): Change {
+  if (tool.format === 'codex-toml') {
+    const table = codexTable(command);
+    const text = before ?? '';
+    const found = codexTableIn(text);
+    if (!found) return { after: `${text}${text === '' || text.endsWith('\n\n') ? '' : text.endsWith('\n') ? '\n' : '\n\n'}${table}`, existing: 'none', shown: table };
+    if (found.body === table) return { after: text, existing: 'same', shown: table };
+    const lines = text.split('\n');
+    const after = [...lines.slice(0, found.start), ...table.replace(/\n$/, '').split('\n'), ...lines.slice(found.end)].join('\n');
+    return { after, existing: 'different', shown: table };
+  }
+
+  let config: Record<string, unknown> = {};
+  if (before !== undefined && before.trim() !== '') {
+    try {
+      const parsed = JSON.parse(before) as unknown;
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('not an object');
+      config = parsed as Record<string, unknown>;
+    } catch {
+      throw new Stop('the file is not plain JSON (it may hold comments), so it is left as it is. Add the entry by hand: run this again with --print to see it');
+    }
+  }
+  const entry = entryFor(tool, command);
+  const holder = tool.format === 'opencode' ? (config.mcp ??= {}) : config;
+  if (typeof holder !== 'object' || holder === null || Array.isArray(holder)) throw new Stop('the file has an "mcp" that is not an object, so it is left as it is');
+  const key = tool.format === 'opencode' ? 'servers' : 'mcpServers';
+  const servers = ((holder as Record<string, unknown>)[key] ??= {}) as Record<string, unknown>;
+  if (typeof servers !== 'object' || servers === null || Array.isArray(servers)) throw new Stop(`the file has a "${key}" that is not an object, so it is left as it is`);
+  const was = servers[SERVER_NAME];
+  const existing = was === undefined ? 'none' : JSON.stringify(was) === JSON.stringify(entry) ? 'same' : 'different';
+  servers[SERVER_NAME] = entry;
+  const wrapper = tool.format === 'opencode' ? { mcp: { servers: { [SERVER_NAME]: entry } } } : { mcpServers: { [SERVER_NAME]: entry } };
+  return {
+    after: existing === 'same' && before !== undefined ? before : `${JSON.stringify(config, null, 2)}\n`,
+    existing,
+    shown: `${JSON.stringify(wrapper, null, 2)}\n`,
+  };
+}
+
+async function install(args: string[], io: McpIo): Promise<number> {
+  const { positional, values, flags } = options(args, { values: ['--env', '--file'], flags: ['--print', '--local'] });
+  if (positional.length === 0) throw new Usage('name the agent tool');
+  if (positional.length > 1) throw new Usage(`one tool at a time, got ${positional.length}`);
+  const tool = AGENT_TOOLS.find((candidate) => candidate.id === positional[0]);
+  if (!tool) throw new Usage(`unknown tool ${positional[0]!.slice(0, 30)}`);
+
+  const settings = settingsFile(values.get('--env'), io);
+  const platform = io.platform ?? process.platform;
+  const path = platform === 'win32' ? win32 : posix;
+  const home = io.env.HOME || io.env.USERPROFILE || homedir();
+  const named = values.get('--file');
+  const file = named ? (isAbsolute(named) ? named : resolve(io.cwd, named)) : tool.file({ home, project: resolve(io.cwd), env: io.env, path });
+  const command = serverCommand(settings.path, flags.has('--local'));
+  const before = existsSync(file) ? readFileSync(file, 'utf8') : undefined;
+
+  let change: Change;
+  try {
+    change = changeFor(tool, before, command);
+  } catch (error) {
+    if (error instanceof Stop) throw new Stop(`${file}: ${error.message}`);
+    throw error;
+  }
+
+  if (flags.has('--print')) {
+    io.out(`${tool.title}: ${tool.scope === 'project' ? 'this project\'s' : 'your'} configuration, ${file}`);
+    io.out(change.existing === 'none' ? 'would add:' : change.existing === 'same' ? 'already holds, and would leave as it is:' : `would replace the "${SERVER_NAME}" entry there with:`);
+    io.out('');
+    io.out(change.shown.replace(/\n$/, ''));
+    io.out('');
+    io.out('Nothing was written.');
+    return 0;
+  }
+
+  if (change.existing === 'same') {
+    io.out(`${file}`);
+    io.out(`  already has this "${SERVER_NAME}" entry, left as it is`);
+    return 0;
+  }
+  if (change.existing === 'different') {
+    if (!io.terminal || !io.line) {
+      throw new Stop(`${file} already has an entry named "${SERVER_NAME}", and it is not this one. It is left as it is. Run this at a terminal to be asked, or with --print to see the entry and add it by hand`);
+    }
+    io.out(`${file} already has an entry named "${SERVER_NAME}". It would become:`);
+    io.out('');
+    io.out(change.shown.replace(/\n$/, ''));
+    const answer = await io.line('Type "replace" to replace it: ');
+    if (answer.trim() !== 'replace') {
+      io.out('Left as it is.');
+      return 1;
+    }
+  }
+
+  mkdirSync(dirname(file), { recursive: true });
+  // Written whole and then moved into place, so that a tool reading it never sees half a file.
+  const temporary = `${file}.anchor-${process.pid}.tmp`;
+  writeFileSync(temporary, change.after);
+  renameSync(temporary, file);
+  io.out(file);
+  io.out(`  ${change.existing === 'none' ? 'added' : 'replaced'} the "${SERVER_NAME}" entry: ${[command.command, ...command.args].join(' ')}`);
+  io.out(`  Restart ${tool.title.split(' (')[0]} and check that it lists the tools quote, pay and read. docs/agents/${tool.id}.md says how.`);
+  return 0;
+}

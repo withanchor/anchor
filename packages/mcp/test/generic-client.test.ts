@@ -25,7 +25,7 @@ import { after, before, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { runCli, type CliIo } from '@withanchor/cli';
+import { cliVersion, runCli, type CliIo } from '@withanchor/cli';
 import { Ledger } from '@withanchor/core';
 import { JOURNAL_FILE, runSigner, stateDir } from '@withanchor/signer';
 import { networkNamed } from '@withanchor/x402';
@@ -35,6 +35,7 @@ import { toolDefinitions, type PaymentService } from '../src/index.ts';
 const REPO = join(import.meta.dirname, '..', '..', '..');
 const DOCS = readFileSync(join(REPO, 'docs', 'mcp-clients.md'), 'utf8');
 const EXAMPLE = join(REPO, 'examples', 'mcp-client.ts');
+const CLI_MAIN = join(REPO, 'packages', 'cli', 'src', 'main.ts');
 
 const RULE_PASSPHRASE = 'made up for the rule key in this test';
 const WALLET_PASSPHRASE = 'made up for the wallet in this test';
@@ -71,6 +72,7 @@ before(async () => {
     { path: '/report', price: '$0.01', payTo: seller, body: { report: 'the answer is 42' } },
     { path: '/another-report', price: '$0.01', payTo: seller, body: { report: 'the answer is 42' } },
     { path: '/a-third-report', price: '$0.01', payTo: seller, body: { report: 'the answer is 42' } },
+    { path: '/a-fourth-report', price: '$0.01', payTo: seller, body: { report: 'the answer is 42' } },
     { path: '/pays-a-stranger', price: '$0.01', payTo: stranger, body: {} },
   ]);
 
@@ -138,12 +140,12 @@ function blocks(language: string): string[] {
 /** The two paths the docs leave for the reader to fill in. */
 const filled = (text: string) => text.replaceAll('/path/to/project', project.replaceAll('\\', '/')).replaceAll('/path/to/anchor', REPO.replaceAll('\\', '/'));
 
-type Started = { command: string; args: string[] };
+type Started = { command: string; args: string[]; cwd?: string };
 
 /** Connect the official client to a server started with this command. */
-async function connect({ command, args }: Started, name = 'generic-client') {
+async function connect({ command, args, cwd }: Started, name = 'generic-client') {
   // `node` in the docs is this runtime here.
-  const transport = new StdioClientTransport({ command: command === 'node' ? process.execPath : command, args, stderr: 'pipe' });
+  const transport = new StdioClientTransport({ command: command === 'node' ? process.execPath : command, args, stderr: 'pipe', ...(cwd === undefined ? {} : { cwd }) });
   let log = '';
   transport.stderr!.on('data', (chunk) => (log += chunk));
   const client = new Client({ name, version: '1.2.3' });
@@ -229,6 +231,16 @@ test('started from the command line in the docs, the same', async () => {
   assert.equal(bare, lines[0]!.split(' -- ')[1]!.trim());
 });
 
+test('started by the command line tool, as "mcp install" writes it, from another folder: the same, and its files land in the project', async () => {
+  const shown = blocks('').map((block) => block.trim()).find((block) => block.includes(' mcp --env '));
+  assert.equal(shown, `npx -y @withanchor/cli@${cliVersion()} mcp --env /path/to/project/.env`, 'the docs show the published command, at this version');
+  // Before it is published, this repository's own copy of that command.
+  const elsewhere = mkdtempSync(join(tmpdir(), 'generic-elsewhere-'));
+  await listQuotePay({ command: process.execPath, args: [CLI_MAIN, 'mcp', '--env', envFile], cwd: elsewhere }, '/a-fourth-report');
+  assert.deepEqual(readdirSync(elsewhere), [], 'the server wrote in the folder it was started in, not the project');
+  assert.ok(readdirSync(join(project, '.anchor', 'responses')).length > 0, 'the paid responses are kept in the project');
+});
+
 test('the code block in the docs is the example client, and the example client runs', async () => {
   const source = readFileSync(EXAMPLE, 'utf8').replace(/\r\n/g, '\n');
   const code = source.slice(source.indexOf('*/\n') + 3);
@@ -303,10 +315,10 @@ test('what those clients paid is in the project\'s ledger, and the settings file
   const ledger = new Ledger(join(project, 'anchor.ledger.jsonl'), networkNamed('base-sepolia'));
   const states = ledger.all().map((payment) => payment.state);
   ledger.close();
-  // Three payments went through: the JSON block, the command line and the example. Two were refused.
-  assert.equal(states.filter((state) => state === 'submitted' || state === 'completed').length, 3, states.join(' '));
-  assert.equal(states.filter((state) => state === 'rejected').length, 2, states.join(' '));
-  assert.equal(chain.transfers, 3);
-  assert.equal(counted(), 3);
+  // Four payments went through: the JSON block, the command line, the command line tool and the example. Three were refused.
+  assert.equal(states.filter((state) => state === 'submitted' || state === 'completed').length, 4, states.join(' '));
+  assert.equal(states.filter((state) => state === 'rejected').length, 3, states.join(' '));
+  assert.equal(chain.transfers, 4);
+  assert.equal(counted(), 4);
   assert.doesNotMatch(readFileSync(envFile, 'utf8'), /^[^#\n]*PRIVATE_KEY|[0-9a-fA-F]{64}/m);
 });

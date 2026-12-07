@@ -889,8 +889,8 @@ what it would have been.
 The server holds the signed rule and no key. The wallet key is held by a
 separate signer (see "How the signer works"), and the server asks it for each
 signature. The server does not hold the signing key either, has no tool that
-shows, creates, changes or widens a rule, and refuses any input beyond the
-two above. It refuses to start if the rule is expired, edited, signed by
+shows, creates, changes or widens a rule, and refuses any input beyond what
+the table above lists. It refuses to start if the rule is expired, edited, signed by
 another key, older than a version already used, if it is told where the
 signing key is, or if there is a wallet key in its environment. On start it
 asks the chain about every payment an earlier run left open, and only then
@@ -943,6 +943,45 @@ configured from its command line, and a whole generic client in code
 or one model, and a test starts it from each of those and pays. Standard
 output carries the protocol only; the server's log goes to standard error and
 never contains a key.
+
+### Agent tools
+
+Every agent tool that starts a local MCP server is given the same entry: a
+command that starts the server with the project's settings file, and no
+setting, key or passphrase. One command writes it into a tool's own
+configuration, never replacing an `anchor` entry that differs unless you
+type `replace`:
+
+```bash
+npx @withanchor/cli mcp install <tool> --print   # shows the change, makes none
+npx @withanchor/cli mcp install <tool>           # makes it
+```
+
+The entry runs `npx -y @withanchor/cli@0.1.0 mcp --env <settings file>`,
+which works in the folder of the settings file whatever folder the tool
+starts it in. Each tool has a page in `docs/agents/`: the entry, where the
+file is on Windows, macOS and Linux, how to see the tools, and a test
+payment to ask for.
+
+| Tool | Page | `mcp install` | Status |
+|---|---|---|---|
+| OpenAI Codex CLI | [codex.md](docs/agents/codex.md) | `codex` | documented |
+| ChatGPT desktop app | [chatgpt-desktop.md](docs/agents/chatgpt-desktop.md) | `codex` | documented |
+| Cursor | [cursor.md](docs/agents/cursor.md) | `cursor` | documented |
+| VS Code with GitHub Copilot agent mode | [vscode.md](docs/agents/vscode.md) | `vscode` | documented |
+| Windsurf | [windsurf.md](docs/agents/windsurf.md) | `windsurf` | documented |
+| Cline | [cline.md](docs/agents/cline.md) | `cline` | documented |
+| Gemini CLI | [gemini-cli.md](docs/agents/gemini-cli.md) | `gemini-cli` | documented |
+| Antigravity | [antigravity.md](docs/agents/antigravity.md) | `antigravity` | documented |
+| OpenCode | [opencode.md](docs/agents/opencode.md) | `opencode` | documented |
+| OpenAI Agents SDK | [openai-agents.md](docs/agents/openai-agents.md) | in code | documented |
+| Vercel AI SDK | [vercel-ai-sdk.md](docs/agents/vercel-ai-sdk.md) | in code | documented |
+| LangChain and LangGraph | [langchain.md](docs/agents/langchain.md) | in code | documented |
+
+"Verified" means a real session in that tool listed the tools and made a
+test-network payment, recorded in `docs/evidence/agents.json`; a test fails
+if a tool is called verified without it. "Documented" means written from the
+tool's documentation and not yet run. No tool is verified yet.
 
 The protocol layer is written out in `packages/mcp/src/stdio.ts` and is not
 taken from an SDK, so the server depends only on the engine, the adapter, the

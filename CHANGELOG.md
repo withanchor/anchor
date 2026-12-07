@@ -37,9 +37,14 @@ License 2.0: `@withanchor/core`, `@withanchor/x402`, `@withanchor/signer`,
   funds is refused unless it is proven by a recorded payment through the
   signer, or `ALLOW_UNTESTED_NETWORKS=1` is set.
 - **An MCP server** with three tools, `quote`, `pay` and `read` (a large
-  paid response, back in pieces), for any agent that speaks MCP, and **a fetch wrapper** for plain code.
+  paid response, back in pieces), for any agent that speaks MCP, and **a
+  fetch wrapper** for plain code.
 - **The `withanchor` command**: `init`, `policy create`, `signer`, `fetch`,
-  `approve` and `ledger check`, run as `npx @withanchor/cli <command>`.
+  `approve`, `ledger check`, and `mcp`, which starts the MCP server for an
+  agent tool, and `mcp install <tool>` adds it to an agent tool's
+  configuration. Run as `npx @withanchor/cli <command>`.
+- **Agent tool pages** in `docs/agents/`, each marked documented or
+  verified. None is verified yet.
 
 ### Known limits
 

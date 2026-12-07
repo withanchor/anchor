@@ -20,6 +20,19 @@ node --env-file=/path/to/project/.env /path/to/anchor/packages/mcp/src/main.ts
 Use whole paths for both. A client starts the server in a folder of its own
 choosing.
 
+Once the packages are published, the same server is started by the command
+line tool, which needs no copy of this repository:
+
+```
+npx -y @withanchor/cli@0.1.0 mcp --env /path/to/project/.env
+```
+
+It works in the folder the settings file is in, whatever folder the client
+starts it in, so the ledger and the paid responses stay in the project.
+`npx @withanchor/cli mcp install <tool>` writes this entry into one agent
+tool's configuration, and `--print` shows it without writing it:
+[docs/agents/](agents/README.md) has one page for each tool.
+
 Before the server can pay, three things are done by a person at a terminal,
 and none of them by the client: `npx @withanchor/cli init`,
 `npx @withanchor/cli policy create ...`, and `npx @withanchor/cli signer`,

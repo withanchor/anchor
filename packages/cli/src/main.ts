@@ -10,6 +10,8 @@
  *   withanchor fetch http://localhost:4021/report --max 0.01
  *   withanchor approve <payment id>
  *   withanchor ledger check demo.ledger.jsonl
+ *   withanchor mcp --env /path/to/project/.env
+ *   withanchor mcp install cursor
  *
  * The command is `withanchor`, the one `bin` of `@withanchor/cli`, so that
  * `npx @withanchor/cli <command>` runs it without installing it. Not `anchor`:
@@ -32,6 +34,13 @@ try {
     env: process.env,
     cwd: process.cwd(),
     signer: runSignerProcess,
+    // The payment server holds no key, so it runs in this process. It is loaded only when asked for.
+    serveMcp: async (env, folder) => {
+      process.chdir(folder);
+      const { serve, HOME } = await import('@withanchor/mcp');
+      await serve({ env, home: HOME });
+      return Number(process.exitCode ?? 0);
+    },
   });
 } catch (error) {
   // Ctrl-C at a prompt. Anything else is the command's own to report.

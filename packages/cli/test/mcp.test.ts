@@ -1,0 +1,290 @@
+/**
+ * `withanchor mcp` and `withanchor mcp install <tool>`.
+ *
+ * Every tool's entry is checked against the shape its documentation gives
+ * (see docs/agents/), written into a folder made for the test. Nothing here
+ * touches a real agent tool's configuration: the home folder is a made-up
+ * one, and project files go in a made-up project.
+ */
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { AGENT_TOOLS, CLI_USAGE, cliVersion, runCli, type CliIo } from '@withanchor/cli';
+
+const SETTINGS = [
+  'ANCHOR_NETWORK=base-sepolia',
+  'POLICY_FILE=/somewhere/.anchor/policy.json',
+  'POLICY_PUBLIC_KEY_FILE=/somewhere/.anchor/public-key.pem',
+  'LEDGER_PATH=/somewhere/anchor.ledger.jsonl',
+  // Not a setting the server has, but the sort of value that must never be copied into a tool's configuration.
+  'SOMETHING_PRIVATE=do-not-copy-this-value',
+  '',
+].join('\n');
+
+function world(options: { terminal?: boolean; answer?: string; platform?: string } = {}) {
+  const home = mkdtempSync(join(tmpdir(), 'mcp-install-home-'));
+  const project = mkdtempSync(join(tmpdir(), 'mcp-install-project-'));
+  const envFile = join(project, '.env');
+  writeFileSync(envFile, SETTINGS);
+  const out: string[] = [];
+  const err: string[] = [];
+  const asked: string[] = [];
+  const served: Array<{ env: Record<string, string | undefined>; folder: string }> = [];
+  const io: CliIo = {
+    out: (line) => out.push(line),
+    err: (line) => err.push(line),
+    terminal: options.terminal ?? false,
+    secret: async () => assert.fail('no passphrase is asked for'),
+    line: async (question) => {
+      asked.push(question);
+      return options.answer ?? '';
+    },
+    env: { HOME: home, USERPROFILE: home, APPDATA: join(home, 'AppData', 'Roaming') },
+    cwd: project,
+    platform: options.platform ?? process.platform,
+    signer: async () => assert.fail('the signer is not started'),
+    serveMcp: async (env, folder) => {
+      served.push({ env, folder });
+      return 0;
+    },
+  };
+  return { home, project, envFile, io, out, err, asked, served };
+}
+
+const run = (args: string[], io: CliIo) => runCli(args, io);
+const npx = () => ({ command: 'npx', args: ['-y', `@withanchor/cli@${cliVersion()}`, 'mcp', '--env'] });
+
+/** Where each tool keeps its file, under the made-up home or project, on this platform. */
+function expectedFile(id: string, w: ReturnType<typeof world>): string {
+  const files: Record<string, string> = {
+    codex: join(w.home, '.codex', 'config.toml'),
+    cursor: join(w.project, '.cursor', 'mcp.json'),
+    vscode: join(w.home, '.copilot', 'mcp-config.json'),
+    windsurf: process.platform === 'win32' ? join(w.home, 'AppData', 'Roaming', 'devin', 'mcp_config.json') : join(w.home, '.config', 'devin', 'mcp_config.json'),
+    cline: join(w.home, '.cline', 'data', 'settings', 'cline_mcp_settings.json'),
+    'gemini-cli': join(w.home, '.gemini', 'settings.json'),
+    antigravity: join(w.home, '.gemini', 'config', 'mcp_config.json'),
+    opencode: join(w.project, 'opencode.json'),
+  };
+  return files[id]!;
+}
+
+/** The entry as each tool's documentation shapes it. */
+function expectedEntry(id: string, envFile: string): unknown {
+  const { command, args } = npx();
+  const base = { command, args: [...args, envFile] };
+  if (id === 'cursor') return { type: 'stdio', ...base };
+  if (id === 'vscode') return { type: 'stdio', ...base, tools: ['*'] };
+  if (id === 'cline') return { ...base, disabled: false };
+  if (id === 'opencode') return { type: 'local', command: [command, ...args, envFile], enabled: true };
+  return base;
+}
+
+test('the usage names the command, and every tool is listed', async () => {
+  assert.match(CLI_USAGE, /^  mcp install <tool>/m);
+  const w = world();
+  assert.equal(await run(['mcp', 'install'], w.io), 2);
+  const said = w.err.join('\n');
+  assert.match(said, /name the agent tool/);
+  for (const tool of AGENT_TOOLS) assert.ok(said.includes(tool.id), tool.id);
+  assert.equal(await run(['mcp', 'install', 'not-a-tool'], w.io), 2);
+  assert.match(w.err.join('\n'), /unknown tool not-a-tool/);
+});
+
+test('--print shows each tool its own entry, where the tool keeps it, and writes nothing', async () => {
+  for (const tool of AGENT_TOOLS) {
+    const w = world();
+    assert.equal(await run(['mcp', 'install', tool.id, '--print'], w.io), 0, w.err.join('\n'));
+    const said = w.out.join('\n');
+    const file = expectedFile(tool.id, w);
+    assert.ok(said.includes(file), `${tool.id}: ${said}`);
+    assert.match(said, /Nothing was written\.$/);
+    assert.equal(existsSync(file), false, `${tool.id} wrote ${file}`);
+
+    const shown = said.slice(said.indexOf('\n\n') + 2, said.lastIndexOf('\n\n'));
+    if (tool.id === 'codex') {
+      assert.equal(
+        shown,
+        [
+          '[mcp_servers.anchor]',
+          `command = "npx"`,
+          `args = [${[...npx().args, w.envFile].map((arg) => JSON.stringify(arg)).join(', ')}]`,
+          'startup_timeout_sec = 60',
+        ].join('\n'),
+      );
+    } else if (tool.id === 'opencode') {
+      assert.deepEqual(JSON.parse(shown), { mcp: { servers: { anchor: expectedEntry(tool.id, w.envFile) } } });
+    } else {
+      assert.deepEqual(JSON.parse(shown), { mcpServers: { anchor: expectedEntry(tool.id, w.envFile) } });
+    }
+    // A command and a path: no setting, so no key, passphrase or token, can be in it.
+    assert.doesNotMatch(shown, /do-not-copy-this-value|SOMETHING_PRIVATE|POLICY_FILE|"env"|environment/);
+  }
+});
+
+test('the paths follow the operating system named, and the tools\' own settings for where they keep files', async () => {
+  const w = world({ platform: 'linux' });
+  w.io.env = { HOME: '/home/someone', XDG_CONFIG_HOME: '/home/someone/.cfg', CODEX_HOME: '/opt/codex' };
+  assert.equal(await run(['mcp', 'install', 'windsurf', '--print'], w.io), 0, w.err.join('\n'));
+  assert.match(w.out.join('\n'), /\/home\/someone\/\.cfg\/devin\/mcp_config\.json/);
+  assert.equal(await run(['mcp', 'install', 'codex', '--print'], w.io), 0);
+  assert.match(w.out.join('\n'), /\/opt\/codex\/config\.toml/);
+
+  const windows = world({ platform: 'win32' });
+  windows.io.env = { USERPROFILE: 'C:\\Users\\someone', APPDATA: 'C:\\Users\\someone\\AppData\\Roaming' };
+  assert.equal(await run(['mcp', 'install', 'windsurf', '--print'], windows.io), 0, windows.err.join('\n'));
+  assert.ok(windows.out.join('\n').includes('C:\\Users\\someone\\AppData\\Roaming\\devin\\mcp_config.json'));
+  assert.equal(await run(['mcp', 'install', 'vscode', '--print'], windows.io), 0);
+  assert.ok(windows.out.join('\n').includes('C:\\Users\\someone\\.copilot\\mcp-config.json'));
+});
+
+test('install writes the entry beside what is there, and a second run changes nothing', async () => {
+  const w = world();
+  const file = expectedFile('cursor', w);
+  mkdirSync(join(w.project, '.cursor'), { recursive: true });
+  writeFileSync(file, JSON.stringify({ mcpServers: { other: { command: 'other-server' } }, somethingElse: true }, null, 2));
+  assert.equal(await run(['mcp', 'install', 'cursor'], w.io), 0, w.err.join('\n'));
+  const written = JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual(written, { mcpServers: { other: { command: 'other-server' }, anchor: expectedEntry('cursor', w.envFile) }, somethingElse: true });
+  assert.match(w.out.join('\n'), /added the "anchor" entry/);
+
+  const before = readFileSync(file, 'utf8');
+  assert.equal(await run(['mcp', 'install', 'cursor'], w.io), 0);
+  assert.equal(readFileSync(file, 'utf8'), before);
+  assert.match(w.out.join('\n'), /already has this "anchor" entry, left as it is/);
+
+  // A file and its folders that are not there yet are made.
+  for (const id of ['codex', 'opencode', 'antigravity']) {
+    assert.equal(await run(['mcp', 'install', id], w.io), 0, w.err.join('\n'));
+    assert.ok(existsSync(expectedFile(id, w)), id);
+  }
+  assert.deepEqual(JSON.parse(readFileSync(expectedFile('opencode', w), 'utf8')), { mcp: { servers: { anchor: expectedEntry('opencode', w.envFile) } } });
+});
+
+test('an entry of the same name that differs is never replaced without a person saying so', async () => {
+  const mine = { command: 'my-own-anchor', args: ['--whatever'] };
+  const setUp = (w: ReturnType<typeof world>) => {
+    const file = expectedFile('gemini-cli', w);
+    mkdirSync(join(w.home, '.gemini'), { recursive: true });
+    writeFileSync(file, `${JSON.stringify({ mcpServers: { anchor: mine } }, null, 2)}\n`);
+    return file;
+  };
+
+  // Nobody at a terminal: refused, and the file is as it was.
+  const alone = world();
+  const file = setUp(alone);
+  const before = readFileSync(file, 'utf8');
+  assert.equal(await run(['mcp', 'install', 'gemini-cli'], alone.io), 1);
+  assert.equal(readFileSync(file, 'utf8'), before);
+  assert.match(alone.err.join('\n'), /already has an entry named "anchor", and it is not this one\. It is left as it is/);
+  assert.deepEqual(alone.asked, []);
+
+  // A person who does not type "replace": left as it is.
+  const unsure = world({ terminal: true, answer: 'yes' });
+  const theirs = setUp(unsure);
+  assert.equal(await run(['mcp', 'install', 'gemini-cli'], unsure.io), 1);
+  assert.equal(readFileSync(theirs, 'utf8'), before);
+  assert.equal(unsure.asked.length, 1);
+
+  // A person who does.
+  const sure = world({ terminal: true, answer: 'replace' });
+  const replaced = setUp(sure);
+  assert.equal(await run(['mcp', 'install', 'gemini-cli'], sure.io), 0, sure.err.join('\n'));
+  assert.deepEqual(JSON.parse(readFileSync(replaced, 'utf8')), { mcpServers: { anchor: expectedEntry('gemini-cli', sure.envFile) } });
+
+  // --print says it would replace, and does not.
+  const shown = world();
+  const printed = setUp(shown);
+  assert.equal(await run(['mcp', 'install', 'gemini-cli', '--print'], shown.io), 0);
+  assert.match(shown.out.join('\n'), /would replace the "anchor" entry/);
+  assert.equal(readFileSync(printed, 'utf8'), before);
+});
+
+test('a Codex file keeps its other tables, and its own anchor table is replaced whole, sub-tables included', async () => {
+  const w = world({ terminal: true, answer: 'replace' });
+  const file = expectedFile('codex', w);
+  mkdirSync(join(w.home, '.codex'), { recursive: true });
+  const others = 'model = "some-model"\n\n[mcp_servers.other]\ncommand = "other"\n';
+  writeFileSync(file, `${others}\n[mcp_servers.anchor]\ncommand = "old"\n\n[mcp_servers.anchor.env]\nOLD = "1"\n\n[profiles.fast]\nx = 1\n`);
+  assert.equal(await run(['mcp', 'install', 'codex'], w.io), 0, w.err.join('\n'));
+  const text = readFileSync(file, 'utf8');
+  assert.ok(text.startsWith(others), text);
+  assert.doesNotMatch(text, /command = "old"|OLD = "1"|mcp_servers\.anchor\.env/);
+  assert.match(text, /\[mcp_servers\.anchor\]\ncommand = "npx"\nargs = \[.*\]\nstartup_timeout_sec = 60\n\n\[profiles\.fast\]\nx = 1\n$/);
+
+  // Run again: the same, so nothing is asked and nothing changes.
+  const asked = w.asked.length;
+  assert.equal(await run(['mcp', 'install', 'codex'], w.io), 0);
+  assert.equal(readFileSync(file, 'utf8'), text);
+  assert.equal(w.asked.length, asked);
+});
+
+test('a file that is not plain JSON is left as it is, and the entry is shown to add by hand', async () => {
+  const w = world();
+  const file = expectedFile('vscode', w);
+  mkdirSync(join(w.home, '.copilot'), { recursive: true });
+  const commented = '{\n  // mine\n  "mcpServers": {}\n}\n';
+  writeFileSync(file, commented);
+  assert.equal(await run(['mcp', 'install', 'vscode'], w.io), 1);
+  assert.equal(readFileSync(file, 'utf8'), commented);
+  assert.match(w.err.join('\n'), /not plain JSON .* left as it is\. Add the entry by hand: run this again with --print/);
+});
+
+test('no entry is written for settings that hold a wallet key, or for a file that is not the settings', async () => {
+  const w = world();
+  writeFileSync(w.envFile, `${SETTINGS}EVM_PRIVATE_KEY=0x${'ab'.repeat(32)}\n`);
+  assert.equal(await run(['mcp', 'install', 'cursor'], w.io), 1);
+  assert.equal(existsSync(expectedFile('cursor', w)), false);
+  const said = w.err.join('\n');
+  assert.match(said, /holds a wallet key \(EVM_PRIVATE_KEY\)/);
+  assert.doesNotMatch(said, /abab/);
+
+  const other = world();
+  writeFileSync(other.envFile, 'SOMETHING=else\n');
+  assert.equal(await run(['mcp', 'install', 'cursor'], other.io), 1);
+  assert.match(other.err.join('\n'), /no POLICY_FILE/);
+
+  const none = world();
+  assert.equal(await run(['mcp', 'install', 'cursor', '--env', 'missing.env'], none.io), 2);
+  assert.match(none.err.join('\n'), /missing\.env is not there/);
+});
+
+test('--local runs this copy of the command, by whole paths', async () => {
+  const w = world();
+  assert.equal(await run(['mcp', 'install', 'cline', '--print', '--local'], w.io), 0, w.err.join('\n'));
+  const said = w.out.join('\n');
+  const entry = JSON.parse(said.slice(said.indexOf('\n\n') + 2, said.lastIndexOf('\n\n'))).mcpServers.anchor;
+  assert.equal(entry.command, process.execPath);
+  assert.equal(entry.args[0], join(import.meta.dirname, '..', 'src', 'main.ts'));
+  assert.deepEqual(entry.args.slice(1), ['mcp', '--env', w.envFile]);
+});
+
+test('--file names the configuration file, wherever it is', async () => {
+  const w = world();
+  const file = join(w.project, 'somewhere', 'my-mcp.json');
+  assert.equal(await run(['mcp', 'install', 'cursor', '--file', 'somewhere/my-mcp.json'], w.io), 0, w.err.join('\n'));
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { mcpServers: { anchor: expectedEntry('cursor', w.envFile) } });
+});
+
+test('mcp starts the server with the settings, the environment winning, in the folder of the settings file', async () => {
+  const w = world();
+  w.io.env = { ...w.io.env, LEDGER_PATH: '/from/the/environment.ledger.jsonl' };
+  w.io.cwd = tmpdir();
+  assert.equal(await run(['mcp', '--env', w.envFile], w.io), 0, w.err.join('\n'));
+  assert.equal(w.served.length, 1);
+  assert.equal(w.served[0]!.folder, w.project);
+  assert.equal(w.served[0]!.env.POLICY_FILE, '/somewhere/.anchor/policy.json');
+  assert.equal(w.served[0]!.env.LEDGER_PATH, '/from/the/environment.ledger.jsonl');
+  // Standard output is the protocol's: nothing else is written there.
+  assert.deepEqual(w.out, []);
+
+  // Without settings it says so on standard error, and starts nothing.
+  const none = world();
+  assert.equal(await run(['mcp', '--env', 'missing.env'], none.io), 2);
+  assert.equal(none.served.length, 0);
+  assert.deepEqual(none.out, []);
+  assert.equal(await run(['mcp', 'stray'], none.io), 2);
+  assert.match(none.err.join('\n'), /unexpected argument stray/);
+});

@@ -77,5 +77,5 @@ test('nothing a reader reads, and nothing the program prints, says to run a bare
 test('a command the program or the docs tell a person to run starts with npx @withanchor/cli', () => {
   const said = READ.flatMap((path) => readFileSync(path, 'utf8').match(/\bnpx @withanchor\/\w+ \w+/g) ?? []);
   assert.ok(said.length >= 10, 'the docs show the command');
-  for (const command of said) assert.match(command, /^npx @withanchor\/cli (?:init|policy|signer|fetch|approve|ledger)$/, command);
+  for (const command of said) assert.match(command, /^npx @withanchor\/cli (?:init|policy|signer|fetch|approve|ledger|mcp|quote)$/, command);
 });
