@@ -188,7 +188,8 @@ export async function runInit(args: string[], io: InitIo): Promise<number> {
       io.out('           already there, left as it is');
     } else {
       const code = await runSigner(['init', '--dir', dir], {
-        out: io.out,
+        // The person ran init: the signer's refusals are said in init's name, on standard error like init's own.
+        out: (line) => (line.startsWith('signer: ') ? io.err(`init: ${line.slice('signer: '.length)}`) : io.out(line)),
         secret: io.secret,
         line: async () => '',
         terminal: true,

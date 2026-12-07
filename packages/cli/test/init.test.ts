@@ -122,6 +122,32 @@ test('the settings it writes start a payment server on Base Sepolia, and hold no
   assert.doesNotMatch(text, /[0-9a-fA-F]{64}/);
 });
 
+test('a passphrase refused at init is refused in init\'s name, on standard error, and nothing is made', async () => {
+  for (const [typed, said] of [
+    [['too short'], /^init: a passphrase must be at least 14 characters\. Nothing was made$/m],
+    [['one long enough passphrase', 'another long passphrase'], /^init: the two passphrases are not the same\. Nothing was made$/m],
+  ] as const) {
+    const at = place();
+    const out: string[] = [];
+    const err: string[] = [];
+    let next = 0;
+    const code = await runCli(['init'], {
+      out: (line) => out.push(line),
+      err: (line) => err.push(line),
+      terminal: true,
+      secret: async () => typed[Math.min(next++, typed.length - 1)]!,
+      env: at.env,
+      cwd: at.project,
+      signer: async () => assert.fail('init does not start the signer'),
+    });
+    assert.notEqual(code, 0);
+    assert.match(err.join('\n'), said);
+    // The person ran init: nothing it says is in another command's name.
+    assert.doesNotMatch([...out, ...err].join('\n'), /^signer:/m);
+    assert.deepEqual(snapshot(at.project, at.own), new Map(), 'nothing was made');
+  }
+});
+
 test('a second run changes nothing', async () => {
   const at = place();
   assert.equal((await run(at, ['init'])).code, 0);
