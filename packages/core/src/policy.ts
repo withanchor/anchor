@@ -5,6 +5,8 @@
  * the developer's public key, so neither the agent nor any hosted service can
  * mint or widen a policy. Before every payment the SDK checks the signature,
  * the version (no rollback to an older, looser policy) and the validity window.
+ * A signed policy with a field this version does not know is not used at all:
+ * the field may be a limit, and a limit that is ignored is a wider policy.
  *
  * Keep the signing key away from the agent: sign policies on a different
  * machine or process from the one the agent runs in.
@@ -12,6 +14,7 @@
 import { sign, verify, type KeyObject } from 'node:crypto';
 import { COUNTS_AS_SPENT } from './state.ts';
 import type { Payment, PaymentRequest } from './ledger.ts';
+import { unknownFieldsProblem } from './rulefields.ts';
 
 export interface Policy {
   id: string;
@@ -64,6 +67,9 @@ export function verifyPolicy(
   }
   if (!ok) return deny('policy signature is not valid for the developer key');
   const { policy } = signed;
+  // After the signature, so that only a field the developer signed is ever named.
+  const unknown = unknownFieldsProblem(policy);
+  if (unknown !== undefined) return deny(unknown);
   if (!Number.isInteger(policy.version) || policy.version < 1) return deny('policy version is not a positive integer');
   if (policy.version < highestSeenVersion) {
     return deny(`policy version ${policy.version} is older than version ${highestSeenVersion} already used`);

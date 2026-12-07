@@ -10,6 +10,7 @@ import { createPublicKey, type KeyObject } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { Ledger } from './ledger.ts';
 import { verifyPolicy, type Policy, type SignedPolicy } from './policy.ts';
+import { unknownFieldsProblem } from './rulefields.ts';
 
 /** The policy or key on disk cannot be used. The message says why and never quotes a key. */
 export class PolicyNotUsable extends Error {}
@@ -40,7 +41,11 @@ export function readPublicKey(path: string): KeyObject {
 const isUnits = (value: unknown) => typeof value === 'string' && /^\d+$/.test(value);
 const isText = (value: unknown) => typeof value === 'string' && value.length > 0;
 
-/** Read a signed policy file and check its shape. This does NOT check the signature; `loadPolicyForStart` does. */
+/**
+ * Read a signed policy file and check its shape: every field a policy has,
+ * and no field this version does not know. This does NOT check the
+ * signature; `loadPolicyForStart` does.
+ */
 export function readSignedPolicy(path: string): SignedPolicy {
   let parsed: unknown;
   try {
@@ -68,6 +73,9 @@ export function readSignedPolicy(path: string): SignedPolicy {
     isText(policy.notBefore) &&
     isText(policy.expiresAt);
   if (!wellFormed) throw new PolicyNotUsable(`the policy file ${path} is not a signed policy`);
+  // A field this version does not know may be a limit. The file is not read as if it were not there.
+  const unknown = unknownFieldsProblem(policy, `the rule in ${path}`);
+  if (unknown !== undefined) throw new PolicyNotUsable(unknown);
   return parsed as SignedPolicy;
 }
 

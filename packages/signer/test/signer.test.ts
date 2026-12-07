@@ -230,6 +230,31 @@ test('a rule signed by another key, and a rule edited after signing: refused', a
   }
 });
 
+test('a rule with a field this signer does not know is refused: nothing signed, nothing counted, and the field is named', async () => {
+  const w = await world();
+  try {
+    // Signed by the right key, and within every limit the signer knows. The
+    // field may be a limit a later version enforces, so the rule is not used.
+    const newer = signPolicy({ ...policy(), holdAbove: '5000' } as Policy, w.developer.privateKey);
+    const auth = authorization(w);
+    refused(await ask(w, auth, newer), /does not know.*holdAbove/);
+    assert.equal(w.signatures(), 0);
+    assert.equal(w.journal.entries.length, 0);
+
+    // The decision alone says the same, so it is the signer's own check and not only the listener's.
+    const decision = decide({ network: TEST_NETWORK, authorization: auth, rule: newer }, { address: w.address, pinned: w.developer.publicKey, realFunds: false, now: new Date(), entries: [] });
+    assert.equal(decision.allowed, false);
+    assert.match(decision.allowed ? '' : decision.reason, /does not know.*holdAbove/);
+
+    // The same rule without the field is signed under: it was the field and nothing else.
+    const known = await ask(w, auth, rule(w));
+    assert.equal(known.status, 200, known.text);
+    assert.equal(w.signatures(), 1);
+  } finally {
+    w.close();
+  }
+});
+
 test('the total holds: the signature that would pass it is refused, whatever the nonce', async () => {
   const w = await world();
   try {

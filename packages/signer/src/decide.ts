@@ -67,8 +67,10 @@ const isText = (value: unknown) => typeof value === 'string' && value.length > 0
 
 /**
  * Read a request body. Returns what is wrong with it, in a few words, if it
- * is not a signing request. Fields it does not know are ignored: nothing a
- * caller adds reaches what is signed.
+ * is not a signing request. Fields of the request it does not know are
+ * ignored: nothing a caller adds reaches what is signed. A field of the RULE
+ * it does not know is another matter: the rule's signature covers it, it may
+ * be a limit, and `verifyPolicy` refuses the rule for it.
  */
 export function parseRequest(body: unknown): SignRequest | { problem: string } {
   const problem = (what: string) => ({ problem: what });

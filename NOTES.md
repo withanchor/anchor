@@ -6210,3 +6210,116 @@ Full suite on a clean copy of the commit: 447 tests, 442 pass, 0 fail, 5 skipped
 Not opened or used in this task: `.env.mainnet`, `.env.first-run`, any
 ledger, any network. `.env` was read by the scan script to compare its
 values with the history; no value was printed.
+
+## 2026-12-07 — Before step 8.4: a rule with a field the code does not know is refused
+
+**Why this comes first**
+
+Step 8.4 adds a field to the rule, `approveAbove`: above this amount a
+person has to approve the payment. Until now a signed rule with a field the
+code had never heard of was accepted, and the field was ignored. That was
+harmless while every field was known. It stops being harmless the moment a
+field can be a limit: a rule that says "ask a person above 0.10", read by
+an engine or a signer from before that field existed, would be obeyed
+without the asking.
+
+So this goes in before the field exists. From this commit on, every version
+that can meet such a rule either enforces the field or refuses the rule.
+The owner agreed to it as a commit of its own on 2026-12-07.
+
+**What changed**
+
+| Where | What it does now |
+|---|---|
+| `verifyPolicy`, which the engine runs before every payment and the signer before every signature | A rule whose signature is good and which has a field that is not a field of a rule is not used. The reason names the field |
+| `readSignedPolicy`, which reads a rule file | The same for a file. A server does not start with it, `policy show` does not call it usable, and `policy create` does not take its version from it |
+
+The reason reads: "the rule has a field this version does not know:
+approveAbove. A field that is not understood may be a limit, so the rule is
+not used." It tells the reader the two things that can be done: update the
+code, or sign the rule again without the field.
+
+The list of known fields is in one new file, `packages/core/src/rulefields.ts`,
+which the package does not export. It is typed so that the list and the
+`Policy` type are the same list: a field added to one and not the other does
+not typecheck. No export of `packages/core` was added or changed; what two
+existing functions accept became narrower.
+
+**Choices**
+
+- The signature is checked first. An unknown field in a rule nobody signed
+  is reported as a bad signature, so in the engine and the signer the only
+  field names that are ever repeated are ones the developer signed.
+- The file reader has no signature to go by, so there a name comes from the
+  file. Names are cut to 40 characters, anything that is not plain printable
+  text becomes `?`, and at most five are listed, with a count of the rest.
+- A field is unknown whatever it holds: a limit, `false`, `null`, nothing.
+- `constructor`, `toString` and `__proto__` are unknown fields like any
+  other. The check asks whether the list has the name, not whether an
+  object does.
+- What stands beside the rule in its file, next to `policy` and
+  `signature`, is not part of the rule and is not signed. It is ignored, as
+  before.
+- An unknown field in the signer's request, outside the rule, is ignored as
+  before: the signer builds what it signs from six values and nothing a
+  caller adds reaches it.
+
+**Tests**
+
+Twelve new ones, written first: ten in
+`packages/core/test/rule-fields.test.ts`, one in the signer's tests and one
+in the command line's. Eight failed before the code was written; the four
+that passed are the ones that say what must not change (a rule with known
+fields is used as before, a bad signature is still the reason given, and
+what stands beside the rule in its file changes nothing), and the one about
+names every object has, which was added after the code and holds a mistake
+that was not made.
+
+| Test | What is checked |
+|---|---|
+| The engine | A payment under such a rule is rejected, the provider is never called, the reason names the field, and the rule's version is not recorded as used. The same when paying up to a maximum |
+| The check alone | Whatever the field holds; several fields, named in a fixed order; a long name, a name with control characters, thirty names; names every object has |
+| Order | A rule nobody signed, or edited after signing, is a bad signature. An expired rule with an unknown field is reported for the field |
+| The file | Not read, and a server does not start with it. A rule with known fields in the same place loads |
+| The signer | Asked over its listener: refused, nothing signed, nothing counted. The decision alone says the same. The same rule without the field is signed under |
+| The command line | `policy show` fails and prints no limits, with and without the public key. `policy create` over such a file fails before it asks for a passphrase and leaves the file as it was |
+
+**What surprised**
+
+- Nothing checked the shape of a rule on its way into the engine. The file
+  reader checks it, and the signer's listener checks it, each with its own
+  copy of the same list of conditions. `verifyPolicy` trusted its caller.
+  It still does for everything but unknown fields; that is a follow-up, not
+  part of this.
+- `policy create` reads the rule it is about to replace, for its version.
+  With this change a rule from a newer version of the code stops it. That
+  is right (the version in a file that is not understood should not be
+  built on), and it means a downgrade needs the old rule moved aside by
+  hand.
+
+**Mutations**
+
+Each line is one thing changed in a copy of the code, and whether the tests noticed.
+
+| Defence removed | Caught | Tests that failed |
+|---|---|---|
+| The check on a rule before every payment and every signature no longer looks for unknown fields | yes | 7 of 12 |
+| A rule file with an unknown field is read as if the field were not there | yes | 2 of 12 |
+| A field that is not a field of a rule is on the list of known ones | yes | 6 of 12 |
+| A field counts as known when any object has something of that name | yes | 1 of 12 |
+| A field's name is shown whole and as it is, whatever is in it | yes | 1 of 12 |
+| Every unknown field is listed, however many | yes | 1 of 12 |
+| The names come in whatever order the rule has them | yes | 1 of 12 |
+| A rule with unknown fields is said to have none | yes | 9 of 12 |
+
+Full suite on a clean copy of the commit: 459 tests, 454 pass, 0 fail, 5 skipped. Typecheck clean.
+
+**Not done**
+
+- A rule is not checked for the right TYPE of each known field inside
+  `verifyPolicy`. The two readers do that.
+- Nothing about `approveAbove` itself. It is still an unknown field after
+  this commit, and a rule that has it is refused.
+
+Not opened or used in this task: any env file, any ledger, any network, the
+signer on its usual port, the state folder of whoever ran the tests.

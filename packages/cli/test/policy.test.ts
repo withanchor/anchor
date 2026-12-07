@@ -431,6 +431,29 @@ test('policy show prints limits and expiry, and never the signing key', async ()
   assert.ok(!(wrongFile.out + wrongFile.err).includes('PRIVATE KEY'));
 });
 
+test('a rule file with a field this version does not know is not shown as usable, and is not built on', async () => {
+  const w = workspace();
+  assert.equal((await run(createArgs(w))).code, 0);
+  const signed = JSON.parse(readFileSync(w.policy, 'utf8')) as SignedPolicy;
+  const newer = { ...signed, policy: { ...signed.policy, holdAbove: '5000' } };
+  writeFileSync(w.policy, JSON.stringify(newer));
+
+  for (const args of [['show', '--policy', w.policy], ['show', '--policy', w.policy, '--public-key', w.publicKey]]) {
+    const shown = await run(args);
+    assert.equal(shown.code, 1, shown.out);
+    assert.match(shown.err, /does not know.*holdAbove/);
+    assert.ok(!/max per payment/.test(shown.out), 'limits were printed for a rule that is not understood');
+  }
+
+  // A new rule over it would take its version from a file this version cannot read in full.
+  const before = readFileSync(w.policy, 'utf8');
+  const again = await run(createArgs(w));
+  assert.equal(again.code, 1, again.out);
+  assert.match(again.err, /does not know.*holdAbove/);
+  assert.equal(readFileSync(w.policy, 'utf8'), before);
+  assert.equal(again.asked.length, 0, 'a passphrase was asked for before the file was looked at');
+});
+
 test('policy create: bad input writes nothing and asks nothing', async () => {
   const cases: Array<[extra: string[], message: RegExp]> = [
     [['--max-per-payment', '0.01'], /--max-per-payment must be a whole number of smallest units/],
