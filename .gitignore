@@ -14,6 +14,10 @@ NOTES.private.md
 *signing-key*
 # Real funds: the env file that holds the wallet key, and the ledger of each network. Named outright as well as matched above.
 .env.mainnet
+# The keys from before the signer, out of use: renamed, kept, never committed. The wallet itself now lives sealed in the signer's keystore.
+.env.mainnet.retired
+.anchor/signing-key.mainnet.pem.retired
+*.retired
 mainnet.ledger.jsonl
 base-mainnet.ledger.jsonl
 arbitrum-one.ledger.jsonl

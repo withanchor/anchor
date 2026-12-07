@@ -54,8 +54,11 @@ const tmp = (prefix: string) => mkdtempSync(join(tmpdir(), prefix));
 const NO_SIGNER = 'http://127.0.0.1:9';
 const hasGit = spawnSync('git', ['-C', REPO, 'rev-parse', '--is-inside-work-tree'], { encoding: 'utf8', timeout: SYNC_LIMIT }).stdout?.trim() === 'true';
 
+/** The keys from before the signer, out of use since PLAN-3 task 1.1: renamed, never read, never deleted. */
+const RETIRED = ['.env.mainnet.retired', '.anchor/signing-key.mainnet.pem.retired'];
+
 /** The real files, as they were before this file ran. */
-const REAL = [join(REPO, '.env.mainnet'), join(REPO, OLD_MAINNET_LEDGER), ...REAL_FUNDS.map((network) => join(REPO, ledgerNameFor(network)))];
+const REAL = [join(REPO, '.env.mainnet'), ...RETIRED.map((name) => join(REPO, name)), join(REPO, OLD_MAINNET_LEDGER), ...REAL_FUNDS.map((network) => join(REPO, ledgerNameFor(network)))];
 const stamp = (path: string) => (existsSync(path) ? `${statSync(path).size}:${statSync(path).mtimeMs}` : 'absent');
 const before = REAL.map(stamp);
 
@@ -266,9 +269,28 @@ test('the mainnet env file and the ledger of every network with real funds are i
   for (const name of ledgers) assert.ok(rules.includes(name), `${name} is not named in .gitignore`);
   assert.ok(rules.includes('.anchor/responses/'), 'the folder of paid responses is not named in .gitignore');
 
+  // The retired keys too: ignored, named in so many words, and caught by a pattern for anything else retired.
+  for (const name of RETIRED) assert.equal(ignored(name), true, name);
+  assert.equal(ignored('anything.retired'), true, 'a file renamed .retired');
+  for (const name of [...RETIRED, '*.retired']) assert.ok(rules.includes(name), `${name} is not named in .gitignore`);
+
   // And none is tracked.
-  const tracked = spawnSync('git', ['-C', REPO, 'ls-files', '--', '.env.mainnet', ...ledgers], { encoding: 'utf8', timeout: SYNC_LIMIT }).stdout;
+  const tracked = spawnSync('git', ['-C', REPO, 'ls-files', '--', '.env.mainnet', ...RETIRED, ...ledgers], { encoding: 'utf8', timeout: SYNC_LIMIT }).stdout;
   assert.equal(tracked.trim(), '');
+});
+
+test('no test reads a retired key: none names one but this file, which only looks at its size and time', () => {
+  const named: string[] = [];
+  for (const pkg of readdirSync(join(REPO, 'packages'))) {
+    const tests = join(REPO, 'packages', pkg, 'test');
+    if (!existsSync(tests)) continue;
+    for (const file of readdirSync(tests)) {
+      if (file === 'mainnet-files.test.ts' || !/\.ts$/.test(file)) continue;
+      const text = readFileSync(join(tests, file), 'utf8');
+      if (/\.retired\b/.test(text) || text.includes('signing-key.mainnet')) named.push(`${pkg}/test/${file}`);
+    }
+  }
+  assert.deepEqual(named, []);
 });
 
 // ---------------------------------------------------------------------------
