@@ -122,3 +122,63 @@ test('what npm would pack from the root is three files, whatever else is in the 
   }
   assert.ok(packed.includes('README.md') && packed.includes('SECURITY.md') && packed.includes('package.json'));
 });
+
+// ---------------------------------------------------------------------------
+// What `npm run build` makes: the packages as JavaScript (PLAN-3 task 3.2)
+// ---------------------------------------------------------------------------
+
+const { build, RELEASED } = await import('../../../scripts/build.ts');
+const built = build(join(mkdtempSync(join(tmpdir(), 'release-')), 'release'), () => {});
+
+test('the build makes the six released packages, each a public package at the release version, pointing at JavaScript', () => {
+  assert.deepEqual(Object.keys(built), ['core', 'x402', 'signer', 'mcp', 'fetch', 'cli']);
+  assert.deepEqual([...RELEASED], ['core', 'x402', 'signer', 'mcp', 'fetch', 'cli'], 'each after everything it imports');
+  for (const [name, dir] of Object.entries(built)) {
+    const manifest = manifestOf(dir) as Manifest & Record<string, unknown>;
+    assert.equal(manifest.name, `@withanchor/${name}`);
+    assert.equal(manifest.version, ROOT.version);
+    assert.equal(manifest.private, undefined, `${name}: the release manifest is publishable`);
+    assert.deepEqual(manifest.files, ['dist', 'README.md', 'LICENSE', 'NOTICE']);
+    assert.equal(manifest.license, 'Apache-2.0');
+    assert.deepEqual(manifest.engines, { node: '>=22.18' });
+    assert.deepEqual(manifest.repository, { type: 'git', url: 'git+https://github.com/withanchor/anchor.git', directory: `packages/${name}` });
+    assert.ok(typeof manifest.description === 'string' && (manifest.keywords as string[]).length > 0);
+    for (const [dependency, range] of Object.entries(manifest.dependencies ?? {})) {
+      if (dependency.startsWith('@withanchor/')) assert.equal(range, ROOT.version, `${name} -> ${dependency} is the exact release version`);
+    }
+    // Every export and command is compiled JavaScript that is there, with its types beside it.
+    const exports = manifest.exports as unknown as Record<string, { types: string; default: string }>;
+    assert.ok(!('./testing' in exports), `${name} ships no test helpers`);
+    for (const [subpath, { types, default: js }] of Object.entries(exports)) {
+      assert.match(js, /^\.\/dist\/src\/.+\.js$/, `${name} ${subpath}`);
+      assert.ok(existsSync(join(dir, js)) && existsSync(join(dir, types)), `${name} ${subpath}`);
+    }
+    for (const [command, target] of Object.entries(manifest.bin ?? {})) {
+      assert.match(target, /^\.\/dist\/src\/.+\.js$/);
+      assert.match(readFileSync(join(dir, target), 'utf8'), /^#!\/usr\/bin\/env node\n/, `the ${command} command says how to run it`);
+    }
+  }
+});
+
+test('no compiled file still imports a .ts file, in its code or its types', () => {
+  const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(join(dir, entry.name)) : [join(dir, entry.name)]));
+  for (const [name, dir] of Object.entries(built)) {
+    for (const file of walk(join(dir, 'dist'))) {
+      assert.match(file, /\.(js|d\.ts)$/, `${name} ships ${file}`);
+      assert.doesNotMatch(readFileSync(file, 'utf8'), /(?:from|import)\s*\(?\s*['"]\.{1,2}\/[^'"]+\.ts['"]/, `${file} imports a .ts file`);
+    }
+  }
+});
+
+test('what npm would pack from each built package is its JavaScript, its manifest, README, LICENSE and NOTICE, and nothing else', { skip: !npmRuns && 'npm cannot be run here' }, () => {
+  for (const [name, dir] of Object.entries(built)) {
+    const packed = wouldPack(dir)!;
+    assert.ok(packed, name);
+    for (const required of ['package.json', 'README.md', 'LICENSE', 'NOTICE', 'dist/src/index.js', 'dist/src/index.d.ts']) assert.ok(packed.includes(required), `${name} does not ship ${required}`);
+    for (const path of packed) {
+      assert.ok(path.startsWith('dist/src/') || ['package.json', 'README.md', 'LICENSE', 'NOTICE'].includes(path), `${name} would ship ${path}`);
+      assert.doesNotMatch(path, NEVER, `${name} would ship ${path}`);
+      assert.doesNotMatch(path, /\.test\.|(^|\/)test\/|PLAN|BRIEF|CLAUDE|DECISIONS/i, `${name} would ship ${path}`);
+    }
+  }
+});

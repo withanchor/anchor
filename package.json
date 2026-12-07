@@ -1,6 +1,6 @@
 {
   "name": "anchor",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "description": "Anchor: open-source payments engine. Signed spending rules, durable intent, recovery without duplicate payments.",
@@ -10,6 +10,8 @@
   "scripts": {
     "test": "node --test packages/*/test/*.test.ts bench/test/*.test.ts",
     "typecheck": "tsc",
+    "build": "node scripts/build.ts",
+    "test:dist": "node --import ./scripts/dist-hooks.ts --test packages/core/test/*.test.ts packages/x402/test/*.test.ts",
     "demo": "node examples/demo.ts",
     "seller": "node --env-file=.env examples/live/seller.ts",
     "pay": "node --env-file=.env examples/live/pay.ts",

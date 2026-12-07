@@ -1,6 +1,6 @@
 {
   "name": "@withanchor/x402",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "description": "Anchor x402 adapter: pay x402 services (exact scheme, EVM, EIP-3009) with chain-verified recovery.",
@@ -10,7 +10,7 @@
   "files": ["src", "test/fakes.ts"],
   "exports": { ".": "./src/index.ts", "./testing": "./test/fakes.ts" },
   "dependencies": {
-    "@withanchor/core": "0.0.1",
+    "@withanchor/core": "0.1.0",
     "undici": "^7.30.5",
     "viem": "^2.0.0"
   }

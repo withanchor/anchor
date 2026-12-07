@@ -18,7 +18,7 @@ import { parseEnv } from 'node:util';
 import { loadConfig } from '@withanchor/mcp';
 import { JOURNAL_FILE, KEYSTORE_FILE, openKeystore, openRuleKey, readSealed, RULE_KEY_FILE, stateDir, unseal } from '@withanchor/signer';
 import { FAUCET_URL, IGNORE_LINES, runCli } from '../src/index.ts';
-import { signerCommand } from '../src/signer-process.ts';
+import { signerCommand, signerMainBeside } from '../src/signer-process.ts';
 
 const MAIN = join(import.meta.dirname, '..', 'src', 'main.ts');
 const RULE_PASSPHRASE = 'made up for the rule key in this test';
@@ -352,6 +352,9 @@ test('withanchor signer runs the signer as a process of its own, which still nee
   assert.equal(args[0], '--disable-sigusr1');
   assert.equal(args[1], join(import.meta.dirname, '..', '..', 'signer', 'src', 'main.ts'));
   assert.deepEqual(args.slice(2), ['start', '--port', '4999']);
+  // Installed from npm the signer is JavaScript, and its entry point is beside its index with the same ending.
+  assert.equal(signerMainBeside(join('lib', 'node_modules', '@withanchor', 'signer', 'dist', 'src', 'index.js')), join('lib', 'node_modules', '@withanchor', 'signer', 'dist', 'src', 'main.js'));
+  assert.equal(signerMainBeside(join('packages', 'signer', 'src', 'index.ts')), join('packages', 'signer', 'src', 'main.ts'));
 
   // Through the command, with a passphrase piped in where a terminal would be: the signer says no, and makes nothing.
   for (const sub of [['signer', 'init', '--dir', join(at.own, 'held')], ['signer', '--dir', join(at.own, 'held')]]) {

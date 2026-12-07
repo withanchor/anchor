@@ -1,4 +1,6 @@
 node_modules
+# What `npm run build` makes: the packages as JavaScript, ready to pack. Never committed.
+release/
 *.ledger.jsonl
 # The unfinished last line of a ledger, kept beside it when a writer starts again after a crash.
 *.ledger.jsonl.torn

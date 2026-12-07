@@ -8,12 +8,17 @@
  * into it. This process only waits.
  */
 import { spawn } from 'node:child_process';
-import { dirname, join } from 'node:path';
+import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+/** The signer's entry point, beside its index and written in the same language: `main.ts` in this repository, `main.js` once installed. */
+export function signerMainBeside(index: string): string {
+  return join(dirname(index), `main${extname(index)}`);
+}
 
 /** What is run: the runtime, its options, the signer's entry point, then the arguments as they were given. */
 export function signerCommand(args: string[]): { command: string; args: string[] } {
-  const main = join(dirname(fileURLToPath(import.meta.resolve('@withanchor/signer'))), 'main.ts');
+  const main = signerMainBeside(fileURLToPath(import.meta.resolve('@withanchor/signer')));
   return { command: process.execPath, args: ['--disable-sigusr1', main, ...args] };
 }
 

@@ -30,7 +30,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { Ledger, signPolicy, TORN_SUFFIX } from '@withanchor/core';
 import { NETWORKS, networkNamed } from '@withanchor/x402';
 import { FakeRpc } from '@withanchor/x402/testing';
-import { ConfigError, countedOnOtherNetworks, HOME, ledgerNameFor, loadConfig, realFundsLedgers, RESPONSES_FOLDER } from '../src/index.ts';
+import { ConfigError, countedOnOtherNetworks, fundsHomeFor, HOME, ledgerNameFor, loadConfig, realFundsLedgers, RESPONSES_FOLDER } from '../src/index.ts';
 import { endChildren, own, REAL_PROCESS, SYNC_LIMIT } from './processes.ts';
 
 const REPO = join(import.meta.dirname, '..', '..', '..');
@@ -234,6 +234,15 @@ test('the wallet script will not write a key into a file git could commit', { ..
 test('the mainnet env file and the ledger of every network with real funds are ignored by git', { ...REAL_PROCESS, skip: !hasGit && 'not a git checkout' }, () => {
   const ignored = (path: string) => spawnSync('git', ['-C', REPO, 'check-ignore', '-q', path], { timeout: SYNC_LIMIT }).status === 0;
   assert.equal(HOME.replace(/[\\/]+$/, '').toLowerCase(), REPO.replace(/[\\/]+$/, '').toLowerCase(), 'the server keeps those ledgers at the root of the repository');
+  // Installed from npm there is no repository: the ledgers go to the per-user state folder the signer uses too, never into node_modules.
+  const installed = join(tmp('installed-'), 'node_modules', '@withanchor', 'mcp', 'dist', 'src');
+  assert.equal(fundsHomeFor(installed, { LOCALAPPDATA: 'C:\\Users\\dev\\AppData\\Local' }, 'win32', 'C:\\Users\\dev'), 'C:\\Users\\dev\\AppData\\Local\\Anchor\\funds');
+  assert.equal(fundsHomeFor(installed, {}, 'win32', 'C:\\Users\\dev'), 'C:\\Users\\dev\\AppData\\Local\\Anchor\\funds');
+  assert.equal(fundsHomeFor(installed, { XDG_STATE_HOME: '/home/dev/state' }, 'linux', '/home/dev'), '/home/dev/state/anchor/funds');
+  assert.equal(fundsHomeFor(installed, {}, 'darwin', '/Users/dev'), '/Users/dev/.local/state/anchor/funds');
+  // From this checkout's source it is the root of the repository, whatever the environment says.
+  const fromSource = fundsHomeFor(join(REPO, 'packages', 'mcp', 'src'), { LOCALAPPDATA: 'elsewhere', XDG_STATE_HOME: 'elsewhere' });
+  assert.equal(fromSource.replace(/[\\/]+$/, '').toLowerCase(), REPO.replace(/[\\/]+$/, '').toLowerCase());
   assert.equal(ledgerNameFor(MAINNET), 'base-mainnet.ledger.jsonl');
   const ledgers = [...REAL_FUNDS.map(ledgerNameFor), OLD_MAINNET_LEDGER];
   assert.equal(new Set(ledgers).size, REAL_FUNDS.length + 1, 'every network has a ledger name of its own');

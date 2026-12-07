@@ -8,8 +8,9 @@
  * which a person starts in a terminal of their own (`npm run signer`).
  *
  * Everything it does is in serve.ts, and the settings are in config.ts. All
- * this file adds is where the mainnet ledger is kept: the root of this
- * repository, fixed here in code.
+ * this file adds is where the ledgers of the networks with real funds are
+ * kept: the root of this repository when run from it, and a per-user state
+ * folder when installed (`fundsHomeFor` in config.ts). Fixed in code.
  */
 import { HOME } from './config.ts';
 import { serve } from './serve.ts';

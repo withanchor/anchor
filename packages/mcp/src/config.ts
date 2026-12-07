@@ -46,7 +46,9 @@
  * folder the server was started in on a test network, and beside the ledgers
  * where funds are real. That folder is not a setting.
  */
-import { basename, join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, join, posix, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { networkNamed, UnknownNetwork, UntestedNetwork, usableNetwork, type X402Network } from '@withanchor/x402';
 import { DEFAULT_SIGNER_URL, signerOrigin } from '@withanchor/signer/client';
@@ -56,8 +58,25 @@ import { DEFAULT_CEILING_BYTES, DEFAULT_INLINE_BYTES } from './responses.ts';
 /** The network paid on when none is named. Never one with real funds: those have to be asked for. */
 export const DEFAULT_NETWORK = 'base-sepolia';
 
-/** Where the ledgers of the networks with real funds are kept: the root of this repository, wherever the server is started from. */
-export const HOME = fileURLToPath(new URL('../../../', import.meta.url));
+/**
+ * Where the ledgers of the networks with real funds are kept, for the code
+ * in `moduleDir`. Run from a checkout of this repository (the folder three
+ * up holds `packages/mcp/src/config.ts`), the root of the repository, where
+ * those ledgers have always been. Installed from npm, the per-user state
+ * folder the signer uses too: `%LOCALAPPDATA%Anchorunds` on Windows,
+ * `$XDG_STATE_HOME/anchor/funds` (default `~/.local/state/anchor/funds`)
+ * elsewhere. Never inside `node_modules`, which an install replaces.
+ * Neither is a setting of this server.
+ */
+export function fundsHomeFor(moduleDir: string, env: Readonly<Record<string, string | undefined>> = process.env, platform: string = process.platform, home: string = homedir()): string {
+  const root = resolve(moduleDir, '..', '..', '..');
+  if (existsSync(join(root, 'packages', 'mcp', 'src', 'config.ts'))) return root;
+  if (platform === 'win32') return win32.join(env.LOCALAPPDATA || win32.join(home, 'AppData', 'Local'), 'Anchor', 'funds');
+  return posix.join(env.XDG_STATE_HOME || posix.join(home, '.local', 'state'), 'anchor', 'funds');
+}
+
+/** Where the ledgers of the networks with real funds are kept by this copy of the server. See `fundsHomeFor`. */
+export const HOME = fundsHomeFor(fileURLToPath(new URL('.', import.meta.url)));
 
 /** Where paid responses are kept, relative to the folder that holds the ledger. */
 export const RESPONSES_FOLDER = join('.anchor', 'responses');

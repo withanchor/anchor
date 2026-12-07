@@ -1,6 +1,6 @@
 {
   "name": "@withanchor/signer",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "description": "Anchor signer: a separate process that holds the wallet key and signs only what a rule signed by the pinned key allows.",
@@ -10,8 +10,8 @@
   "files": ["src"],
   "exports": { ".": "./src/index.ts", "./client": "./src/client.ts" },
   "dependencies": {
-    "@withanchor/core": "0.0.1",
-    "@withanchor/x402": "0.0.1",
+    "@withanchor/core": "0.1.0",
+    "@withanchor/x402": "0.1.0",
     "viem": "^2.0.0"
   }
 }
