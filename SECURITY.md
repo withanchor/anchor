@@ -59,9 +59,10 @@ seller chose; and anything in the invariants in
 
 ## What is already known
 
-The README's "Limits" section and `docs/risks.md` list what Anchor does not
-protect against, and `docs/signer.md` says what the signer was not built to
-stop. A report that repeats one is not needed. The ones that matter most:
+The [risks and limits](https://withanchor.dev/docs/limits/) pages of the docs
+list what Anchor does not protect against, and
+[the signer, the rule and the machine](https://withanchor.dev/docs/signer-limits/)
+says what the signer was not built to stop. A report that repeats one is not needed. The ones that matter most:
 
 - The signer and the agent run under one operating-system account unless you
   arrange otherwise. An agent with a shell there can change the code the

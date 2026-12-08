@@ -59,8 +59,11 @@ test('the README is the short one: the header, what it is, the benchmark, a quic
   for (const block of header.trim().split(/\n\n+/)) assert.match(block, /^<p align="center">/);
   assert.match(header, /docs\/assets\/anchor-wordmark-on-light\.svg/);
   assert.match(header, /<strong>Open-source payments for AI agents\.<\/strong>/);
-  assert.deepEqual(headings(README, '##'), ['What you get', 'Tested where payments break', 'Quickstart', 'Use it with your agent', 'Status', 'Documentation', 'Contributing and security', 'Licence']);
+  assert.deepEqual(headings(README, '##'), ['Why Anchor', 'It never pays twice', 'Quickstart', 'Give it to your agent', 'Status', 'Documentation', 'Contributing']);
   assert.ok(README.split('\n').length < 150);
+  // It leads to the website first, and gives an agent the same line the website does.
+  assert.match(header, /<a href="https:\/\/withanchor\.dev"><strong>Website<\/strong><\/a>/);
+  assert.match(README, /```text\nset up https:\/\/withanchor\.dev\/SKILL\.md\n```/);
   // Its links into the docs go to withanchor.dev; none goes to a section of itself.
   assert.ok([...README.matchAll(/https:\/\/withanchor\.dev\/docs\//g)].length >= 10);
   assert.doesNotMatch(README, /\]\(#/);

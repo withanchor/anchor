@@ -4,6 +4,12 @@ Thank you for looking. Anchor, the open-source payments engine, moves money,
 so changes are held to a few strict rules. They are short; please read them
 before opening a pull request.
 
+To learn how it works first, read the docs at
+[withanchor.dev/docs](https://withanchor.dev/docs/), and in particular
+[how it works](https://withanchor.dev/docs/how-it-works/), the
+[invariants](https://withanchor.dev/docs/invariants/) and the
+[repository layout](https://withanchor.dev/docs/layout/).
+
 ## Run it
 
 Node 22.18 or newer. TypeScript runs directly through Node's type stripping;

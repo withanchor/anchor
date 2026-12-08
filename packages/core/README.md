@@ -6,9 +6,10 @@ The engine: the payment state machine, the ledger file, signed spending rules, t
 npm install @withanchor/core
 ```
 
-Part of Anchor, the open-source payments engine: signed spending rules, a
-durable payment record, one provider call, and recovery that never pays
-twice. Read the main README, and its "Risks" section before paying with real
-funds: https://github.com/withanchor/anchor#readme
+Part of Anchor, the open-source payments engine: https://withanchor.dev
+
+- How it works: https://withanchor.dev/docs/how-it-works/
+- Risks and limits, before using real funds: https://withanchor.dev/docs/limits/
+- Source: https://github.com/withanchor/anchor
 
 Early software, not audited. Node 22.18 or newer. Apache-2.0.

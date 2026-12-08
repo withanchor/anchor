@@ -85,7 +85,7 @@ export function releaseManifest(name: string, source: Manifest, version: string)
     description: source.description,
     license: source.license,
     keywords: source.keywords,
-    homepage: `https://github.com/withanchor/anchor/tree/main/packages/${name}#readme`,
+    homepage: 'https://withanchor.dev',
     repository: { type: 'git', url: REPOSITORY_URL, directory: `packages/${name}` },
     bugs: { url: 'https://github.com/withanchor/anchor/issues' },
     engines: source.engines,

@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Read the docs
+    url: https://withanchor.dev/docs/
+    about: Setup, spending rules, the signer, agent tools, and the risks and limits.
   - name: Report a security problem
     url: https://github.com/withanchor/anchor/blob/main/SECURITY.md
     about: Privately, by email to security@withanchor.dev. Not in a public issue.

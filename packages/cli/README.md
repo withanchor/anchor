@@ -6,9 +6,10 @@ The `withanchor` command: set up a test wallet, sign a spending rule, start the 
 npx @withanchor/cli init
 ```
 
-Part of Anchor, the open-source payments engine: signed spending rules, a
-durable payment record, one provider call, and recovery that never pays
-twice. Read the main README, and its "Risks" section before paying with real
-funds: https://github.com/withanchor/anchor#readme
+Part of Anchor, the open-source payments engine: https://withanchor.dev
+
+- Commands: https://withanchor.dev/docs/reference/
+- Risks and limits, before using real funds: https://withanchor.dev/docs/limits/
+- Source: https://github.com/withanchor/anchor
 
 Early software, not audited. Node 22.18 or newer. Apache-2.0.

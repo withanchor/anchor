@@ -7,7 +7,7 @@
 
 <p align="center">
   <strong>Open-source payments for AI agents.</strong><br>
-  Give your agent a wallet and a spending rule. It pays for what it needs, inside limits you set.
+  Give your agent a wallet and a spending rule. It pays for the APIs and services it needs, inside limits you set.
 </p>
 
 <p align="center">
@@ -18,54 +18,47 @@
 </p>
 
 <p align="center">
+  <a href="https://withanchor.dev"><strong>Website</strong></a> ·
   <a href="https://withanchor.dev/docs/">Docs</a> ·
   <a href="https://withanchor.dev/docs/quickstart/">Quickstart</a> ·
-  <a href="https://withanchor.dev/docs/benchmark/">Benchmark</a> ·
-  <a href="https://withanchor.dev/docs/limits/">Limits</a>
+  <a href="https://withanchor.dev/docs/agents/">Agent setup</a> ·
+  <a href="https://withanchor.dev/docs/limits/">Risks</a>
 </p>
 
 ---
 
-Anchor lets your code and your AI agents pay for things: APIs, data, compute
-and other services that charge per use. You decide who can be paid, how much
-and until when. Anchor does the paying, in stablecoins, and keeps a record of
-every payment.
+Anchor, the open-source payments engine, lets your code and your AI agents pay
+for APIs, data and services that charge per use. You sign a rule that says who
+can be paid, how much and until when. Anchor pays in stablecoins, inside that
+rule, and records every payment. It runs on your machine with your keys: no
+account, no hosted service.
 
-It runs on your machine, with your keys. There is no account to open and no
-hosted service between you and your money.
+## Why Anchor
 
-## What you get
+- **Rules you sign.** Recipient, amount per payment, total, expiry, and when to
+  ask you first. An agent cannot change its own rule.
+- **Your key stays out of reach.** A separate signer holds the wallet key and
+  checks the rule before every signature.
+- **It never pays twice.** Every payment is on disk before money moves. After a
+  crash or a timeout, Anchor asks the chain what happened. It never re-sends.
+- **Works where you work.** An MCP server for agent tools, a `fetch` for plain
+  code, and the `withanchor` command.
 
-- **Agents that can pay.** An MCP server with three tools, `quote`, `pay` and
-  `read`, for Claude Code, Codex, Cursor and other agent tools.
-- **Payments from plain code.** A `fetch` wrapper that pays a URL when it asks.
-- **Spending rules you sign.** Who can be paid, how much per payment, how much
-  in total, until when, and when to ask a person first. An agent cannot change
-  its own rule.
-- **Your keys stay yours.** A separate signer holds the wallet key and checks
-  the rule before every signature. The process that pays holds no key.
-- **A record of everything.** Each payment is written to a ledger before money
-  moves, with what was paid, to whom, and what came back.
-- **It never pays twice.** After a crash or a timeout, Anchor checks the chain
-  to find out what happened. It does not send again on a guess.
+## It never pays twice
 
-## Tested where payments break
-
-When a payment times out, most payers retry. If the first one went through,
-you have paid twice. We ran 200 payments through injected crashes and lost
-answers, with Anchor and with a simple retrying payer:
+When a payment times out, most payers retry, and pay twice if the first one
+went through. We ran 200 payments through injected crashes and lost answers:
 
 | | Paid twice | Paid with no record | Purchases completed |
 |---|---|---|---|
 | **Anchor** | **0** | **0** | **200 of 200** |
 | Retrying payer | 86 | 29 | 86 of 200 |
 
-Faults were placed where they do damage, so this shows what a fault costs, not
-how often one happens. [Method, live results and limits](https://withanchor.dev/docs/benchmark/).
+[How it was measured, and its limits](https://withanchor.dev/docs/benchmark/).
 
 ## Quickstart
 
-On a test network, with test money. A few minutes, and two terminals.
+On a test network, with test money. Two terminals, a few minutes.
 
 ```bash
 npm install -g @withanchor/cli
@@ -79,49 +72,53 @@ withanchor quote https://x402.org/protected              # what it costs and who
 withanchor fetch https://x402.org/protected --max 0.01   # pay for it, inside the rule
 ```
 
-`init` prints your test wallet's address: put test USDC on it at
-https://faucet.circle.com, network Base Sepolia, before you pay. The seller is
-the x402 project's own test page, which charges 0.01 test USDC. `init`,
-`policy create` and `signer` each ask for a passphrase you choose.
+Before you pay, put test USDC on the address `init` prints, at
+https://faucet.circle.com (network Base Sepolia). Each of `init`,
+`policy create` and `signer` asks for a passphrase you choose.
 
-To add it to an agent tool, in the same folder: `withanchor mcp install claude-code`,
-or your tool's id in place of `claude-code` ([agent setup](https://withanchor.dev/docs/agents/)).
+Every step, what you should see, and a seller of your own:
+[the full quickstart](https://withanchor.dev/docs/quickstart/).
 
-The [full quickstart](https://withanchor.dev/docs/quickstart/) has every step,
-what you should see, and how to run a seller of your own.
+## Give it to your agent
 
-## Use it with your agent
+Paste this into Claude Code, Codex, Cursor, Gemini CLI or another agent tool:
 
-Anchor speaks MCP, so it works with Claude Code, Codex, Cursor and other
-agent tools. See [agent setup](https://withanchor.dev/docs/agents/).
+```text
+set up https://withanchor.dev/SKILL.md
+```
+
+Or add the payment server yourself, from the quickstart's folder:
+`withanchor mcp install claude-code`, with your tool's id in place of
+`claude-code`. [Agent setup](https://withanchor.dev/docs/agents/) lists every
+tool.
 
 ## Status
 
 Version 0.1.0. Early software, not audited.
 
-- **Networks:** Base is proven with a real payment. Others are configured and
-  off by default.
-- **Real funds are capped in code:** 0.10 USDC per payment, 2.00 USDC in total.
-- **Protocol:** x402. More are planned.
+- **Protocol:** x402. **Network:** Base, proven with a real payment. Others are
+  configured and off by default.
+- **Real funds are capped in code:** 0.10 USDC a payment, 2.00 USDC in total.
 
-Read the [risks and limits](https://withanchor.dev/docs/limits/) before using
-real funds. You hold your own keys, and payments on a blockchain are final.
+Payments on a blockchain are final. Read the
+[risks and limits](https://withanchor.dev/docs/limits/) before using real funds.
 
 ## Documentation
+
+All of it is at [withanchor.dev/docs](https://withanchor.dev/docs/), one short
+page per topic, each with a Markdown copy for agents.
 
 | | |
 |---|---|
 | [How it works](https://withanchor.dev/docs/how-it-works/) | The ledger, the states and recovery |
 | [Spending rules](https://withanchor.dev/docs/rules/) | Writing and signing a rule |
-| [The signer](https://withanchor.dev/docs/signer/) | What it protects against and what it does not |
-| [Real funds](https://withanchor.dev/docs/mainnet/) | The networks, the caps, and the guide from a new wallet to one capped payment |
+| [The signer](https://withanchor.dev/docs/signer/) | What it protects against, and what it does not |
+| [From plain code](https://withanchor.dev/docs/from-code/) | Paying with `@withanchor/fetch` |
+| [Real funds](https://withanchor.dev/docs/mainnet/) | The networks, the caps, and a first capped payment |
 | [Reference](https://withanchor.dev/docs/reference/) | Commands, settings and packages |
 
-## Contributing and security
+## Contributing
 
-Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). To report a
-security problem privately, see [SECURITY.md](SECURITY.md).
-
-## Licence
-
-[Apache 2.0](LICENSE)
+Contributions are welcome: read [CONTRIBUTING.md](CONTRIBUTING.md) first.
+Report a security problem privately, as [SECURITY.md](SECURITY.md) says.
+Licensed under [Apache 2.0](LICENSE).
