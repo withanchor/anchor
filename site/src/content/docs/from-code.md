@@ -1,0 +1,65 @@
+---
+title: "From plain code"
+description: "Pay for a URL from a script with @withanchor/fetch, no MCP needed."
+---
+
+`@withanchor/fetch` is the same thing without the protocol, for a script or a
+service that has no MCP client in it:
+
+```ts
+import { openAnchor, PaymentError } from '@withanchor/fetch';
+
+const anchor = await openAnchor(); // the payment server's settings, from the environment
+try {
+  const response = await anchor.fetch('https://x402.org/protected', { maxAmount: '0.01' });
+  console.log(await response.text());
+  console.log(response.payment); // absent when the URL asked for nothing
+} catch (error) {
+  if (!(error instanceof PaymentError)) throw error;
+  console.error(error.message, error.paid ? '(do not pay again for this)' : '(nothing was paid)');
+} finally {
+  await anchor.close();
+}
+```
+
+It reads the settings the payment server reads, loads the same signed rule,
+keeps the same kind of ledger and asks the same separate signer for each
+signature. It holds no wallet key, and nothing given to `fetch` reaches the
+rule.
+
+| The URL | What comes back |
+|---|---|
+| asks for no payment | The seller's own response, as it came. Nothing is signed or recorded |
+| asks for a payment the rule and `maxAmount` allow | It is paid once. The paid response comes back, with `response.payment` saying what was paid, to whom, and where the whole response is kept |
+| asks for more than `maxAmount`, or for what the rule does not allow | `PaymentError` with `paid: false`. Nothing was signed |
+| was paid, or may have been, and the content is not here | `PaymentError` with `paid: true`. Paying again would pay twice; `withanchor ledger check` and the next start find out what happened |
+
+`maxAmount` is a decimal string, never a number. `intentId` is optional and
+names the purchase ("One purchase, many attempts"). A second call with the
+same `intentId` and URL makes no request and no payment while its payment is
+open or once it completed, in this process or a later one; a completed one
+hands back what the first call bought, read from the file it was kept in and
+checked against the hash in the ledger. After a failed payment it is the
+retry. An `intentId` given with another URL is an error, and nothing is paid.
+Without one, the purchase is the URL at its price. `response.payment` and
+`PaymentError` carry `intentId`, `attempt`, `askAgain` and `askAgainNote`.
+
+`response.payment.state` is the state when the seller answered: usually
+`submitted`, the seller's word. `close()` asks the chain about it once more,
+and `anchor.state(reference)` gives the state the ledger has now, also after
+`close()`: then usually `completed`, confirmed on the chain.
+`withanchor fetch` prints that one.
+
+What it does not do:
+
+- **Only GET.** A method, a body or headers given to `fetch` are refused, not
+  dropped.
+- **Only test networks.** Where funds are real, `openAnchor` throws. Real
+  funds are paid by the payment server and by nothing else.
+- **The seller's status and headers are not kept for a paid response.** What
+  comes back is read from the kept file: status 200 and the content type it
+  was saved as.
+- **A ledger has one writer.** A script that runs beside a payment server
+  needs a ledger of its own (`LEDGER_PATH`). Two processes on one ledger file
+  do not see each other's payments, and the totals each counts would be
+  short. The signer's own count still holds across both.

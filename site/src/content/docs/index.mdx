@@ -1,0 +1,69 @@
+---
+title: "Overview"
+description: "The open-source payments engine: signed spending rules, a record that survives a crash, and recovery that never pays twice."
+---
+
+import { CardGrid, LinkCard, Steps, Aside } from '@astrojs/starlight/components';
+
+Anchor, the open-source payments engine, is for code and agents that pay for
+things: a spending rule the developer signs, a record of every payment that
+survives a crash, one call to the provider, and recovery that asks what
+happened and sends nothing.
+
+**It never sends a payment twice, and it always finds out what happened.**
+
+A payment goes wrong in one way that matters. The request leaves, and the
+answer does not come: a timeout, a dropped connection, a process killed
+part-way. The money may have moved, or not. A payer that tries again may pay
+twice. A payer that gives up may have paid and not know it.
+
+Anchor does neither.
+
+<Steps>
+
+1. **The intent is on disk before anything is sent.** One line in an
+   append-only ledger, written through to the disk, with everything needed to
+   recognise the payment later.
+
+2. **A payment is sent at most once.** No payment is sent again, whatever
+   came back, and there is no failover. A purchase is tried again, as a new
+   payment, only once its last attempt is known not to have moved money (see
+   [One purchase, many attempts](/docs/attempts/)).
+
+3. **No answer means `unknown`, and never "failed".** A payment that may have
+   moved money counts against the budget until it is known not to have.
+
+4. **`unknown` is settled by evidence.** On start and on a timer, recovery
+   asks the chain whether this payment's authorisation was used. Used:
+   `completed`. Expired unused: `failed`, and it can never execute. Recovery
+   reads; it sends nothing.
+
+</Steps>
+
+These are seven invariants in one file, [`packages/core/src/state.ts`](https://github.com/withanchor/anchor/blob/main/packages/core/src/state.ts), each with
+a test (see [The invariants](/docs/invariants/)). [The benchmark](/docs/benchmark/) is the same promise put to
+200 payments and a schedule of faults, beside a payer that has none of this.
+
+<Aside type="caution" title="Where the promise stops">
+The promise is about one payment, and it rests on the ledger file and on
+reading the chain. What it does not cover is under [Where the promise stops](/docs/promise/).
+Read the [Risks](/docs/limits/) before trusting any of this with money.
+</Aside>
+
+## Start here
+
+<CardGrid>
+  <LinkCard title="Quickstart" description="One payment on a test network, with test money. A few minutes, two terminals." href="/docs/quickstart/" />
+  <LinkCard title="Give it to your agent" description="Claude Code, Codex, Cursor and other tools: one command each." href="/docs/agents/" />
+  <LinkCard title="How it works" description="One payment from the agent to the chain, and what happens when no answer comes." href="/docs/how-it-works/" />
+  <LinkCard title="Spending rules" description="Who may be paid, how much, and until when. Signed by you, not by the agent." href="/docs/rules/" />
+  <LinkCard title="Benchmark" description="0 paid twice, against 86, under injected faults." href="/docs/benchmark/" />
+  <LinkCard title="Where it stands" description="Version 0.1.0: what has been run, and on which networks." href="/docs/status/" />
+</CardGrid>
+
+## For agents
+
+Every page of these docs is also plain Markdown: add `.md` to its address, or
+use **Copy page** at the top of it. [`/llms.txt`](/llms.txt) lists every page
+with a line about each, and [`/llms-full.txt`](/llms-full.txt) is all of them
+in one file. An agent can set itself up from [`/SKILL.md`](/SKILL.md).

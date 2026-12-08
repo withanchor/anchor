@@ -4,7 +4,7 @@
 
 Anchor, the open-source payments engine, moves money. Read this before you put
 money behind it. Each point is stated plainly because it is true today; the
-[Limits](https://withanchor.dev/docs/limits/#limits) section of the docs has the details.
+[limits pages](https://withanchor.dev/docs/promise/) of the docs have the details.
 
 - **Early software.** This is version 0.1.0. Nobody outside the project has
   audited or reviewed it.

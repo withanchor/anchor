@@ -55,9 +55,8 @@ function section(markdown: string, heading: string): string | undefined {
 }
 
 test('the risks are stated once, in the same words, on the docs page and in docs/risks.md', () => {
-  // The docs page opens with them, before its "## Limits" section.
-  const page = read('site/src/content/docs/limits.md').replace(/^---[\s\S]*?---\n/, '');
-  const inReadme = page.slice(0, page.indexOf('\n## Limits\n')).trim();
+  // The docs page called Risks is them, and nothing else.
+  const inReadme = read('site/src/content/docs/limits.md').replace(/^---[\s\S]*?---\n/, '').trim();
   const inDocs = section(read('docs/risks.md'), '# Risks');
   assert.ok(inReadme, 'the docs page opens with the risks');
   assert.ok(inDocs, 'docs/risks.md has a "# Risks" heading');

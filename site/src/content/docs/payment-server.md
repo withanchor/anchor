@@ -1,0 +1,81 @@
+---
+title: "The payment server"
+description: "The MCP server: its three tools, how it starts, and its settings."
+---
+
+`@withanchor/mcp` is a prototype server for MCP clients. An agent connected to
+it gets three tools and nothing else:
+
+| Tool | Input | What it does |
+|---|---|---|
+| `quote` | `url` | Reads the price of a paid URL. Pays nothing, signs nothing, records nothing |
+| `read` | `reference`, and `offset` and `length` if wanted | Returns one piece of the response kept for a payment of this ledger, by the reference its `pay` answer gave: text as UTF-8, anything else as base64, with the size and sha256 of the whole and where the next piece starts. Pays nothing, signs nothing, asks no seller anything |
+| `pay` | `url`, `max_amount`, and `intent_id` if wanted | Reads the price, and pays only if it is at most `max_amount` and the signed rule allows the recipient and the amount. Returns the payment's state, its reference, the content that was paid for, the intent and attempt, and whether asking again is safe |
+
+`max_amount` is in whole tokens, as a decimal string such as `"0.05"`. A JSON
+number is refused: an amount never passes through a float. The tools answer
+in JSON text. `intent_id` names the purchase, as described in [One purchase,
+many attempts](/docs/attempts/): 1 to 100 printable characters, no spaces, no `#`. One
+`intent_id` is for one URL; given with another, nothing is paid.
+
+The server holds the signed rule and no key. The wallet key is held by a
+separate signer (see [The signer](/docs/signer/)), and the server asks it for each
+signature. The server does not hold the signing key either, has no tool that
+shows, creates, changes or widens a rule, and refuses any input beyond what
+the table above lists. It refuses to start if the rule is expired, edited, signed by
+another key, older than a version already used, if it is told where the
+signing key is, or if there is a wallet key in its environment. On start it
+asks the chain about every payment an earlier run left open, and only then
+serves. It asks again on a timer.
+
+```bash
+# You, at a terminal: sign a rule, then start the signer and leave it running.
+withanchor policy create --asset USDC --max-per-payment 10000 --max-total 50000 --destination 0x000000000000000000000000000000000000dEaD --expires-in 1h
+withanchor signer
+
+# The server, from a clone of the repository. Its env file is its own, and has no key in it.
+node --env-file=.env.server packages/mcp/src/main.ts
+```
+
+`.env.server` holds the settings in the table below and nothing else. It is
+not `.env`: that file holds the test wallet's key for the example scripts,
+and a server started from it does not start.
+
+To try it against something, the local seller (`npm run seller`) has two
+paid pages: `http://localhost:4021/report` at 0.01 test USDC and
+`http://localhost:4021/premium` at 0.05. With the rule above the agent can
+buy the first and is refused the second. Register the server with your MCP
+client the way that client documents; it starts the command above itself.
+
+Settings, from the environment (`.env.example` lists them):
+
+| Variable | Meaning |
+|---|---|
+| `ANCHOR_NETWORK` | The network, by name: `base-sepolia` (the default), or one with real funds from the list under [Networks](/docs/mainnet/#networks). Anything else is refused at start |
+| `ANCHOR_SIGNER_URL` | Where the signer listens. Default `http://127.0.0.1:4025`. Only `http://127.0.0.1:<port>` is accepted: the signer is on this machine |
+| `POLICY_FILE` | The signed rule |
+| `POLICY_PUBLIC_KEY_FILE` | The developer's public key |
+| `LEDGER_PATH` | The ledger file on the test network. Default `mcp.ledger.jsonl`. Refused where funds are real: there the ledger is not a setting |
+| `RPC_URL` | Chain RPC. Default the network's public endpoint. Its chain ID is checked before anything is read from it |
+| `RECOVER_EVERY_SECONDS` | How often open payments are checked. Default 15 |
+| `MAX_CONTENT_BYTES` | The largest paid response handed back inline. Default 16384. A larger one is kept in a file and described |
+| `MAX_RESPONSE_BYTES` | The most of a paid response read and kept at all. Default 10485760. Reading stops there |
+
+`EVM_PRIVATE_KEY` and `EVM_PRIVATE_KEY_MAINNET` are not settings of the
+server. With either set it does not start, on any network.
+
+To connect an MCP client, register a server that runs over standard input and
+output with the command `node` and the arguments `--env-file=<path to the
+settings file>` and `<path to packages/mcp/src/main.ts>`, both as whole
+paths. [`docs/mcp-clients.md`](https://github.com/withanchor/anchor/blob/main/docs/mcp-clients.md) has the configuration for a client that reads a
+JSON file (Cursor's `.cursor/mcp.json`, or `.mcp.json`), for one that is
+configured from its command line, and a whole generic client in code
+([`examples/mcp-client.ts`](https://github.com/withanchor/anchor/blob/main/examples/mcp-client.ts)). Nothing in the server is written for one client
+or one model, and a test starts it from each of those and pays. Standard
+output carries the protocol only; the server's log goes to standard error and
+never contains a key.
+
+The protocol layer is written out in [`packages/mcp/src/stdio.ts`](https://github.com/withanchor/anchor/blob/main/packages/mcp/src/stdio.ts) and is not
+taken from an SDK, so the server depends only on the engine, the adapter, the
+signer's client and `viem`. The tests drive it with the official MCP client
+SDK, which is a dev dependency.

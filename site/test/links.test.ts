@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { check, checkAll, checkedPages, readmeLinks, REPO } from '../scripts/links.ts';
+import { sidebar } from '../src/data/sidebar.ts';
 
 test('every link on the landing page, in the docs and in the README leads somewhere', () => {
   const results = checkAll();
@@ -18,14 +19,14 @@ test('every link on the landing page, in the docs and in the README leads somewh
 
 test('the check reads every docs page, and finds a dead link when there is one', () => {
   const site = checkedPages();
-  for (const page of ['/', '/docs/', '/docs/quickstart/', '/docs/how-it-works/', '/docs/rules/', '/docs/signer/', '/docs/agents/', '/docs/mainnet/', '/docs/benchmark/', '/docs/limits/', '/docs/reference/', '/docs/invariants/', '/docs/design/']) {
+  for (const page of ['/', '/404', ...sidebar.flatMap((group) => group.items.map((item) => item.link as string))]) {
     assert.ok(site.has(page), `${page} was not read`);
   }
   for (const href of ['/docs/nowhere/', '/docs/rules/#no-such-heading', 'https://withanchor.dev/docs/missing', 'https://github.com/withanchor/anchor/blob/main/no-such-file.md', 'https://github.com/withanchor/anchor/blob/main/real-funds.registry']) {
     assert.equal(check({ from: '/', href }, site).ok, false, `${href} was taken for a live link`);
   }
   assert.equal(check({ from: 'README.md', href: 'NO-SUCH-FILE.md' }, site).ok, false);
-  assert.equal(check({ from: '/', href: '/docs/how-it-works/#one-purchase-many-attempts' }, site).ok, true);
+  assert.equal(check({ from: '/', href: '/docs/mainnet/#networks' }, site).ok, true);
 });
 
 test('the README points at the docs on withanchor.dev, and every docs link it has is a page', () => {

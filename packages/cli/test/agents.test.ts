@@ -38,7 +38,7 @@ function table(path: string): Row[] {
 const rows = table(join(AGENTS, 'README.md'));
 
 test('the docs page on agents and docs/agents show the same support table', () => {
-  assert.deepEqual(table(join(REPO, 'site', 'src', 'content', 'docs', 'agents.md')), rows);
+  assert.deepEqual(table(join(REPO, 'site', 'src', 'content', 'docs', 'agents.mdx')), rows);
 });
 
 test('every page is in the table, and every row has its page', () => {

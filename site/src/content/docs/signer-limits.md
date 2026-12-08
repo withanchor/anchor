@@ -1,0 +1,59 @@
+---
+title: "The signer, the rule and the machine"
+description: "What the signer and the rule do not protect against."
+---
+
+- **The signer and the agent share an account.** The payment server holds no
+  wallet key; the signer does, sealed, and checks every request itself. That
+  holds from the moment a person starts the signer until it stops, provided
+  the code it started from was the code they meant and the passphrase was
+  not observed. An agent with a shell under the same operating-system user
+  can change the code the next start runs, arrange to watch a passphrase
+  being typed, or read the signer's memory where the system allows it.
+  Running the signer as another user or on another machine closes that, and
+  nothing here does it for you.
+- **A signature asked of the signer directly leaves no ledger entry.** It is
+  within the rule and the signer counts it, but there is no record of what
+  was bought, no recovery and no delivery. The signer's journal is then the
+  only record.
+- **The signer's count can be set back at its next start.** A journal put
+  back to an earlier copy still opens, and a missing one can be started from
+  zero by a person who types that they mean it. The start shows the count so
+  that a person can notice. A running signer is not affected.
+- **The example scripts hold a wallet key.** `npm run pay`, `npm run chaos`
+  and the benchmark read the test wallet's key from `.env` and sign with it
+  themselves. No rule a signer enforces protects that key.
+- **No policy revocation.** A policy stops by expiring or by a newer version
+  being used. A leaked policy stays valid until its expiry. To the signer,
+  every signed rule that has not expired is a grant, not only the one the
+  server was started with.
+- **An approval is as good as the passphrase and the screen.** Asking a
+  person above a set amount is built (see [Approval above a set amount](/docs/approval/)),
+  and it rests on two things. The rule passphrase: whoever has it can
+  approve anything the rule's other limits allow, and can sign a new rule
+  without the line. And what `withanchor approve` shows, which it reads from
+  the ledger: a ledger that was edited shows what the editor wrote, and
+  that is what gets signed. Read the URL, the amount and the recipient
+  before typing.
+- **The signer takes an approval's word for what is bought.** It is asked
+  for a transfer and sees no URL, so it holds an approval to its rule,
+  network, recipient, amount, time and single use, and the engine alone
+  holds it to the URL. Anything on this machine that reads an unused
+  approval can ask the signer directly for the transfer it approves, once:
+  the money goes to the approved recipient in the approved amount, and no
+  ledger records what for.
+- **An approval can be spent on a payment that then fails.** It is used
+  from the moment the engine authorises a payment with it. If the signer is
+  down, the approval runs out between the two checks, or the seller
+  declines, the approval is gone and a person is asked again. That is the
+  safe direction, and it costs a second trip to the terminal.
+- **Approvals are never tidied away.** Used and expired files stay in
+  `.anchor/approvals/` until someone deletes them. More than two hundred
+  newer files in the folder hide an older approval from the server.
+- **Only what the server refused can be approved.** `withanchor approve` takes
+  the id of a refused payment. There is no approving in advance, no
+  approving from another machine and no notification: a person learns that
+  one is wanted from whatever the caller shows them.
+- **No protection from the host.** Anyone who can edit this code or the ledger
+  file in the developer's environment can bypass the rules. The design guards
+  against the agent, not against the machine it runs on.

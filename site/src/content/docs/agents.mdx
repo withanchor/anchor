@@ -1,0 +1,115 @@
+---
+title: "Agents"
+description: "Give Anchor to your agent tool: one command for Claude Code, Codex, Cursor and the others."
+---
+
+import { Tabs, TabItem, Aside } from '@astrojs/starlight/components';
+
+Every agent tool that starts a local MCP server is given the same entry: a
+command that starts the server with the project's settings file, and no
+setting, key or passphrase. One command writes it into a tool's own
+configuration, never replacing an `anchor` entry that differs unless you
+type `replace`.
+
+Run it in the folder where `withanchor init` wrote the settings. Pick your tool:
+
+<Tabs syncKey="agent">
+  <TabItem label="Claude Code">
+
+```bash
+npx @withanchor/cli mcp install claude-code --print   # shows the change, makes none
+npx @withanchor/cli mcp install claude-code           # makes it
+```
+
+**Verified:** a real session listed the tools and made a test payment. [The Claude Code page](https://github.com/withanchor/anchor/blob/main/docs/agents/claude-code.md) has the entry, where the file is, and a test payment to ask for.
+
+  </TabItem>
+  <TabItem label="Codex">
+
+```bash
+npx @withanchor/cli mcp install codex --print   # shows the change, makes none
+npx @withanchor/cli mcp install codex           # makes it
+```
+
+Written from the tool's documentation, not yet run. [The Codex page](https://github.com/withanchor/anchor/blob/main/docs/agents/codex.md) has the entry, where the file is, and a test payment to ask for.
+
+  </TabItem>
+  <TabItem label="Cursor">
+
+```bash
+npx @withanchor/cli mcp install cursor --print   # shows the change, makes none
+npx @withanchor/cli mcp install cursor           # makes it
+```
+
+Written from the tool's documentation, not yet run. [The Cursor page](https://github.com/withanchor/anchor/blob/main/docs/agents/cursor.md) has the entry, where the file is, and a test payment to ask for.
+
+  </TabItem>
+  <TabItem label="VS Code">
+
+```bash
+npx @withanchor/cli mcp install vscode --print   # shows the change, makes none
+npx @withanchor/cli mcp install vscode           # makes it
+```
+
+Written from the tool's documentation, not yet run. [The VS Code page](https://github.com/withanchor/anchor/blob/main/docs/agents/vscode.md) has the entry, where the file is, and a test payment to ask for.
+
+  </TabItem>
+  <TabItem label="Gemini CLI">
+
+```bash
+npx @withanchor/cli mcp install gemini-cli --print   # shows the change, makes none
+npx @withanchor/cli mcp install gemini-cli           # makes it
+```
+
+Written from the tool's documentation, not yet run. [The Gemini CLI page](https://github.com/withanchor/anchor/blob/main/docs/agents/gemini-cli.md) has the entry, where the file is, and a test payment to ask for.
+
+  </TabItem>
+  <TabItem label="Windsurf">
+
+```bash
+npx @withanchor/cli mcp install windsurf --print   # shows the change, makes none
+npx @withanchor/cli mcp install windsurf           # makes it
+```
+
+Written from the tool's documentation, not yet run. [The Windsurf page](https://github.com/withanchor/anchor/blob/main/docs/agents/windsurf.md) has the entry, where the file is, and a test payment to ask for.
+
+  </TabItem>
+</Tabs>
+
+<Aside type="note" title="What the entry runs">
+`npx -y @withanchor/cli@0.1.0 mcp --env` followed by the whole path of the
+settings file. That works in the folder of the settings file whatever folder
+the tool starts it in.
+</Aside>
+
+## Every tool
+
+Each tool has a page in [`docs/agents/`](https://github.com/withanchor/anchor/tree/main/docs/agents): the entry, where the
+file is on Windows, macOS and Linux, how to see the tools, and a test
+payment to ask for.
+
+| Tool | Page | `mcp install` | Status |
+|---|---|---|---|
+| OpenAI Codex CLI | [codex.md](https://github.com/withanchor/anchor/blob/main/docs/agents/codex.md) | `codex` | documented |
+| ChatGPT desktop app | [chatgpt-desktop.md](https://github.com/withanchor/anchor/blob/main/docs/agents/chatgpt-desktop.md) | `codex` | documented |
+| Claude Code | [claude-code.md](https://github.com/withanchor/anchor/blob/main/docs/agents/claude-code.md) | `claude-code` | verified |
+| Claude Desktop | [claude-desktop.md](https://github.com/withanchor/anchor/blob/main/docs/agents/claude-desktop.md) | `claude-desktop` | documented |
+| Cursor | [cursor.md](https://github.com/withanchor/anchor/blob/main/docs/agents/cursor.md) | `cursor` | documented |
+| VS Code with GitHub Copilot agent mode | [vscode.md](https://github.com/withanchor/anchor/blob/main/docs/agents/vscode.md) | `vscode` | documented |
+| Windsurf | [windsurf.md](https://github.com/withanchor/anchor/blob/main/docs/agents/windsurf.md) | `windsurf` | documented |
+| Cline | [cline.md](https://github.com/withanchor/anchor/blob/main/docs/agents/cline.md) | `cline` | documented |
+| Gemini CLI | [gemini-cli.md](https://github.com/withanchor/anchor/blob/main/docs/agents/gemini-cli.md) | `gemini-cli` | documented |
+| Antigravity | [antigravity.md](https://github.com/withanchor/anchor/blob/main/docs/agents/antigravity.md) | `antigravity` | documented |
+| OpenCode | [opencode.md](https://github.com/withanchor/anchor/blob/main/docs/agents/opencode.md) | `opencode` | documented |
+| OpenAI Agents SDK | [openai-agents.md](https://github.com/withanchor/anchor/blob/main/docs/agents/openai-agents.md) | in code | documented |
+| Vercel AI SDK | [vercel-ai-sdk.md](https://github.com/withanchor/anchor/blob/main/docs/agents/vercel-ai-sdk.md) | in code | documented |
+| LangChain and LangGraph | [langchain.md](https://github.com/withanchor/anchor/blob/main/docs/agents/langchain.md) | in code | documented |
+
+"Verified" means a real session in that tool listed the tools and made a
+test-network payment, recorded in [`docs/evidence/agents.json`](https://github.com/withanchor/anchor/blob/main/docs/evidence/agents.json); a test fails
+if a tool is called verified without it. "Documented" means written from the
+tool's documentation and not yet run. Claude Code is the one tool verified so
+far.
+
+Code that does not use MCP pays through the fetch wrapper instead, on the
+test network: see [From plain code](/docs/from-code/). The tools themselves are under [The payment server](/docs/payment-server/).

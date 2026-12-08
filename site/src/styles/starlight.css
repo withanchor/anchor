@@ -39,3 +39,49 @@
   height: 1.75rem;
   width: auto;
 }
+
+/*
+ * Asides in Anchor's colours: a tip in the green, a note in ink and paper,
+ * a caution in amber. Starlight's own blue and purple are not the site's.
+ */
+.starlight-aside {
+  border-radius: var(--radius-sm);
+}
+.starlight-aside--tip {
+  --sl-color-asides-text-accent: var(--sl-color-accent-high);
+  --sl-color-asides-border: var(--sl-color-accent);
+  background-color: var(--sl-color-accent-low);
+}
+.starlight-aside--note {
+  --sl-color-asides-text-accent: var(--sl-color-white);
+  --sl-color-asides-border: var(--sl-color-gray-3);
+  background-color: var(--sl-color-gray-6);
+}
+
+/* Cards lift a little under the pointer, and their border takes the green. */
+.sl-link-card {
+  transition: transform 120ms ease, border-color 120ms ease;
+}
+.sl-link-card:hover {
+  transform: translateY(-2px);
+}
+
+/*
+ * Contrast. The tip's title is ink or paper, with the green kept for its
+ * border and background: green text on the pale green is too faint. Code
+ * inside a link takes the link's colour on the page's own background, for
+ * the same reason.
+ */
+.starlight-aside--tip {
+  --sl-color-asides-text-accent: var(--sl-color-white);
+}
+.sl-markdown-content a > code {
+  background-color: transparent;
+  padding-inline: 0;
+  color: inherit;
+}
+/* A table that scrolls and has the focus shows it. */
+.sl-markdown-content table:focus-visible {
+  outline: 3px solid var(--sl-color-accent);
+  outline-offset: 2px;
+}

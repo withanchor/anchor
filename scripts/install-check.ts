@@ -54,18 +54,17 @@ const npm = (args: string[], cwd: string) => {
 
 /**
  * The command lines of the quickstart that runs a seller of its own, in
- * order: the section of the docs' quickstart page that a clone follows.
+ * order: the docs page that a clone follows (own-seller.mdx).
  */
 function quickstartLines(): string[] {
-  const readme = readFileSync(join(REPO, 'site', 'src', 'content', 'docs', 'quickstart.md'), 'utf8').replace(/\r\n/g, '\n').split('\n');
-  const start = readme.indexOf('## With a seller of your own');
-  assert.ok(start >= 0, 'the quickstart page has no "With a seller of your own" section');
-  const end = readme.findIndex((line, i) => i > start && line.startsWith('## '));
+  const page = readFileSync(join(REPO, 'site', 'src', 'content', 'docs', 'own-seller.mdx'), 'utf8').replace(/\r\n/g, '\n').split('\n');
   const lines: string[] = [];
   let open: string | undefined;
-  for (const line of readme.slice(start + 1, end < 0 ? undefined : end)) {
-    if (open === undefined && line.startsWith('```')) open = line.slice(3).trim();
-    else if (open !== undefined && line === '```') open = undefined;
+  for (const line of page) {
+    // A code block inside a numbered step is indented.
+    const bare = line.trim();
+    if (open === undefined && bare.startsWith('```')) open = bare.slice(3).trim();
+    else if (open !== undefined && bare === '```') open = undefined;
     else if (open === 'bash' && line.trim() !== '' && !line.trim().startsWith('#')) lines.push(line.trim());
   }
   return lines;

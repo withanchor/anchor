@@ -1,0 +1,85 @@
+---
+title: "Quickstart"
+description: "One payment on a test network, with test money."
+---
+
+import { Steps, Aside, LinkCard, CardGrid } from '@astrojs/starlight/components';
+
+One payment on a test network, with test money and no real funds. It takes
+a few minutes and two terminals. You need Node 22.18 or later.
+
+The seller is https://x402.org/protected, the x402 project's own test page
+on Base Sepolia. It charges 0.01 test USDC. Run everything in one folder: an
+empty one of your own is fine.
+
+<Aside type="tip" title="withanchor, not anchor">
+The command is `withanchor`, not `anchor`: that name on npm belongs to an
+unrelated package. If you would rather not install it, `npx @withanchor/cli`
+in place of `withanchor` runs the same command.
+</Aside>
+
+<Steps>
+
+1. **Install, and make a test wallet.**
+
+   ```bash
+   npm install -g @withanchor/cli
+   withanchor init
+   ```
+
+   `init` makes a test wallet and a key for signing rules, each sealed under a
+   passphrase you type, and keeps them in your own state folder, outside this
+   one. It writes the payment server's settings to `.env` here (paths, no key)
+   and adds ignore lines to `.gitignore`. It prints the wallet's address: put
+   test USDC on it at https://faucet.circle.com, network Base Sepolia. The
+   wallet needs no ETH. [What `init` makes](/docs/init/) has the details.
+
+2. **Sign a rule.** Amounts are in USDC's smallest unit, six decimal places:
+   this one allows 0.01 USDC a payment and 0.05 in all, for one day, to the
+   address the test seller is paid at and no other. It asks for the rule
+   passphrase.
+
+   ```bash
+   withanchor policy create --asset USDC --max-per-payment 10000 --max-total 50000 --destination 0x209693Bc6afc0C5328bA36FaF03C514EF312287C --expires-in 1d
+   ```
+
+3. **Start the signer, in a second terminal, and leave it running.** It asks
+   for the wallet passphrase. It holds the wallet key; nothing else does.
+
+   ```bash
+   withanchor signer
+   ```
+
+4. **Back in the first terminal, see the price, then pay.**
+
+   ```bash
+   withanchor quote https://x402.org/protected
+   withanchor fetch https://x402.org/protected --max 0.01
+   ```
+
+   `quote` prints the price, who would be paid and the network, and pays
+   nothing. If the address it shows is not the one in your rule, the seller has
+   changed: sign a rule for the address it shows. `fetch` prints the page it
+   paid for. Standard error says what was paid, to whom, and where the whole
+   response is kept, under `.anchor/responses/`.
+
+5. **Check the record.**
+
+   ```bash
+   withanchor ledger check anchor.ledger.jsonl
+   ```
+
+</Steps>
+
+## Have an agent pay instead
+
+Add the payment server to your agent tool, from this folder:
+`withanchor mcp install claude-code --print` shows what it would change, and
+without `--print` it makes the change. Put your tool's id in place of
+`claude-code`: [Agents](/docs/agents/) lists them. An agent can also set
+itself up from https://withanchor.dev/SKILL.md.
+
+<CardGrid>
+  <LinkCard title="Give it to your agent" description="One command for each agent tool." href="/docs/agents/" />
+  <LinkCard title="With a seller of your own" description="Run the seller on your machine too, from a clone." href="/docs/own-seller/" />
+</CardGrid>

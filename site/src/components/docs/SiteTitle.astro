@@ -1,0 +1,40 @@
+---
+/**
+ * Starlight's site title (the wordmark), with the version beside it. The
+ * version is the published command's, read from packages/cli/package.json
+ * when the site is built, and links to the changelog.
+ */
+import Default from '@astrojs/starlight/components/SiteTitle.astro';
+import cli from '../../../../packages/cli/package.json';
+---
+<div class="titled">
+  <Default />
+  <a class="version" href="https://github.com/withanchor/anchor/blob/main/CHANGELOG.md" title="What changed in each version">v{cli.version}</a>
+</div>
+
+<style>
+  .titled {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+  .version {
+    display: inline-flex;
+    align-items: center;
+    min-height: 1.75rem;
+    padding: 0 0.6rem;
+    border-radius: 999px;
+    background: var(--sl-color-accent-low);
+    /* Ink on the pale green in the light theme, paper on the dark green in the dark one. */
+    color: var(--sl-color-white);
+    font-family: var(--__sl-font-mono, 'JetBrains Mono', monospace);
+    font-size: var(--sl-text-xs);
+    font-weight: 500;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .version:hover {
+    background: var(--sl-color-accent);
+    color: var(--sl-color-black);
+  }
+</style>

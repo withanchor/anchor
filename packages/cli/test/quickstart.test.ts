@@ -50,7 +50,8 @@ import { makeWorld, RULE_PASSPHRASE, WALLET_PASSPHRASE, type World } from './wor
 const REPO = join(import.meta.dirname, '..', '..', '..');
 const read = (...path: string[]) => readFileSync(join(REPO, ...path), 'utf8').replace(/\r\n/g, '\n');
 const README = read('README.md');
-const PAGE = read('site', 'src', 'content', 'docs', 'quickstart.md');
+const PAGE = read('site', 'src', 'content', 'docs', 'quickstart.mdx');
+const OWN_SELLER = read('site', 'src', 'content', 'docs', 'own-seller.mdx');
 const SELLER_SOURCE = read('examples', 'live', 'seller.ts');
 const home = process.cwd();
 
@@ -73,8 +74,10 @@ function commands(text: string): string[] {
   const found: string[] = [];
   let open: string | undefined;
   for (const line of text.split('\n')) {
-    if (open === undefined && line.startsWith('```')) open = line.slice(3).trim();
-    else if (open !== undefined && line === '```') open = undefined;
+    // A code block inside a numbered step is indented.
+    const bare = line.trim();
+    if (open === undefined && bare.startsWith('```')) open = bare.slice(3).trim();
+    else if (open !== undefined && bare === '```') open = undefined;
     else if (open === 'bash') {
       const command = line.replace(/\s+#.*$/, '').trim();
       if (command !== '' && !command.startsWith('#')) found.push(command);
@@ -156,7 +159,7 @@ describe("the README's quickstart, which pays the x402 test seller", () => {
   const QUICKSTART = section(README, 'Quickstart', 'README.md');
   const LINES = commands(QUICKSTART);
   // The docs page's lines: the README's, then a check of the ledger. They are the ones run.
-  const PAGE_LINES = commands(section(PAGE, 'Pay the x402 test seller', 'quickstart.md'));
+  const PAGE_LINES = commands(PAGE);
   // The seller it pays, as its own lines say: the URL fetched, the address the rule names, the most it pays.
   const fetchLine = LINES.find((line) => line.startsWith('withanchor fetch '));
   const ruleLine = LINES.find((line) => line.startsWith('withanchor policy create '));
@@ -177,7 +180,7 @@ describe("the README's quickstart, which pays the x402 test seller", () => {
     await w?.close();
   });
 
-  test('it names every step, in an order that can work, and is the first section of the docs quickstart', () => {
+  test('it names every step, in an order that can work, and begins the docs quickstart', () => {
     checkLines(LINES, QUICKSTART, 'withanchor');
     assert.equal(LINES[0], 'npm install -g @withanchor/cli', 'the command is installed first');
     assert.equal(url, 'https://x402.org/protected');
@@ -223,7 +226,7 @@ describe("the README's quickstart, which pays the x402 test seller", () => {
 });
 
 describe('the docs quickstart with a seller of its own, from a clone', () => {
-  const QUICKSTART = section(PAGE, 'With a seller of your own', 'quickstart.md');
+  const QUICKSTART = OWN_SELLER;
   const LINES = commands(QUICKSTART);
   // What the real seller script serves, read from its source, so that the stand-in cannot drift from it.
   const sellerPayTo = /const DEFAULT_PAY_TO = '(0x[0-9a-fA-F]{40})';/.exec(SELLER_SOURCE)?.[1];

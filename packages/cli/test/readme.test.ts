@@ -3,12 +3,13 @@
  *
  * The README is short: what Anchor is, the benchmark in brief, a quickstart
  * and links to the documentation on withanchor.dev. The documentation is the
- * old long README, moved one topic per page into site/src/content/docs/. It
- * leads with the promise, keeps every section, and its numbers are the ones
- * in the results files. Every section it points at is there. And it says of
- * x402 what is true: there is an extension for recognising a repeated
- * payment, it is optional and the seller's to offer, and it does not help a
- * payer that lost its state.
+ * old long README, cut into short pages in site/src/content/docs/, one
+ * section a page, in the groups of the sidebar (site/src/data/sidebar.ts).
+ * It leads with the promise, keeps every section, and its numbers are the
+ * ones in the results files. Every section it points at is there. And it
+ * says of x402 what is true: there is an extension for recognising a
+ * repeated payment, it is optional and the seller's to offer, and it does not
+ * help a payer that lost its state.
  *
  * The quickstarts' commands are run in quickstart.test.ts. Every link is
  * checked by the site's own tests (site/test/links.test.ts).
@@ -22,13 +23,17 @@ const REPO = join(import.meta.dirname, '..', '..', '..');
 const read = (...path: string[]) => readFileSync(join(REPO, ...path), 'utf8').replace(/\r\n/g, '\n');
 const README = read('README.md');
 const DOCS_DIR = join('site', 'src', 'content', 'docs');
-/** Each docs page's text, by the name of its file without `.md`. */
-const DOCS = new Map(readdirSync(join(REPO, DOCS_DIR)).filter((file) => file.endsWith('.md')).map((file) => [file.slice(0, -3), read(DOCS_DIR, file)]));
+/** Each docs page's text, by the name of its file without `.md` or `.mdx`. */
+const DOCS = new Map(readdirSync(join(REPO, DOCS_DIR)).filter((file) => /\.mdx?$/.test(file)).map((file) => [file.replace(/\.mdx?$/, ''), read(DOCS_DIR, file)]));
 const doc = (name: string) => {
   const text = DOCS.get(name);
-  assert.ok(text, `there is no docs page ${name}.md`);
+  assert.ok(text, `there is no docs page ${name}.md or ${name}.mdx`);
   return text;
 };
+/** A page's title, from its frontmatter. */
+const titleOf = (text: string) => JSON.parse(/^title: (".*")$/m.exec(text)?.[1] ?? '""') as string;
+/** A page's text without its frontmatter and without the lines that import its components. */
+const body = (text: string) => text.replace(/^---[\s\S]*?---\n/, '').replace(/^import .* from '[^']+';\n/gm, '');
 
 /** Text without its code blocks, so that a `#` or a quote inside one is not read as prose. */
 const prose = (text: string) =>
@@ -73,46 +78,68 @@ test("the README's benchmark figures are the ones in bench/results.json, seed 1"
 });
 
 test('the docs lead with the promise, before any section', () => {
-  const lead = flat(prose(doc('index')).replace(/^---[\s\S]*?---\n/, '')).trim();
+  const lead = flat(prose(body(doc('index')))).trim();
   assert.match(lead, /^Anchor, the open-source payments engine,/, 'the first mention of the name');
   assert.match(lead, /\*\*It never sends a payment twice, and it always finds out what happened\.\*\*/);
   assert.ok(lead.indexOf('It never sends a payment twice') < 600, 'the promise is in the first lines');
-  assert.ok(lead.indexOf('It never sends a payment twice') < lead.indexOf('**Status:'));
+  assert.ok(lead.indexOf('It never sends a payment twice') < lead.indexOf('## '), 'the promise comes before any section');
   // It says where the promise stops, and sends the reader there.
-  assert.match(lead, /What it does not cover is under \[Limits\]\(\/docs\/limits\/#limits\)/);
+  assert.match(lead, /What it does not cover is under \[Where the promise stops\]\(\/docs\/promise\/\)/);
 });
 
-test('every section of the old README is in the docs, on the page for its topic', () => {
-  const where: Record<string, string[]> = {
-    index: ['Security, licence and contributing'],
-    quickstart: ['Pay the x402 test seller', 'With a seller of your own', 'What `withanchor init` makes'],
-    'how-it-works': ['One purchase, many attempts', 'The x402 adapter'],
-    rules: ['Signed spending rules'],
-    agents: ['The payment server'],
-    mainnet: ['Networks'],
-    benchmark: ['First live run'],
-    limits: ['Limits'],
-    reference: ['From plain code', 'Layout', 'Names and publishing'],
-  };
-  for (const [page, sections] of Object.entries(where)) {
-    for (const title of sections) assert.ok(headings(doc(page), '##').includes(title), `${page}.md has no "## ${title}"`);
-  }
-  const subsections: Record<string, string[]> = {
-    mainnet: ['Finalised reads where funds are real', 'Hard caps where funds are real', 'Real funds have their own files'],
-    limits: ['Where the promise stops', 'What has been run, and how little', 'The signer, the rule and the machine', 'The payment server', 'What was paid for', 'Not built'],
-    rules: ['Approval above a set amount'],
-    benchmark: ['Many payments, killed at random'],
-    'how-it-works': ['What the tests prove, and what they do not'],
-  };
-  for (const [page, sections] of Object.entries(subsections)) {
-    for (const title of sections) assert.ok(headings(doc(page), '###').includes(title), `${page}.md has no "### ${title}"`);
+test('every section of the old README is in the docs, as a page of its own or a section of one', () => {
+  // The page, by its file name, and the old section's title: now the page's title, or a heading on it.
+  const where: [string, string][] = [
+    ['security', 'Security, licence and contributing'],
+    ['quickstart', 'Quickstart'],
+    ['own-seller', 'With a seller of your own'],
+    ['init', 'What withanchor init makes'],
+    ['attempts', 'One purchase, many attempts'],
+    ['x402', 'The x402 adapter'],
+    ['tests', 'What the tests prove'],
+    ['rules', 'Spending rules'],
+    ['approval', 'Approval above a set amount'],
+    ['payment-server', 'The payment server'],
+    ['responses', 'Paid responses'],
+    ['from-code', 'From plain code'],
+    ['mainnet', 'Networks'],
+    ['finality', 'Finalised reads'],
+    ['caps', 'Hard caps'],
+    ['lock', 'The lock and the registry'],
+    ['real-funds-files', 'Real funds have their own files'],
+    ['limits', 'Risks'],
+    ['promise', 'Where the promise stops'],
+    ['what-has-run', 'What has been run'],
+    ['signer-limits', 'The signer, the rule and the machine'],
+    ['known-limits', 'The payment server'],
+    ['known-limits', 'What was paid for'],
+    ['known-limits', 'Not built'],
+    ['benchmark', 'Benchmark'],
+    ['live-runs', 'Live runs'],
+    ['live-runs', 'Many payments, killed at random'],
+    ['reference', 'Commands'],
+    ['layout', 'Repository layout'],
+    ['naming', 'Names and publishing'],
+  ];
+  for (const [page, title] of where) {
+    const text = doc(page);
+    assert.ok(titleOf(text) === title || headings(text, '##').includes(title), `${page} has no title or "## ${title}"`);
   }
   // The pages whose topic is one old section: the invariants, the design choices, the signer.
   assert.match(doc('invariants'), /I1/);
-  assert.match(doc('design'), /^title: "Design choices"$/m);
+  assert.equal(titleOf(doc('design')), 'Design choices');
   assert.match(doc('signer'), /What this protects, and what it does not/);
-  // And the risks, which open the limits page.
-  assert.match(flat(doc('limits')), /^---.*?--- Anchor, the open-source payments engine, moves money\./);
+  // The risks are a page of their own, and say so in their first words.
+  assert.match(flat(body(doc('limits'))).trim(), /^Anchor, the open-source payments engine, moves money\./);
+});
+
+test('the docs are short pages: none runs past 1,300 words, and each has a title and a description', () => {
+  for (const [page, text] of DOCS) {
+    const words = flat(prose(body(text))).split(' ').filter(Boolean).length;
+    assert.ok(words <= 1300, `${page} is ${words} words long`);
+    assert.ok(titleOf(text), `${page} has no title`);
+    assert.match(text, /^description: ".{20,}"$/m, `${page} has no description`);
+  }
 });
 
 test('the benchmark tables are the ones in the results files, row for row', () => {
@@ -121,12 +148,11 @@ test('the benchmark tables are the ones in the results files, row for row', () =
   const live = rows(read('bench', 'live-results.md')).slice(0, 3);
   assert.equal(offline.length, 3);
   assert.equal(live.length, 3);
-  const benchmark = doc('benchmark');
-  assert.deepEqual(rows(benchmark.slice(0, benchmark.indexOf('\n## First live run'))), [...offline, ...live]);
+  assert.deepEqual(rows(doc('benchmark')), [...offline, ...live]);
 });
 
 test("of x402 they say what is true: the extension exists, is optional and the seller's, and does not help a payer that lost its state", () => {
-  const lead = flat(doc('index'));
+  const lead = flat(doc('x402'));
   assert.match(lead, /payment-identifier extension/);
   assert.match(lead, /It is optional, and it is the seller's to offer/);
   assert.match(lead, /it does not help a payer that has lost its state/);
@@ -138,11 +164,12 @@ test("of x402 they say what is true: the extension exists, is optional and the s
   assert.match(flat(doc('benchmark')), /The naive payer is not x402 at its best either/);
 });
 
-test('the limits say where the promise stops, first', () => {
-  const limits = doc('limits');
-  const section = limits.slice(limits.indexOf('\n## Limits\n'));
-  assert.equal(headings(section, '###')[0], 'Where the promise stops');
-  const first = flat(section.slice(section.indexOf('### Where the promise stops'), section.indexOf('### What has been run')));
+test('the limits say where the promise stops, first', async () => {
+  // In the sidebar, the page after the risks is where the promise stops.
+  const { sidebar } = await import('../../../site/src/data/sidebar.ts');
+  const trust = sidebar.flatMap((group) => group.items.map((item) => item.link));
+  assert.equal(trust[trust.indexOf('/docs/limits/') + 1], '/docs/promise/');
+  const first = flat(doc('promise'));
   for (const said of [/A purchase is what the caller says it is/, /It rests on the ledger file/, /It believes the chain it is shown/, /Finding out takes time/, /about the money, not the goods/, /It holds for one adapter/]) {
     assert.match(first, said);
   }
@@ -175,8 +202,8 @@ test('every section the docs point at is there', () => {
 
 test('the name is used as agreed', () => {
   for (const text of [README, ...DOCS.values()]) assert.doesNotMatch(text, /anchor-lang|Anchor framework|npx anchor\b/i);
-  assert.match(flat(doc('reference')), /every package stays marked `private`/);
-  assert.match(flat(doc('reference')), /The six packages are published on npm at 0\.1\.0/);
+  assert.match(flat(doc('naming')), /every package stays marked `private`/);
+  assert.match(flat(doc('naming')), /The six packages are published on npm at 0\.1\.0/);
 });
 
 test('every command in the code blocks names a script or a command that exists, and none is a placeholder', async () => {

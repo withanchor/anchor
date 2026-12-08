@@ -1,0 +1,60 @@
+---
+title: "Other limits"
+description: "The payment server, what was paid for, and what is not built."
+---
+
+## The payment server
+
+- **An agent whose `pay` call dies learns nothing.** If the server is killed
+  while a payment is open, the agent sees a closed connection: no state, no
+  reference, no warning. The restarted server resolves the payment from the
+  chain, but there is no tool for asking what became of it, so the agent
+  cannot tell a payment that went through from one that did not.
+- **The payment server is a prototype.** Standard input and output only,
+  networks from a fixed list (Base Sepolia by default; one payment has been
+  made where funds are real), one asset (USDC), and no authentication of
+  whoever is on the other end of the pipe. It fetches whatever URL it is
+  given, and what it hands back is the seller's text, untrusted.
+- **One process per ledger file.** There is no file locking on a ledger, so
+  two processes must not share one.
+- **Where funds are real, a file left behind stops everything.** A lock left
+  by a server killed at the wrong moment, or a ledger that has gone missing,
+  means no payment on any of those networks until a person puts it right.
+  That is the intent, and it is also a way to be stuck.
+- **Older ledger entries name no paying wallet.** A payment recorded before
+  the payer was stored is checked against the wallet the adapter holds now.
+  In the payment server that is the wallet the signer signs as, once the
+  signer has answered, so recover those with a signer that holds the wallet
+  that made them. Tested offline only, and not through the signer.
+- **Without a hash from the seller, the transaction hash may never be
+  recorded on Base mainnet through the public endpoint.**
+  `https://mainnet.base.org` refused every `eth_getLogs` call we made,
+  whatever its size, while answering the other reads. When the seller
+  reported a hash, it is confirmed from its receipt and no logs are needed.
+  When it reported none, as after a timeout, only a log search can find the
+  transaction, and that needs `RPC_URL` to name an endpoint that serves
+  logs. A payment is confirmed `completed` from the nonce's state either way.
+
+## What was paid for
+
+- **A large response is a file, read back in pieces.** An agent that can
+  read files on the machine the server runs on has all of it. One that
+  cannot calls `read` with the payment's reference, one piece at a time,
+  each no larger than the inline limit. Nothing reads a response kept by
+  another server or another ledger.
+- **A response that could not be saved and is too large to return is gone,**
+  apart from its preview, its size and its hash. The answer says so. A
+  failed write can leave part of a file behind.
+- **"What arrived" is what was read before the connection failed.** Bytes
+  the seller sent that were still on their way when the connection was reset
+  are not in the file, and nothing asks the seller for them again.
+- **A saved response is the seller's bytes.** It is as untrusted on disk as
+  it was on the wire: open it as data, and never run it. Nothing removes old
+  files from the folder, and it is not counted against any limit but the
+  ceiling on each response.
+
+## Not built
+
+- **No HTTP API, hosted service or dashboard.**
+- **One real adapter.** x402, and a mock provider for the tests and the demo.
+- **One release.** Version 0.1.0; see [Names and publishing](/docs/naming/).

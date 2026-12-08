@@ -18,9 +18,14 @@ withanchor signer          # asks for the wallet passphrase, then signs until yo
 ```
 
 Both need you at a terminal, and neither takes a passphrase or a key from an
-option, a variable or a file. Start the signer yourself, in a terminal of
-your own, and not from the program the agent runs in. Nothing restarts it: a
-restart needs you. The design, and what was considered and left out, is in
+option, a variable or a file.
+
+:::tip[Start it yourself]
+Start the signer in a terminal of your own, and not from the program the
+agent runs in. Nothing restarts it: a restart needs you.
+:::
+
+The design, and what was considered and left out, is in
 [`docs/signer.md`](https://github.com/withanchor/anchor/blob/main/docs/signer.md).
 
 What it checks on every request, whoever sends it:

@@ -1,0 +1,113 @@
+---
+/**
+ * Starlight's page title, with a row of tools under it for taking the page
+ * elsewhere: copy it as Markdown, open the Markdown copy, or the list of all
+ * pages for agents (/llms.txt). Without JavaScript the copy button is not
+ * shown; the links still work.
+ */
+import Default from '@astrojs/starlight/components/PageTitle.astro';
+import { markdownPath } from '../../data/docs-markdown.ts';
+
+const markdown = markdownPath(Astro.locals.starlightRoute.entry.id);
+---
+<Default />
+<div class="page-tools" aria-label="This page as Markdown" role="group">
+  <button type="button" class="page-tools__copy" data-copy-page={markdown} hidden>
+    <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><rect x="9" y="9" width="12" height="12" rx="2"></rect><path d="M5 15V5a2 2 0 0 1 2-2h10"></path></svg>
+    <span data-label>Copy page</span>
+  </button>
+  <a href={markdown} class="page-tools__link">View as Markdown</a>
+  <a href="/llms.txt" class="page-tools__link">llms.txt</a>
+</div>
+
+<script>
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-copy-page]')) {
+    const label = button.querySelector('[data-label]')!;
+    if (!navigator.clipboard) continue;
+    button.hidden = false;
+    // The Markdown is fetched as the pointer or the focus reaches the button,
+    // so that the click can write it at once: a browser may refuse a write
+    // that comes after the click has waited on the network.
+    let markdown: Promise<string> | undefined;
+    const load = () =>
+      (markdown ??= fetch(button.dataset.copyPage!).then((response) => {
+        if (!response.ok) throw new Error(String(response.status));
+        return response.text();
+      }));
+    for (const event of ['pointerenter', 'focus', 'touchstart']) button.addEventListener(event, load, { once: true, passive: true });
+    button.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(await load());
+        label.textContent = 'Copied';
+      } catch {
+        markdown = undefined;
+        label.textContent = 'Could not copy: use View as Markdown';
+      }
+      setTimeout(() => (label.textContent = 'Copy page'), 2000);
+    });
+  }
+
+  // A wide table scrolls sideways inside its own box. Make each one that does
+  // reachable from the keyboard, so that it can be scrolled without a mouse.
+  const focusable = () => {
+    for (const table of document.querySelectorAll<HTMLTableElement>('.sl-markdown-content table')) {
+      if (table.scrollWidth > table.clientWidth) table.tabIndex = 0;
+      else table.removeAttribute('tabindex');
+    }
+  };
+  focusable();
+  addEventListener('resize', focusable, { passive: true });
+</script>
+
+<style>
+  .page-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+  }
+  .page-tools__copy,
+  .page-tools__link {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-height: 2.75rem;
+    padding: 0 0.9rem;
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--sl-color-gray-2);
+    font: inherit;
+    font-size: var(--sl-text-sm);
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .page-tools__copy[hidden] {
+    display: none;
+  }
+  .page-tools__copy {
+    background: var(--sl-color-black);
+    color: var(--sl-color-white);
+    border-color: var(--sl-color-black);
+  }
+  :root[data-theme='dark'] .page-tools__copy {
+    background: var(--sl-color-white);
+    color: var(--sl-color-black);
+    border-color: var(--sl-color-white);
+  }
+  .page-tools__copy svg {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+  }
+  .page-tools__copy:hover,
+  .page-tools__link:hover {
+    border-color: var(--sl-color-accent);
+    color: var(--sl-color-accent-high);
+  }
+  .page-tools__copy:hover {
+    color: var(--sl-color-accent);
+  }
+</style>

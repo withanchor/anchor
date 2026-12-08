@@ -1,0 +1,103 @@
+---
+title: "With a seller of your own"
+description: "Run the seller on your machine too, from a clone of the repository, and pay it on a test network."
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components';
+
+This runs the seller on your machine too, so it takes three terminals, all
+in one folder: a fresh clone of the repository
+(`git clone https://github.com/withanchor/anchor.git`), where `npm install`
+comes first. Outside a clone, `npm run seller` is not there.
+
+<Aside type="note" title="Already have a .env?">
+If `.env` is already there and holds a test wallet's key for the older
+example scripts (see [Live runs](/docs/live-runs/)), give the quickstart a
+settings file of its own: `npx @withanchor/cli init --env .env.server`, and
+add `--env .env.server` to `withanchor fetch`.
+</Aside>
+
+<Steps>
+
+1. **Install, and make a test wallet.**
+
+   ```bash
+   npm install
+   npx @withanchor/cli init
+   ```
+
+   `withanchor init` makes a test wallet and a key for signing rules, each sealed
+   under a passphrase you type, and writes the settings to `.env`. It prints the
+   wallet's address. Put test USDC on Base Sepolia in that address at
+   `https://faucet.circle.com` (choose Base Sepolia; the wallet needs no ETH).
+
+2. **Sign a rule:** what may be paid, to whom, and until when. Amounts are in
+   the token's smallest unit, so this one allows 0.01 USDC a payment and 0.05 in
+   all, for one day, to the address the local seller below is paid at. It asks
+   for the rule passphrase.
+
+   ```bash
+   npx @withanchor/cli policy create --asset USDC --max-per-payment 10000 --max-total 50000 --destination 0x000000000000000000000000000000000000dEaD --expires-in 1d
+   ```
+
+3. **In a second terminal, start the signer and leave it running.** It asks
+   for the wallet passphrase. It holds the wallet key; nothing else does.
+
+   ```bash
+   npx @withanchor/cli signer
+   ```
+
+4. **In a third, start a seller:** a paid URL on localhost, built with the
+   official x402 seller SDK. It settles through the public test facilitator
+   at x402.org, so it needs network access.
+
+   ```bash
+   npm run seller
+   ```
+
+5. **Back in the first terminal, pay for the URL.**
+
+   ```bash
+   npx @withanchor/cli fetch http://localhost:4021/report --max 0.01
+   ```
+
+   The report is printed. Standard error says what was paid, to whom, and where
+   the whole response is kept. The 0.01 test USDC goes to an address nobody
+   holds the key to, which is where this seller is paid unless `PAY_TO` says
+   otherwise.
+
+6. **Check the record.**
+
+   ```bash
+   npx @withanchor/cli ledger check anchor.ledger.jsonl
+   ```
+
+</Steps>
+
+## What happened
+
+In order: the price was read from the seller; the rule was checked; the
+payment was written to the ledger before anything was signed; the signer
+checked the rule again for itself, counted the signature and gave it; the
+seller settled; the response was written to `.anchor/responses/`; and before
+the command ended, the chain was asked whether the transfer is there. The
+ledger check says so.
+
+To have an agent make the payment, connect an MCP client to the payment
+server with the same `.env`: [`docs/mcp-clients.md`](https://github.com/withanchor/anchor/blob/main/docs/mcp-clients.md) has the configuration. To
+pay from your own code, see [From plain code](/docs/from-code/).
+
+## How this page is tested
+
+[`packages/cli/test/quickstart.test.ts`](https://github.com/withanchor/anchor/blob/main/packages/cli/test/quickstart.test.ts) reads the command lines of this
+page, and those of the README's quickstart, which are the ones in the
+[Quickstart](/docs/quickstart/), and runs each set, in order, in a clean
+temporary folder, through to one payment. In that test the passphrases are
+typed by the test, the seller is a local one with a fake facilitator and a
+fake chain behind it, standing in for x402.org with its address and price,
+and `npm install` and `npm run seller` are not run. A person has run `init`,
+`policy create` and `signer` at a terminal once, and one `withanchor fetch`
+then paid through the real test facilitator (see [`NOTES.md`](https://github.com/withanchor/anchor/blob/main/NOTES.md), step 6.5).
+That run used a settings file of its own and a seller started directly, so
+the lines exactly as written, from `npm install` on, have still not been
+run from start to end.

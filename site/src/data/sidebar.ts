@@ -1,0 +1,179 @@
+/**
+ * The docs' sidebar: the pages in reading order, in groups: start,
+ * understand, use, then the reference. astro.config.mjs gives it to Starlight,
+ * and /llms.txt and /llms-full.txt list the pages in the same order. A test
+ * checks that every docs page is in it once and that it names no other.
+ */
+export const sidebar = [
+  {
+    label: "Start here",
+    items: [
+      {
+        label: "Overview",
+        link: "/docs/"
+      },
+      {
+        label: "Quickstart",
+        link: "/docs/quickstart/"
+      },
+      {
+        label: "Agents",
+        link: "/docs/agents/"
+      },
+      {
+        label: "With a seller of your own",
+        link: "/docs/own-seller/"
+      },
+      {
+        label: "What init makes",
+        link: "/docs/init/"
+      },
+      {
+        label: "Where it stands",
+        link: "/docs/status/"
+      }
+    ]
+  },
+  {
+    label: "How it works",
+    items: [
+      {
+        label: "The flow",
+        link: "/docs/how-it-works/"
+      },
+      {
+        label: "One purchase, many attempts",
+        link: "/docs/attempts/"
+      },
+      {
+        label: "The x402 adapter",
+        link: "/docs/x402/"
+      },
+      {
+        label: "Invariants",
+        link: "/docs/invariants/"
+      },
+      {
+        label: "What the tests prove",
+        link: "/docs/tests/"
+      },
+      {
+        label: "Design choices",
+        link: "/docs/design/"
+      }
+    ]
+  },
+  {
+    label: "Rules and keys",
+    items: [
+      {
+        label: "Spending rules",
+        link: "/docs/rules/"
+      },
+      {
+        label: "Approval above an amount",
+        link: "/docs/approval/"
+      },
+      {
+        label: "The signer",
+        link: "/docs/signer/"
+      }
+    ]
+  },
+  {
+    label: "Paying",
+    items: [
+      {
+        label: "The payment server",
+        link: "/docs/payment-server/"
+      },
+      {
+        label: "Paid responses",
+        link: "/docs/responses/"
+      },
+      {
+        label: "From plain code",
+        link: "/docs/from-code/"
+      }
+    ]
+  },
+  {
+    label: "Real funds",
+    items: [
+      {
+        label: "Networks",
+        link: "/docs/mainnet/"
+      },
+      {
+        label: "Hard caps",
+        link: "/docs/caps/"
+      },
+      {
+        label: "Finalised reads",
+        link: "/docs/finality/"
+      },
+      {
+        label: "The lock and the registry",
+        link: "/docs/lock/"
+      },
+      {
+        label: "Their own files",
+        link: "/docs/real-funds-files/"
+      }
+    ]
+  },
+  {
+    label: "Trust",
+    items: [
+      {
+        label: "Risks",
+        link: "/docs/limits/"
+      },
+      {
+        label: "Where the promise stops",
+        link: "/docs/promise/"
+      },
+      {
+        label: "What has been run",
+        link: "/docs/what-has-run/"
+      },
+      {
+        label: "Signer and machine limits",
+        link: "/docs/signer-limits/"
+      },
+      {
+        label: "Other limits",
+        link: "/docs/known-limits/"
+      },
+      {
+        label: "Benchmark",
+        link: "/docs/benchmark/"
+      },
+      {
+        label: "Live runs",
+        link: "/docs/live-runs/"
+      }
+    ]
+  },
+  {
+    label: "Reference",
+    items: [
+      {
+        label: "Commands",
+        link: "/docs/reference/"
+      },
+      {
+        label: "Repository layout",
+        link: "/docs/layout/"
+      },
+      {
+        label: "Names and publishing",
+        link: "/docs/naming/"
+      },
+      {
+        label: "Security and licence",
+        link: "/docs/security/"
+      }
+    ]
+  }
+] as const;
