@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DIST, SITE, page, headings, hrefs } from './html.ts';
+import { starsToShow } from '../src/lib/badges.ts';
 
 const html = page('/');
 
@@ -103,6 +104,14 @@ test('the hero shows the version as text, not as an image from another site', ()
   const cli = JSON.parse(readFileSync(join(SITE, '..', 'packages', 'cli', 'package.json'), 'utf8')) as { version: string };
   // The tests build offline, so the version is the one in package.json.
   assert.equal(badge[1], cli.version);
+});
+
+test('the star count is shown only once there are stars', () => {
+  assert.equal(starsToShow(0), null);
+  assert.equal(starsToShow(12), 12);
+  for (const odd of [-1, 1.5, '12', null, undefined, Number.NaN]) assert.equal(starsToShow(odd), null, String(odd));
+  // The tests build offline, so the stars were not read and are not on the page.
+  assert.doesNotMatch(html, /data-badge="stars"/);
 });
 
 test("the agent icons are the makers' own files, each with its source written down, and nothing in them runs", () => {

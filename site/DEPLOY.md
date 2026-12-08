@@ -78,9 +78,11 @@ npm run check-links -- --online
 No text on the landing page is a placeholder. These are the things the
 owner may still want to change:
 
-- **The star count reads "★ 0 on GitHub".** It is fetched at build time and
-  is true. Leaving the stars out until there are some is a one-line change in
-  `src/lib/badges.ts`.
+- **The hero shows no star count yet.** The count is read from GitHub at
+  build time and left out while it is 0. The first build after the
+  repository has a star shows "★ 1 on GitHub". Vercel does not rebuild when
+  the count changes, so the number on the page is the one from the last
+  deploy.
 - **Codex's tile is a terminal prompt, not OpenAI's mark.** Simple Icons does
   not carry it. With the file, it goes in `src/assets/agents/` with a line in
   `SOURCES.md`.

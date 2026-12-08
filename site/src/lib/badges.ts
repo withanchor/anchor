@@ -5,6 +5,8 @@
  *
  * If a request fails or takes too long, the build goes on: the version falls
  * back to the one in packages/cli/package.json, and the stars are left out.
+ * The stars are left out too while there are none: "★ 0 on GitHub" says
+ * nothing worth saying.
  * ANCHOR_SITE_OFFLINE=1 skips both requests (the tests build that way).
  */
 import cli from '../../../packages/cli/package.json' with { type: 'json' };
@@ -14,11 +16,16 @@ export interface Badges {
   version: string;
   /** Where the version came from. */
   versionFrom: 'npm' | 'package.json';
-  /** The repository's stars on GitHub, or null when they could not be read. */
+  /** The repository's stars on GitHub, or null when there are none or they could not be read. */
   stars: number | null;
 }
 
 const TIMEOUT_MS = 5000;
+
+/** The star count to show, from what GitHub answered: a whole number above zero, or null for none. */
+export function starsToShow(count: unknown): number | null {
+  return typeof count === 'number' && Number.isInteger(count) && count > 0 ? count : null;
+}
 
 async function json(url: string): Promise<unknown> {
   const response = await fetch(url, {
@@ -42,7 +49,7 @@ async function read(): Promise<Badges> {
   return {
     version: typeof version === 'string' && /^\d+\.\d+\.\d+/.test(version) ? version : fallback.version,
     versionFrom: typeof version === 'string' && /^\d+\.\d+\.\d+/.test(version) ? 'npm' : 'package.json',
-    stars: typeof stars === 'number' && Number.isInteger(stars) && stars >= 0 ? stars : null,
+    stars: starsToShow(stars),
   };
 }
 
