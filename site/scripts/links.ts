@@ -53,9 +53,9 @@ export function pages(): Map<string, string> {
   return found;
 }
 
-/** The landing page and the docs: the pages a reader reaches. */
+/** The landing page, the docs and the 404 page: the pages a reader reaches. */
 export function checkedPages(): Map<string, string> {
-  return new Map([...pages()].filter(([path]) => path === '/' || path.startsWith('/docs/')));
+  return new Map([...pages()].filter(([path]) => path === '/' || path === '/404' || path.startsWith('/docs/')));
 }
 
 export function linksIn(path: string, html: string): Link[] {

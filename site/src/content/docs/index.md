@@ -1,5 +1,5 @@
 ---
-title: "Anchor"
+title: "Overview"
 description: "The open-source payments engine: signed spending rules, a record that survives a crash, and recovery that never pays twice."
 ---
 

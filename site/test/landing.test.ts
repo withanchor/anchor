@@ -53,7 +53,11 @@ test('the styles are in stylesheets, not in style attributes', () => {
 });
 
 test('nothing is loaded from another site: no script, stylesheet, font, image or frame', () => {
-  const loads = [...html.matchAll(/<(script|link|img|iframe|source)\b[^>]*\b(?:src|href|srcset)="([^"]+)"/g)].map((m) => m[2]!);
+  // A canonical or sitemap link names an address and loads nothing, so it is not counted.
+  const loads = [...html.matchAll(/<(script|link|img|iframe|source)\b[^>]*\b(?:src|href|srcset)="([^"]+)"[^>]*>/g)]
+    .filter((m) => !/\brel="(canonical|sitemap)"/.test(m[0]))
+    .map((m) => m[2]!);
+  assert.ok(loads.length > 0, 'no script, stylesheet or icon was found, so the test is reading the page wrong');
   for (const url of loads) assert.ok(!/^(https?:)?\/\//.test(url), `the page loads ${url}`);
   for (const file of readdirSync(join(DIST, '_astro')).filter((name) => name.endsWith('.css'))) {
     const css = readFileSync(join(DIST, '_astro', file), 'utf8');

@@ -15,7 +15,8 @@
     "test": "node scripts/test.ts",
     "test:static": "node scripts/test.ts static",
     "test:browser": "node scripts/test.ts browser",
-    "check-links": "node scripts/check-links.ts"
+    "check-links": "node scripts/check-links.ts",
+    "preview-image": "node scripts/preview-image.ts"
   },
   "dependencies": {
     "@astrojs/starlight": "^0.43.2",

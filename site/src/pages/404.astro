@@ -1,0 +1,124 @@
+---
+/**
+ * The page for an address that is not on the site, in the landing page's
+ * style: a big "404." with the wordmark's green dot, bobbing like a buoy,
+ * and the missing page written up the way Anchor writes up a payment.
+ * Vercel serves dist/404.html for any path it has no file for.
+ */
+import Base from '../layouts/Base.astro';
+import Nav from '../components/landing/Nav.astro';
+import Footer from '../components/landing/Footer.astro';
+---
+<Base title="Page not found · Anchor" description="There is no page at this address on withanchor.dev." unlisted>
+  <Nav />
+  <main class="wrap lost">
+    <p class="lost__code" aria-hidden="true">404<span class="lost__dot">.</span></p>
+    <h1 class="lost__title">This page has drifted off</h1>
+    <p class="lost__lead">We checked instead of guessing, the way Anchor does with every payment. There is nothing at this address.</p>
+
+    <dl class="lost__record mono" aria-label="What happened">
+      <div><dt>address</dt><dd id="lost-address">this one</dd></div>
+      <div><dt>looked up</dt><dd>once</dd></div>
+      <div><dt>found</dt><dd>nothing</dd></div>
+      <div><dt>paid</dt><dd>0.00 USDC</dd></div>
+      <div><dt>paid twice</dt><dd class="lost__zero">0</dd></div>
+    </dl>
+
+    <nav class="lost__ways" aria-label="Ways back">
+      <a class="button lost__home" href="/">Take me home</a>
+      <a class="button button--outline" href="/docs/">Read the docs</a>
+      <a class="button button--outline" href="/docs/quickstart/">Try the quickstart</a>
+    </nav>
+  </main>
+  <Footer />
+</Base>
+<script is:inline>
+  // The address the reader asked for, in the record. textContent, so nothing in it is read as HTML.
+  document.getElementById('lost-address').textContent = decodeURI(location.pathname);
+</script>
+<style>
+  .lost {
+    padding-block: 72px 120px;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .lost__code {
+    margin: 0;
+    font-size: clamp(140px, 30vw, 280px);
+    font-weight: 700;
+    letter-spacing: -0.06em;
+    line-height: 0.9;
+    /* The tracking pulls the dot in; this gives it back its room on the right. */
+    padding-right: 0.06em;
+  }
+  .lost__dot {
+    display: inline-block;
+    color: var(--green);
+    animation: bob 3.2s ease-in-out infinite;
+  }
+  @keyframes bob {
+    0%,
+    100% {
+      transform: translateY(0) rotate(0deg);
+    }
+    50% {
+      transform: translateY(-0.06em) rotate(-6deg);
+    }
+  }
+  .lost__title {
+    margin: 24px 0 16px;
+    font-size: clamp(32px, 5vw, 48px);
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    line-height: 1.1;
+  }
+  .lost__lead {
+    margin: 0 0 40px;
+    max-width: 560px;
+    font-size: 19px;
+    line-height: 1.5;
+  }
+  .lost__record {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 440px;
+    margin: 0 0 40px;
+    padding: 20px 24px;
+    background: var(--ink);
+    color: var(--paper);
+    border-radius: var(--radius-sm);
+    text-align: left;
+    font-size: 15px;
+  }
+  .lost__record div {
+    display: grid;
+    grid-template-columns: 7.5em 1fr;
+    gap: 16px;
+    padding-block: 4px;
+  }
+  .lost__record dt {
+    color: #9aa1ab;
+  }
+  .lost__record dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .lost__record .lost__zero {
+    color: var(--green);
+  }
+  .lost__ways {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 12px;
+  }
+  .lost__home {
+    background: var(--ink);
+    color: var(--paper);
+  }
+  .lost__home:hover {
+    color: var(--green);
+  }
+</style>
