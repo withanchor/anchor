@@ -1,3 +1,31 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/anchor-wordmark-dark.svg">
+    <img src="docs/assets/anchor-wordmark-light.svg" alt="anchor." width="360">
+  </picture>
+</p>
+
+<h3 align="center">The open-source payments engine.</h3>
+
+<p align="center">
+  Signed spending rules, a record that survives a crash, and recovery that never pays twice.
+</p>
+
+<p align="center">
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#does-it-pay-twice-a-benchmark">Benchmark</a> ·
+  <a href="#spending-rules-and-the-signer">Spending rules</a> ·
+  <a href="#risks">Risks</a> ·
+  <a href="#security-licence-and-contributing">Security</a>
+</p>
+
+<p align="center">
+  <a href="https://www.npmjs.com/package/@withanchor/cli"><img src="https://img.shields.io/npm/v/@withanchor/cli?label=npm&color=19C37D" alt="npm"></a>
+  <a href="https://github.com/withanchor/anchor/actions/workflows/ci.yml"><img src="https://github.com/withanchor/anchor/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="license Apache-2.0"></a>
+</p>
+
 # Anchor
 
 Anchor, the open-source payments engine, is for code and agents that pay for

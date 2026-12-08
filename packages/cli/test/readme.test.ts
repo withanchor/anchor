@@ -20,9 +20,12 @@ import { test } from 'node:test';
 const REPO = join(import.meta.dirname, '..', '..', '..');
 const read = (...path: string[]) => readFileSync(join(REPO, ...path), 'utf8').replace(/\r\n/g, '\n');
 const README = read('README.md');
+/** The header above the title: the wordmark, a tagline, links and badges, all centred HTML and no section. */
+const HEADER = README.slice(0, README.indexOf('# Anchor\n'));
+const BODY = README.slice(HEADER.length);
 
 /** The README without its code blocks, so that a `#` or a quote inside one is not read as prose. */
-const PROSE = README.split('\n')
+const PROSE = BODY.split('\n')
   .reduce<{ fenced: boolean; kept: string[] }>(
     (state, line) => {
       if (line.startsWith('```')) return { fenced: !state.fenced, kept: state.kept };
@@ -41,7 +44,11 @@ const LEAD = PROSE.slice(0, PROSE.indexOf('\n## '));
 const flat = (text: string) => text.replace(/\s+/g, ' ');
 
 test('the README leads with the promise, before any section', () => {
-  assert.ok(README.startsWith('# Anchor\n'));
+  assert.ok(BODY.startsWith('# Anchor\n'));
+  // The header is short, and only centred blocks: no heading, no prose of the lead's.
+  assert.ok(HEADER.length < 2000, 'the header stays short');
+  for (const block of HEADER.trim().split(/\n\n+/)) assert.match(block, /^<(p|h3) align="center">/);
+  assert.match(HEADER, /docs\/assets\/anchor-wordmark-light\.svg/);
   assert.match(flat(LEAD), /^# Anchor Anchor, the open-source payments engine,/, 'the first mention of the name');
   assert.match(flat(LEAD), /\*\*It never sends a payment twice, and it always finds out what happened\.\*\*/);
   // The promise comes before the status, the contents and everything else in the lead.
