@@ -24,4 +24,17 @@ export const claims = {
   },
   /** The tools the payment server gives an agent. */
   mcpTools: ['quote', 'pay', 'read'],
+  /**
+   * The paid URL the hero's commands use, so that they run as written: the
+   * x402 project's own demo, on Base Sepolia, for test USDC. Read with
+   * `withanchor quote` on 2026-12-08: 0.01 USDC to this address. If the
+   * seller moves or changes its price, the hero's commands stop working and
+   * this must change with it.
+   */
+  testSeller: {
+    url: 'https://x402.org/protected',
+    payTo: '0x209693Bc6afc0C5328bA36FaF03C514EF312287C',
+    price: '0.01',
+    network: 'base-sepolia',
+  },
 } as const;

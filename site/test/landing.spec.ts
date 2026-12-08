@@ -57,14 +57,24 @@ test.describe('the copy buttons', () => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     await open(page);
     const button = page.getByRole('button', { name: 'Copy the command', exact: true });
+    // The label's changes, timed in the page, so that a slow machine does not change the answer.
+    await page.evaluate(() => {
+      const label = document.querySelector('[data-copy-target="skill-command"] [data-copy-text]')!;
+      const seen: [string, number][] = [];
+      (window as unknown as { seen: typeof seen }).seen = seen;
+      new MutationObserver(() => seen.push([label.textContent ?? '', performance.now()])).observe(label, { childList: true, characterData: true, subtree: true });
+    });
     await button.click();
     await expect(button).toHaveText('Copied');
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(SKILL_COMMAND);
     await expect(page.locator('#copy-status')).toHaveText('Copied');
-    // About 1.6 seconds later the label is back.
-    await page.waitForTimeout(1000);
-    await expect(button).toHaveText('Copied');
-    await expect(button).toHaveText('Copy', { timeout: 1500 });
+    await expect(button).toHaveText('Copy', { timeout: 5000 });
+    const seen = await page.evaluate(() => (window as unknown as { seen: [string, number][] }).seen);
+    expect(seen.map(([label]) => label)).toEqual(['Copied', 'Copy']);
+    // About 1.6 seconds: never sooner, and not much later unless the machine is busy.
+    const shown = seen[1]![1] - seen[0]![1];
+    expect(shown).toBeGreaterThanOrEqual(1590);
+    expect(shown).toBeLessThan(2600);
   });
 
   test('the closing section copies the install command', async ({ page, context }) => {

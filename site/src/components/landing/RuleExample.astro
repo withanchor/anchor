@@ -1,4 +1,6 @@
 ---
+import { policyExampleHtml } from '../../data/examples.ts';
+
 const parts = [
   { label: 'WHO', text: 'Listed recipients only' },
   { label: 'HOW MUCH', text: 'Per payment and in total' },
@@ -6,21 +8,8 @@ const parts = [
   { label: 'UNTIL', text: 'Every rule expires' },
 ];
 
-/** The rule on the card, as HTML. The notes after values are comments. */
-const policy = [
-  `{`,
-  `  "policy": {`,
-  `    "agentId": "research-agent",`,
-  `    "asset": "USDC",`,
-  `    "maxPerPayment": "10000",        <span class="t-comment">0.01 USDC</span>`,
-  `    "maxTotal": "500000",            <span class="t-comment">0.50 USDC</span>`,
-  `    "approveAbove": "5000",          <span class="t-comment">ask me above 0.005</span>`,
-  `    "allowedDestinations": ["0x110c...b784"],`,
-  `    "expiresAt": "2026-12-09T09:00:00Z"`,
-  `  },`,
-  `  "signature": <span class="t-key">"signed with your key"</span>`,
-  `}`,
-].join('\n');
+/** The rule on the card, as policy create writes it: see src/data/examples.ts. */
+const policy = policyExampleHtml();
 ---
 <section class="wrap rule" aria-labelledby="rule-title">
   <div class="rule__text">

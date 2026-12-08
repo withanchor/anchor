@@ -1,36 +1,42 @@
 ---
 import CopyButton from './CopyButton.astro';
 import { badges } from '../../lib/badges.ts';
+import { claims } from '../../data/claims.ts';
 
 const { version, stars } = await badges();
 
-/** The code on the hero's card, as HTML. Comments and keywords get a class. */
+/**
+ * The code on the hero's card, as HTML. Comments and keywords get a class.
+ * Every line runs as written: the seller is a real paid URL on the test
+ * network (src/data/claims.ts), and the rule names the address it is paid at.
+ */
+const { url, payTo } = claims.testSeller;
 const cli = [
-  `<span class="t-comment"># one-time setup: a wallet, a rule, a signer</span>`,
-  `<span class="t-key">$</span> withanchor init`,
-  `<span class="t-key">$</span> withanchor policy create ...`,
-  `<span class="t-key">$</span> withanchor signer`,
+  `<span class="t-comment"># one-time setup: a test wallet, a rule, a signer</span>`,
+  `<span class="t-key">$</span> withanchor init                 <span class="t-comment"># then test USDC from faucet.circle.com</span>`,
+  `<span class="t-key">$</span> withanchor policy create --asset USDC --max-per-payment 10000 --max-total 50000 --destination ${payTo} --expires-in 1d`,
+  `<span class="t-key">$</span> withanchor signer               <span class="t-comment"># leave it running in a second terminal</span>`,
   ``,
   `<span class="t-comment"># see the price, then pay inside the rule</span>`,
-  `<span class="t-key">$</span> withanchor quote https://api.example.com/report`,
-  `<span class="t-key">$</span> withanchor fetch https://api.example.com/report --max 0.01`,
+  `<span class="t-key">$</span> withanchor quote ${url}`,
+  `<span class="t-key">$</span> withanchor fetch ${url} --max 0.01`,
   ``,
-  `<span class="t-comment"># or hand it to your agent</span>`,
-  `<span class="t-key">$</span> withanchor mcp install &lt;tool&gt;`,
+  `<span class="t-comment"># or hand it to your agent: claude-code, codex, cursor, gemini-cli and more</span>`,
+  `<span class="t-key">$</span> withanchor mcp install claude-code`,
 ].join('\n');
 
 const ts = [
-  `<span class="t-comment">// npm install @withanchor/fetch</span>`,
+  `<span class="t-comment">// npm install @withanchor/fetch, then: node --env-file=.env pay.ts</span>`,
   `<span class="t-key">import</span> { openAnchor } <span class="t-key">from</span> '@withanchor/fetch';`,
   ``,
   `<span class="t-key">const</span> anchor = <span class="t-key">await</span> openAnchor();`,
   ``,
   `<span class="t-comment">// pays only if the URL asks, and never above maxAmount</span>`,
-  `<span class="t-key">const</span> res = <span class="t-key">await</span> anchor.fetch('https://api.example.com/report', {`,
+  `<span class="t-key">const</span> res = <span class="t-key">await</span> anchor.fetch('${url}', {`,
   `  maxAmount: '0.01',`,
   `});`,
   ``,
-  `console.log(res.payment?.state, <span class="t-key">await</span> res.json());`,
+  `console.log(res.payment?.state, <span class="t-key">await</span> res.text());`,
   `<span class="t-key">await</span> anchor.close();`,
 ].join('\n');
 
