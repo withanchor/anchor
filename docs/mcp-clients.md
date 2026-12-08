@@ -129,8 +129,8 @@ The `state` says which it was, and `ask_again` whether calling `pay` again is
 safe: `safe` (no money moved), `check-status` (money may have moved: a call
 for the same purchase sends nothing and says how it stands) or `done`, with
 the same in plain words in `ask_again_note`. A purchase is the `intent_id`
-when one is given, otherwise the URL at its price; see "One purchase, many
-attempts" in the README.
+when one is given, otherwise the URL at its price; see [One purchase, many
+attempts](https://withanchor.dev/docs/how-it-works/#one-purchase-many-attempts).
 
 The server writes its log to standard error. It never holds a key, and no
 answer or log line contains one.

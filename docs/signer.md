@@ -363,7 +363,8 @@ what is left is items 1 to 3. On one account, the honest statement is this:
 
 That is a real improvement on today, where the rule does not hold at all. It
 is not the same as a control against a hostile program with the developer's
-own account, and the README must not say it is.
+own account, and the README and the docs must not
+say it is.
 
 ## 8. Interface changes
 

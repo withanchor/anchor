@@ -76,8 +76,8 @@ test('the test network and proven networks are used without the setting', () => 
   for (const network of Object.values(NETWORKS).filter((n) => n.support === 'proven')) assert.equal(usableNetwork(network, {}), network);
 });
 
-test("the README's network table says what the code says, row for row", () => {
-  const readme = readFileSync(join(REPO, 'README.md'), 'utf8');
+test("the docs' network table says what the code says, row for row", () => {
+  const readme = readFileSync(join(REPO, 'site', 'src', 'content', 'docs', 'mainnet.md'), 'utf8');
   const rows = new Map<string, string>();
   for (const line of readme.split(/\r?\n/)) {
     const cells = line.split('|').map((cell) => cell.trim());
@@ -85,6 +85,6 @@ test("the README's network table says what the code says, row for row", () => {
     if (name && Object.hasOwn(NETWORKS, name) && cells.length >= 8) rows.set(name, cells[cells.length - 2]!);
   }
   const SAID: Record<string, string> = { test: 'test network', proven: 'proven', untested: 'configured, untested' };
-  assert.deepEqual([...rows.keys()].sort(), Object.keys(NETWORKS).sort(), 'one README row per network');
+  assert.deepEqual([...rows.keys()].sort(), Object.keys(NETWORKS).sort(), 'one row per network');
   for (const network of Object.values(NETWORKS)) assert.equal(rows.get(network.name), SAID[network.support], network.name);
 });

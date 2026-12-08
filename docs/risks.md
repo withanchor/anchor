@@ -1,10 +1,10 @@
-<!-- The same text is in the README under "Risks". A test keeps the two the same. -->
+<!-- The same text opens the docs page "Risks and limits" (site/src/content/docs/limits.md). A test keeps the two the same. -->
 
 # Risks
 
 Anchor, the open-source payments engine, moves money. Read this before you put
 money behind it. Each point is stated plainly because it is true today; the
-README's "Limits" section has the details.
+[Limits](https://withanchor.dev/docs/limits/#limits) section of the docs has the details.
 
 - **Early software.** This is version 0.1.0. Nobody outside the project has
   audited or reviewed it.

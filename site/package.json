@@ -14,7 +14,8 @@
     "typecheck": "astro check",
     "test": "node scripts/test.ts",
     "test:static": "node scripts/test.ts static",
-    "test:browser": "node scripts/test.ts browser"
+    "test:browser": "node scripts/test.ts browser",
+    "check-links": "node scripts/check-links.ts"
   },
   "dependencies": {
     "@astrojs/starlight": "^0.43.2",

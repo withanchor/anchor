@@ -44,10 +44,10 @@ signs on a test network, and your test wallet never signs here.
 
 Send USDC to the address from step 1, on one network.
 
-- **Choose the network carefully.** The networks are listed in the main
-  README under "Networks". USDC sent on another network than the one the
+- **Choose the network carefully.** The networks are listed in the docs
+  under [Networks](https://withanchor.dev/docs/mainnet/#networks). USDC sent on another network than the one the
   server pays on is not lost, but this server will not see it.
-- **Compare the token contract.** The README lists the USDC contract for
+- **Compare the token contract.** The same table lists the USDC contract for
   each network. Send that token and no other: a token with the same name on
   another contract is not USDC.
 - **Send no more than you can lose, and no more than 2.00 USDC if you can.**

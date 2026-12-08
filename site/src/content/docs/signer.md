@@ -1,0 +1,83 @@
+---
+title: "The signer"
+description: "What it protects against and what it does not."
+---
+
+A rule is worth something only if whatever pays cannot sign without it.
+So the wallet key is not in the payment server, and not in any file or
+variable an agent can read.
+
+`@withanchor/signer` is a separate process that holds the wallet key. The
+payment server holds none. For each payment it sends the signer six values
+(from, to, amount, the two times and the nonce) and the signed rule, and is
+given a signature or a refusal with the reason.
+
+```bash
+withanchor signer init     # once: makes a wallet, seals it, and seals the rule's public key with it
+withanchor signer          # asks for the wallet passphrase, then signs until you stop it with Ctrl-C
+```
+
+Both need you at a terminal, and neither takes a passphrase or a key from an
+option, a variable or a file. Start the signer yourself, in a terminal of
+your own, and not from the program the agent runs in. Nothing restarts it: a
+restart needs you. The design, and what was considered and left out, is in
+[`docs/signer.md`](https://github.com/withanchor/anchor/blob/main/docs/signer.md).
+
+What it checks on every request, whoever sends it:
+
+- **The rule is signed by the key sealed in its keystore.** That key was put
+  there when the keystore was made, from the sealed rule key and never from
+  a public key file. No file, setting or request changes it; replacing
+  `public-key.pem` changes nothing, now or after a restart.
+- **The rule allows it:** the recipient, the amount, the dates, and no older
+  version of a rule than one already used.
+- **The totals, from its own count.** It keeps a journal of every signature
+  it has given, written to disk before the signature is made, and counts
+  from that and not from a ledger. Deleting or replacing a ledger makes no
+  room. A signature once given is counted for good, whatever became of the
+  payment.
+- **The hard caps**, where funds are real.
+- **The authorisation itself:** from its own wallet, on a network from the
+  fixed list, valid for ten minutes at most, with a nonce it has not signed
+  before. It builds what it signs from the six values and its own network
+  list. It never signs a message it was handed.
+
+What the payment server does with the answer:
+
+| The signer | `pay` |
+|---|---|
+| Is running and the rule allows the payment | Pays |
+| Is not running, obeys another key than the server's public key file, or holds a wallet for the other kind of network | `not_paid`, with the reason. The seller is not asked for anything, and nothing is recorded or signed |
+| Refuses, goes away after that check, or does not answer within 5 seconds | The payment ends `failed`, with the reason. The signature never reached the server, so nothing was sent and no money moved |
+
+`quote` needs no signer, and nor does recovery, which reads the chain.
+
+Its files are kept outside the project by default, in your own state folder
+(the same one as the sealed rule key): `wallet.keystore.json`,
+`rule-key.sealed.json` and `signatures.journal.jsonl`. `--dir` moves them.
+The keystore is sealed, so a copy of it is a backup that gives nothing away
+without the passphrase. Nobody can recover a lost passphrase.
+
+**What this protects, and what it does not.** The rule holds from the moment
+a person starts the signer until it stops, provided the code it started from
+was the code they meant and the passphrase was not observed. An agent that
+can read and write every file in the project and call the signer cannot sign
+a rule or widen one, cannot have another public key accepted, cannot get a
+signature outside a rule signed by the sealed key or beyond the hard caps,
+cannot make room in a total by deleting ledgers, and finds the wallet key in
+no file and no variable. [`packages/signer/test/attack.test.ts`](https://github.com/withanchor/anchor/blob/main/packages/signer/test/attack.test.ts) plays that
+agent against the real signer, commands and payment server, and tries each
+of these.
+
+It still can: spend what the rule allows, through `pay` or by asking the
+signer itself (that is counted, and leaves no ledger entry); use any signed
+rule that has not expired, not only the one the server was started with; use
+up the budget or stop the signer; guess at a passphrase for as long as it
+likes, from a copy of a sealed file; change the code the next signer a
+person starts will run; and watch a passphrase being typed. The last three
+are closed by running the signer as another user or on another machine, or
+by confining the agent, and by nothing in this repository.
+
+The example scripts (`npm run pay`, `npm run chaos`, the benchmark) do not
+use the signer. They build the adapter with the test wallet's key from
+`.env`, to show the engine and recovery, and no rule protects that key.

@@ -29,7 +29,7 @@ function table(path: string): Row[] {
   const lines = text.slice(start, text.indexOf('\n\n', start)).split('\n').slice(2);
   return lines.map((line) => {
     const [tool, page, install, status] = line.split('|').slice(1, -1).map((cell) => cell.trim());
-    const link = /^\[[^\]]+\]\((?:docs\/agents\/)?([a-z-]+\.md)\)$/.exec(page!);
+    const link = /^\[[^\]]+\]\((?:docs\/agents\/|https:\/\/github\.com\/withanchor\/anchor\/blob\/main\/docs\/agents\/)?([a-z-]+\.md)\)$/.exec(page!);
     assert.ok(link, `${path}: "${page}" is not a link to a page`);
     return { tool: tool!, page: link[1]!, install: install!.replace(/`/g, ''), status: status! };
   });
@@ -37,8 +37,8 @@ function table(path: string): Row[] {
 
 const rows = table(join(AGENTS, 'README.md'));
 
-test('the main README and docs/agents show the same support table', () => {
-  assert.deepEqual(table(join(REPO, 'README.md')), rows);
+test('the docs page on agents and docs/agents show the same support table', () => {
+  assert.deepEqual(table(join(REPO, 'site', 'src', 'content', 'docs', 'agents.md')), rows);
 });
 
 test('every page is in the table, and every row has its page', () => {

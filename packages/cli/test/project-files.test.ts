@@ -54,12 +54,16 @@ function section(markdown: string, heading: string): string | undefined {
   return lines.slice(start + 1, end < 0 ? undefined : end).join('\n').trim();
 }
 
-test('the risks are stated once, in the same words, in the README and in docs/risks.md', () => {
-  const inReadme = section(read('README.md'), '## Risks');
+test('the risks are stated once, in the same words, on the docs page and in docs/risks.md', () => {
+  // The docs page opens with them, before its "## Limits" section.
+  const page = read('site/src/content/docs/limits.md').replace(/^---[\s\S]*?---\n/, '');
+  const inReadme = page.slice(0, page.indexOf('\n## Limits\n')).trim();
   const inDocs = section(read('docs/risks.md'), '# Risks');
-  assert.ok(inReadme, 'the README has a "## Risks" section');
+  assert.ok(inReadme, 'the docs page opens with the risks');
   assert.ok(inDocs, 'docs/risks.md has a "# Risks" heading');
-  assert.equal(inReadme, inDocs);
+  // The same words: the docs page links the files it names, docs/risks.md only names them.
+  const words = (text: string) => text.replace(/\[(`[^`]+`)\]\(https:\/\/github\.com\/withanchor\/anchor\/[^)]+\)/g, '$1');
+  assert.equal(words(inReadme!), words(inDocs!));
   for (const risk of [/not audited|Nobody outside the project has\s+audited/i, /final/i, /hard caps/i, /signer protects against/i, /ledger file is the record/i, /proven/i, /not yet verified/i, /deliver nothing/i, /benchmark/i, /law/i]) {
     assert.match(inReadme, risk);
   }

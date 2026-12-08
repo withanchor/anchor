@@ -1,6 +1,6 @@
 /**
  * Install the packages from their tarballs, outside the repository, and run
- * the README's quickstart with what was installed (PLAN-3 task 3.3).
+ * the docs' quickstart with what was installed (PLAN-3 task 3.3).
  *
  *   npm run install-check
  *
@@ -10,13 +10,13 @@
  *    registry, so this needs the network.
  * 3. Run the installed command as a process: `withanchor --help`,
  *    `--version`.
- * 4. Run the quickstart's command lines, read from the README, through the
+ * 4. Run the quickstart's command lines, read from the docs, through the
  *    installed `runCli`, with the installed signer, in a clean folder.
  * 5. Run the installed `withanchor ledger check` on the ledger it left.
  *
  * What stands in for what, as in packages/cli/test/quickstart.test.ts: a
  * person who types made-up passphrases (the commands refuse to read one from
- * anything but a terminal); a local seller with the README's route, price and
+ * anything but a terminal); a local seller with the quickstart's route, price and
  * recipient, a fake facilitator and a fake chain, taken from this
  * repository's test fakes. Those stand-ins are the far side of the payment.
  * Everything that pays (cli, fetch, mcp, signer, x402, core) is loaded from
@@ -52,11 +52,14 @@ const npm = (args: string[], cwd: string) => {
   return run.stdout;
 };
 
-/** The command lines of the README's quickstart, in order. */
+/**
+ * The command lines of the quickstart that runs a seller of its own, in
+ * order: the section of the docs' quickstart page that a clone follows.
+ */
 function quickstartLines(): string[] {
-  const readme = readFileSync(join(REPO, 'README.md'), 'utf8').replace(/\r\n/g, '\n').split('\n');
-  const start = readme.indexOf('## Quickstart');
-  assert.ok(start >= 0, 'the README has no Quickstart');
+  const readme = readFileSync(join(REPO, 'site', 'src', 'content', 'docs', 'quickstart.md'), 'utf8').replace(/\r\n/g, '\n').split('\n');
+  const start = readme.indexOf('## With a seller of your own');
+  assert.ok(start >= 0, 'the quickstart page has no "With a seller of your own" section');
   const end = readme.findIndex((line, i) => i > start && line.startsWith('## '));
   const lines: string[] = [];
   let open: string | undefined;
