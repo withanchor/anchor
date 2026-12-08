@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DIST, REPO, SITE, page, hrefs, text } from './html.ts';
 import { pages } from '../scripts/links.ts';
@@ -140,4 +140,16 @@ test('the components are turned into plain Markdown', () => {
       `See [Risks](${ORIGIN}/docs/limits/).`,
     ].join('\n'),
   );
+});
+
+test('the files whose names carry a hash of their content are kept by browsers for a year, and nothing else is', () => {
+  const vercel = JSON.parse(readFileSync(join(SITE, 'vercel.json'), 'utf8')) as { headers: { source: string; headers: { key: string; value: string }[] }[] };
+  const cached = vercel.headers.filter((entry) => entry.headers.some((h) => h.key === 'Cache-Control'));
+  assert.deepEqual(cached.map((entry) => entry.source), ['/_astro/:file*']);
+  assert.deepEqual(cached[0]!.headers, [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }]);
+  // Every file in _astro has a hash of its content in its name (Expressive Code uses five
+  // characters, Astro eight), so a changed file is a new address.
+  const names = readdirSync(join(DIST, '_astro'));
+  assert.ok(names.length > 0);
+  for (const name of names) assert.match(name, /\.[A-Za-z0-9_-]{5,}\.[a-z0-9]+$/, `${name} has no hash in its name`);
 });
