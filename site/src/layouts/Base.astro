@@ -1,11 +1,12 @@
 ---
 /**
- * The layout for pages outside the docs: the landing page and anything like
- * it. It loads the fonts and the colours, and nothing from another site.
+ * The layout for pages outside the docs: the landing page and the 404 page.
+ * It loads the fonts and the colours, and nothing from another site.
  */
 import '../styles/fonts.css';
 import '../styles/tokens.css';
 import '../styles/base.css';
+import '../styles/landing.css';
 
 interface Props {
   title: string;
@@ -20,6 +21,9 @@ const { title, description } = Astro.props;
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{title}</title>
     <meta name="description" content={description} />
+    <!-- Marks the page as having JavaScript, before it is drawn, so that the
+         tabs and the accordion start closed instead of jumping shut. -->
+    <script is:inline>document.documentElement.classList.add('js');</script>
   </head>
   <body>
     <slot />

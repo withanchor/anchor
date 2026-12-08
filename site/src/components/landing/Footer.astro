@@ -1,0 +1,60 @@
+---
+import Wordmark from './Wordmark.astro';
+
+const links = [
+  { text: 'GitHub', href: 'https://github.com/withanchor/anchor' },
+  { text: 'npm', href: 'https://www.npmjs.com/package/@withanchor/cli' },
+  { text: 'Docs', href: '/docs/' },
+  { text: 'Security', href: 'https://github.com/withanchor/anchor/blob/main/SECURITY.md' },
+  { text: 'Apache 2.0', href: 'https://github.com/withanchor/anchor/blob/main/LICENSE' },
+];
+---
+<footer class="on-ink">
+  <div class="wrap footer">
+    <div class="footer__brand">
+      <p class="footer__mark"><Wordmark dark /></p>
+      <p class="footer__line">Open-source payments for AI agents and apps.</p>
+    </div>
+    <nav aria-label="Footer" class="footer__links">
+      {links.map((link) => <a href={link.href}>{link.text}</a>)}
+    </nav>
+  </div>
+</footer>
+
+<style>
+  .footer {
+    padding-top: 36px;
+    padding-bottom: 48px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 24px;
+    font-size: 15px;
+    color: var(--on-ink-3);
+  }
+  .footer__brand {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .footer__brand p {
+    margin: 0;
+  }
+  .footer__mark {
+    font-size: 24px;
+    color: var(--paper);
+  }
+  .footer__links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 28px;
+    align-items: center;
+  }
+  .footer__links a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    min-width: 44px;
+  }
+</style>

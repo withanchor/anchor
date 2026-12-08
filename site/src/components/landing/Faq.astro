@@ -1,0 +1,113 @@
+---
+import { claims } from '../../data/claims.ts';
+
+/**
+ * The FAQ accordion. scripts/landing.ts opens one answer at a time, the first
+ * on load. Without JavaScript every answer is shown, and every button says it
+ * is expanded, which is then true.
+ */
+const items = [
+  { q: 'Do I need crypto to try it?', a: 'No. The quickstart runs on a test network with free test money.' },
+  { q: 'Who holds my money?', a: 'You do. The wallet and its key stay on your machine. Anchor never holds funds.' },
+  { q: 'What can my agent buy?', a: 'Any service that accepts x402. Today that is mostly search, live data and model inference.' },
+  { q: 'Is it free?', a: 'Yes. Open source under Apache 2.0, with no fee. You pay only what the service charges.' },
+  { q: 'What if it crashes mid-payment?', a: 'The payment was logged before it was sent. On restart, Anchor asks the chain and never sends again on a guess.' },
+  {
+    q: 'Is it safe for large amounts?',
+    a: `Not yet. It is early and not audited, so real funds are capped in code at ${claims.caps.total} USDC.`,
+  },
+];
+---
+<section id="faq" class="wrap faq" aria-labelledby="faq-title">
+  <h2 id="faq-title" class="h2 faq__title">Frequently asked questions</h2>
+  <div class="faq__list" data-accordion>
+    {items.map((item, i) => (
+      <div class="faq__item" data-open={i === 0 ? '' : undefined}>
+        <h3 class="faq__q">
+          <button type="button" class="faq__button" id={`faq-q${i}`} aria-expanded="true" aria-controls={`faq-a${i}`} data-action={`toggle${i}`}>
+            <span>{item.q}</span>
+            <span class="faq__icon mono" aria-hidden="true"></span>
+          </button>
+        </h3>
+        <div class="faq__a" id={`faq-a${i}`} role="region" aria-labelledby={`faq-q${i}`} data-show-when={`open${i}`}>
+          <p>{item.a}</p>
+        </div>
+      </div>
+    ))}
+  </div>
+</section>
+
+<style>
+  .faq {
+    padding-top: 72px;
+    padding-bottom: 112px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 36px;
+  }
+  .faq__title {
+    text-align: center;
+  }
+  .faq__list {
+    width: 100%;
+    max-width: 820px;
+    border-top: 1px solid var(--line);
+  }
+  .faq__item {
+    border-bottom: 1px solid var(--line);
+  }
+  .faq__q {
+    margin: 0;
+  }
+  .faq__button {
+    width: 100%;
+    background: none;
+    border: 0;
+    padding: 22px 0;
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    text-align: left;
+    font-family: var(--font-sans);
+    font-size: 21px;
+    font-weight: 600;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .faq__icon {
+    flex: none;
+    width: 32px;
+    height: 32px;
+    border-radius: 16px;
+    border: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+    font-weight: 400;
+    color: var(--ink);
+  }
+  .faq__icon::before {
+    content: '+';
+  }
+  .faq__button[aria-expanded='true'] .faq__icon::before {
+    content: '−';
+  }
+  .faq__a p {
+    margin: 0;
+    padding: 0 56px 24px 0;
+    font-size: 17px;
+    line-height: 1.5;
+    color: var(--text-2);
+  }
+  /* Before the script has run, only the first answer is shown. */
+  :global(html.js) .faq__item:not([data-open]) .faq__a {
+    display: none;
+  }
+  :global(html.js) .faq__item:not([data-open]) .faq__button .faq__icon::before {
+    content: '+';
+  }
+</style>

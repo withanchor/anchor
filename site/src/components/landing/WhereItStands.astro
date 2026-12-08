@@ -1,0 +1,109 @@
+---
+import { claims } from '../../data/claims.ts';
+
+const { caps, firstRealPayment } = claims;
+const facts = [
+  { value: 'x402', label: 'protocol', claim: 'protocol' },
+  { value: 'Base', label: 'proven network', claim: 'network' },
+  { value: caps.total, label: 'USDC cap on real funds', claim: 'cap-total' },
+  { value: '0', label: 'funds we hold', claim: 'funds-held', green: true },
+];
+---
+<section class="wrap stands" aria-labelledby="stands-title">
+  <div class="stands__head">
+    <h2 id="stands-title" class="h2">Where it stands today</h2>
+    <p class="stands__status mono">Early software. Not audited.</p>
+  </div>
+  <div class="row stands__facts">
+    {facts.map((fact) => (
+      <div class="card stands__fact">
+        <p class:list={['stands__value', { 'stands__value--green': fact.green }]} data-claim={fact.claim}>{fact.value}</p>
+        <p class="stands__label">{fact.label}</p>
+      </div>
+    ))}
+  </div>
+  <div class="card stands__first">
+    <p class="stands__first-text">
+      <span class="stands__dot" aria-hidden="true"></span>
+      <span class="stands__first-title">First real payment</span>
+      <span class="stands__first-what" data-claim="first-payment">{firstRealPayment.amount} {firstRealPayment.asset} on {firstRealPayment.network}</span>
+    </p>
+    <a class="text-link" href="https://github.com/withanchor/anchor/tree/main/docs/evidence" data-link="record">See the record →</a>
+  </div>
+</section>
+
+<style>
+  .stands {
+    padding-block: 72px;
+    display: flex;
+    flex-direction: column;
+    gap: 32px;
+  }
+  .stands__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .stands__status {
+    margin: 0;
+    font-size: 14px;
+    color: var(--text-3);
+  }
+  .stands__facts {
+    gap: 20px;
+  }
+  .stands__fact {
+    flex: 1 1 200px;
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .stands__fact p {
+    margin: 0;
+  }
+  .stands__value {
+    font-size: 52px;
+    font-weight: 600;
+    letter-spacing: -0.04em;
+    line-height: 1;
+  }
+  .stands__value--green {
+    color: var(--green-text);
+  }
+  .stands__label {
+    font-size: 16px;
+    color: var(--text-2);
+  }
+  .stands__first {
+    padding: 20px 24px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .stands__first-text {
+    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 14px;
+    font-size: 17px;
+  }
+  .stands__dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 5px;
+    background: var(--green);
+    display: inline-block;
+  }
+  .stands__first-title {
+    font-weight: 600;
+  }
+  .stands__first-what {
+    color: var(--text-2);
+  }
+</style>

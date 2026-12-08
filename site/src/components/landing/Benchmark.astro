@@ -1,0 +1,108 @@
+---
+import { claims } from '../../data/claims.ts';
+
+const { purchases, anchorPaidTwice, retryingPaidTwice } = claims.benchmark;
+---
+<section id="benchmark" class="on-ink" aria-labelledby="benchmark-title">
+  <div class="wrap bench">
+    <div class="bench__text">
+      <p class="bench__kicker mono">Tested where payments break</p>
+      <h2 id="benchmark-title" class="h2 h2--big bench__title">It never pays twice.</h2>
+      <p class="lead">Most payers retry after a timeout and pay twice. Anchor asks the chain what happened first.</p>
+      <a class="text-link" href="https://github.com/withanchor/anchor/tree/main/bench" data-link="method">Method and limits →</a>
+    </div>
+    <div class="bench__figures">
+      <div class="bench__cards">
+        <div class="bench__card bench__card--anchor">
+          <p class="bench__who">Anchor</p>
+          <p class="bench__number" data-claim="anchor-paid-twice">{anchorPaidTwice}</p>
+          <p class="bench__what">paid twice</p>
+        </div>
+        <div class="bench__card">
+          <p class="bench__who bench__who--other">Retrying payer</p>
+          <p class="bench__number bench__number--other" data-claim="retrying-paid-twice">{retryingPaidTwice}</p>
+          <p class="bench__what">paid twice</p>
+        </div>
+      </div>
+      <p class="bench__note">Out of <span data-claim="purchases">{purchases}</span> purchases each, under injected crashes and lost answers. Faults were placed where they do damage.</p>
+    </div>
+  </div>
+</section>
+
+<style>
+  .bench {
+    padding-block: 96px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 56px;
+    align-items: center;
+  }
+  .bench__text {
+    flex: 1 1 380px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 18px;
+  }
+  .bench__kicker {
+    margin: 0;
+    font-size: 14px;
+    color: var(--green);
+  }
+  .bench__title {
+    line-height: 1.04;
+  }
+  .bench__figures {
+    flex: 1 1 460px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .bench__cards {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .bench__card {
+    border: 1px solid var(--line-dark);
+    border-radius: var(--radius-lg);
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .bench__card--anchor {
+    border-color: var(--green);
+  }
+  .bench__card p {
+    margin: 0;
+  }
+  .bench__who {
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .bench__who--other {
+    color: var(--on-ink-2);
+  }
+  .bench__number {
+    font-size: 88px;
+    font-weight: 600;
+    letter-spacing: -0.04em;
+    line-height: 1;
+    color: var(--green);
+  }
+  .bench__number--other {
+    color: var(--on-ink-2);
+  }
+  .bench__what {
+    font-size: 15px;
+    color: var(--on-ink-2);
+  }
+  .bench__note {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--on-ink-3);
+  }
+</style>

@@ -1,9 +1,40 @@
 ---
 import Base from '../layouts/Base.astro';
+import Nav from '../components/landing/Nav.astro';
+import Hero from '../components/landing/Hero.astro';
+import Features from '../components/landing/Features.astro';
+import RuleExample from '../components/landing/RuleExample.astro';
+import HowItHappens from '../components/landing/HowItHappens.astro';
+import Benchmark from '../components/landing/Benchmark.astro';
+import Agents from '../components/landing/Agents.astro';
+import Comparison from '../components/landing/Comparison.astro';
+import WhereItStands from '../components/landing/WhereItStands.astro';
+import Coming from '../components/landing/Coming.astro';
+import Faq from '../components/landing/Faq.astro';
+import ClosingCta from '../components/landing/ClosingCta.astro';
+import Footer from '../components/landing/Footer.astro';
 ---
-<Base title="Anchor: open-source payments for AI agents and apps" description="Give your agent a wallet and a spending rule. It pays for the APIs and services it needs, inside limits you set.">
+<Base
+  title="Anchor: open-source payments for AI agents and apps"
+  description="Give your agent a wallet and a spending rule. It pays for the APIs and services it needs, inside limits you set."
+>
+  <Nav />
   <main>
-    <h1>Payments for AI agents and apps</h1>
-    <p><a href="/docs/">Read the docs</a></p>
+    <Hero />
+    <Features />
+    <RuleExample />
+    <HowItHappens />
+    <Benchmark />
+    <Agents />
+    <Comparison />
+    <WhereItStands />
+    <Coming />
+    <Faq />
+    <ClosingCta />
   </main>
+  <Footer />
 </Base>
+
+<script>
+  import '../scripts/landing.ts';
+</script>

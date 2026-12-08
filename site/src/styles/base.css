@@ -1,9 +1,7 @@
-/* The page itself, outside the docs. */
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-}
+/*
+ * The page itself, outside the docs. Boxes keep the browser's default
+ * sizing (content-box): the design's widths and wrapping points assume it.
+ */
 html {
   -webkit-text-size-adjust: 100%;
 }

@@ -1,0 +1,163 @@
+/*
+ * The landing page's shared pieces. Each section's own layout is in its
+ * component; what several sections use is here. Colours come from tokens.css.
+ */
+
+.wrap {
+  /* The width is the content's, as in the design; the padding is outside it. */
+  box-sizing: content-box;
+  max-width: var(--page-width);
+  margin: 0 auto;
+  padding-inline: 32px;
+}
+
+.on-ink {
+  background: var(--ink);
+  color: var(--paper);
+}
+.on-ink a {
+  color: var(--paper);
+}
+.on-ink a:hover {
+  color: var(--green);
+}
+.on-ink :focus-visible {
+  outline-color: var(--green);
+}
+
+.h2 {
+  margin: 0;
+  font-size: 44px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+}
+.h2--big {
+  font-size: 56px;
+  letter-spacing: -0.035em;
+}
+
+.lead {
+  margin: 0;
+  font-size: 19px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.on-ink .lead {
+  color: var(--on-ink-2);
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+/* A row of cards or columns that stacks when there is no room. */
+.row {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+
+/* Dark code cards: the hero's, policy.json, the agent transcript, the states. */
+.code-card {
+  background: var(--ink);
+  color: var(--paper);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  text-align: left;
+  min-width: 0;
+}
+.code-card__bar {
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line-dark);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--on-ink-3);
+}
+.code-card__body {
+  padding: 22px 24px;
+  overflow-x: auto;
+}
+.code {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  line-height: 1.75;
+  color: var(--paper);
+}
+.code .t-comment {
+  color: var(--on-ink-3);
+}
+.code .t-key {
+  color: var(--green);
+}
+
+/* Text links with an arrow: "View on GitHub →", "See the record →". */
+.text-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 16px;
+  font-weight: 500;
+}
+
+/* Buttons that are links. */
+.button {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 14px 20px;
+  border-radius: var(--radius-sm);
+  font-size: 16px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.button--outline {
+  border: 1px solid currentColor;
+}
+
+/* The green copy button beside a command. */
+.copy {
+  flex: none;
+  min-width: 44px;
+  height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--green);
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-family: var(--font-sans);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.copy svg {
+  stroke: var(--ink);
+}
+
+/* Without JavaScript a copy button can do nothing, so it is not shown. */
+html:not(.js) [data-copy] {
+  display: none;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+

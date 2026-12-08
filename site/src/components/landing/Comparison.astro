@@ -1,0 +1,136 @@
+---
+import Wordmark from './Wordmark.astro';
+
+type Mark = true | false | string;
+const rows: { label: string; anchor: Mark; hosted: Mark }[] = [
+  { label: 'No account needed', anchor: true, hosted: false },
+  { label: 'You hold the keys', anchor: true, hosted: 'varies' },
+  { label: 'Open source', anchor: true, hosted: false },
+  { label: 'No platform fee', anchor: true, hosted: false },
+  { label: 'Card checkouts', anchor: false, hosted: true },
+  { label: 'Dashboard', anchor: false, hosted: true },
+];
+---
+<section class="wrap compare" aria-labelledby="compare-title">
+  <div class="compare__text">
+    <h2 id="compare-title" class="h2">Open source, on your machine</h2>
+    <p class="lead">Read the code, hold the keys, depend on nobody.</p>
+  </div>
+  <div class="compare__box" tabindex="0" role="region" aria-label="Anchor compared with a hosted wallet">
+    <table class="compare__table">
+      <thead>
+        <tr>
+          <td></td>
+          <th scope="col" class="compare__anchor"><Wordmark /><span class="visually-hidden"> (Anchor)</span></th>
+          <th scope="col" class="compare__hosted mono">hosted wallet</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row) => (
+          <tr>
+            <th scope="row">{row.label}</th>
+            {[row.anchor, row.hosted].map((mark) => (
+              <td>
+                {mark === true && (
+                  <span class="compare__yes" role="img" aria-label="Yes">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg>
+                  </span>
+                )}
+                {mark === false && (
+                  <span class="compare__no" role="img" aria-label="No">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 12h10"></path></svg>
+                  </span>
+                )}
+                {typeof mark === 'string' && <span class="compare__word mono">{mark}</span>}
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<style>
+  .compare {
+    padding-block: 72px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 56px;
+    align-items: center;
+  }
+  .compare__text {
+    flex: 1 1 340px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .compare__box {
+    flex: 1 1 520px;
+    min-width: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    overflow-x: auto;
+  }
+  .compare__table {
+    width: 100%;
+    /* It fits a 390px screen as the design does; narrower, the box scrolls. */
+    min-width: 320px;
+    border-collapse: collapse;
+    table-layout: fixed;
+  }
+  .compare__table th,
+  .compare__table td {
+    padding: 12px;
+    text-align: center;
+    vertical-align: middle;
+  }
+  .compare__table thead th,
+  .compare__table thead td {
+    padding-block: 16px;
+  }
+  /* The first column is as wide as the other two together, as in the design. */
+  .compare__table tr > :first-child {
+    width: 50%;
+    padding: 16px 20px;
+    text-align: left;
+  }
+  .compare__table tbody tr > * {
+    border-top: 1px solid var(--line);
+  }
+  .compare__table tbody th {
+    font-size: 17px;
+    font-weight: 500;
+  }
+  .compare__anchor {
+    font-size: 20px;
+  }
+  .compare__hosted {
+    font-size: 13px;
+    font-weight: 400;
+    color: var(--text-3);
+  }
+  .compare__yes,
+  .compare__no {
+    width: 30px;
+    height: 30px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    vertical-align: middle;
+  }
+  .compare__yes {
+    border-radius: 15px;
+    background: var(--ink);
+  }
+  .compare__yes svg {
+    stroke: var(--green);
+  }
+  .compare__no svg {
+    stroke: var(--mark-off);
+  }
+  .compare__word {
+    font-size: 13px;
+    color: var(--text-3);
+  }
+</style>

@@ -1,0 +1,74 @@
+---
+import { claims } from '../../data/claims.ts';
+---
+<section class="wrap agents" aria-labelledby="agents-title">
+  <div class="agents__text">
+    <h2 id="agents-title" class="h2">Works with the agent you already use</h2>
+    <p class="lead">Anchor speaks MCP. Plain code gets a fetch wrapper.</p>
+    <ul class="agents__tools mono" aria-label="The payment server's tools">
+      {claims.mcpTools.map((tool) => <li data-claim="mcp-tool">{tool}</li>)}
+    </ul>
+  </div>
+  <div class="code-card agents__card">
+    <div class="code-card__bar">your agent</div>
+    <div class="agents__transcript">
+      <p class="agents__ask">"Get today's pool data and summarise it."</p>
+      <p class="agents__step mono">quote → 0.005 USDC, recipient on the allowed list</p>
+      <p class="agents__step mono">pay → inside the rule, signed, sent once</p>
+      <p class="agents__step agents__step--done mono">completed · content saved · ledger updated</p>
+    </div>
+  </div>
+</section>
+
+<style>
+  .agents {
+    padding-top: 96px;
+    padding-bottom: 72px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 56px;
+    align-items: center;
+  }
+  .agents__text {
+    flex: 1 1 380px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .agents__tools {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-size: 15px;
+  }
+  .agents__tools li {
+    background: var(--ink);
+    color: var(--paper);
+    border-radius: var(--radius-sm);
+    padding: 8px 14px;
+  }
+  .agents__card {
+    flex: 1 1 460px;
+  }
+  .agents__transcript {
+    padding: 22px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    font-size: 16px;
+    line-height: 1.5;
+  }
+  .agents__transcript p {
+    margin: 0;
+  }
+  .agents__step {
+    font-size: 14px;
+    color: var(--on-ink-3);
+  }
+  .agents__step--done {
+    color: var(--green);
+  }
+</style>

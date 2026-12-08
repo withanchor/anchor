@@ -1,0 +1,21 @@
+---
+/** "anchor." in text, with the green full stop. */
+interface Props {
+  dark?: boolean;
+}
+const { dark = false } = Astro.props;
+---
+<span class="wordmark">anchor<span class:list={['wordmark__dot', { 'wordmark__dot--on-ink': dark }]}>.</span></span>
+<style>
+  .wordmark {
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    line-height: 1;
+  }
+  .wordmark__dot {
+    color: var(--green-text);
+  }
+  .wordmark__dot--on-ink {
+    color: var(--green);
+  }
+</style>

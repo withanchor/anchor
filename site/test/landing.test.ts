@@ -1,0 +1,102 @@
+/**
+ * The landing page as built: its sections, its headings, and what it loads.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { DIST, SITE, page, headings, hrefs } from './html.ts';
+
+const html = page('/');
+
+/** The sections, in the order the design gives them, by their heading. */
+const SECTIONS = [
+  'Payments for AI agents and apps',
+  'Let your agent pay. Keep control of the money.',
+  'A rule is a small file you sign',
+  'How a payment happens',
+  'It never pays twice.',
+  'Works with the agent you already use',
+  'Open source, on your machine',
+  'Where it stands today',
+  "What's coming",
+  'Frequently asked questions',
+];
+
+test('each section has its heading, in the order of the design', () => {
+  const found = headings(html).filter((h) => h.level <= 2).map((h) => h.text);
+  for (const title of SECTIONS) assert.ok(found.includes(title), `no heading "${title}"`);
+  const order = SECTIONS.map((title) => found.indexOf(title));
+  assert.deepEqual(order, [...order].sort((a, b) => a - b), 'the sections are out of order');
+  assert.ok(found.at(-1)?.startsWith('Make your first payment'), 'the closing call to action comes last');
+});
+
+test('there is one h1, and no heading skips a level', () => {
+  const all = headings(html);
+  assert.equal(all.filter((h) => h.level === 1).length, 1);
+  assert.equal(all[0]?.level, 1, 'the first heading is the h1');
+  for (let i = 1; i < all.length; i++) {
+    assert.ok(all[i]!.level <= all[i - 1]!.level + 1, `"${all[i]!.text}" (h${all[i]!.level}) follows an h${all[i - 1]!.level}`);
+  }
+});
+
+test('the page has the navigation, a main and the footer', () => {
+  assert.match(html, /<nav\b[^>]*aria-label="Main"/);
+  assert.equal(html.match(/<main\b/g)?.length, 1);
+  assert.match(html, /<footer\b/);
+  for (const href of ['/#how', '/#benchmark', '/#faq']) assert.ok(hrefs(html).includes(href), `the navigation links to ${href}`);
+  for (const id of ['how', 'benchmark', 'faq']) assert.match(html, new RegExp(`\\bid="${id}"`));
+});
+
+test('the styles are in stylesheets, not in style attributes', () => {
+  assert.doesNotMatch(html, /\sstyle="/);
+});
+
+test('nothing is loaded from another site: no script, stylesheet, font, image or frame', () => {
+  const loads = [...html.matchAll(/<(script|link|img|iframe|source)\b[^>]*\b(?:src|href|srcset)="([^"]+)"/g)].map((m) => m[2]!);
+  for (const url of loads) assert.ok(!/^(https?:)?\/\//.test(url), `the page loads ${url}`);
+  for (const file of readdirSync(join(DIST, '_astro')).filter((name) => name.endsWith('.css'))) {
+    const css = readFileSync(join(DIST, '_astro', file), 'utf8');
+    for (const m of css.matchAll(/url\(([^)]+)\)/g)) assert.ok(!/^['"]?(https?:)?\/\//.test(m[1]!), `${file} loads ${m[1]}`);
+    assert.doesNotMatch(css, /@import\s+url\(\s*['"]?https?:/);
+  }
+});
+
+test('every font face is served from the site with font-display: swap', () => {
+  const css = readdirSync(join(DIST, '_astro'))
+    .filter((name) => name.endsWith('.css'))
+    .map((name) => readFileSync(join(DIST, '_astro', name), 'utf8'))
+    .join('\n');
+  const faces = css.match(/@font-face\s*\{[^}]*\}/g) ?? [];
+  assert.ok(faces.length > 0, 'no @font-face at all');
+  const families = new Set<string>();
+  for (const face of faces) {
+    assert.match(face, /font-display:\s*swap/, face.slice(0, 120));
+    families.add(face.match(/font-family:\s*['"]?([^;'"]+)/)![1]!);
+  }
+  assert.ok(families.has('Space Grotesk') && families.has('JetBrains Mono'), [...families].join(', '));
+});
+
+test('no analytics, tracker or cookie', () => {
+  const pages = [html, page('/docs/')];
+  for (const built of pages) {
+    assert.doesNotMatch(built, /google-analytics|googletagmanager|gtag\(|plausible|segment\.com|hotjar|mixpanel|posthog|clarity\.ms/i);
+    assert.doesNotMatch(built, /document\.cookie/);
+  }
+  assert.doesNotMatch(readFileSync(join(SITE, 'src', 'scripts', 'landing.ts'), 'utf8'), /cookie|localStorage|fetch\(/);
+});
+
+test('the copy buttons copy the commands the page shows', () => {
+  const commands = Object.fromEntries([...html.matchAll(/<span id="([a-z-]+-command)"[^>]*>([^<]*)<\/span>/g)].map((m) => [m[1], m[2]]));
+  assert.deepEqual(commands, { 'skill-command': 'set up https://withanchor.dev/SKILL.md', 'install-command': 'npm i -g @withanchor/cli' });
+  const targets = [...html.matchAll(/data-copy-target="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(targets, ['skill-command', 'install-command']);
+});
+
+test('the hero shows the version as text, not as an image from another site', () => {
+  const badge = html.match(/data-badge="version"[^>]*>v(\d+\.\d+\.\d+[^<]*)</);
+  assert.ok(badge, 'no version badge');
+  const cli = JSON.parse(readFileSync(join(SITE, '..', 'packages', 'cli', 'package.json'), 'utf8')) as { version: string };
+  // The tests build offline, so the version is the one in package.json.
+  assert.equal(badge[1], cli.version);
+});

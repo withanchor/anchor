@@ -1,0 +1,80 @@
+---
+const features = [
+  {
+    title: 'Rules you sign',
+    text: 'Who, how much, until when. The agent cannot change them.',
+    icon: '<path d="M7 3h7l5 5v13H7z"></path><path d="M10 14l2 2 4-4"></path>',
+  },
+  {
+    title: 'Your keys stay yours',
+    text: 'A separate signer holds the key. The payer holds none.',
+    icon: '<circle cx="8" cy="15" r="4"></circle><path d="M11 12l9-9"></path><path d="M16 7l3 3"></path>',
+  },
+  {
+    title: 'A record of everything',
+    text: 'Written to a ledger before any money moves.',
+    icon: '<path d="M5 7h14"></path><path d="M5 12h14"></path><path d="M5 17h9"></path>',
+  },
+];
+---
+<section class="wrap features" aria-labelledby="features-title">
+  <h2 id="features-title" class="h2 features__title">Let your agent pay. Keep control of the money.</h2>
+  <div class="row features__cards">
+    {features.map((feature) => (
+      <div class="card features__card">
+        <div class="features__icon">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" set:html={feature.icon} />
+        </div>
+        <h3 class="features__name">{feature.title}</h3>
+        <p class="features__text">{feature.text}</p>
+      </div>
+    ))}
+  </div>
+</section>
+
+<style>
+  .features {
+    padding-top: 40px;
+    padding-bottom: 72px;
+    display: flex;
+    flex-direction: column;
+    gap: 40px;
+  }
+  .features__title {
+    max-width: 720px;
+  }
+  .features__cards {
+    gap: 20px;
+  }
+  .features__card {
+    flex: 1 1 300px;
+    padding: 28px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .features__icon {
+    width: 48px;
+    height: 48px;
+    border-radius: 12px;
+    background: var(--ink);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .features__icon svg {
+    stroke: var(--green);
+  }
+  .features__name {
+    margin: 0;
+    font-size: 24px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+  .features__text {
+    margin: 0;
+    font-size: 17px;
+    line-height: 1.45;
+    color: var(--text-2);
+  }
+</style>

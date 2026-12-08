@@ -1,0 +1,58 @@
+---
+import Wordmark from './Wordmark.astro';
+---
+<header class="wrap nav">
+  <a href="/" class="nav__home" aria-label="Anchor, home"><Wordmark /></a>
+  <nav aria-label="Main" class="nav__links">
+    <a href="/#how">How it works</a>
+    <a href="/#benchmark">Benchmark</a>
+    <a href="/#faq">FAQ</a>
+    <a href="https://github.com/withanchor/anchor">GitHub</a>
+    <a href="/docs/" class="nav__docs">Read the docs</a>
+  </nav>
+</header>
+<style>
+  .nav {
+    padding-block: 20px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .nav__home {
+    font-size: 28px;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    /* A 44px target that takes the design's 28px of height in the row. */
+    min-height: 44px;
+    margin-block: -8px;
+  }
+  .nav__links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 28px;
+    font-size: 16px;
+  }
+  .nav__links a {
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .nav__links .nav__docs {
+    box-sizing: border-box;
+    background: var(--ink);
+    color: var(--paper);
+    padding: 12px 18px;
+    border-radius: var(--radius-sm);
+    font-weight: 500;
+  }
+  .nav__links .nav__docs:hover {
+    color: var(--green);
+  }
+</style>

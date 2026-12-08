@@ -1,0 +1,76 @@
+---
+const items = [
+  { when: 'next', title: 'Sell with Anchor', text: 'Put a price on your API.' },
+  { when: 'then', title: 'More protocols and wallets', text: 'One rule across all of them.' },
+  { when: 'later', title: 'Top up and cash out', text: 'Card, mobile money, local currency.' },
+];
+---
+<section class="wrap coming" aria-labelledby="coming-title">
+  <div class="coming__head">
+    <h2 id="coming-title" class="h2">What's coming</h2>
+    <a class="button button--outline" href="https://github.com/withanchor/anchor/subscription" data-link="watch">Watch on GitHub</a>
+  </div>
+  <ol class="card coming__list">
+    {items.map((item) => (
+      <li class="coming__item">
+        <p class="coming__when mono">{item.when}</p>
+        <h3 class="coming__title">{item.title}</h3>
+        <p class="coming__text">{item.text}</p>
+      </li>
+    ))}
+  </ol>
+</section>
+
+<style>
+  .coming {
+    padding-block: 72px;
+    display: flex;
+    flex-direction: column;
+    gap: 32px;
+  }
+  .coming__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+  }
+  .coming__head .button {
+    border-color: var(--ink);
+  }
+  .coming__list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-wrap: wrap;
+    overflow: hidden;
+  }
+  .coming__item {
+    flex: 1 1 260px;
+    padding: 24px 28px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    /* A rule on the left of every item; the list's own border hides the first
+       one, and when items wrap onto a new row the rule moves to the top. */
+    box-shadow: -1px 0 0 var(--line), 0 -1px 0 var(--line);
+  }
+  .coming__item p {
+    margin: 0;
+  }
+  .coming__when {
+    font-size: 13px;
+    color: var(--green-text);
+  }
+  .coming__title {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+  .coming__text {
+    font-size: 16px;
+    color: var(--text-2);
+  }
+</style>

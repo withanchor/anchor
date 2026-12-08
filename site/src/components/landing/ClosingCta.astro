@@ -1,0 +1,79 @@
+---
+import CopyButton from './CopyButton.astro';
+---
+<section class="on-ink" aria-labelledby="closing-title">
+  <div class="wrap closing">
+    <h2 id="closing-title" class="h2 h2--big closing__title">Make your first payment in five minutes</h2>
+    <p class="lead closing__lead">On a test network, with test money. No account, no card, nothing to sign up for.</p>
+    <div class="closing__actions">
+      <div class="closing__install">
+        <code class="mono closing__command"><span class="closing__prompt" aria-hidden="true">$</span> <span id="install-command">npm i -g @withanchor/cli</span></code>
+        <CopyButton target="install-command" label="Copy the install command" showText={false} />
+      </div>
+      <a class="button button--outline" href="https://github.com/withanchor/anchor/tree/main/docs" data-link="quickstart">Read the quickstart</a>
+      <a class="button button--outline" href="https://github.com/withanchor/anchor/subscription" data-link="watch">Watch on GitHub</a>
+    </div>
+  </div>
+</section>
+
+<style>
+  .closing {
+    padding-top: 104px;
+    padding-bottom: 72px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 24px;
+    text-align: center;
+  }
+  .closing__title {
+    max-width: 760px;
+    line-height: 1.05;
+  }
+  .closing__lead {
+    max-width: 560px;
+    line-height: 1.5;
+  }
+  .closing__actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 12px;
+  }
+  .closing__install {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--paper);
+    color: var(--ink);
+    padding: 0 6px 0 20px;
+    border-radius: var(--radius-sm);
+    box-sizing: border-box;
+    max-width: 100%;
+  }
+  .closing__command {
+    font-size: 16px;
+    padding-block: 14px;
+    white-space: nowrap;
+    overflow-x: auto;
+    min-width: 0;
+  }
+  .closing__prompt {
+    color: var(--green-text);
+  }
+  .closing__install :global(.copy) {
+    height: 36px;
+    min-width: 44px;
+    min-height: 44px;
+    background: transparent;
+  }
+  .closing__install :global(.copy svg) {
+    stroke: var(--ink);
+  }
+  .closing__install :global(.copy:hover) {
+    background: var(--green);
+  }
+  .closing__install :global(.copy:focus-visible) {
+    outline-color: var(--green-text);
+  }
+</style>

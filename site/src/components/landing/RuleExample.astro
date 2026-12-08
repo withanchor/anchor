@@ -1,0 +1,90 @@
+---
+const parts = [
+  { label: 'WHO', text: 'Listed recipients only' },
+  { label: 'HOW MUCH', text: 'Per payment and in total' },
+  { label: 'ASK FIRST', text: 'Above your amount' },
+  { label: 'UNTIL', text: 'Every rule expires' },
+];
+
+/** The rule on the card, as HTML. The notes after values are comments. */
+const policy = [
+  `{`,
+  `  "policy": {`,
+  `    "agentId": "research-agent",`,
+  `    "asset": "USDC",`,
+  `    "maxPerPayment": "10000",        <span class="t-comment">0.01 USDC</span>`,
+  `    "maxTotal": "500000",            <span class="t-comment">0.50 USDC</span>`,
+  `    "approveAbove": "5000",          <span class="t-comment">ask me above 0.005</span>`,
+  `    "allowedDestinations": ["0x110c...b784"],`,
+  `    "expiresAt": "2026-12-09T09:00:00Z"`,
+  `  },`,
+  `  "signature": <span class="t-key">"signed with your key"</span>`,
+  `}`,
+].join('\n');
+---
+<section class="wrap rule" aria-labelledby="rule-title">
+  <div class="rule__text">
+    <h2 id="rule-title" class="h2">A rule is a small file you sign</h2>
+    <p class="lead">Anchor refuses any payment outside it.</p>
+    <dl class="rule__parts">
+      {parts.map((part) => (
+        <div class="rule__part">
+          <dt class="rule__label mono">{part.label}</dt>
+          <dd class="rule__value">{part.text}</dd>
+        </div>
+      ))}
+    </dl>
+  </div>
+  <div class="code-card rule__card">
+    <div class="code-card__bar">policy.json</div>
+    <div class="code-card__body" tabindex="0" role="region" aria-label="An example rule, policy.json">
+      <pre class="code" set:html={policy} />
+    </div>
+  </div>
+</section>
+
+<style>
+  .rule {
+    padding-block: 72px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 56px;
+    align-items: center;
+  }
+  .rule__text {
+    flex: 1 1 380px;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+  .rule__parts {
+    margin: 0;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .rule__part {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .rule__label {
+    font-size: 12px;
+    letter-spacing: 0.06em;
+    color: var(--green-text);
+  }
+  .rule__value {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 500;
+  }
+  .rule__card {
+    flex: 1 1 460px;
+  }
+  .rule__card .code-card__body:focus-visible {
+    outline-color: var(--green);
+  }
+</style>

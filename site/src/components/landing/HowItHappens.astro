@@ -1,0 +1,110 @@
+---
+const steps = [
+  { title: 'Quote', text: 'The service names its price.' },
+  { title: 'Check', text: 'Your rule says yes or no.' },
+  { title: 'Sign', text: 'Logged first, then signed once.' },
+  { title: 'Confirm', text: 'Done when the chain says so.' },
+];
+const states = ['created', 'authorized', 'submitting', 'submitted', 'completed'];
+---
+<section id="how" class="wrap how" aria-labelledby="how-title">
+  <h2 id="how-title" class="h2">How a payment happens</h2>
+  <ol class="row how__steps">
+    {steps.map((step, i) => (
+      <li class="how__step">
+        <span class:list={['how__number mono', { 'how__number--last': i === steps.length - 1 }]} aria-hidden="true">{i + 1}</span>
+        <h3 class="how__name">{step.title}</h3>
+        <p class="how__text">{step.text}</p>
+      </li>
+    ))}
+  </ol>
+  <div class="code-card how__states" tabindex="0" role="region" aria-label="The states of a payment">
+    <p class="how__line mono">
+      {states.map((state, i) => (
+        <>
+          {i > 0 && (
+            <svg class="how__arrow" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="then"><path d="M4 12h15"></path><path d="M13 6l6 6-6 6"></path></svg>
+          )}
+          <span class:list={{ 'how__done': i === states.length - 1 }}>{state}</span>
+        </>
+      ))}
+      <span class="how__caption">every step is a line in the ledger</span>
+    </p>
+  </div>
+</section>
+
+<style>
+  .how {
+    padding-top: 72px;
+    padding-bottom: 88px;
+    display: flex;
+    flex-direction: column;
+    gap: 40px;
+  }
+  .how__steps {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    gap: 28px;
+  }
+  .how__step {
+    flex: 1 1 200px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .how__number {
+    width: 48px;
+    height: 48px;
+    border-radius: 24px;
+    background: var(--ink);
+    color: var(--paper);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+    font-weight: 500;
+  }
+  .how__number--last {
+    background: var(--green);
+    color: var(--ink);
+  }
+  .how__name {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  .how__text {
+    margin: 0;
+    font-size: 17px;
+    line-height: 1.4;
+    color: var(--text-2);
+  }
+  .how__states {
+    padding: 22px 24px;
+    overflow-x: auto;
+  }
+  .how__states:focus-visible {
+    outline-color: var(--green-text);
+  }
+  .how__line {
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    font-size: 15px;
+    white-space: nowrap;
+  }
+  .how__arrow {
+    flex: none;
+    stroke: var(--on-ink-4);
+  }
+  .how__done {
+    color: var(--green);
+  }
+  .how__caption {
+    color: var(--on-ink-3);
+    margin-left: 20px;
+  }
+</style>
