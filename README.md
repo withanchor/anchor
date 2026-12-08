@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <strong>Open-source payments for AI agents and apps.</strong><br>
+  <strong>Open-source payments for AI agents.</strong><br>
   Give your agent a wallet and a spending rule. It pays for what it needs, inside limits you set.
 </p>
 

@@ -1,5 +1,8 @@
 ---
 import CopyButton from './CopyButton.astro';
+import claudeIcon from '../../assets/agents/claude.svg?raw';
+import cursorIcon from '../../assets/agents/cursor.svg?raw';
+import geminiIcon from '../../assets/agents/googlegemini.svg?raw';
 import { badges } from '../../lib/badges.ts';
 import { claims } from '../../data/claims.ts';
 
@@ -40,20 +43,39 @@ const ts = [
   `<span class="t-key">await</span> anchor.close();`,
 ].join('\n');
 
-const agents = ['C', 'Cx', 'Cu', 'G', '+'];
+/**
+ * The agent tools in the row beside "Give this to your agent": each maker's
+ * own icon (src/assets/agents/SOURCES.md says where each came from), drawn
+ * in the brand's colour. Codex has no icon there, so its tile is a terminal
+ * prompt. The row is one image to a screen reader, named in words.
+ */
+const icon = (svg: string) => svg.replace(/<title>[^<]*<\/title>/, '').replace('<svg ', '<svg aria-hidden="true" focusable="false" ');
+const agents = [
+  { name: 'Claude Code', svg: icon(claudeIcon), brand: 'claude' },
+  { name: 'Codex', text: '>_' },
+  { name: 'Cursor', svg: icon(cursorIcon), brand: 'cursor' },
+  { name: 'Gemini CLI', svg: icon(geminiIcon), brand: 'gemini' },
+  { name: 'Other agents', text: '+' },
+];
 ---
 <section class="wrap hero" id="top" aria-labelledby="hero-title">
   <p class="hero__badges mono">
     <span>Open source</span><span aria-hidden="true">·</span><span>Apache 2.0</span><span aria-hidden="true">·</span><span data-badge="version">v{version}</span>{stars !== null && (<><span aria-hidden="true">·</span><span data-badge="stars">★ {stars.toLocaleString('en')} on GitHub</span></>)}
   </p>
-  <h1 id="hero-title" class="hero__title">Payments for AI agents and apps</h1>
+  <h1 id="hero-title" class="hero__title">Payments for AI agents</h1>
   <p class="hero__lead">Give your agent a wallet and a spending rule. It pays for the APIs and services it needs, inside limits you set.</p>
 
   <div class="hero__give">
     <div class="hero__give-head">
       <p class="hero__give-title">Give this to your agent</p>
       <div class="hero__agents" role="img" aria-label="Claude Code, Codex, Cursor, Gemini CLI and other agents">
-        {agents.map((letter) => <span class="hero__agent mono">{letter}</span>)}
+        {agents.map((agent) =>
+          agent.svg ? (
+            <span class={`hero__agent hero__agent--${agent.brand}`} title={agent.name} set:html={agent.svg} />
+          ) : (
+            <span class="hero__agent hero__agent--text mono" title={agent.name}>{agent.text}</span>
+          ),
+        )}
       </div>
     </div>
     <div class="hero__command">
@@ -146,15 +168,35 @@ const agents = ['C', 'Cx', 'Cu', 'G', '+'];
     gap: 6px;
   }
   .hero__agent {
-    width: 30px;
-    height: 30px;
-    border-radius: 15px;
+    box-sizing: border-box;
+    width: 34px;
+    height: 34px;
+    border-radius: 17px;
     border: 1px solid var(--line-strong);
-    color: var(--text-3);
+    background: #fff;
     display: flex;
     align-items: center;
     justify-content: center;
+  }
+  .hero__agent :global(svg) {
+    width: 17px;
+    height: 17px;
+    fill: currentColor;
+  }
+  /* Each brand's own colour. */
+  .hero__agent--claude {
+    color: #d97757;
+  }
+  .hero__agent--cursor {
+    color: var(--ink);
+  }
+  .hero__agent--gemini {
+    color: #8e75b2;
+  }
+  .hero__agent--text {
+    color: var(--text-2);
     font-size: 12px;
+    font-weight: 500;
   }
   .hero__command {
     box-sizing: border-box;

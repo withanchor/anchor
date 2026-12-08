@@ -10,11 +10,11 @@ const { anchorPaidTwice, retryingPaidTwice } = claims.benchmark;
 
 export const preview = {
   /** The landing page's headline, as its h1 says it. */
-  headline: 'Payments for AI agents and apps',
+  headline: 'Payments for AI agents',
   /** The benchmark, in one line. */
   stat: `${anchorPaidTwice} paid twice, against ${retryingPaidTwice}, under injected faults`,
   /** What a screen reader is told the image shows. */
-  alt: `Anchor. Payments for AI agents and apps. ${anchorPaidTwice} paid twice, against ${retryingPaidTwice}, under injected faults.`,
+  alt: `Anchor. Payments for AI agents. ${anchorPaidTwice} paid twice, against ${retryingPaidTwice}, under injected faults.`,
   width: 1200,
   height: 630,
 } as const;

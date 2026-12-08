@@ -11,7 +11,7 @@ const html = page('/');
 
 /** The sections, in the order the design gives them, by their heading. */
 const SECTIONS = [
-  'Payments for AI agents and apps',
+  'Payments for AI agents',
   'Let your agent pay. Keep control of the money.',
   'A rule is a small file you sign',
   'How a payment happens',
@@ -103,4 +103,23 @@ test('the hero shows the version as text, not as an image from another site', ()
   const cli = JSON.parse(readFileSync(join(SITE, '..', 'packages', 'cli', 'package.json'), 'utf8')) as { version: string };
   // The tests build offline, so the version is the one in package.json.
   assert.equal(badge[1], cli.version);
+});
+
+test("the agent icons are the makers' own files, each with its source written down, and nothing in them runs", () => {
+  const dir = join(SITE, 'src', 'assets', 'agents');
+  const sources = readFileSync(join(dir, 'SOURCES.md'), 'utf8');
+  const icons = readdirSync(dir).filter((name) => name.endsWith('.svg'));
+  assert.ok(icons.length >= 3, 'fewer than three agent icons');
+  const row = /class="hero__agents"[\s\S]*?<\/div>/.exec(html)?.[0] ?? '';
+  for (const name of icons) {
+    const svg = readFileSync(join(dir, name), 'utf8');
+    const line = sources.split('\n').find((l) => l.startsWith(`| \`${name}\` |`));
+    assert.ok(line?.includes('Simple Icons') && line.includes('| CC0 1.0 |'), `${name} has no source in SOURCES.md`);
+    assert.doesNotMatch(svg, /<script|\son\w+=|href=|<image|<foreignObject/i, `${name} has something in it that loads or runs`);
+    // The hero has the icon's own path, with the title taken out and hidden from screen readers.
+    const path = /<path d="([^"]{20})/.exec(svg)![1]!;
+    assert.ok(row.includes(path), `${name} is not in the hero's row`);
+  }
+  assert.doesNotMatch(row, /<title>/);
+  assert.equal([...row.matchAll(/<svg aria-hidden="true"/g)].length, icons.length);
 });

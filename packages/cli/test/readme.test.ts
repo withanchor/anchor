@@ -58,7 +58,7 @@ test('the README is the short one: the header, what it is, the benchmark, a quic
   const header = README.slice(0, README.indexOf('\n---\n'));
   for (const block of header.trim().split(/\n\n+/)) assert.match(block, /^<p align="center">/);
   assert.match(header, /docs\/assets\/anchor-wordmark-on-light\.svg/);
-  assert.match(header, /<strong>Open-source payments for AI agents and apps\.<\/strong>/);
+  assert.match(header, /<strong>Open-source payments for AI agents\.<\/strong>/);
   assert.deepEqual(headings(README, '##'), ['What you get', 'Tested where payments break', 'Quickstart', 'Use it with your agent', 'Status', 'Documentation', 'Contributing and security', 'Licence']);
   assert.ok(README.split('\n').length < 150);
   // Its links into the docs go to withanchor.dev; none goes to a section of itself.
