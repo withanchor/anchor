@@ -1,0 +1,32 @@
+/*
+ * Anchor's colours and type. Every colour on the site comes from here.
+ * The values are the approved design's.
+ */
+:root {
+  --ink: #0e1116;
+  --paper: #f4f2ec;
+  --green: #19c37d;
+  /* The green for text on paper: #19C37D is too light to read there. */
+  --green-text: #0b7a4b;
+
+  /* Greys on paper */
+  --text-2: #3a3f47; /* body text */
+  --text-3: #4a4f57; /* quieter text, labels */
+  --line: #c9c5b9; /* borders and rules */
+  --line-strong: #b9b5a9; /* the lettered agent tiles */
+  --mark-off: #8a8f98; /* the "no" dash in the comparison */
+
+  /* Greys on ink */
+  --on-ink-2: #c9ced6; /* body text */
+  --on-ink-3: #9aa1ab; /* comments, captions */
+  --on-ink-4: #6b727c; /* arrows between states */
+  --line-dark: #262b33; /* borders and rules */
+
+  --font-sans: 'Space Grotesk', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  --page-width: 1120px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 14px;
+}

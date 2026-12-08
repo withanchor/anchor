@@ -1,0 +1,41 @@
+/*
+ * Starlight in Anchor's colours and type. Dark is ink with paper text,
+ * light is paper with ink text. The values come from tokens.css.
+ */
+:root {
+  --sl-font: var(--font-sans);
+  --sl-font-mono: var(--font-mono);
+
+  --sl-color-accent-low: #0b3a26;
+  --sl-color-accent: var(--green);
+  --sl-color-accent-high: #8fe3bd;
+  --sl-color-white: var(--paper);
+  --sl-color-gray-1: var(--on-ink-2);
+  --sl-color-gray-2: var(--on-ink-3);
+  --sl-color-gray-3: var(--on-ink-4);
+  --sl-color-gray-4: #3a3f47;
+  --sl-color-gray-5: var(--line-dark);
+  --sl-color-gray-6: #161a20;
+  --sl-color-black: var(--ink);
+}
+
+:root[data-theme='light'] {
+  --sl-color-accent-low: #d3eee0;
+  --sl-color-accent: var(--green-text);
+  --sl-color-accent-high: var(--green-text);
+  --sl-color-white: var(--ink);
+  --sl-color-gray-1: var(--line-dark);
+  --sl-color-gray-2: var(--text-2);
+  --sl-color-gray-3: var(--text-3);
+  --sl-color-gray-4: var(--mark-off);
+  --sl-color-gray-5: var(--line);
+  --sl-color-gray-6: #e9e6dd;
+  --sl-color-gray-7: #efece5;
+  --sl-color-black: var(--paper);
+}
+
+/* The logo is the wordmark: give it the height of the title it replaces. */
+.site-title img {
+  height: 1.75rem;
+  width: auto;
+}

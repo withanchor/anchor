@@ -1,0 +1,21 @@
+{
+  "name": "anchor-site",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The website for withanchor.dev: the landing page and the documentation. Not published.",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "^0.43.2",
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@fontsource/space-grotesk": "^5.3.1",
+    "astro": "^7.4.14"
+  }
+}
