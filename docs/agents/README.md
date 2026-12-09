@@ -12,14 +12,14 @@ npx @withanchor/cli mcp install <tool>           # makes it
 `mcp install` writes one entry, named `anchor`, into the tool's own
 configuration file. It never replaces an `anchor` entry that differs unless
 the person at the terminal types `replace`, and it writes no setting, key,
-passphrase or token: the entry runs `withanchor mcp --env <settings file>`,
+passphrase or token: the entry runs `npx -y @withanchor/cli@<version> mcp --env <settings file>`,
 and the settings stay in their file. A tool that is not listed, or a file in
 another place, takes the same entry: `--print` shows it, and `--file` names
 the file.
 
 ## Support
 
-<!-- support table: kept the same as the one in the main README -->
+<!-- support table: kept the same as the one on the docs site, site/src/content/docs/agents.mdx -->
 | Tool | Page | `mcp install` | Status |
 |---|---|---|---|
 | OpenAI Codex CLI | [codex.md](codex.md) | `codex` | documented |
@@ -42,8 +42,8 @@ the file.
 | verified | A real session in that tool listed the tools and made a test-network payment. Recorded in [`docs/evidence/agents.json`](../evidence/agents.json) with the tool, its version, the date and the operating system |
 | documented | The configuration is written from the tool's documentation, as read on the date its page gives, and has not been run |
 
-Claude Code is the one tool verified so far. A test fails if a tool is called verified here or in
-the main README without an entry in `docs/evidence/agents.json`, and if an
+Claude Code is the one tool verified so far. A test fails if a tool is called verified here or on
+the docs site without an entry in `docs/evidence/agents.json`, and if an
 entry there is for a tool not called verified. What does not change with the
 tool: a generic MCP client, with nothing of any one tool, is started from the
 documented configuration and pays in the tests (`docs/mcp-clients.md`).

@@ -5,4 +5,4 @@ contact_links:
     about: Setup, spending rules, the signer, agent tools, and the risks and limits.
   - name: Report a security problem
     url: https://github.com/withanchor/anchor/blob/main/SECURITY.md
-    about: Privately, by email to security@withanchor.dev. Not in a public issue.
+    about: Privately, with the "Report a vulnerability" form or by email to security@withanchor.dev. Not in a public issue.

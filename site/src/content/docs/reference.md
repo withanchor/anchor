@@ -26,8 +26,9 @@ changes nothing. It exits 0 only when the file is clean; 1 means something is
 wrong with the file, and 3 means the file is sound and payments in it need
 recovery.
 
-`withanchor` is the command line: `init`, `policy`, `signer`, `fetch`,
-`approve` and `ledger`. It is the one command of `@withanchor/cli`, so
+`withanchor` is the command line: `init`, `policy`, `signer`, `quote`,
+`fetch`, `approve`, `ledger` and `mcp`; `withanchor --help` lists them. It is
+the one command of `@withanchor/cli`, so
 `npx @withanchor/cli <command>` runs it. `npm run withanchor --` is the same
 thing, and so are the older
 `npm run policy --`, `npm run signer --` and `npm run ledger --`.

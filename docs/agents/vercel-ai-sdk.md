@@ -44,4 +44,4 @@ copy of this repository).
 
 The SDK's documentation describes its stdio transport as for local
 development. Code that does not use MCP can pay with the fetch wrapper
-instead: see the main README, "From plain code".
+instead: see https://withanchor.dev/docs/from-code/.

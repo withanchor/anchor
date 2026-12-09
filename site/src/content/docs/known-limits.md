@@ -11,7 +11,7 @@ description: "The payment server, what was paid for, and what is not built."
   chain, but there is no tool for asking what became of it, so the agent
   cannot tell a payment that went through from one that did not.
 - **The payment server is a prototype.** Standard input and output only,
-  networks from a fixed list (Base Sepolia by default; one payment has been
+  networks from a fixed list (Base Sepolia by default; two payments have been
   made where funds are real), one asset (USDC), and no authentication of
   whoever is on the other end of the pipe. It fetches whatever URL it is
   given, and what it hands back is the seller's text, untrusted.

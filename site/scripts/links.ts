@@ -116,9 +116,9 @@ export function check(link: Link, site: Map<string, string>): Verdict {
     return inRepository(github[2]) ? { ok: true, kind: 'repository' } : { ok: false, why: `${github[2]} is not in the repository` };
   }
   if (href.startsWith(`${GITHUB}/`)) {
-    // The repository's own pages on GitHub: actions, the workflow badge, the watch page.
+    // The repository's own pages on GitHub: actions, the workflow badge, the watch page, the private form for a security report.
     const rest = href.slice(GITHUB.length + 1);
-    if (rest === 'actions' || rest === 'subscription') return { ok: true, kind: 'repository' };
+    if (rest === 'actions' || rest === 'subscription' || rest === 'security/advisories/new') return { ok: true, kind: 'repository' };
     const workflow = /^actions\/workflows\/([\w.-]+)(?:\/badge\.svg)?$/.exec(rest);
     if (workflow) return inRepository(`.github/workflows/${workflow[1]}`) ? { ok: true, kind: 'repository' } : { ok: false, why: `there is no workflow ${workflow[1]}` };
     return { ok: false, why: `this check does not know ${href}` };

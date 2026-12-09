@@ -40,5 +40,5 @@ the signer running in a terminal of its own, and the local seller
 (`npm run seller` in a copy of this repository). The agent needs a model
 key of its own, in the SDK's usual setting; Anchor needs none.
 
-Code that does not use MCP can pay with the fetch wrapper instead: see the
-main README, "From plain code".
+Code that does not use MCP can pay with the fetch wrapper instead: see
+https://withanchor.dev/docs/from-code/.

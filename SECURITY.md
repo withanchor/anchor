@@ -13,10 +13,10 @@ version; older versions are not patched.
 
 ## How to report
 
-**Email security@withanchor.dev.** Please do not open a public issue, pull
-request or discussion for a security problem. GitHub's private "Report a
-vulnerability" form on the repository is a second channel, once it is turned
-on there.
+**Use GitHub's private "Report a vulnerability" form** on the repository
+(https://github.com/withanchor/anchor/security/advisories/new),
+or email security@withanchor.dev. Please do not open a public issue, pull
+request or discussion for a security problem.
 
 When you report:
 

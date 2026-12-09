@@ -17,21 +17,23 @@ description: "How few live payments are behind this so far, and on what."
   engine waited for the authorisation to expire and marked the payment
   `failed`, which the chain confirmed. Why the facilitator did that is not
   known.
-- **Finalised reads have decided one real payment.** One payment of 0.005
-  USDC on Base mainnet, on the success path. Everything else about them is
-  tested against a local fake endpoint.
+- **Finalised reads have decided two real payments.** Two payments of 0.005
+  USDC on Base mainnet, both on the success path. Everything else about them
+  is tested against a local fake endpoint.
 - **Five of the six networks with real funds were added in one sitting.**
   Their constants were looked up and checked against each chain, their
   endpoints were read and sellers on each were asked for a price, but
   nothing has been signed or paid on any of them. The public endpoints
   belong to other people and can change their limits or go away.
-- **One live payment has gone through the signer.** On the test network,
-  with the passphrases typed by a person at a terminal: one payment
-  completed, and one to a recipient outside the rule was refused by the
-  engine and then, asked directly, by the signer. Everything else about the
-  signer is tested offline, with the person stood in for. Nothing was
-  interrupted in that run, `withanchor approve` has not been run by a person,
-  and the quickstart exactly as written is still run only by a test.
-- **Nothing can be paid where funds are real** until a person seals that
-  wallet's key into a keystore by hand. See [Real funds have their own
-  files](/docs/real-funds-files/).
+- **A handful of live payments have gone through the signer.** With the
+  passphrases typed by a person at a terminal, on the test network: a
+  payment completed, and one to a recipient outside the rule was refused by
+  the engine and then, asked directly, by the signer; the quickstart with a
+  seller of your own was run as written, from `npm install` on, once; and
+  `withanchor approve` was run once, for one payment. With real funds: one
+  payment on Base. Nothing was interrupted in any of those runs, and
+  everything else about the signer is tested offline, with the person stood
+  in for.
+- **Nothing can be paid where funds are real** until a person makes a
+  keystore for real funds, at a terminal, with a passphrase of their own.
+  See [Real funds have their own files](/docs/real-funds-files/).

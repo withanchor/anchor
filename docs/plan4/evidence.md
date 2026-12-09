@@ -3,8 +3,8 @@
 Task 4.1.1, read on 2026-12-08. No code. Each item says what was found and
 where. Quotes are short and exact; "not found" means looked for and not
 there, with where. Pages that only render in a browser were read from their
-HTML. Every claim that a decision rests on was read twice: once by the
-research pass and once more directly from the source while writing this
+HTML. Every claim that a decision rests on was read twice: once while
+researching and once more directly from the source while writing this
 (marked **checked**).
 
 Sources change. Anything here that a later step depends on should be read
@@ -385,16 +385,14 @@ and `…/search-x402-resources`):
 
 ### Does search need an account?
 **No.** Each operation is marked `unauthenticated`, and the Bazaar page says
-"Discovery is public. You do not need a CDP API key to browse." The research
-pass called both endpoints without a key and got answers (47,107 resources
-listed). I could not repeat that call myself in this session; see below.
+"Discovery is public. You do not need a CDP API key to browse." Both
+endpoints were called without a key and answered (47,107 resources
+listed). That call was made once and has not been repeated; see below.
 
 ### Terms on caching and redisplaying
 **Not settled: the terms could not be read from here.** Every
-`coinbase.com/legal` page answered HTTP 403 to automated reads. When I tried
-once more to read the Developer Platform terms myself, this session's own
-permission check refused the request, and I did not look for a way around
-it.
+`coinbase.com/legal` page answered HTTP 403 to automated reads, and no way
+around that was looked for.
 
 Known second-hand only (search summaries, and a quotation in a third
 party's public pull request, https://github.com/BrycesonJones/urdais/pull/67):

@@ -4,7 +4,17 @@ Every release of Anchor, the open-source payments engine. Versions follow
 [Semantic Versioning](https://semver.org/); before 1.0.0, a minor version may
 change behaviour.
 
-## 0.1.0 (unreleased)
+## Unreleased
+
+- The payment server's refusal to start beside a wallet key now names the
+  signer command a person installed, `npx @withanchor/cli signer`, and not a
+  script of this repository.
+- The payment server tells an MCP client its own version. 0.1.0 said 0.0.1.
+- Where funds are real, the refusal of `LEDGER_PATH` names the folder the
+  ledger is kept in. It said "the root of the repository", which is wrong for
+  a server installed from npm.
+
+## 0.1.0 (2026-12-07)
 
 The first release. Six packages, each version 0.1.0, all under the Apache
 License 2.0: `@withanchor/core`, `@withanchor/x402`, `@withanchor/signer`,
@@ -52,5 +62,6 @@ License 2.0: `@withanchor/core`, `@withanchor/x402`, `@withanchor/signer`,
 
 ### Known limits
 
-See the README's "Limits" section and `docs/risks.md`. Not audited by anyone
-outside the project.
+See [the risks and limits](https://withanchor.dev/docs/limits/), which
+`docs/risks.md` states in the same words. Not audited by anyone outside the
+project.

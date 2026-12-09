@@ -1,5 +1,10 @@
 # Decisions for the 0.1.0 release
 
+A record of what was decided on 7 December 2026, before the release, in the
+words of that day. The step and task numbers are those of the release plan.
+Since then the packages have been published, the repository made public and
+withanchor.dev put up.
+
 1. Name:            Anchor (decided 7 Dec)
 
    Affects the package names, the command name, the MCP server's name, the
@@ -74,7 +79,7 @@
 
 9. Top-up command (task 2.5): skip it (decided 7 Dec)
 
-   `anchor fund` would open a ramp provider's page with the wallet address,
+   `withanchor fund` would open a ramp provider's page with the wallet address,
    network and USDC filled in, then wait for the balance. It handles no
    money. The release does not depend on it. Building it adds a stop to
    choose the first provider, and if a partner ID is ever set, the README

@@ -40,5 +40,4 @@ key; the page, as read, keeps that name as an alias.
 Before it runs: `npx @withanchor/cli init` in the project, a signed rule, the
 signer running in a terminal of its own, and the local seller
 (`npm run seller` in a copy of this repository). Code that does not use MCP
-can pay with the fetch wrapper instead: see the main README, "From plain
-code".
+can pay with the fetch wrapper instead: see https://withanchor.dev/docs/from-code/.

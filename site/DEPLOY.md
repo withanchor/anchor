@@ -2,8 +2,8 @@
 
 The site is static: the landing page at `/`, the docs under `/docs/`, and
 `SKILL.md`, `llms.txt`, `llms-full.txt`, `robots.txt` and `sitemap.xml` at
-the root. It is deployed on Vercel. Nothing here deploys it: the owner
-does, and connects the domain.
+the root. It is deployed on Vercel, at https://withanchor.dev. Nothing here deploys
+it: the owner does.
 
 ## Vercel settings
 
@@ -91,6 +91,3 @@ owner may still want to change:
   amount of the first real-funds payment, but it is written into
   `src/components/landing/Agents.astro` and not read from
   `src/data/claims.ts`, so nothing checks that the two stay the same.
-- **Everything that names withanchor.dev waits for the domain:** the hero's
-  "set up https://withanchor.dev/SKILL.md", the preview image, the canonical
-  addresses, and the README's links into the docs.

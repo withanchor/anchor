@@ -1,8 +1,12 @@
 # The separate signer: design proposal
 
-Status: **approved as written on 2026-12-06.** This is task 6.1. The
-decisions in section 11 were all taken as recommended. Where the code that
-follows differs from this document, the notebook says so.
+Status: **approved as written on 2026-12-06, and built since.** This is the
+design as it was proposed, kept as a record: it describes the code as it
+was before the signer existed, when the wallet key sat in an env file. That
+is no longer so. How the signer works today is at
+https://withanchor.dev/docs/signer/. The decisions in section 11 were all
+taken as recommended. Where the code that followed differs from this
+document, the notebook says so.
 
 Anchor, the open-source payments engine, checks a signed spending rule before
 every payment. Today that check is a record of intent and not a control,
@@ -437,8 +441,8 @@ exported and are what the signer needs.
   needs a person at a terminal, and the signer's terminal is the natural
   place. Not here. (Built since, as `withanchor approve` at the developer's own
   terminal with the rule passphrase. The signer checks each approval against
-  the pinned key and counts it in its journal: see "Approval above a set
-  amount" in the README.)
+  the pinned key and counts it in its journal: see
+  https://withanchor.dev/docs/approval/.)
 - **More than one wallet for each signer, and anything but EIP-3009.**
 
 ## 10. Tests
@@ -468,8 +472,8 @@ What tests cannot cover: typing a passphrase at a real terminal with nothing
 echoed. Tests inject the prompt. The real one is exercised by hand in 6.5.
 
 **6.5 needs the developer at the keyboard.** The signer's wallet must be
-made, its passphrases chosen and the signer started by a person. If the
-agent doing the work chose the passphrase, the run would show nothing. The
+made, its passphrases chosen and the signer started by a person. A run in
+which anything else chose the passphrase would show nothing. The
 new wallet also needs test USDC on Base Sepolia before it can pay.
 
 ## 11. Decisions

@@ -49,7 +49,7 @@ account, no hosted service.
 When a payment times out, most payers retry, and pay twice if the first one
 went through. We ran 200 payments through injected crashes and lost answers:
 
-| | Paid twice | Paid with no record | Purchases completed |
+| | Paid twice | Paid with no record | Paid exactly once |
 |---|---|---|---|
 | **Anchor** | **0** | **0** | **200 of 200** |
 | Retrying payer | 86 | 29 | 86 of 200 |

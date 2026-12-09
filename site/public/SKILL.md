@@ -160,4 +160,6 @@ You should now have three tools: `quote`, `pay` and `read`.
 | "has expired" | The rule is out of date. Tell the person; only they can sign a new one |
 | A lock file is reported | Tell the person exactly what the message says. Do not delete files yourself |
 
-Documentation: https://github.com/withanchor/anchor
+Documentation: https://withanchor.dev/docs/ (each page has a Markdown copy,
+listed in https://withanchor.dev/llms.txt). Source:
+https://github.com/withanchor/anchor

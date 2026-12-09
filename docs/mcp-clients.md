@@ -20,8 +20,8 @@ node --env-file=/path/to/project/.env /path/to/anchor/packages/mcp/src/main.ts
 Use whole paths for both. A client starts the server in a folder of its own
 choosing.
 
-Once the packages are published, the same server is started by the command
-line tool, which needs no copy of this repository:
+The same server is started by the command line tool, which needs no copy of
+this repository:
 
 ```
 npx -y @withanchor/cli@0.1.0 mcp --env /path/to/project/.env
@@ -130,7 +130,7 @@ safe: `safe` (no money moved), `check-status` (money may have moved: a call
 for the same purchase sends nothing and says how it stands) or `done`, with
 the same in plain words in `ask_again_note`. A purchase is the `intent_id`
 when one is given, otherwise the URL at its price; see [One purchase, many
-attempts](https://withanchor.dev/docs/how-it-works/#one-purchase-many-attempts).
+attempts](https://withanchor.dev/docs/attempts/).
 
 The server writes its log to standard error. It never holds a key, and no
 answer or log line contains one.
