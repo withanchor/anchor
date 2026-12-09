@@ -21,8 +21,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        # The oldest Node the packages support, and the current one.
-        node: ['22.18.0', 'current']
+        # The oldest Node the packages support, and the newest with long-term
+        # support. Not 'current': between releases that is an alpha build.
+        node: ['22.18.0', 'lts/*']
     steps:
       - uses: actions/checkout@v4
         with:

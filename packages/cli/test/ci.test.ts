@@ -19,11 +19,13 @@ test('every push and pull request runs the suite, the typecheck, the build, the 
   for (const script of ['typecheck', 'build', 'test:dist', 'bench', 'install-check']) assert.ok(SCRIPTS.scripts[script], `npm run ${script} does not exist`);
 });
 
-test('on Linux and Windows, on the oldest supported Node and the current one', () => {
+test('on Linux and Windows, on the oldest supported Node and the newest with long-term support', () => {
   assert.match(WORKFLOW, /os: \[ubuntu-latest, windows-latest\]/);
   const oldest = SCRIPTS.engines.node.replace(/^>=/, '');
   const quoted = oldest.replaceAll('.', '\\.');
-  assert.match(WORKFLOW, new RegExp(`node: \\['${quoted}(\\.0)?', 'current'\\]`));
+  assert.match(WORKFLOW, new RegExp(`node: \\['${quoted}(\\.0)?', 'lts/\\*'\\]`));
+  // Never 'current': between releases that resolves to an alpha build of Node.
+  assert.doesNotMatch(WORKFLOW, /node: \[.*'current'/);
 });
 
 test('it uses no secret, can write nothing, and names no network with real funds', () => {
