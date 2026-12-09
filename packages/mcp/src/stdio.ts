@@ -18,7 +18,8 @@ import { callTool, toolDefinitions } from './tools.ts';
 
 /** Protocol revisions this server answers to, newest first. Its tools behave the same in all of them. */
 export const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'] as const;
-export const SERVER_INFO = { name: 'anchor-payments', version: '0.0.1' } as const;
+/** The version is this package's, in package.json: a test holds the two together. */
+export const SERVER_INFO = { name: 'anchor-payments', version: '0.1.0' } as const;
 
 const INSTRUCTIONS =
   'Pays for x402 URLs under a spending rule the developer signed. `quote` reads a price and pays nothing. ' +

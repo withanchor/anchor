@@ -63,7 +63,7 @@ export const DEFAULT_NETWORK = 'base-sepolia';
  * in `moduleDir`. Run from a checkout of this repository (the folder three
  * up holds `packages/mcp/src/config.ts`), the root of the repository, where
  * those ledgers have always been. Installed from npm, the per-user state
- * folder the signer uses too: `%LOCALAPPDATA%Anchorunds` on Windows,
+ * folder the signer uses too: `%LOCALAPPDATA%\Anchor\funds` on Windows,
  * `$XDG_STATE_HOME/anchor/funds` (default `~/.local/state/anchor/funds`)
  * elsewhere. Never inside `node_modules`, which an install replaces.
  * Neither is a setting of this server.
@@ -123,7 +123,7 @@ function refuseWalletKey(env: Env): void {
   if (!held) return;
   throw new ConfigError(
     `${held} is set. The payment server holds no wallet key: a separate signer does, and the server asks it for each signature (ANCHOR_SIGNER_URL). ` +
-      'A key this process can read is a key no rule binds. Start the server from an env file of its own with no wallet key in it, and start the signer yourself with: npm run signer',
+      'A key this process can read is a key no rule binds. Start the server from an env file of its own with no wallet key in it, and start the signer yourself with: npx @withanchor/cli signer',
   );
 }
 
@@ -165,7 +165,7 @@ export function loadConfig(env: Env, home: string = HOME): ServerConfig {
   if (network.realFunds) {
     if (env.LEDGER_PATH) {
       throw new ConfigError(
-        `LEDGER_PATH is set. On ${network.name} the ledger is not a setting: it is always ${ledgerNameFor(network)} at the root of the repository, ` +
+        `LEDGER_PATH is set. On ${network.name} the ledger is not a setting: it is always ${ledgerNameFor(network)} in ${home}, ` +
           'so that the total the hard caps count cannot start again in a new file',
       );
     }

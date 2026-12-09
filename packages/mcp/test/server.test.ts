@@ -279,6 +279,9 @@ test('the tool list is exactly quote, pay and read', async () => {
   assert.equal(pay!.inputSchema.additionalProperties, false);
 
   assert.equal(client.getServerVersion()!.name, 'anchor-payments');
+  // The version a client is shown is the package's own.
+  const manifest = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8')) as { version: string };
+  assert.equal(client.getServerVersion()!.version, manifest.version);
   await client.close();
 });
 
