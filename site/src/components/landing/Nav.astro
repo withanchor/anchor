@@ -1,9 +1,13 @@
 ---
 import Wordmark from './Wordmark.astro';
 ---
-<header class="wrap nav">
+<header class="wrap nav" data-nav>
   <a href="/" class="nav__home" aria-label="Anchor, home"><Wordmark /></a>
-  <nav aria-label="Main" class="nav__links">
+  <button type="button" class="nav__toggle" data-nav-toggle aria-label="Menu" aria-expanded="false" aria-controls="nav-links">
+    <svg class="nav__icon nav__icon--open" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"></path></svg>
+    <svg class="nav__icon nav__icon--close" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+  </button>
+  <nav aria-label="Main" class="nav__links" id="nav-links">
     <a href="/#how">How it works</a>
     <a href="/#benchmark">Benchmark</a>
     <a href="/#faq">FAQ</a>
@@ -55,4 +59,102 @@ import Wordmark from './Wordmark.astro';
   .nav__links .nav__docs:hover {
     color: var(--green);
   }
+  /* The menu button is for a phone, and only where the script that works it has run. */
+  .nav__toggle {
+    display: none;
+    box-sizing: border-box;
+    width: 44px;
+    height: 44px;
+    margin-block: -8px;
+    padding: 0;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .nav__icon--close,
+  .nav__toggle[aria-expanded='true'] .nav__icon--open {
+    display: none;
+  }
+  .nav__toggle[aria-expanded='true'] .nav__icon--close {
+    display: block;
+  }
+
+  @media (max-width: 640px) {
+    /* On a phone the header is the name and a menu button. The links open under it, one to a row. */
+    :global(html.js) .nav__toggle {
+      display: inline-flex;
+    }
+    :global(html.js) .nav__links {
+      display: none;
+    }
+    :global(html.js) .nav[data-open] .nav__links {
+      display: flex;
+      flex: 1 0 100%;
+      flex-direction: column;
+      flex-wrap: nowrap;
+      align-items: stretch;
+      gap: 0;
+      padding-top: 4px;
+      border-top: 1px solid var(--line);
+      font-size: 17px;
+    }
+    :global(html.js) .nav[data-open] .nav__links a {
+      justify-content: flex-start;
+      min-height: 52px;
+      border-bottom: 1px solid var(--line);
+    }
+    :global(html.js) .nav[data-open] .nav__links .nav__docs {
+      justify-content: center;
+      min-height: 48px;
+      margin-top: 16px;
+      border-bottom: 0;
+    }
+    /* Without the script there is no button: the links to parts of this page
+       are left to scrolling, and the other two sit beside the name. */
+    :global(html:not(.js)) .nav {
+      flex-wrap: nowrap;
+      gap: 12px;
+    }
+    :global(html:not(.js)) .nav__links {
+      flex-wrap: nowrap;
+      gap: 16px;
+      white-space: nowrap;
+    }
+    :global(html:not(.js)) .nav__links a[href^='/#'] {
+      display: none;
+    }
+    :global(html:not(.js)) .nav__links .nav__docs {
+      padding-inline: 16px;
+    }
+  }
+  @media (max-width: 380px) {
+    :global(html:not(.js)) .nav__links a[href^='https://github.com'] {
+      display: none;
+    }
+  }
 </style>
+<script>
+  /** The phone's menu: the button opens and closes the links. A link, Escape or a wider window closes them. */
+  for (const nav of document.querySelectorAll<HTMLElement>('[data-nav]')) {
+    const toggle = nav.querySelector<HTMLButtonElement>('[data-nav-toggle]');
+    if (!toggle) continue;
+    const set = (open: boolean) => {
+      nav.toggleAttribute('data-open', open);
+      toggle.setAttribute('aria-expanded', String(open));
+    };
+    toggle.addEventListener('click', () => set(toggle.getAttribute('aria-expanded') !== 'true'));
+    nav.querySelectorAll('.nav__links a').forEach((link) => link.addEventListener('click', () => set(false)));
+    nav.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || toggle.getAttribute('aria-expanded') !== 'true') return;
+      set(false);
+      toggle.focus();
+    });
+    window.matchMedia('(max-width: 640px)').addEventListener('change', (query) => {
+      if (!query.matches) set(false);
+    });
+  }
+</script>

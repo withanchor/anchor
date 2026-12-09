@@ -159,6 +159,42 @@ test.describe('at 390px wide', () => {
     }
   });
 
+  test('the header is the name and a menu button, which opens the links and closes on a link or Escape', async ({ page }) => {
+    await open(page);
+    const menu = page.getByRole('button', { name: 'Menu' });
+    const links = page.locator('#nav-links');
+    await expect(menu).toBeVisible();
+    await expect(menu).toHaveAttribute('aria-expanded', 'false');
+    await expect(links).toBeHidden();
+    // One row: the button sits beside the name, not under it.
+    const [name, button] = await Promise.all([page.locator('.nav__home').boundingBox(), menu.boundingBox()]);
+    expect(Math.abs(name!.y + name!.height / 2 - (button!.y + button!.height / 2))).toBeLessThan(8);
+
+    await menu.click();
+    await expect(menu).toHaveAttribute('aria-expanded', 'true');
+    for (const name of ['How it works', 'Benchmark', 'FAQ', 'GitHub', 'Read the docs']) await expect(links.getByRole('link', { name })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(links).toBeHidden();
+    await expect(menu).toBeFocused();
+
+    await menu.click();
+    await links.getByRole('link', { name: 'FAQ' }).click();
+    await expect(links).toBeHidden();
+    await expect(page).toHaveURL(/#faq$/);
+  });
+
+  test('the comparison fits its box, and the name does not run into the next column', async ({ page }) => {
+    await open(page);
+    const fit = await page.evaluate(() => {
+      const box = document.querySelector<HTMLElement>('.compare__box')!;
+      const name = box.querySelector('.compare__anchor .wordmark')!.getBoundingClientRect();
+      const next = box.querySelector('.compare__hosted')!.getBoundingClientRect();
+      return { scrolls: box.scrollWidth > box.clientWidth, gap: next.left - name.right };
+    });
+    expect(fit.scrolls).toBe(false);
+    expect(fit.gap).toBeGreaterThanOrEqual(0);
+  });
+
   test('the code blocks scroll inside their own box', async ({ page }) => {
     await open(page);
     const boxes = page.locator('.code-card__body');

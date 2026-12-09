@@ -133,4 +133,40 @@ const rows: { label: string; anchor: Mark; hosted: Mark }[] = [
     font-size: 13px;
     color: var(--text-3);
   }
+  /* On a phone half the box is too much for the labels and too little for the
+     rest: the name ran into "hosted wallet". There the two columns of marks
+     are as wide as what they hold, and the labels take what is left. */
+  @media (max-width: 640px) {
+    .compare__table {
+      /* Nothing to scroll to: the labels wrap before the box would. */
+      min-width: 0;
+    }
+    .compare__table th,
+    .compare__table td {
+      box-sizing: border-box;
+      padding: 12px 6px;
+    }
+    .compare__table tr > :first-child {
+      width: auto;
+      padding: 14px 4px 14px 14px;
+    }
+    .compare__table .compare__anchor {
+      width: 76px;
+      font-size: 17px;
+    }
+    .compare__table .compare__hosted {
+      width: 68px;
+      padding-right: 10px;
+      font-size: 12px;
+    }
+    .compare__table tbody tr > :last-child {
+      padding-right: 10px;
+    }
+    .compare__table tbody th {
+      font-size: 15px;
+    }
+    .compare__word {
+      font-size: 12px;
+    }
+  }
 </style>
