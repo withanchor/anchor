@@ -118,15 +118,16 @@ function checkLines(lines: string[], text: string, run: string) {
 
 /** Run every line that is run here, and return what each printed. */
 async function runAll(w: World, lines: string[], allowed: (args: string[]) => void) {
-  const ran: { line: string; code: number; out: string; err: string }[] = [];
+  const ran: { line: string; code: number; out: string; err: string; asked: number }[] = [];
   for (const line of lines) {
     if (line in NOT_RUN) continue;
     const args = argsOf(line)!;
     allowed(args);
     w.out.length = 0;
     w.err.length = 0;
+    const before = w.sellerAsked();
     const code = await runCli(args, w.io);
-    ran.push({ line, code, out: w.out.join('\n'), err: w.err.join('\n') });
+    ran.push({ line, code, out: w.out.join('\n'), err: w.err.join('\n'), asked: w.sellerAsked() - before });
     assert.equal(code, 0, `${line}\n${w.said.join('\n')}`);
   }
   return ran;
@@ -202,6 +203,8 @@ describe("the README's quickstart, which pays the x402 test seller", () => {
 
     // quote showed the price and the address, and paid nothing.
     const quoted = ran.find((step) => step.line.startsWith('withanchor quote '))!;
+    // It asked the stand-in, not the seller the URL names: no test here needs x402.org to answer.
+    assert.equal(quoted.asked, 1, 'quote reached the seller through the connection it was given');
     assert.match(quoted.out, new RegExp(`price\\s+${price!.replace('.', '\\.')} USDC`));
     assert.ok(quoted.out.toLowerCase().includes(payTo!.toLowerCase()));
 

@@ -40,6 +40,8 @@ export interface World {
   io: CliIo;
   /** How many times `withanchor signer` was run. */
   signersStarted: () => number;
+  /** How many requests the commands made to the seller, through `io.reach`. */
+  sellerAsked: () => number;
   close: () => Promise<void>;
 }
 
@@ -60,6 +62,7 @@ export async function makeWorld(routes: Routes, sellerAt?: string): Promise<Worl
   const stops: (() => void)[] = [];
   const stopped: Promise<number>[] = [];
   let started = 0;
+  let asked = 0;
 
   // The person's environment. The signer's address is added once a signer is
   // listening: the default port may belong to a real signer, so the one here
@@ -117,6 +120,7 @@ export async function makeWorld(routes: Routes, sellerAt?: string): Promise<Worl
       // connection for every request, never a pooled one the seller may be closing.
       fetch: (input, init) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.startsWith(sellerAt ?? shop.origin)) asked += 1;
         return fetchOnNewConnection(sellerAt !== undefined && url.startsWith(sellerAt) ? shop.origin + url.slice(sellerAt.length) : url, init);
       },
     },
@@ -133,6 +137,7 @@ export async function makeWorld(routes: Routes, sellerAt?: string): Promise<Worl
     err,
     io,
     signersStarted: () => started,
+    sellerAsked: () => asked,
     close: async () => {
       for (const stop of stops) stop();
       await Promise.all(stopped);

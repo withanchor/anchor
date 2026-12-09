@@ -14,6 +14,8 @@ import { networkNamed, quote, UnknownNetwork, type X402Network } from '@withanch
 export interface QuoteIo {
   out: (line: string) => void;
   err: (line: string) => void;
+  /** For tests: how the seller is reached, and how long to wait. Left out, the network. The same field `fetch` reads. */
+  reach?: { fetch?: typeof fetch; httpTimeoutMs?: number };
 }
 
 /** The network read when none is named. Never one with real funds. */
@@ -72,7 +74,12 @@ export async function runQuote(args: string[], io: QuoteIo): Promise<number> {
   }
 
   const { token } = network;
-  const priced = await quote(url, { network: network.id, asset: token.address });
+  const priced = await quote(url, {
+    network: network.id,
+    asset: token.address,
+    ...(io.reach?.fetch ? { fetch: io.reach.fetch } : {}),
+    ...(io.reach?.httpTimeoutMs !== undefined ? { httpTimeoutMs: io.reach.httpTimeoutMs } : {}),
+  });
   if (priced.status !== 'priced') {
     io.err(`quote: ${priced.reason}`);
     io.err('Nothing was paid.');
