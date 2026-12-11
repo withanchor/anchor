@@ -1,5 +1,5 @@
 /**
- * `withanchor init`: what a project needs before its first test-network payment.
+ * `withanchor init`: what a person needs before their first test-network payment.
  *
  *   a test wallet   made here and sealed under a passphrase, in the signer's
  *                   keystore. It exists in no other form.
@@ -12,8 +12,19 @@
  *                   ledger, so that none of them is committed.
  *
  * The wallet and the rule key are the signer's, and go where the signer
- * keeps its files: outside the project, unless `--dir` says otherwise. The
- * settings and the ignore lines go in the folder the command is run in.
+ * keeps its files: outside the project, unless `--dir` says otherwise.
+ *
+ * The settings go in a profile in the person's own state folder
+ * (settings.ts): `payments/test/settings.env`, or the profile named with
+ * `--profile`. The rule, its public key and the ledger are named beside
+ * them, by whole paths, so every command and every agent tool finds them
+ * from any folder. Nothing is written in the folder the command is run in,
+ * except the ignore lines when that folder is a git project.
+ *
+ * With `--env <file>` the settings go in that file in the project, and the
+ * rule and the ledger in the project beside it, exactly as before there
+ * were profiles; the ignore lines are written there whether or not it is a
+ * git project.
  *
  * Nothing that is already there is replaced. A keystore that exists is left
  * as it is, an env file that exists is left as it is, and `.gitignore` only
@@ -30,6 +41,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { DEFAULT_SIGNER_PORT, JOURNAL_FILE, KEYSTORE_FILE, readSealed, RULE_KEY_FILE, runSigner, SealError, SIGNER_HOST, stateDir } from '@withanchor/signer';
 import type { PolicyIo } from './policy.ts';
+import { DEFAULT_PROFILE, PROFILE_SETTINGS, profileDir, profileProblem } from './settings.ts';
 
 export interface InitIo extends PolicyIo {
   /** The project folder: where the settings and the ignore lines go. */
@@ -67,15 +79,22 @@ export const IGNORE_LINES = [
 const IGNORE_HEADER = '# Anchor: settings, ledgers, signed rules, paid responses and sealed keys stay out of the repository.';
 
 const USAGE = `usage:
-  init [--dir <signer folder>] [--env <file>]
+  init [--dir <signer folder>] [--profile <name> | --env <file>]
 
 Makes a test wallet and a rule key, each sealed under a passphrase you type,
-an env file for the payment server on Base Sepolia, and the ignore lines for
-all of them. Nothing that is already there is replaced.
+and settings for the payment server on Base Sepolia. Nothing that is already
+there is replaced.
 
---dir   where the signer keeps the wallet and the rule key. Default: your own
-        state folder, outside the project.
---env   the env file to write. Default: .env`;
+The settings go in your own state folder, as the profile "test", where every
+command finds them from any folder. In a git project the ignore lines for
+Anchor's files are added to .gitignore; nothing else is written there.
+
+--dir       where the signer keeps the wallet and the rule key. Default: your
+            own state folder, outside the project.
+--profile   make a profile of another name. It is used only when a command
+            names it with --profile.
+--env       write the settings to this file in the project instead, with the
+            rule and the ledger in the project beside it.`;
 
 /** Bad input from whoever ran the command. Exit code 2. */
 class Usage extends Error {}
@@ -84,36 +103,57 @@ class Stop extends Error {}
 
 interface Options {
   dir: string;
-  env: string;
+  /** The project file to write the settings to. Without it they go in a profile. */
+  env?: string;
+  /** The profile to make, when no file is named. */
+  profile?: string;
 }
 
 function parse(args: string[], io: InitIo): Options {
-  const options: Options = { dir: stateDir(io.env), env: '.env' };
+  const options: Options = { dir: stateDir(io.env) };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
-    if (arg !== '--dir' && arg !== '--env') throw new Usage(arg.startsWith('--') ? `unknown option ${arg.split('=')[0]!.slice(0, 30)}` : 'unexpected argument');
+    if (arg !== '--dir' && arg !== '--env' && arg !== '--profile') throw new Usage(arg.startsWith('--') ? `unknown option ${arg.split('=')[0]!.slice(0, 30)}` : 'unexpected argument');
     const value = args[++i];
     if (value === undefined || value === '') throw new Usage(`${arg} needs a value`);
     if (arg === '--dir') options.dir = value;
-    else options.env = value;
+    else if (arg === '--env') options.env = value;
+    else options.profile = value;
+  }
+  if (options.env !== undefined && options.profile !== undefined) throw new Usage('--env writes the settings to a file in the project and --profile to a profile: give one of them, not both');
+  if (options.profile !== undefined) {
+    const problem = profileProblem(options.profile);
+    if (problem !== undefined) throw new Usage(`--profile: ${problem}`);
   }
   return options;
 }
 
 /** A path as an env file can hold it and as every system reads it. */
-function settingPath(path: string): string {
+function settingPath(path: string, inProject: boolean): string {
   const plain = path.replaceAll('\\', '/');
   // An env file has no way to write these inside a value that every reader agrees on.
   if (/[#'"`\r\n]/.test(plain) || plain !== plain.trim()) {
-    throw new Stop(`the folder ${path} has a character in its name that an env file cannot hold (a quote, a # or a line break). Run this in a folder without one`);
+    throw new Stop(
+      `the folder ${path} has a character in its name that an env file cannot hold (a quote, a # or a line break). ` +
+        (inProject ? 'Run this in a folder without one' : 'Keep the settings in a folder without one: run this in that folder with --env .env'),
+    );
   }
   return plain;
 }
 
-function settingsText(project: string): string {
-  const at = (...parts: string[]) => settingPath(join(project, ...parts));
+/**
+ * The settings, for the files named. In a project the rule and its key are
+ * under `.anchor/` and the ledger beside the settings; in a profile all
+ * three are in the profile's folder. The project's text is what it always
+ * was, to the byte.
+ */
+function settingsText(folder: string, profile?: string): string {
+  const inProject = profile === undefined;
+  const at = (...parts: string[]) => settingPath(join(folder, ...parts), inProject);
+  const rule = inProject ? ['.anchor', 'policy.json'] : ['policy.json'];
+  const key = inProject ? ['.anchor', 'public-key.pem'] : ['public-key.pem'];
   return [
-    '# Settings for the Anchor payment server. Made by `withanchor init`.',
+    `# Settings for the Anchor payment server${inProject ? '' : `, profile "${profile}"`}. Made by \`withanchor init\`.`,
     '#',
     '# NO KEY BELONGS IN THIS FILE. The wallet key is sealed in the signer\'s keystore, and the',
     '# payment server does not start if it finds one here (EVM_PRIVATE_KEY, EVM_PRIVATE_KEY_MAINNET).',
@@ -124,8 +164,8 @@ function settingsText(project: string): string {
     '# The signed spending rule and the public key it is checked with. Both are made by',
     '# `withanchor policy create`, at a terminal. The paths are whole, so that the server finds',
     '# them whatever folder an MCP client starts it in.',
-    `POLICY_FILE=${at('.anchor', 'policy.json')}`,
-    `POLICY_PUBLIC_KEY_FILE=${at('.anchor', 'public-key.pem')}`,
+    `POLICY_FILE=${at(...rule)}`,
+    `POLICY_PUBLIC_KEY_FILE=${at(...key)}`,
     '',
     '# Every payment is written here before it is sent.',
     `LEDGER_PATH=${at(INIT_LEDGER)}`,
@@ -171,12 +211,17 @@ export async function runInit(args: string[], io: InitIo): Promise<number> {
     const options = parse(args, io);
     const project = resolve(io.cwd);
     const dir = isAbsolute(options.dir) ? options.dir : resolve(project, options.dir);
-    const envPath = isAbsolute(options.env) ? options.env : resolve(project, options.env);
+    // Where the settings go: the file named, in the project, or a profile in the person's own state folder.
+    const profile = options.env === undefined ? (options.profile ?? DEFAULT_PROFILE) : undefined;
+    const profileFolder = profile === undefined ? undefined : profileDir(profile, io.env);
+    const envPath = profileFolder !== undefined ? join(profileFolder, PROFILE_SETTINGS) : isAbsolute(options.env!) ? options.env! : resolve(project, options.env!);
     const keystorePath = join(dir, KEYSTORE_FILE);
     const ignorePath = join(project, '.gitignore');
+    // A profile's files are outside every project. Only a git project has anything to be kept out of.
+    const ignoring = profile === undefined || existsSync(join(project, '.git'));
 
     // ---- Everything is checked before anything is written.
-    const settings = settingsText(project);
+    const settings = profileFolder !== undefined ? settingsText(profileFolder, profile) : settingsText(project);
     const haveKeystore = existsSync(keystorePath);
     if (!haveKeystore && !io.terminal) {
       io.err('init: this needs a person at a terminal. The wallet is sealed under a passphrase that is typed there, and is taken from nowhere else');
@@ -218,27 +263,40 @@ export async function runInit(args: string[], io: InitIo): Promise<number> {
         io.out('           For a file of the server\'s own, run this again with --env .env.server');
       }
     } else {
-      mkdirSync(dirname(envPath), { recursive: true });
+      // A profile's folder is the person's own: on systems that have the notion, nobody else reads it.
+      mkdirSync(dirname(envPath), { recursive: true, ...(profile === undefined ? {} : { mode: 0o700 }) });
       writeFileSync(envPath, settings, { flag: 'wx' });
       io.out(`settings   ${envPath}`);
       io.out(`           made now, for ${INIT_NETWORK}. It holds paths and no key`);
     }
+    if (profile !== undefined) {
+      io.out(
+        profile === DEFAULT_PROFILE
+          ? `           This is the profile "${profile}", in your own state folder: every command finds it from any folder`
+          : `           This is the profile "${profile}", in your own state folder: a command uses it from any folder when it is given --profile ${profile}`,
+      );
+      io.out('           The rule and the ledger are kept beside it. A .env with POLICY_FILE in a project folder comes before a profile there');
+    }
 
     // ---- The ignore lines.
-    const ignored = ignore(ignorePath);
-    io.out(`ignored    ${ignorePath}`);
-    io.out(`           ${ignored.made ? 'made now' : ignored.added > 0 ? `${ignored.added} line${ignored.added === 1 ? '' : 's'} added` : 'nothing to add'}`);
+    if (ignoring) {
+      const ignored = ignore(ignorePath);
+      io.out(`ignored    ${ignorePath}`);
+      io.out(`           ${ignored.made ? 'made now' : ignored.added > 0 ? `${ignored.added} line${ignored.added === 1 ? '' : 's'} added` : 'nothing to add'}`);
+    }
+    // Said to the commands that follow, when the settings are not where they look by themselves.
+    const naming = profile !== undefined && profile !== DEFAULT_PROFILE ? ` --profile ${profile}` : '';
 
     io.out('');
     io.out('Next:');
     io.out(`  1. Put test USDC on Base Sepolia in the wallet${address ? ` ${address}` : ''}`);
     io.out(`       ${FAUCET_URL}   (choose Base Sepolia. No ETH is needed)`);
     io.out('  2. Sign a rule: what may be paid, to whom, and until when');
-    io.out('       npx @withanchor/cli policy create --asset USDC --max-per-payment 10000 --max-total 50000 --destination <address> --expires-in 1d');
+    io.out(`       npx @withanchor/cli policy create${naming} --asset USDC --max-per-payment 10000 --max-total 50000 --destination <address> --expires-in 1d`);
     io.out('  3. Start the signer in a terminal of its own, and leave it running');
     io.out('       npx @withanchor/cli signer');
     io.out('  4. Pay for a URL');
-    io.out('       npx @withanchor/cli fetch <url> --max 0.01');
+    io.out(`       npx @withanchor/cli fetch${naming} <url> --max 0.01`);
     return 0;
   } catch (error) {
     if (error instanceof Usage) {

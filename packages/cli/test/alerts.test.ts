@@ -54,7 +54,8 @@ before(async () => {
   hookUrl = `http://127.0.0.1:${(hook.address() as AddressInfo).port}${HOOK_PATH}`;
 
   process.chdir(w.project);
-  assert.equal((await anchor('init')).code, 0, w.said.join('\n'));
+  // An old setup: the settings in the project, in the file named. Every test here runs on one.
+  assert.equal((await anchor('init', '--env', '.env')).code, 0, w.said.join('\n'));
   // 0.03 a payment, 0.04 in total, and a person is asked above 0.02.
   const rule = await anchor('policy', 'create', '--asset', 'USDC', '--max-per-payment', '30000', '--max-total', '40000', '--approve-above', '20000', '--destination', seller, '--expires-in', '1h');
   assert.equal(rule.code, 0, w.said.join('\n'));

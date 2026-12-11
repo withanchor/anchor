@@ -94,7 +94,7 @@ test('ledger check: a file that is not there exits 1, and bad input exits 2 with
   for (const args of [[], ['check'], ['check', 'a', 'b'], ['check', 'a', '--nonsense'], ['check', 'a', '--network'], ['repair', 'a']]) {
     const bad = run(args);
     assert.equal(bad.code, 2, args.join(' '));
-    assert.match(bad.err, /usage:\s+ledger check <file>/, args.join(' '));
+    assert.match(bad.err, /usage:\s+ledger check \[<file>\]/, args.join(' '));
   }
 });
 

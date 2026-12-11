@@ -50,7 +50,14 @@ const PATH_SETTINGS = ['POLICY_FILE', 'POLICY_PUBLIC_KEY_FILE', 'LEDGER_PATH'] a
 /** No settings are where the command looked. The message says where that was. */
 export class SettingsNotFound extends Error {}
 /** Settings are there and are not used: a wallet key beside them, a test profile that names real funds, options that contradict. */
-export class SettingsRefused extends Error {}
+export class SettingsRefused extends Error {
+  /** True when it is the `.env` of the folder the command was run in that was refused, for the wallet key it holds. */
+  readonly walletKeyInProject: boolean;
+  constructor(message: string, walletKeyInProject = false) {
+    super(message);
+    this.walletKeyInProject = walletKeyInProject;
+  }
+}
 
 export interface SettingsIo {
   /** The folder the command was run in. */
@@ -181,6 +188,7 @@ export function findSettings(named: { env?: string; profile?: string }, io: Sett
         throw new SettingsRefused(
           `${project} holds a wallet key (${key}). The payment server does not start beside one, and no other settings are looked for in a folder that has one. ` +
             `Name the settings to use: --profile ${DEFAULT_PROFILE} for your own, or --env <file> for a file of the server's own, as "withanchor init --env .env.server" makes`,
+          true,
         );
       }
       if (values.POLICY_FILE !== undefined) return found(project, 'project', 'it is the .env of the folder the command was run in, and it is the payment server\'s settings (it has POLICY_FILE)', io);

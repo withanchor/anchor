@@ -55,7 +55,8 @@ test('status is in the usage, and with no settings file it says to run init', as
 });
 
 test('a project with no rule and no signer: each part says what is missing, and the rest is shown', async () => {
-  assert.equal((await anchor('init')).code, 0, w.said.join('\n'));
+  // An old setup: the settings in the project, in the file named. Every test here runs on one.
+  assert.equal((await anchor('init', '--env', '.env')).code, 0, w.said.join('\n'));
   const { code, out } = await anchor('status');
   assert.equal(code, 0);
   assert.match(line(out, 'network'), /^network {4}base-sepolia \(eip155:84532\), a test network$/);

@@ -6,6 +6,19 @@ change behaviour.
 
 ## Unreleased
 
+- **`init` writes your settings once, for every folder.** With no option,
+  `withanchor init` writes the payment server's settings to the profile
+  `test` in your own state folder (`payments/test/settings.env`), with the
+  rule, its public key and the ledger named beside them. Nothing is written
+  in the folder it is run in, except the ignore lines when that folder is a
+  git project. `init --profile <name>` makes a profile of another name.
+  `init --env <file>` writes the project files it always wrote, unchanged.
+- **`policy create` writes the rule where the settings say.** It finds the
+  settings as every command does, and takes `--env` and `--profile`. A
+  folder that already has `.anchor/`, or no settings anywhere, keeps the
+  rule in `.anchor/` as before. Beside a `./.env` that holds a wallet key
+  it asks to be told where the rule goes.
+- **`ledger check` with no file** checks the ledger the settings name.
 - **Settings are found the same way by every command, and from any
   folder.** `mcp`, `mcp install`, `status`, `alerts`, `pause`, `resume`,
   `approve` and `fetch` look for the payment server's settings in this

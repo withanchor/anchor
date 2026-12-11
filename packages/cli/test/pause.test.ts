@@ -37,7 +37,8 @@ before(async () => {
   w = await makeWorld([{ path: '/report', price: '$0.01', payTo: seller, body: { report: 'the answer is 42' } }]);
   url = `${w.shop.origin}/report`;
   process.chdir(w.project);
-  assert.equal((await anchor('init')).code, 0, w.said.join('\n'));
+  // An old setup: the settings in the project, in the file named. Every test here runs on one.
+  assert.equal((await anchor('init', '--env', '.env')).code, 0, w.said.join('\n'));
   assert.equal((await anchor('policy', 'create', '--asset', 'USDC', '--max-per-payment', '20000', '--max-total', '100000', '--destination', seller, '--expires-in', '1h')).code, 0, w.said.join('\n'));
 });
 

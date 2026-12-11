@@ -54,7 +54,8 @@ before(async () => {
 
   // The commands name files as a person does, from the folder they are in.
   process.chdir(w.project);
-  assert.equal((await anchor('init')).code, 0, w.said.join('\n'));
+  // An old setup: the settings in the project, in the file named. Every test here runs on one.
+  assert.equal((await anchor('init', '--env', '.env')).code, 0, w.said.join('\n'));
   const rule = await anchor('policy', 'create', '--asset', 'USDC', '--max-per-payment', '20000', '--max-total', '100000', '--destination', seller, '--expires-in', '1h');
   assert.equal(rule.code, 0, w.said.join('\n'));
 });

@@ -55,7 +55,8 @@ export const CLI_USAGE = `usage: withanchor <command> ...
   alerts [test]        where alerts are sent, and how to be sent them; "test" sends one now
   pause                stop every payment, now: the signer signs nothing
   resume               lift a pause. Asks for the rule passphrase
-  ledger check <file>  check a ledger file
+  ledger check [<file>]
+                       check a ledger file; with no file, the one your settings name
   mcp                  start the payment server for an agent tool (run by the tool)
   mcp install <tool>   add the payment server to an agent tool's configuration
   --help               this list

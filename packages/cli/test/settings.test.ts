@@ -12,7 +12,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { DEFAULT_PROFILE, findSettings, paymentsDir, profileDir, profileProblem, runCli, SettingsNotFound, SettingsRefused, type CliIo } from '@withanchor/cli';
+import { Ledger } from '@withanchor/core';
 import { stateDir } from '@withanchor/signer';
+import { networkNamed } from '@withanchor/x402';
 
 const settingsFor = (where: string, more: string[] = []) =>
   ['ANCHOR_NETWORK=base-sepolia', `POLICY_FILE=${where}/policy.json`, `POLICY_PUBLIC_KEY_FILE=${where}/public-key.pem`, `LEDGER_PATH=${where}/anchor.ledger.jsonl`, ...more, ''].join('\n');
@@ -414,4 +416,151 @@ test('pause and resume ask the signer the settings name, found the same way, and
   w.err.length = 0;
   assert.equal(await runCli(['pause', '--profile', 'nobody'], w.io), 2, w.said());
   assert.match(w.err.join('\n'), /no profile "nobody"/);
+});
+
+// ---------------------------------------------------------------------------
+// policy create: the rule goes where the settings say
+// ---------------------------------------------------------------------------
+
+const CREATE = ['policy', 'create', '--asset', 'USDC', '--max-per-payment', '10000', '--max-total', '50000', '--destination', '0x000000000000000000000000000000000000dEaD', '--expires-in', '1h'];
+
+/** A world with a person who types a made-up rule passphrase, and the process in the project folder, as at a command line. */
+async function signing<T>(work: (w: ReturnType<typeof world>) => Promise<T>): Promise<T> {
+  const w = world({ terminal: true });
+  w.io.secret = async () => 'made up for the rule key in this test';
+  const was = process.cwd();
+  process.chdir(w.project);
+  try {
+    return await work(w);
+  } finally {
+    process.chdir(was);
+  }
+}
+
+/** The settings `init` writes for a profile: whole paths in the profile's own folder. */
+const profileSettings = (w: ReturnType<typeof world>, name: string) => {
+  const dir = profileDir(name, w.env).replaceAll('\\', '/');
+  return w.profile(name, `ANCHOR_NETWORK=base-sepolia\nPOLICY_FILE=${dir}/policy.json\nPOLICY_PUBLIC_KEY_FILE=${dir}/public-key.pem\nLEDGER_PATH=${dir}/anchor.ledger.jsonl\n`);
+};
+const ruleIn = (dir: string) => existsSync(join(dir, 'policy.json')) && existsSync(join(dir, 'public-key.pem'));
+
+test('policy create writes the rule where the default profile says, from an empty folder', async () => {
+  await signing(async (w) => {
+    const file = profileSettings(w, 'test');
+    assert.equal(await runCli(CREATE, w.io), 0, w.said());
+    assert.ok(ruleIn(profileDir('test', w.env)), w.said());
+    assert.deepEqual(filesUnder(w.project), [], 'nothing was written in the folder it was run in');
+    assert.ok(w.out.join('\n').includes(file), 'it says which settings named the place');
+  });
+});
+
+test('policy create: a project .env comes before the profile, a named profile or file before both, and --out before everything', async () => {
+  await signing(async (w) => {
+    profileSettings(w, 'test');
+    profileSettings(w, 'other');
+    const here = w.project.replaceAll('\\', '/');
+    w.projectEnv(`POLICY_FILE=${here}/.anchor/policy.json\nPOLICY_PUBLIC_KEY_FILE=${here}/.anchor/public-key.pem\nLEDGER_PATH=${here}/anchor.ledger.jsonl\n`);
+    w.projectEnv(`POLICY_FILE=${here}/served/policy.json\nPOLICY_PUBLIC_KEY_FILE=${here}/served/public-key.pem\n`, 'server.env');
+
+    assert.equal(await runCli(CREATE, w.io), 0, w.said());
+    assert.ok(ruleIn(join(w.project, '.anchor')));
+    assert.equal(ruleIn(profileDir('test', w.env)), false);
+
+    assert.equal(await runCli([...CREATE, '--profile', 'other'], w.io), 0, w.said());
+    assert.ok(ruleIn(profileDir('other', w.env)));
+
+    assert.equal(await runCli([...CREATE, '--env', 'server.env'], w.io), 0, w.said());
+    assert.ok(ruleIn(join(w.project, 'served')));
+
+    assert.equal(await runCli([...CREATE, '--out', 'mine/policy.json', '--public-key', 'mine/public-key.pem'], w.io), 0, w.said());
+    assert.ok(ruleIn(join(w.project, 'mine')));
+    assert.equal(ruleIn(profileDir('test', w.env)), false, 'the default profile was never written to');
+
+    assert.equal(await runCli([...CREATE, '--profile', 'other', '--env', 'server.env'], w.io), 2);
+    assert.equal(await runCli([...CREATE, '--profile', 'nobody'], w.io), 2);
+    assert.match(w.err.join('\n'), /no profile "nobody"/);
+  });
+});
+
+test('policy create in an old project keeps the rule in .anchor/, as it always did', async () => {
+  // A project whose settings are in a file of another name, and no settings anywhere: .anchor/policy.json, as before.
+  await signing(async (w) => {
+    assert.equal(await runCli(CREATE, w.io), 0, w.said());
+    assert.ok(ruleIn(join(w.project, '.anchor')));
+    assert.match(w.out.join('\n'), /^signed rule {4}\.anchor\/policy\.json /m);
+    assert.match(w.out.join('\n'), /^ {2}POLICY_FILE=\.anchor\/policy\.json$/m);
+  });
+  // The same project once the person also has a default profile: the folder already has .anchor/, and keeps its rule there.
+  await signing(async (w) => {
+    mkdirSync(join(w.project, '.anchor'));
+    profileSettings(w, 'test');
+    assert.equal(await runCli(CREATE, w.io), 0, w.said());
+    assert.ok(ruleIn(join(w.project, '.anchor')));
+    assert.equal(ruleIn(profileDir('test', w.env)), false);
+  });
+  // A project .env written by init --env .env: the same files, and the same words about them.
+  await signing(async (w) => {
+    const here = w.project.replaceAll('\\', '/');
+    w.projectEnv(`POLICY_FILE=${here}/.anchor/policy.json\nPOLICY_PUBLIC_KEY_FILE=${here}/.anchor/public-key.pem\nLEDGER_PATH=${here}/anchor.ledger.jsonl\n`);
+    assert.equal(await runCli(CREATE, w.io), 0, w.said());
+    assert.match(w.out.join('\n'), /^signed rule {4}\.anchor\/policy\.json /m);
+  });
+});
+
+test('policy create beside a wallet key writes nothing until it is told where the rule goes', async () => {
+  await signing(async (w) => {
+    const key = `0x${'ef'.repeat(32)}`;
+    w.projectEnv(`EVM_PRIVATE_KEY=${key}\n`);
+    profileSettings(w, 'test');
+    assert.equal(await runCli(CREATE, w.io), 1, w.said());
+    assert.match(w.err.join('\n'), /holds a wallet key/);
+    assert.match(w.err.join('\n'), /--profile test/);
+    assert.ok(!w.said().includes(key));
+    assert.deepEqual(filesUnder(w.project), ['.env']);
+    assert.equal(ruleIn(profileDir('test', w.env)), false);
+    // Told where, it writes there.
+    assert.equal(await runCli([...CREATE, '--profile', 'test'], w.io), 0, w.said());
+    assert.ok(ruleIn(profileDir('test', w.env)));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// ledger check: with no file named, the ledger the settings name
+// ---------------------------------------------------------------------------
+
+test('ledger check with no file checks the ledger the settings name, found as every command finds them', async () => {
+  const w = world();
+  // No settings: there is no ledger to name.
+  assert.equal(await runCli(['ledger', 'check'], w.io), 2);
+  assert.match(w.err.join('\n'), /no settings were found/);
+
+  const dir = profileDir('test', w.env);
+  w.profile('test', 'POLICY_FILE=policy.json\nPOLICY_PUBLIC_KEY_FILE=public-key.pem\nLEDGER_PATH=anchor.ledger.jsonl\n');
+  const ledgerPath = join(dir, 'anchor.ledger.jsonl');
+  // A ledger that is not there yet is said to be not there, by its whole path.
+  w.err.length = 0;
+  assert.notEqual(await runCli(['ledger', 'check'], w.io), 0);
+  assert.ok(w.said().includes(ledgerPath), w.said());
+
+  new Ledger(ledgerPath, networkNamed('base-sepolia')).close();
+  w.out.length = 0;
+  assert.equal(await runCli(['ledger', 'check'], w.io), 0, w.said());
+  assert.ok(w.out.join('\n').includes(`ledger ${ledgerPath}`), w.out.join('\n'));
+  assert.match(w.out.join('\n'), /eip155:84532/);
+  assert.match(w.out.join('\n'), /clean$/);
+
+  // Another profile, named. And a file named outright is checked as it always was, with no settings read.
+  const other = profileDir('other', w.env);
+  w.profile('other', 'POLICY_FILE=policy.json\nPOLICY_PUBLIC_KEY_FILE=public-key.pem\nLEDGER_PATH=mine.ledger.jsonl\n');
+  new Ledger(join(other, 'mine.ledger.jsonl'), networkNamed('base-sepolia')).close();
+  w.out.length = 0;
+  assert.equal(await runCli(['ledger', 'check', '--profile', 'other'], w.io), 0, w.said());
+  assert.ok(w.out.join('\n').includes(join(other, 'mine.ledger.jsonl')));
+  w.out.length = 0;
+  assert.equal(await runCli(['ledger', 'check', ledgerPath], w.io), 0, w.said());
+  assert.ok(w.out.join('\n').includes(`ledger ${ledgerPath}`));
+
+  // A file and settings together say two things.
+  assert.equal(await runCli(['ledger', 'check', ledgerPath, '--profile', 'other'], w.io), 2);
+  assert.deepEqual(filesUnder(w.project), []);
 });
