@@ -23,13 +23,14 @@
  * asking the chain on a timer. It ends when its input ends.
  */
 import { approvalSeconds, COUNTS_AS_SPENT, decimalFromUnits, hardCapFor, Ledger, LedgerNetworkMismatch, loadPolicyForStart, PolicyNotUsable } from '@withanchor/core';
+import { webhookAlerts } from './alerts.ts';
 import { approvalsDir, readApprovals } from './approvals.ts';
 import { BlockNotReadable, chainReaderFor, WrongChain } from '@withanchor/x402';
 import { ConfigError, loadConfig } from './config.ts';
 import { sharedTotal } from './ledgers.ts';
 import { assertLedgersAsRecorded, guardedByRegistry, LedgerNotAsRecorded, recordLedgerSize, registerAtStart } from './registry.ts';
 import { PaymentService } from './service.ts';
-import { signerLink } from './signer.ts';
+import { reasonOf, signerLink } from './signer.ts';
 import { runServer } from './stdio.ts';
 
 const log = (line: string) => console.error(`anchor payment server: ${line}`);
@@ -117,6 +118,9 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
     onWallet: (address) => log(`signer: the signer at ${config.signerUrl} signs as ${address}`),
   });
 
+  // Told of refusals, payments that need a person, failures and spending, if a webhook was named. Never in the path of a payment.
+  const alerts = config.alertWebhook === undefined ? undefined : webhookAlerts({ url: config.alertWebhook, network, log });
+
   const chain = chainReaderFor(network, config.rpcUrl);
   const service = new PaymentService({
     signer: link.signer,
@@ -135,6 +139,7 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
     responsesDir: config.responsesDir,
     // What a person approved at a terminal, in the folder beside the rule. Read before each payment.
     approvals: () => readApprovals(approvalsDir(config.policyFile)),
+    ...(alerts ? { alerts } : {}),
     ...shared,
     log,
   });
@@ -143,13 +148,15 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
   log(`on ${network.name} (${network.id})${network.realFunds ? ', REAL FUNDS' : ''}, ledger ${config.ledgerPath}`);
   log(`signer: asked at ${config.signerUrl} before every payment. This server holds no wallet key`);
   // Not waited for: the server starts with or without a signer. What it finds is said when it is found.
-  void link.ready().then((reason) => {
-    if (reason !== undefined && !closing.signal.aborted) log(`signer: ${reason}. A price can still be asked; nothing can be paid until a signer answers`);
+  void link.ready().then((why) => {
+    if (why === undefined || closing.signal.aborted) return;
+    log(typeof why === 'string' ? `signer: ${why}. A price can still be asked; nothing can be paid until a signer answers` : `signer: ${reasonOf(why)}. A price can still be asked`);
   });
   log(
     `rule ${policy.id}, version ${policy.version}: up to ${amount(policy.maxPerPayment)} per payment, ${amount(policy.maxTotal)} in total, ` +
       `to ${policy.allowedDestinations.join(', ')}, until ${policy.expiresAt}`,
   );
+  log(alerts ? `alerts: sent to the webhook at ${alerts.destination}` : 'alerts: none. Name a webhook in ANCHOR_ALERT_WEBHOOK to be told of refusals, failures and spending');
   if (policy.approveAbove !== undefined) {
     log(
       `rule: a payment above ${amount(policy.approveAbove)} needs a person's approval, given at a terminal with "npx @withanchor/cli approve <payment id>" and good for ${approvalSeconds(policy)} seconds. ` +
@@ -177,6 +184,8 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
   await closed;
   closing.abort();
   service.stop();
+  // Whatever was being said to the webhook is let finish; each try gives up by itself.
+  await alerts?.flush();
   ledger.close();
   // What this run wrote is on record before the process ends.
   if (network.realFunds) recordLedgerSize(network, home);

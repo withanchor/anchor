@@ -25,6 +25,39 @@ Start the signer in a terminal of your own, and not from the program the
 agent runs in. Nothing restarts it: a restart needs you.
 :::
 
+## Stopping every payment
+
+```bash
+withanchor pause      # the signer signs nothing from now on. Needs no passphrase
+withanchor resume     # lets it sign again. Asks for the rule passphrase, at a terminal
+```
+
+A paused signer refuses every request, whatever the rule allows, so no
+payment is made on any network it signs on. `pay` answers `not_paid` and
+says payments are paused; nothing is sent to a seller and nothing is
+recorded.
+
+Pausing takes nobody's permission: any terminal, a script or an agent can
+run it, because it only ever stops money. Lifting a pause takes the key
+rules are signed with. `withanchor resume` asks you for the rule
+passphrase, signs a statement that names that one pause, and the signer
+checks it against the key sealed in its keystore. Whoever cannot sign a
+rule cannot lift a pause, and a statement that lifted one pause lifts no
+other.
+
+The pause is kept in a file in the signer's folder, `paused.json`, so a
+signer that is stopped and started again starts paused. If no signer is
+running, `withanchor pause` writes that file, and the next signer you start
+starts paused and says so.
+
+:::caution[What the file is and is not]
+A running signer holds the pause in memory, and nothing done to a file
+lifts it. Across a restart, the pause holds only while `paused.json` is
+there: it is not sealed, and whoever can delete files in the signer's
+folder can make the next start an unpaused one. Read what the signer prints
+when you start it.
+:::
+
 The design, and what was considered and left out, is in
 [`docs/signer.md`](https://github.com/withanchor/anchor/blob/main/docs/signer.md).
 
@@ -77,7 +110,9 @@ of these.
 It still can: spend what the rule allows, through `pay` or by asking the
 signer itself (that is counted, and leaves no ledger entry); use any signed
 rule that has not expired, not only the one the server was started with; use
-up the budget or stop the signer; guess at a passphrase for as long as it
+up the budget, stop the signer or pause it (which stops payments, and which
+it cannot lift); delete the pause file, so that the next signer a person
+starts is not paused; guess at a passphrase for as long as it
 likes, from a copy of a sealed file; change the code the next signer a
 person starts will run; and watch a passphrase being typed. The last three
 are closed by running the signer as another user or on another machine, or

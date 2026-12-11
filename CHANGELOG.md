@@ -6,6 +6,26 @@ change behaviour.
 
 ## Unreleased
 
+- **A balance check before signing.** The x402 adapter reads the wallet's
+  token balance before anything is signed. A wallet that holds less than the
+  price is refused there, with what it holds and what was asked: the payment
+  ends `failed`, nothing was signed and no money moved. A balance that
+  cannot be read in time changes nothing. `ChainReader` has an optional
+  `balanceOf`, and `X402Options` an optional `balanceTimeoutMs`.
+- **`withanchor status`.** The rule in force, what is spent and left under
+  it, payments that are open or waiting for approval, the signer and whether
+  it is paused, what the wallet holds, and where alerts go. Reads only.
+- **`withanchor pause` and `withanchor resume`.** A paused signer signs
+  nothing, so no payment is made. Pausing needs no passphrase; resuming asks
+  for the rule passphrase at a terminal. The signer has `POST /v1/pause` and
+  `POST /v1/resume`, `/v1/info` says when it is paused, and a signer that is
+  restarted starts paused. The pause file is not sealed: deleting it lets
+  the next start be an unpaused one.
+- **Alerts.** With `ANCHOR_ALERT_WEBHOOK` set, the payment server and
+  `@withanchor/fetch` post a message to that webhook when a payment is
+  refused, waits for approval, fails or is left unknown, and when spending
+  passes 50%, 80% and 100% of the rule's total. Never in the path of a
+  payment. `withanchor alerts test` sends one.
 - The payment server's refusal to start beside a wallet key now names the
   signer command a person installed, `npx @withanchor/cli signer`, and not a
   script of this repository.

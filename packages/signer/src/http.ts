@@ -3,6 +3,8 @@
  *
  *   GET  /v1/info   the wallet's address, the networks, the pinned key's fingerprint
  *   POST /v1/sign   six values and a signed rule in; a signature or a refusal out
+ *   POST /v1/pause  stop signing. Anyone here may ask: it only ever stops money
+ *   POST /v1/resume a statement signed with the rule key in; signing again, or a refusal
  *
  * There is no authentication, on purpose. The payment server runs where the
  * agent runs, so any secret it held the agent could read. The signer
@@ -67,7 +69,7 @@ export function listen(signer: Signer, options: { port?: number } = {}): Promise
       if (req.method !== 'GET') return send(res, 405, { refused: 'GET only' });
       return send(res, 200, signer.info());
     }
-    if (path !== '/v1/sign') return send(res, 404, { refused: 'there is nothing here' });
+    if (path !== '/v1/sign' && path !== '/v1/pause' && path !== '/v1/resume') return send(res, 404, { refused: 'there is nothing here' });
     if (req.method !== 'POST') return send(res, 405, { refused: 'POST only' });
     if (!/^application\/json\s*(;|$)/i.test(req.headers['content-type'] ?? '')) return send(res, 415, { refused: 'the request must be sent as application/json' });
 
@@ -78,6 +80,11 @@ export function listen(signer: Signer, options: { port?: number } = {}): Promise
       body = JSON.parse(raw.toString('utf8'));
     } catch {
       return send(res, 400, { refused: 'the request is not JSON' });
+    }
+    if (path === '/v1/pause') return send(res, 200, { paused: signer.pause() });
+    if (path === '/v1/resume') {
+      const lifted = signer.resume(body);
+      return lifted.resumed ? send(res, 200, { resumed: true }) : send(res, 403, { refused: lifted.reason });
     }
     const answer = await signer.sign(body);
     if (answer.outcome === 'signed') return send(res, 200, { signature: answer.signature, address: answer.address });

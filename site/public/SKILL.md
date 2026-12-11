@@ -19,8 +19,10 @@ Follow these steps in order. Tell the person what you are doing at each step.
    person at a terminal.
 2. **Never run the person's commands.** These are theirs alone, because
    they ask for passphrases: `withanchor init`, `withanchor signer init`,
-   `withanchor signer`, `withanchor policy create` and `withanchor approve`.
-   Show them to the person and wait.
+   `withanchor signer`, `withanchor policy create`, `withanchor approve` and
+   `withanchor resume`. Show them to the person and wait. (`withanchor
+   pause` stops every payment and asks for nothing: you may run it if the
+   person asks you to stop paying, or if something looks wrong.)
 3. **Never create, sign or edit a spending rule.** Only the person signs
    rules. If a payment is refused by the rule, do not look for another way
    to pay.

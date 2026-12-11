@@ -48,7 +48,19 @@ export class FakeChain implements ChainReader {
   /** How often one transaction's receipt was read, and whether that read fails. */
   receiptLookups = 0;
   receiptLookupFails = false;
+  /** What every wallet holds, in the token's smallest unit. Plenty, unless a test says otherwise. */
+  balance = 10n ** 30n;
+  balanceReads = 0;
+  /** How the balance read goes wrong, when a test wants it to. */
+  balanceRead: 'ok' | 'fails' | 'hangs' = 'ok';
   private key = (authorizer: string, nonce: string) => `${authorizer.toLowerCase()}:${nonce.toLowerCase()}`;
+
+  async balanceOf(_token: string, _owner: string): Promise<bigint> {
+    this.balanceReads += 1;
+    if (this.balanceRead === 'fails') throw new Error('rpc: eth_call unavailable');
+    if (this.balanceRead === 'hangs') return new Promise<never>(() => {});
+    return this.balance;
+  }
 
   execute(auth: Auth): string {
     if (this.used.has(this.key(auth.from, auth.nonce))) throw new Error('authorization is used');
@@ -79,6 +91,7 @@ export class FakeChain implements ChainReader {
 }
 
 const AUTHORIZATION_STATE_SELECTOR = '0xe94a0102'; // authorizationState(address,bytes32)
+const BALANCE_OF_SELECTOR = '0x70a08231'; // balanceOf(address)
 const AUTHORIZATION_USED_TOPIC = toEventSelector('AuthorizationUsed(address,bytes32)');
 const hex = (value: number) => `0x${value.toString(16)}`;
 
@@ -111,6 +124,8 @@ export class FakeRpc {
   readonly offChain = new Set<string>();
   readonly requests: Array<{ method: string; params: unknown[] }> = [];
   private readonly uses = new Map<string, { block: number; hash: string }>();
+  /** What a wallet holds, by its address in lower case. A wallet not named holds nothing. */
+  readonly balances = new Map<string, bigint>();
   private server?: Server;
   url = '';
 
@@ -159,7 +174,11 @@ export class FakeRpc {
       }
       case 'eth_call': {
         const { data } = params[0] as { data: string };
-        if (!data.startsWith(AUTHORIZATION_STATE_SELECTOR)) throw new Error('fake rpc: only authorizationState is implemented');
+        if (data.startsWith(BALANCE_OF_SELECTOR)) {
+          const owner = `0x${data.slice(10 + 24, 10 + 64)}`.toLowerCase();
+          return `0x${(this.balances.get(owner) ?? 0n).toString(16).padStart(64, '0')}`;
+        }
+        if (!data.startsWith(AUTHORIZATION_STATE_SELECTOR)) throw new Error('fake rpc: only authorizationState and balanceOf are implemented');
         const authorizer = `0x${data.slice(10 + 24, 10 + 64)}`;
         const nonce = `0x${data.slice(10 + 64, 10 + 128)}`;
         const used = this.uses.get(this.key(authorizer, nonce));

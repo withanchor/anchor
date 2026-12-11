@@ -37,11 +37,28 @@ export interface SignerLinkOptions {
   onWallet?: (address: `0x${string}`) => void;
 }
 
+/**
+ * Why a payment cannot be signed for now, when the plain reason is not that
+ * the signer is missing: what to say of it, and what asking again would do.
+ */
+export interface NotReady {
+  reason: string;
+  note: string;
+  askAgainNote: string;
+}
+
 export interface SignerLink {
   signer: RemoteSigner;
-  /** Whether a payment can be signed for now. A reason means no, and nothing was asked for, recorded or sent. Never throws. */
-  ready(): Promise<string | undefined>;
+  /**
+   * Whether a payment can be signed for now. A reason means no, and nothing
+   * was asked for, recorded or sent. A reason with a note of its own is a
+   * signer that is there and will not sign: one that is paused. Never throws.
+   */
+  ready(): Promise<string | NotReady | undefined>;
 }
+
+/** The reason alone, whichever way `ready` gave it. */
+export const reasonOf = (why: string | NotReady): string => (typeof why === 'string' ? why : why.reason);
 
 /** The first characters of a fingerprint: enough to tell two keys apart in a sentence. */
 const short = (fingerprint: string) => `${fingerprint.slice(0, 16)}…`;
@@ -59,7 +76,7 @@ export function signerLink(options: SignerLinkOptions): SignerLink {
   const expected = fingerprintOf(options.publicKey);
   let wallet: string | undefined;
 
-  async function ready(): Promise<string | undefined> {
+  async function ready(): Promise<string | NotReady | undefined> {
     let info;
     try {
       info = await signer.info();
@@ -70,6 +87,17 @@ export function signerLink(options: SignerLinkOptions): SignerLink {
     if (info.address !== wallet) {
       wallet = info.address;
       options.onWallet?.(info.address);
+    }
+    // Paused: a person stopped all spending. Said before anything else about the signer, and in words of its own.
+    if (info.paused) {
+      const since = info.paused.at ? `, since ${info.paused.at.slice(0, 40).replace(/[^\x20-\x7e]/g, '?')}` : '';
+      return {
+        reason: `payments are paused${since}: the signer at ${options.url} signs nothing until a person resumes it`,
+        note:
+          'No payment was made: payments are paused. Nothing was signed, sent or recorded. A person lifts the pause at a terminal with "npx @withanchor/cli resume", ' +
+          'which asks for a passphrase that only they have; paying again before that will say the same.',
+        askAgainNote: 'Safe to ask again: nothing was paid. It will say the same until a person lifts the pause.',
+      };
     }
     if (info.ruleKey !== expected) {
       return (

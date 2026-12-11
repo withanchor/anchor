@@ -26,6 +26,7 @@
  */
 import { createHash } from 'node:crypto';
 import { getAddress } from 'viem';
+import { decimalFromUnits } from '@withanchor/core';
 import type { DeliveryRecord, ProviderAdapter, ProviderCapabilities, RecoveryContext, SignedApproval, StatusResult, SubmitRequest, SubmitResult } from '@withanchor/core';
 import { fetchOnNewConnection } from './connection.ts';
 import { networkWithId, UnknownNetwork, type X402Network } from './networks.ts';
@@ -75,6 +76,14 @@ export interface ChainReader {
    * endpoint that refuses log searches.
    */
   authorizationUseIn(token: Hex, authorizer: Hex, nonce: Hex, transaction: Hex): Promise<boolean>;
+  /**
+   * Optional. How much of `token` the wallet `owner` holds now, in the
+   * token's smallest unit. Asked before a payment is signed, so that a wallet
+   * that cannot cover the price is told so at once. It decides no payment's
+   * outcome: a reader without it, or one that fails or is slow, only means
+   * the question is not asked.
+   */
+  balanceOf?(token: Hex, owner: Hex): Promise<bigint>;
 }
 
 export const AUTHORIZATION_TYPES = {
@@ -189,6 +198,14 @@ export interface X402Options {
   /** Abort an HTTP call after this long. */
   httpTimeoutMs?: number;
   /**
+   * How long to wait for the wallet's balance before a payment is signed.
+   * Default 3 seconds. A balance that has not come by then is not waited
+   * for: the payment goes on as if nobody had asked. Keep it well under the
+   * engine's `submitTimeoutMs`: this wait is inside the call the engine
+   * times, and a call that outlasts that is recorded as unknown.
+   */
+  balanceTimeoutMs?: number;
+  /**
    * Called with the paid resource's response when the seller delivers it. If
    * it throws, the goods are taken not to have arrived. It may return what
    * arrived, measured: the size, the hash and whether it was all of it. That
@@ -223,6 +240,16 @@ function refusalReason(response: Response, settle?: { errorReason?: unknown; err
 
 const PAYMENT_IDENTIFIER = 'payment-identifier';
 const DEFAULT_HTTP_TIMEOUT_MS = 30_000;
+const DEFAULT_BALANCE_TIMEOUT_MS = 3000;
+
+/** The promise's answer, or a rejection once `ms` have passed. The timer never outlives the answer. */
+function within<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`no answer after ${ms} ms`)), ms);
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
 
 type Unreadable = { ok: false; cause: 'not_payable' | 'unsupported' | 'error'; reason: string; x402Version?: number; offered?: Offer[] };
 type Requirements = { ok: true; required: PaymentRequired; choice: PaymentRequirements } | Unreadable;
@@ -379,6 +406,7 @@ export class X402Adapter implements ProviderAdapter {
   private readonly maxValiditySeconds: number;
   private readonly expiryMarginSeconds: number;
   private readonly httpTimeoutMs: number;
+  private readonly balanceTimeoutMs: number;
   private readonly onDelivered?: X402Options['onDelivered'];
 
   constructor(options: X402Options) {
@@ -403,6 +431,7 @@ export class X402Adapter implements ProviderAdapter {
     }
     this.expiryMarginSeconds = options.expiryMarginSeconds ?? 30;
     this.httpTimeoutMs = options.httpTimeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS;
+    this.balanceTimeoutMs = options.balanceTimeoutMs ?? DEFAULT_BALANCE_TIMEOUT_MS;
     this.onDelivered = options.onDelivered;
   }
 
@@ -450,6 +479,33 @@ export class X402Adapter implements ProviderAdapter {
     return X402Adapter.recordedValidity(context) ?? Math.max(LEGACY_MAX_VALIDITY_SECONDS, this.maxValiditySeconds);
   }
 
+  /**
+   * Why the wallet cannot cover this payment, or undefined when it can.
+   *
+   * Asked while nothing is signed yet, so a wallet that is short is a certain
+   * "no money moved". Without this the payment would be signed, refused by
+   * the seller's facilitator, and left `unknown` until its authorisation
+   * expired, which is the slow way to learn that a wallet is empty.
+   *
+   * It only ever stops a payment on a balance that was read and is too low.
+   * A reader that cannot say, an endpoint that fails and one that is slow
+   * all come back as undefined: someone else's outage does not stop a
+   * payment, and the payment goes on exactly as it did before this was asked.
+   */
+  private async shortOfFunds(payer: Hex, amount: bigint): Promise<string | undefined> {
+    if (!this.chain.balanceOf) return undefined;
+    let held: bigint;
+    try {
+      held = await within(this.chain.balanceOf(this.asset, payer), this.balanceTimeoutMs);
+    } catch {
+      return undefined;
+    }
+    if (typeof held !== 'bigint' || held >= amount) return undefined;
+    const { label, decimals } = this.network.token;
+    const shown = (units: bigint) => `${decimalFromUnits(units.toString(), decimals)} ${label}`;
+    return `the wallet ${payer} holds ${shown(held)} on ${this.network.name}, less than the price of ${shown(amount)}. Nothing was signed`;
+  }
+
   async submit(request: SubmitRequest): Promise<SubmitResult> {
     if (!request.resource) return declined('x402 needs the URL of the paid resource');
     // Never sign as a wallet other than the one the ledger recorded: recovery
@@ -486,6 +542,9 @@ export class X402Adapter implements ProviderAdapter {
           `but on ${this.network.name} it is "${eip712Name}" version "${eip712Version}"`,
       );
     }
+    // Last of this phase, once the price is known to be the authorised one: can the wallet cover it?
+    const short = await this.shortOfFunds(payer, BigInt(choice.amount));
+    if (short !== undefined) return declined(short);
 
     // ---- Phase 2: sign. Every value is derived from the reference and the intent time.
     const intent = seconds(request.intentAt);

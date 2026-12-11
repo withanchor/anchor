@@ -11,6 +11,7 @@
 import type { KeyObject } from 'node:crypto';
 import {
   askAgain,
+  COUNTS_AS_SPENT,
   decimalFromUnits,
   DERIVED_INTENT,
   Engine,
@@ -26,7 +27,9 @@ import {
   type SignedPolicy,
 } from '@withanchor/core';
 import { X402Adapter, type ChainReader, type Offer, type TypedDataSigner } from '@withanchor/x402';
+import { withoutQuery, type Alerts } from './alerts.ts';
 import { DEFAULT_CEILING_BYTES, DEFAULT_INLINE_BYTES, isText, keepResponse, keptFileFor, mediaTypeOfKept, previewOf, readKept, type KeptResponse } from './responses.ts';
+import type { NotReady } from './signer.ts';
 
 export interface PaymentServiceOptions {
   /** What signs the payment authorisations. In the payment server: the link to the separate signer. */
@@ -35,9 +38,11 @@ export interface PaymentServiceOptions {
    * Asked before every payment, before a price is asked for and before
    * anything is recorded. A reason means the payment cannot be signed for
    * now: `pay` answers `not_paid` with that reason, and nothing else
-   * happens. Left out, nothing is asked.
+   * happens. A reason with a note of its own is said with that note: a
+   * signer that is paused is not one that is missing. Left out, nothing is
+   * asked.
    */
-  signerReady?: () => Promise<string | undefined>;
+  signerReady?: () => Promise<string | NotReady | undefined>;
   chain: ChainReader;
   ledger: Ledger;
   /** The developer's PUBLIC key. */
@@ -85,6 +90,13 @@ export interface PaymentServiceOptions {
    * each one, and the signer checks again.
    */
   approvals?: () => readonly SignedApproval[];
+  /**
+   * Where a person is told of what they would want to know without watching:
+   * a refusal, a payment that needs them, one that failed or is unknown, and
+   * spending that passed a share of the rule's total. Sent after the ledger
+   * has the facts, and never waited for. Left out, nobody is told.
+   */
+  alerts?: Alerts;
   /** Where log lines go. Never the protocol stream, and never a key. */
   log?: (line: string) => void;
 }
@@ -295,8 +307,11 @@ export class PaymentService {
   private readonly decimals: number;
   private readonly recoverEveryMs: number;
   private readonly log: (line: string) => void;
-  private readonly signerReady?: () => Promise<string | undefined>;
+  private readonly signerReady?: () => Promise<string | NotReady | undefined>;
   private readonly approvals?: () => readonly SignedApproval[];
+  private readonly alerts?: Alerts;
+  /** Payments whose outcome, once the chain gave it, has been told. Two passes that share one answer tell it once. */
+  private readonly toldResolved = new Set<string>();
   /** What was kept of each paid response, by payment id, between the seller answering and `pay` returning. */
   private readonly deliveries = new Map<string, KeptResponse>();
   private readonly inlineBytes: number;
@@ -317,11 +332,16 @@ export class PaymentService {
     this.log = options.log ?? ((line) => console.error(line));
     this.signerReady = options.signerReady;
     this.approvals = options.approvals;
+    this.alerts = options.alerts;
+    const submitTimeoutMs = options.submitTimeoutMs ?? 60_000;
     this.adapter = new X402Adapter({
       signer: options.signer,
       chain: options.chain,
       network: options.network,
       asset: options.asset,
+      // The look at the wallet's balance, before anything is signed, is given a small share of the time a
+      // payment has: a chain that is slow to answer must never be what leaves a payment's outcome unknown.
+      balanceTimeoutMs: Math.max(1, Math.min(3000, Math.floor(submitTimeoutMs / 4))),
       ...(options.fetch ? { fetch: options.fetch } : {}),
       ...(options.httpTimeoutMs ? { httpTimeoutMs: options.httpTimeoutMs } : {}),
       // The whole body goes to disk as it arrives, before the adapter reports
@@ -340,7 +360,7 @@ export class PaymentService {
       ledger: options.ledger,
       provider: this.adapter,
       developerPublicKey: options.developerPublicKey,
-      submitTimeoutMs: options.submitTimeoutMs ?? 60_000,
+      submitTimeoutMs,
       ...(options.countedElsewhere ? { countedElsewhere: options.countedElsewhere } : {}),
       ...(options.exclusive ? { exclusive: options.exclusive } : {}),
     });
@@ -368,6 +388,7 @@ export class PaymentService {
     try {
       for (const payment of await this.engine.recover()) {
         this.log(`recovery: payment ${payment.id} is ${payment.state}`);
+        this.alertResolved(payment);
       }
     } catch (error) {
       this.log(`recovery: could not finish this pass: ${(error as Error).message}`);
@@ -507,18 +528,19 @@ export class PaymentService {
     // that a payment is not recorded and authorised with nothing to sign it.
     // The signer can still go away after this; the payment then ends `failed`.
     if (this.signerReady) {
-      let reason: string | undefined;
+      let why: string | NotReady | undefined;
       try {
-        reason = await this.signerReady();
+        why = await this.signerReady();
       } catch {
-        reason = 'the signer could not be asked';
+        why = 'the signer could not be asked';
       }
-      if (reason !== undefined) {
+      if (why !== undefined) {
+        const { reason, note, askAgainNote } = typeof why === 'string' ? { reason: why, note: NO_SIGNER, askAgainNote: 'Safe to ask again: nothing was paid. It will say the same until a person starts the signer.' } : why;
         this.log(`pay: not paid, ${reason}`);
         // A payment for this URL that is still open is the answer, signer or not: saying "no payment was made" would be untrue.
         const open = intentId === undefined ? this.ledger.all().filter((payment) => payment.request.resource === url && NEEDS_RECOVERY.has(payment.state)).at(-1) : undefined;
         if (open) return this.replay(open, { intentId: open.request.intentId, derived: open.request.intentId?.startsWith(DERIVED_INTENT) ?? true, outcome: 'in-progress' });
-        return { state: 'not_paid', reason, note: NO_SIGNER, ...(intentId ? { intent_id: intentId } : {}), delivered: false, ask_again: 'safe', ask_again_note: 'Safe to ask again: nothing was paid. It will say the same until a person starts the signer.' };
+        return { state: 'not_paid', reason, note, ...(intentId ? { intent_id: intentId } : {}), delivered: false, ask_again: 'safe', ask_again_note: askAgainNote };
       }
     }
     const approvals = this.approvalsFor(url);
@@ -526,9 +548,98 @@ export class PaymentService {
       { agentId: this.signedPolicy.policy.agentId, asset: this.assetLabel, resource: url, maxAmount: maxUnits, ...(intentId === undefined ? {} : { intentId }), ...(approvals.length > 0 ? { approvals } : {}) },
       this.signedPolicy,
     );
+    const answer = this.answer(url, maxUnits, result);
+    // After the ledger has it, and without waiting: an alert is never in the path of a payment.
+    if (result.outcome === 'paid' && result.payment) this.alertPaid(result.payment, answer, maxUnits);
     // Do not make the caller wait for the chain, and do not leave it to the timer either.
     void this.recover();
-    return this.answer(url, maxUnits, result);
+    return answer;
+  }
+
+  /** What an alert says of a payment, for a program. */
+  private aboutPayment(payment: Payment, reason?: string): Record<string, unknown> {
+    return {
+      payment: {
+        reference: payment.id,
+        state: payment.state,
+        price: this.human(payment.request.amount),
+        asset: this.assetLabel,
+        amount_units: payment.request.amount,
+        pay_to: payment.request.destination,
+        ...(withoutQuery(payment.request.resource) ? { resource: withoutQuery(payment.request.resource) } : {}),
+        ...(reason ? { reason: reason.slice(0, 500) } : {}),
+      },
+    };
+  }
+
+  /** Everything counted against the rule's total so far, in smallest units. */
+  private spentUnderRule(): bigint {
+    const { id } = this.signedPolicy.policy;
+    let spent = 0n;
+    for (const payment of this.ledger.all()) if (payment.policyId === id && COUNTS_AS_SPENT.has(payment.state)) spent += BigInt(payment.request.amount);
+    return spent;
+  }
+
+  /** Tell whoever asked to be told about a payment just made, refused or left open. Never throws. */
+  private alertPaid(payment: Payment, answer: PayAnswer, maxUnits: string): void {
+    if (!this.alerts) return;
+    try {
+      // A price above what the caller itself said it would pay is the caller's own no, not news for a person.
+      if (payment.state === 'rejected' && BigInt(payment.request.amount) > BigInt(maxUnits)) return;
+      const what = `${this.human(payment.request.amount)} ${this.assetLabel} to ${payment.request.destination}${withoutQuery(payment.request.resource) ? ` for ${withoutQuery(payment.request.resource)}` : ''}`;
+      const why = answer.reason ? `: ${answer.reason.slice(0, 300)}` : '';
+      const details = this.aboutPayment(payment, answer.reason);
+      if (payment.state === 'rejected' && answer.approval_needed) {
+        this.alerts.send({ event: 'payment.approval_needed', text: `a payment is waiting for you. ${what}. Nothing is paid until you approve it at a terminal with: ${answer.approve_with}`, details: { ...details, approve_with: answer.approve_with } });
+      } else if (payment.state === 'rejected') {
+        this.alerts.send({ event: 'payment.refused', text: `payment refused, nothing was paid. ${what}${why}`, details });
+      } else if (payment.state === 'failed') {
+        this.alerts.send({ event: 'payment.failed', text: `payment failed, no money moved. ${what}${why}`, details });
+      } else if (payment.state === 'unknown' || payment.state === 'submitting') {
+        this.alerts.send({ event: 'payment.unknown', text: `a payment's outcome is not known yet: the money may or may not have moved. ${what}${why}. The chain is being asked; do not pay for this again`, details });
+      }
+
+      // A share of the rule's total that this payment took spending past. The largest one only.
+      if (!COUNTS_AS_SPENT.has(payment.state)) return;
+      const total = BigInt(this.signedPolicy.policy.maxTotal);
+      if (total <= 0n) return;
+      const after = this.spentUnderRule();
+      const before = after - BigInt(payment.request.amount);
+      const passed = [100n, 80n, 50n].find((percent) => before * 100n < total * percent && after * 100n >= total * percent);
+      if (passed === undefined) return;
+      const left = total > after ? total - after : 0n;
+      this.alerts.send({
+        event: 'budget.threshold',
+        text:
+          `spending under rule ${this.signedPolicy.policy.id.slice(0, 60)} has reached ${passed}% of its total: ${this.human(after.toString())} of ${this.human(total.toString())} ${this.assetLabel}, ` +
+          `${this.human(left.toString())} left${passed === 100n ? '. Nothing more is paid under this rule' : ''}`,
+        details: { budget: { rule: this.signedPolicy.policy.id, percent: Number(passed), spent: this.human(after.toString()), total: this.human(total.toString()), left: this.human(left.toString()), asset: this.assetLabel } },
+      });
+    } catch (error) {
+      this.log(`alerts: an alert could not be made (${(error as Error).message})`);
+    }
+  }
+
+  /** Tell whoever asked to be told what the chain said of a payment that was open. Never throws. */
+  private alertResolved(payment: Payment): void {
+    if (!this.alerts) return;
+    try {
+      const last = payment.history.at(-1);
+      // Only what recovery itself decided, and only once: the event the chain's answer wrote.
+      if (last?.source !== 'verified' || last.to !== payment.state) return;
+      if (payment.state !== 'failed' && payment.state !== 'completed') return;
+      if (this.toldResolved.has(payment.id)) return;
+      this.toldResolved.add(payment.id);
+      const what = `${this.human(payment.request.amount)} ${this.assetLabel} to ${payment.request.destination}`;
+      const wasUnknown = payment.history.some((event) => event.to === 'unknown');
+      if (payment.state === 'failed') {
+        this.alerts.send({ event: 'payment.failed', text: `the chain confirms a payment did not go through: no money moved. ${what}`, details: this.aboutPayment(payment, last.note) });
+      } else if (payment.state === 'completed' && wasUnknown) {
+        this.alerts.send({ event: 'payment.resolved', text: `a payment whose outcome was unknown is confirmed on the chain: it was paid. ${what}`, details: this.aboutPayment(payment) });
+      }
+    } catch (error) {
+      this.log(`alerts: an alert could not be made (${(error as Error).message})`);
+    }
   }
 
   /** What `pay` says about what the engine did. */

@@ -54,6 +54,7 @@ import {
   readApprovals,
   RESPONSES_FOLDER,
   signerLink,
+  webhookAlerts,
   type PayAnswer,
 } from '@withanchor/mcp';
 import { chainReaderFor, fetchOnNewConnection, type ChainReader } from '@withanchor/x402';
@@ -234,6 +235,8 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
 
   const ledger = new Ledger(config.ledgerPath, network);
   const closing = new AbortController();
+  // The same alerts the payment server sends, when the settings name a webhook (ANCHOR_ALERT_WEBHOOK).
+  const alerts = config.alertWebhook === undefined ? undefined : webhookAlerts({ url: config.alertWebhook, network, log });
   let service: PaymentService;
   try {
     const { signedPolicy, publicKey } = loadPolicyForStart({ policyPath: config.policyFile, publicKeyPath: config.publicKeyFile, ledger });
@@ -256,6 +259,7 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
       responsesDir,
       // What a person approved at a terminal, in the folder beside the rule. Read before each payment.
       approvals: () => readApprovals(approvalsDir(config.policyFile)),
+      ...(alerts ? { alerts } : {}),
       fetch: doFetch,
       httpTimeoutMs,
       ...(options.submitTimeoutMs ? { submitTimeoutMs: options.submitTimeoutMs } : {}),
@@ -368,6 +372,8 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
       service.stop();
       // One more look at the chain for whatever is still open, and for the pass a payment started.
       await service.recover();
+      // An alert on its way is let arrive, or give up, before the process is let go.
+      await alerts?.flush();
       closing.abort();
       ledger.close();
     },

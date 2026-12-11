@@ -27,11 +27,31 @@ wrong with the file, and 3 means the file is sound and payments in it need
 recovery.
 
 `withanchor` is the command line: `init`, `policy`, `signer`, `quote`,
-`fetch`, `approve`, `ledger` and `mcp`; `withanchor --help` lists them. It is
+`fetch`, `approve`, `status`, `alerts`, `pause`, `resume`, `ledger` and
+`mcp`; `withanchor --help` lists them. It is
 the one command of `@withanchor/cli`, so
 `npx @withanchor/cli <command>` runs it. `npm run withanchor --` is the same
 thing, and so are the older
 `npm run policy --`, `npm run signer --` and `npm run ledger --`.
+
+`withanchor status` shows how things stand, on one screen: the rule in force
+and when it ends, what is spent and left under it, payments that are open
+or waiting for your approval, whether the signer answers and whether it is
+paused, what the wallet holds, and where alerts go. It only reads: the
+ledger is not opened for writing, and nothing is signed, sent or recovered.
+
+`withanchor alerts` says where alerts are sent, and `withanchor alerts test`
+sends one now. Alerts are a line in the settings file,
+[`ANCHOR_ALERT_WEBHOOK`](/docs/payment-server/#alerts).
+
+`withanchor pause` stops every payment at once, and `withanchor resume`
+lets them go on. See [the signer](/docs/signer/#stopping-every-payment).
+
+Before a payment is signed, the wallet's balance is read from the chain. A
+wallet that holds less than the price is refused there, with what it holds
+and what was asked; nothing is signed, and the payment ends `failed` with no
+money moved. If the balance cannot be read in time, the payment goes on as
+it did before there was a check.
 
 `@withanchor/core` has no runtime dependencies. `@withanchor/x402` depends on
 `viem` for signing and chain reads, and on `undici` to reach a seller on a new

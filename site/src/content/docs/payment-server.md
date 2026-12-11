@@ -62,9 +62,36 @@ Settings, from the environment (`.env.example` lists them):
 | `RECOVER_EVERY_SECONDS` | How often open payments are checked. Default 15 |
 | `MAX_CONTENT_BYTES` | The largest paid response handed back inline. Default 16384. A larger one is kept in a file and described |
 | `MAX_RESPONSE_BYTES` | The most of a paid response read and kept at all. Default 10485760. Reading stops there |
+| `ANCHOR_ALERT_WEBHOOK` | Optional. A webhook that is sent a message when something happens a person would want to know. See [Alerts](#alerts) |
 
 `EVM_PRIVATE_KEY` and `EVM_PRIVATE_KEY_MAINNET` are not settings of the
 server. With either set it does not start, on any network.
+
+## Alerts
+
+With `ANCHOR_ALERT_WEBHOOK` set, the payment server and `@withanchor/fetch`
+send one HTTP POST of JSON to that URL when:
+
+- a payment is refused by the rule or a hard cap;
+- a payment waits for your approval, with the command that approves it;
+- a payment fails, or its outcome is not known, and again when the chain
+  has said what became of it;
+- spending under the rule passes 50%, 80% and 100% of its total.
+
+The body has `text` and `content`, both the same sentence, so a Slack or a
+Discord incoming webhook shows it as it comes. The rest is for a program:
+`event`, `at`, `network`, `real_funds`, and the payment or the budget.
+
+An alert is never in the path of a payment. It is sent after the ledger has
+the facts, nothing waits for it, and it is tried twice and then given up
+on. The ledger is the record; an alert that did not arrive changes nothing.
+
+It carries the payment's id and state, the price, the recipient, the reason,
+and the URL paid for without its query string. Never a key, a signature or
+what was bought. The webhook must be an `https` URL. With most services the
+URL is itself a secret, so it is never logged or printed whole;
+`npx @withanchor/cli alerts` shows only its host, and
+`npx @withanchor/cli alerts test` sends one alert to try it.
 
 To connect an MCP client, register a server that runs over standard input and
 output with the command `node` and the arguments `--env-file=<path to the

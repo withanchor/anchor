@@ -7,19 +7,26 @@
  *   withanchor quote <url> [--network <name>] what a paid URL costs, and who would be paid; pays nothing
  *   withanchor fetch <url> --max <amount>     get a URL, paying for it under the rule if it asks
  *   withanchor approve <payment id>           a person's yes to one payment the rule holds back
+ *   withanchor status                         the rule, what is spent and left, the signer, the wallet
+ *   withanchor alerts [test]                  where alerts are sent; or send one now
+ *   withanchor pause                          stop every payment, now
+ *   withanchor resume                         let payments go on; asks for the rule passphrase
  *   withanchor ledger check <file>
  *   withanchor mcp [install <tool>]           the payment server, for an agent tool; or add it to one
  *
  * `runCli` is given everything it touches, so that a test can stand in for
  * the person and for the terminal. `main.ts` gives it the real ones.
  */
+import { runAlerts } from './alerts.ts';
 import { runApprove, type ApproveIo } from './approve.ts';
 import { runFetch, type FetchIo } from './fetch.ts';
 import { runInit, type InitIo } from './init.ts';
 import { runLedger } from './ledger.ts';
 import { runMcp, type McpIo } from './mcp.ts';
+import { runPause, runResume } from './pause.ts';
 import { runPolicy } from './policy.ts';
 import { runQuote } from './quote.ts';
+import { runStatus } from './status.ts';
 import { cliVersion } from './version.ts';
 
 export { cliVersion };
@@ -44,6 +51,10 @@ export const CLI_USAGE = `usage: withanchor <command> ...
   fetch <url> --max <amount>
                        get a URL, paying for it under the rule if it asks
   approve <payment id> approve one payment that the rule asks a person about
+  status               the rule in force, what is spent and left, the signer and the wallet
+  alerts [test]        where alerts are sent, and how to be sent them; "test" sends one now
+  pause                stop every payment, now: the signer signs nothing
+  resume               lift a pause. Asks for the rule passphrase
   ledger check <file>  check a ledger file
   mcp                  start the payment server for an agent tool (run by the tool)
   mcp install <tool>   add the payment server to an agent tool's configuration
@@ -67,6 +78,10 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
   if (command === 'quote') return runQuote(rest, io);
   if (command === 'fetch') return runFetch(rest, io);
   if (command === 'approve') return runApprove(rest, io);
+  if (command === 'status') return runStatus(rest, io);
+  if (command === 'alerts') return runAlerts(rest, io);
+  if (command === 'pause') return runPause(rest, io);
+  if (command === 'resume') return runResume(rest, io);
   if (command === 'ledger') return runLedger(rest, io);
   if (command === 'mcp') return runMcp(rest, io);
   io.err(command ? `withanchor: unknown command ${command.slice(0, 30)}` : 'withanchor: missing command');
