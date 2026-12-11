@@ -56,6 +56,7 @@ export const IGNORE_LINES = [
   '!.env.example',
   '*.ledger.jsonl',
   '*.ledger.jsonl.torn',
+  '*.ledger.jsonl.lock*',
   '.anchor/',
   '*.keystore.json',
   '*.sealed.json',

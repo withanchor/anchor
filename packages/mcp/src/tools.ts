@@ -6,7 +6,8 @@
  * anything that is not exactly what a tool takes is refused, not ignored.
  */
 import { MAX_ATTEMPTS, unitsFromDecimal } from '@withanchor/core';
-import { intentIdProblem, type PaymentService } from './service.ts';
+import { intentIdProblem } from './service.ts';
+import type { ToolService } from './standby.ts';
 
 export interface ToolDefinition {
   name: string;
@@ -28,7 +29,7 @@ export interface ToolResult {
 /** Bad input from the caller. The message is shown to it. */
 export class InvalidInput extends Error {}
 
-export function toolDefinitions(service: PaymentService): ToolDefinition[] {
+export function toolDefinitions(service: ToolService): ToolDefinition[] {
   const { label } = service.unit;
   const url = { type: 'string', description: 'The http or https URL of the paid resource.' };
   return [
@@ -139,7 +140,7 @@ const answer = (value: unknown, isError: boolean): ToolResult => ({
  * anything that goes wrong come back as an error result the caller can read;
  * the detail of an unexpected failure goes to the log, not to the caller.
  */
-export async function callTool(service: PaymentService, name: string, args: unknown, log: (line: string) => void): Promise<ToolResult | undefined> {
+export async function callTool(service: ToolService, name: string, args: unknown, log: (line: string) => void): Promise<ToolResult | undefined> {
   if (name !== 'quote' && name !== 'pay' && name !== 'read') return undefined;
   try {
     if (name === 'read') {

@@ -13,7 +13,7 @@
  */
 import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
-import type { PaymentService } from './service.ts';
+import type { ToolService } from './standby.ts';
 import { callTool, toolDefinitions } from './tools.ts';
 
 /** Protocol revisions this server answers to, newest first. Its tools behave the same in all of them. */
@@ -43,7 +43,7 @@ class RpcError extends Error {
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const printable = (value: unknown) => String(value).replace(/[^\x20-\x7E]/g, '?').slice(0, 80);
 
-async function dispatch(service: PaymentService, method: string, params: unknown, log: (line: string) => void): Promise<unknown> {
+async function dispatch(service: ToolService, method: string, params: unknown, log: (line: string) => void): Promise<unknown> {
   switch (method) {
     case 'initialize': {
       const asked = isObject(params) ? params.protocolVersion : undefined;
@@ -72,7 +72,7 @@ async function dispatch(service: PaymentService, method: string, params: unknown
  * returned promise resolves once the input has ended and every answer owed
  * has been written.
  */
-export function serveLines(service: PaymentService, input: Readable, output: Writable, log: (line: string) => void): Promise<void> {
+export function serveLines(service: ToolService, input: Readable, output: Writable, log: (line: string) => void): Promise<void> {
   const pending = new Set<Promise<void>>();
   const write = (message: Record<string, unknown>) => void output.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
   const fail = (id: unknown, code: number, message: string) => write({ id, error: { code, message } });
@@ -119,7 +119,7 @@ export function serveLines(service: PaymentService, input: Readable, output: Wri
  * once it is serving; `closed` resolves when the input ends.
  */
 export async function runServer(
-  service: PaymentService,
+  service: ToolService,
   input: Readable,
   output: Writable,
   log: (line: string) => void = () => {},

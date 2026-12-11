@@ -21,8 +21,13 @@
  * hard cap total is one total across all of them, and a lock file beside the
  * ledgers keeps two servers from counting it at the same moment. It keeps
  * asking the chain on a timer. It ends when its input ends.
+ *
+ * A ledger has one writer. If another payment server holds this one's ledger
+ * when it starts, as a second session of an agent tool on the same settings
+ * does, it starts all the same: it quotes and reads, and takes the ledger
+ * over at the first `pay` after the other has stopped. See standby.ts.
  */
-import { approvalSeconds, COUNTS_AS_SPENT, decimalFromUnits, hardCapFor, Ledger, LedgerNetworkMismatch, loadPolicyForStart, PolicyNotUsable } from '@withanchor/core';
+import { approvalSeconds, COUNTS_AS_SPENT, decimalFromUnits, hardCapFor, Ledger, LedgerLocked, LedgerNetworkMismatch, loadPolicyForStart, PolicyNotUsable } from '@withanchor/core';
 import { webhookAlerts } from './alerts.ts';
 import { approvalsDir, readApprovals } from './approvals.ts';
 import { BlockNotReadable, chainReaderFor, WrongChain } from '@withanchor/x402';
@@ -31,6 +36,7 @@ import { sharedTotal } from './ledgers.ts';
 import { assertLedgersAsRecorded, guardedByRegistry, LedgerNotAsRecorded, recordLedgerSize, registerAtStart } from './registry.ts';
 import { PaymentService } from './service.ts';
 import { reasonOf, signerLink } from './signer.ts';
+import { StandbyService, type ToolService } from './standby.ts';
 import { runServer } from './stdio.ts';
 
 const log = (line: string) => console.error(`anchor payment server: ${line}`);
@@ -95,11 +101,25 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
 
   // The ledger is bound to the network. One that belongs to another network
   // is refused here, before anything is served.
-  const ledger = new Ledger(config.ledgerPath, network);
+  //
+  // It has one writer. If another payment server holds it, this one goes on
+  // without it: `held` says who has it, and what the file holds is read, not
+  // opened, until the ledger is free.
+  let ledger: Ledger | undefined;
+  let held: LedgerLocked | undefined;
+  try {
+    ledger = new Ledger(config.ledgerPath, network);
+  } catch (error) {
+    if (!(error instanceof LedgerLocked)) throw error;
+    held = error;
+  }
+  const asReader = () => new Ledger(config.ledgerPath, network, 'read');
   // Registered from its first moment, and brought up to date with whatever an
   // earlier run left. Ledgers from before there was a registry are registered here too.
-  const registered = registerAtStart(network, home);
-  const { signedPolicy, publicKey } = loadPolicyForStart({ policyPath: config.policyFile, publicKeyPath: config.publicKeyFile, ledger });
+  // A server that is not the ledger's writer registers nothing: the writer has.
+  const registered = ledger ? registerAtStart(network, home) : [];
+  const policyFiles = { policyPath: config.policyFile, publicKeyPath: config.publicKeyFile };
+  const { signedPolicy, publicKey } = loadPolicyForStart({ ...policyFiles, ledger: ledger ?? asReader() });
   const { policy } = signedPolicy;
   if (policy.asset !== token.label) {
     throw new ConfigError(`the rule is for the asset ${policy.asset}, but this server pays in ${token.label}`);
@@ -122,30 +142,61 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
   const alerts = config.alertWebhook === undefined ? undefined : webhookAlerts({ url: config.alertWebhook, network, log });
 
   const chain = chainReaderFor(network, config.rpcUrl);
-  const service = new PaymentService({
-    signer: link.signer,
-    signerReady: link.ready,
-    chain,
-    ledger,
-    developerPublicKey: publicKey,
-    signedPolicy,
-    network: network.id,
-    asset: token.address,
-    assetLabel: token.label,
-    decimals: token.decimals,
-    recoverEveryMs: config.recoverEveryMs,
-    maxContentBytes: config.maxContentBytes,
-    maxResponseBytes: config.maxResponseBytes,
-    responsesDir: config.responsesDir,
-    // What a person approved at a terminal, in the folder beside the rule. Read before each payment.
-    approvals: () => readApprovals(approvalsDir(config.policyFile)),
-    ...(alerts ? { alerts } : {}),
-    ...shared,
-    log,
-  });
+  const serviceOn = (on: Ledger) =>
+    new PaymentService({
+      signer: link.signer,
+      signerReady: link.ready,
+      chain,
+      ledger: on,
+      developerPublicKey: publicKey,
+      signedPolicy,
+      network: network.id,
+      asset: token.address,
+      assetLabel: token.label,
+      decimals: token.decimals,
+      recoverEveryMs: config.recoverEveryMs,
+      maxContentBytes: config.maxContentBytes,
+      maxResponseBytes: config.maxResponseBytes,
+      responsesDir: config.responsesDir,
+      // What a person approved at a terminal, in the folder beside the rule. Read before each payment.
+      approvals: () => readApprovals(approvalsDir(config.policyFile)),
+      ...(alerts ? { alerts } : {}),
+      ...shared,
+      log,
+    });
+  const service: ToolService = ledger
+    ? serviceOn(ledger)
+    : new StandbyService({
+        held: held!,
+        // What the ledger holds at the moment of each call, read and not opened.
+        view: () => serviceOn(asReader()),
+        // At each `pay`: become the ledger's writer if it is free, exactly as at a start.
+        open: async () => {
+          const opened = new Ledger(config.ledgerPath, network);
+          try {
+            for (const other of registerAtStart(network, home)) log(`registered the ledger of ${other.name}: from now on, if it goes missing or gets shorter, nothing is paid on any network with real funds`);
+            // The rule is held to what this ledger has seen of it, as at any start.
+            loadPolicyForStart({ ...policyFiles, ledger: opened });
+          } catch (error) {
+            opened.close();
+            throw error;
+          }
+          ledger = opened;
+          const live = serviceOn(opened);
+          // Whatever the other server left open is asked about before anything is paid.
+          await live.start();
+          return live;
+        },
+        log,
+      });
 
   const amount = (units: string) => `${decimalFromUnits(units, token.decimals)} ${token.label}`;
   log(`on ${network.name} (${network.id})${network.realFunds ? ', REAL FUNDS' : ''}, ledger ${config.ledgerPath}`);
+  if (held) {
+    // The whole of it, here: this log is the person's. What `pay` tells an agent is shorter, and names no way to remove the file.
+    log(`ledger: ${held.message}`);
+    log('ledger: this server starts all the same. It answers quote and read, and pays nothing until the ledger is free; it tries again at each pay');
+  }
   log(`signer: asked at ${config.signerUrl} before every payment. This server holds no wallet key`);
   // Not waited for: the server starts with or without a signer. What it finds is said when it is found.
   void link.ready().then((why) => {
@@ -176,8 +227,9 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
     await chain.check();
     log(`the RPC endpoint is ${network.name} and can be read at the ${network.readAt} block; outcomes are decided there, which trails the head by minutes`);
   }
-  const open = ledger.all().filter((p) => p.state === 'submitting' || p.state === 'submitted' || p.state === 'unknown').length;
-  log(open > 0 ? `${open} payment(s) left open by an earlier run; asking the chain before serving` : 'no payments left open by an earlier run');
+  const open = (ledger ?? asReader()).all().filter((p) => p.state === 'submitting' || p.state === 'submitted' || p.state === 'unknown').length;
+  if (held) log(open > 0 ? `${open} payment(s) are open in the ledger; its writer asks the chain about them` : 'no payments are open in the ledger');
+  else log(open > 0 ? `${open} payment(s) left open by an earlier run; asking the chain before serving` : 'no payments left open by an earlier run');
 
   const { closed } = await runServer(service, process.stdin, process.stdout, log);
   log('serving the tools quote, pay and read');
@@ -186,7 +238,9 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
   service.stop();
   // Whatever was being said to the webhook is let finish; each try gives up by itself.
   await alerts?.flush();
-  ledger.close();
+  // Only a server that became the ledger's writer has anything to close or to put on record.
+  const wrote = ledger as Ledger | undefined;
+  wrote?.close();
   // What this run wrote is on record before the process ends.
-  if (network.realFunds) recordLedgerSize(network, home);
+  if (network.realFunds && wrote) recordLedgerSize(network, home);
 }

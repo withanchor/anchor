@@ -6,6 +6,17 @@ change behaviour.
 
 ## Unreleased
 
+- **One writer per ledger.** A ledger opened for writing holds a lock file
+  beside it, `<ledger>.lock`, until it is closed, and a second writer is
+  refused with `LedgerLocked`, which says which process has it. Reading
+  takes no lock. A second payment server on the same ledger still starts:
+  it answers `quote` and `read`, `pay` answers `not_paid` until the first
+  has stopped, and then it takes the ledger over. `withanchor fetch` and
+  `openAnchor` refuse with the message. A lock left behind by a writer that
+  was killed is taken over on a test network when that process is certainly
+  gone, and never where funds are real: there a person removes it. `init`
+  adds `*.ledger.jsonl.lock*` to the ignore lines. `@withanchor/core`
+  exports `LedgerLocked`, `LOCK_SUFFIX` and `LockHolder`.
 - **A balance check before signing.** The x402 adapter reads the wallet's
   token balance before anything is signed. A wallet that holds less than the
   price is refused there, with what it holds and what was asked: the payment

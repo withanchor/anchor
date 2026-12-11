@@ -537,8 +537,9 @@ test('a file name or path the seller sends in its headers has no effect on where
   assert.equal(odd.content_type, 'application/octet-stream');
   assert.equal(readFileSync(odd.file!, 'utf8'), '#!/bin/sh\necho paid\n');
 
-  // Two files, in the one folder, and nothing anywhere else under the root.
-  assert.deepEqual(filesUnder(root).sort(), ['mcp.ledger.jsonl', `responses/${named.reference}.json`, `responses/${odd.reference}.bin`].sort());
+  // Two files, in the one folder, and nothing anywhere else under the root
+  // but the ledger and the lock its one writer holds while it is open.
+  assert.deepEqual(filesUnder(root).sort(), ['mcp.ledger.jsonl', 'mcp.ledger.jsonl.lock', `responses/${named.reference}.json`, `responses/${odd.reference}.bin`].sort());
   for (const name of filesUnder(root)) assert.ok(!/evil|cron/.test(name), name);
   for (const answer of [named, odd]) assert.ok(!/evil|cron/.test(JSON.stringify({ file: answer.file, type: answer.content_type })));
 });

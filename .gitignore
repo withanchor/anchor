@@ -4,6 +4,8 @@ release/
 *.ledger.jsonl
 # The unfinished last line of a ledger, kept beside it when a writer starts again after a crash.
 *.ledger.jsonl.torn
+# Held beside a ledger by its one writer while it is open, and for a moment while a lock left behind is taken over.
+*.ledger.jsonl.lock*
 .env
 NOTES.private.md
 .env.*

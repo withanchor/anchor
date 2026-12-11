@@ -20,7 +20,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseEnv } from 'node:util';
-import { ConfigError, openAnchor, PaymentError, PolicyNotUsable, type Anchor, type AnchorOptions, type PaidResponse } from '@withanchor/fetch';
+import { ConfigError, LedgerLocked, openAnchor, PaymentError, PolicyNotUsable, type Anchor, type AnchorOptions, type PaidResponse } from '@withanchor/fetch';
 import type { Io } from './policy.ts';
 
 export interface FetchIo extends Io {
@@ -116,7 +116,8 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
   try {
     anchor = await openAnchor({ env: settings, ...io.reach });
   } catch (error) {
-    if (!(error instanceof ConfigError) && !(error instanceof PolicyNotUsable)) throw error;
+    // A ledger that a payment server or another script has open is not opened by a second writer. Nothing was asked of the seller.
+    if (!(error instanceof ConfigError) && !(error instanceof PolicyNotUsable) && !(error instanceof LedgerLocked)) throw error;
     io.err(`fetch: ${error.message}`);
     if (error instanceof PolicyNotUsable) io.err('       Sign a rule with "npx @withanchor/cli policy create" (run "npx @withanchor/cli policy" for its options).');
     return 2;

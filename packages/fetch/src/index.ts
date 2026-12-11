@@ -233,6 +233,9 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
   // Beside the ledger, wherever this process was started.
   const responsesDir = join(dirname(resolve(config.ledgerPath)), RESPONSES_FOLDER);
 
+  // A ledger has one writer. If a payment server or another script has this
+  // one open, this throws `LedgerLocked`, which says who has it; nothing is
+  // asked of any seller and nothing is paid.
   const ledger = new Ledger(config.ledgerPath, network);
   const closing = new AbortController();
   // The same alerts the payment server sends, when the settings name a webhook (ANCHOR_ALERT_WEBHOOK).
@@ -386,4 +389,4 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
 }
 
 export { ConfigError } from '@withanchor/mcp';
-export { PolicyNotUsable } from '@withanchor/core';
+export { LedgerLocked, PolicyNotUsable } from '@withanchor/core';

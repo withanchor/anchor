@@ -239,7 +239,7 @@ test('the ignore lines cover every file it makes, even with the signer\'s files 
 
   // What the payment server and `policy create` leave later, too.
   mkdirSync(join(at.project, '.anchor', 'responses'), { recursive: true });
-  for (const later of ['anchor.ledger.jsonl', 'anchor.ledger.jsonl.torn', '.anchor/policy.json', '.anchor/public-key.pem', '.anchor/responses/paid.json', '.env.server']) {
+  for (const later of ['anchor.ledger.jsonl', 'anchor.ledger.jsonl.torn', 'anchor.ledger.jsonl.lock', 'anchor.ledger.jsonl.lock.takeover', '.anchor/policy.json', '.anchor/public-key.pem', '.anchor/responses/paid.json', '.env.server']) {
     writeFileSync(join(at.project, later), 'x');
   }
 

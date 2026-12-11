@@ -7,5 +7,6 @@ export * from './responses.ts';
 export * from './serve.ts';
 export * from './service.ts';
 export * from './signer.ts';
+export * from './standby.ts';
 export * from './stdio.ts';
 export * from './tools.ts';

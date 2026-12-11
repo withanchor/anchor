@@ -440,8 +440,10 @@ test('crash switch (test only): a real process exit leaves a ledger that recover
 // ---------- ledger ----------
 
 test('ledger: a torn final line from a crash mid-write is ignored', async () => {
-  const { engine, path } = setup();
+  const { engine, ledger, path } = setup();
   const { payment } = await engine.pay(request(), signed());
+  // The writer is gone: a ledger has one at a time.
+  ledger.close();
   appendFileSync(path, '{"seq":99,"paymentId":"' + payment.id + '","from":"comple');
   const reopened = new Ledger(path);
   assert.equal(reopened.get(payment.id)!.state, 'completed');

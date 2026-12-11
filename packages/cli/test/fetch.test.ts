@@ -144,6 +144,24 @@ test('with no signer running, nothing is paid and it says so', async () => {
   assert.match(free.err, /asked for no payment/);
 });
 
+test('while another writer has the ledger, fetch pays nothing and says who has it', async () => {
+  // A payment server, or another script, on the same settings.
+  const other = new Ledger(join(w.project, INIT_LEDGER), networkNamed('base-sepolia'));
+  try {
+    const ran = await anchor('fetch', `${w.shop.origin}/report`, '--max', '0.01');
+    assert.equal(ran.code, 2, ran.err);
+    assert.match(ran.err, /^fetch: ledger .* has another writer/);
+    assert.match(ran.err, new RegExp(`process ${process.pid}\\b`));
+    assert.doesNotMatch(ran.err, /\n\s+at /, 'a stack trace was printed');
+    assert.equal(ran.out, '');
+    assert.equal(w.chain.transfers, 0);
+    assert.equal(sellerRequests, 0, 'the seller was asked before the ledger was had');
+  } finally {
+    other.close();
+  }
+  assert.deepEqual(payments(), [], 'nothing was recorded');
+});
+
 test('a priced URL is paid once and its content is printed', async () => {
   assert.equal(await w.io.signer([]), 0, w.said.join('\n'));
   const ran = await anchor('fetch', `${w.shop.origin}/report`, '--max', '0.01');
