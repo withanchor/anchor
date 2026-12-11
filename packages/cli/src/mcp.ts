@@ -1,22 +1,31 @@
 /**
  * `withanchor mcp`: the payment server, for an agent tool to start.
  *
- *   withanchor mcp [--env <settings file>]
- *   withanchor mcp install <tool> [--env <settings file>] [--print] [--local] [--file <config file>]
+ *   withanchor mcp [--env <settings file> | --profile <name>]
+ *   withanchor mcp install <tool> [--env <settings file> | --profile <name>] [--print] [--local] [--file <config file>]
  *
  * `mcp` starts the payment server on standard input and output, with the
- * settings `withanchor init` wrote. It works in the folder that file is in,
- * whatever folder the agent tool started it in, so that the ledger and the
- * paid responses land in the project and not wherever the tool happens to
- * run. Nothing is written to standard output but the protocol.
+ * settings `withanchor init` wrote. They are found as every command finds
+ * them (settings.ts): the file named, the profile named, the `.env` of the
+ * folder it is started in, then the person's own default profile. It works
+ * in the folder the settings file is in, whatever folder the agent tool
+ * started it in, so that the ledger and the paid responses land beside the
+ * settings and not wherever the tool happens to run. Nothing is written to
+ * standard output but the protocol.
  *
  * `mcp install` adds the server to an agent tool's configuration: one entry,
- * named `anchor`, that runs `withanchor mcp --env <the settings file>`. The
+ * named `anchor`, that runs `withanchor mcp --env <the settings file>`, with
+ * the whole path of the file it found, so that the server never searches
+ * when a tool starts it. `--print` says which file that is and why. The
  * entry holds a command and a path, and no setting: the settings stay in
  * their own file, so no key, passphrase or token can reach the tool's
  * configuration through it. An entry that is already there and differs is
  * replaced only when the person at the terminal says so; `--print` shows
  * the change and makes none.
+ *
+ * Settings that name a network with real funds are written into a tool's
+ * configuration only after a person at the terminal has typed the network's
+ * name. With nobody there, nothing is written.
  *
  * Where each tool keeps its configuration, and in what form, is from each
  * tool's own documentation, read on the date in `CONFIG_FORMATS_READ`. These
@@ -27,8 +36,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, posix, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseEnv } from 'node:util';
 import { cliVersion } from './version.ts';
+import { findSettings, namesRealFunds, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
 import type { PolicyIo } from './policy.ts';
 
 export interface McpIo extends PolicyIo {
@@ -151,13 +160,14 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   },
 ];
 
-const USAGE = `usage: withanchor mcp [--env <settings file>]
-       withanchor mcp install <tool> [--env <settings file>] [--print] [--local] [--file <config file>]
+const USAGE = `usage: withanchor mcp [--env <settings file> | --profile <name>]
+       withanchor mcp install <tool> [--env <settings file> | --profile <name>] [--print] [--local] [--file <config file>]
 
   mcp            start the payment server for an agent tool, on standard input and output
   mcp install    add the payment server to an agent tool's configuration
 
-  --env     the settings file "withanchor init" wrote. Default: .env
+  --env     the settings file the payment server reads, by path. Or --profile <name>: a profile in your own state folder.
+            With neither: ./.env if it is the payment server's settings, then your default profile, "test"
   --print   show what would be written, and where, and change nothing
   --local   run this copy of the command, not the published one from npx
   --file    the tool's configuration file, if it is not where the tool keeps it by default
@@ -211,28 +221,33 @@ function options(args: string[], names: { values: string[]; flags: string[] }): 
   return { positional, values, flags };
 }
 
-/** The settings file, whole, and what it holds. Refused if it is not there or holds a wallet key. */
-function settingsFile(named: string | undefined, io: McpIo): { path: string; values: Record<string, string> } {
-  const path = resolve(io.cwd, named ?? '.env');
-  if (!existsSync(path)) throw new Usage(`${path} is not there. Run "npx @withanchor/cli init" in the project first, or name the settings file with --env`);
-  const values = parseEnv(readFileSync(path, 'utf8')) as Record<string, string>;
+/** The settings, found as every command finds them. Refused if there are none, or if the file holds a wallet key or is not the server's. */
+function settingsFile(named: { env?: string; profile?: string }, io: McpIo): FoundSettings {
+  let found: FoundSettings;
+  try {
+    found = findSettings(named, io);
+  } catch (error) {
+    if (error instanceof SettingsNotFound) throw new Usage(error.message);
+    // Two options that contradict are a mistake in the command; the rest is a file that must not be used.
+    if (error instanceof SettingsRefused) throw named.env !== undefined && named.profile !== undefined ? new Usage(error.message) : new Stop(error.message);
+    throw error;
+  }
+  const { path, file } = found;
   // The server would refuse to start beside one anyway; an agent tool's configuration must never point at one.
   for (const name of ['EVM_PRIVATE_KEY', 'EVM_PRIVATE_KEY_MAINNET']) {
-    if (values[name] !== undefined) throw new Stop(`${path} holds a wallet key (${name}). The payment server does not start beside one: give it a settings file of its own, as "withanchor init --env .env.server" makes`);
+    if (file[name] !== undefined) throw new Stop(`${path} holds a wallet key (${name}). The payment server does not start beside one: give it a settings file of its own, as "withanchor init --env .env.server" makes`);
   }
-  if (values.POLICY_FILE === undefined) throw new Stop(`${path} does not look like the payment server's settings: it has no POLICY_FILE. Name the file "withanchor init" wrote with --env`);
-  return { path, values };
+  if (file.POLICY_FILE === undefined) throw new Stop(`${path} does not look like the payment server's settings: it has no POLICY_FILE. Name the file "withanchor init" wrote with --env`);
+  return found;
 }
 
 async function start(args: string[], io: McpIo): Promise<number> {
-  const { positional, values } = options(args, { values: ['--env'], flags: [] });
+  const { positional, values } = options(args, { values: ['--env', '--profile'], flags: [] });
   if (positional.length > 0) throw new Usage(`unexpected argument ${positional[0]!.slice(0, 30)}`);
-  const settings = settingsFile(values.get('--env'), io);
+  const found = settingsFile({ env: values.get('--env'), profile: values.get('--profile') }, io);
   if (!io.serveMcp) throw new Stop('the payment server cannot be started from here');
   // As `node --env-file` gives them: the environment wins over the file.
-  const env: Record<string, string | undefined> = { ...settings.values };
-  for (const [name, value] of Object.entries(io.env)) if (value !== undefined) env[name] = value;
-  return io.serveMcp(env, dirname(settings.path));
+  return io.serveMcp(found.settings, found.folder);
 }
 
 /** The command and arguments an agent tool runs to start the server. */
@@ -328,13 +343,15 @@ export function changeFor(tool: AgentTool, before: string | undefined, command: 
 }
 
 async function install(args: string[], io: McpIo): Promise<number> {
-  const { positional, values, flags } = options(args, { values: ['--env', '--file'], flags: ['--print', '--local'] });
+  const { positional, values, flags } = options(args, { values: ['--env', '--profile', '--file'], flags: ['--print', '--local'] });
   if (positional.length === 0) throw new Usage('name the agent tool');
   if (positional.length > 1) throw new Usage(`one tool at a time, got ${positional.length}`);
   const tool = AGENT_TOOLS.find((candidate) => candidate.id === positional[0]);
   if (!tool) throw new Usage(`unknown tool ${positional[0]!.slice(0, 30)}`);
 
-  const settings = settingsFile(values.get('--env'), io);
+  const settings = settingsFile({ env: values.get('--env'), profile: values.get('--profile') }, io);
+  // What the tool will start the server with is this file. A terminal's environment is not the tool's, so only the file is read here.
+  const realFunds = namesRealFunds(settings.file);
   const platform = io.platform ?? process.platform;
   const path = platform === 'win32' ? win32 : posix;
   const home = io.env.HOME || io.env.USERPROFILE || homedir();
@@ -352,6 +369,9 @@ async function install(args: string[], io: McpIo): Promise<number> {
   }
 
   if (flags.has('--print')) {
+    io.out(`settings: ${settings.path}`);
+    io.out(`  used because ${settings.why}`);
+    if (realFunds !== undefined) io.out(`  REAL FUNDS: these settings name ${realFunds}. To write this entry, run this at a terminal without --print and type the network's name when asked`);
     io.out(`${tool.title}: ${tool.scope === 'project' ? 'this project\'s' : 'your'} configuration, ${file}`);
     io.out(change.existing === 'none' ? 'would add:' : change.existing === 'same' ? 'already holds, and would leave as it is:' : `would replace the "${SERVER_NAME}" entry there with:`);
     io.out('');
@@ -365,6 +385,17 @@ async function install(args: string[], io: McpIo): Promise<number> {
     io.out(`${file}`);
     io.out(`  already has this "${SERVER_NAME}" entry, left as it is`);
     return 0;
+  }
+  // Real funds: an agent tool is handed the way to pay them only by a person, who says which network they mean.
+  if (realFunds !== undefined) {
+    const about = `${settings.path} names ${realFunds}, where funds are real. With this entry, ${tool.title.split(' (')[0]} can pay real funds under the rule those settings name, whenever a signer for that network is running`;
+    if (!io.terminal || !io.line) throw new Stop(`${about}. Nothing was written. Run this at a terminal to be asked, or with --print to see the entry and add it by hand`);
+    io.out(`${about}.`);
+    const typed = await io.line(`Type the network's name, ${realFunds}, to write the entry: `);
+    if (typed !== realFunds) {
+      io.out('Nothing was written.');
+      return 1;
+    }
   }
   if (change.existing === 'different') {
     if (!io.terminal || !io.line) {
@@ -386,6 +417,7 @@ async function install(args: string[], io: McpIo): Promise<number> {
   writeFileSync(temporary, change.after);
   renameSync(temporary, file);
   io.out(file);
+  io.out(`  settings: ${settings.path}`);
   io.out(`  ${change.existing === 'none' ? 'added' : 'replaced'} the "${SERVER_NAME}" entry: ${[command.command, ...command.args].join(' ')}`);
   io.out(`  Restart ${tool.title.split(' (')[0]} and check that it lists the tools quote, pay and read. docs/agents/${tool.id}.md says how.`);
   return 0;

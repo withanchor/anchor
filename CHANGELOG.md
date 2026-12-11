@@ -6,6 +6,23 @@ change behaviour.
 
 ## Unreleased
 
+- **Settings are found the same way by every command, and from any
+  folder.** `mcp`, `mcp install`, `status`, `alerts`, `pause`, `resume`,
+  `approve` and `fetch` look for the payment server's settings in this
+  order: the file named with `--env`; the profile named with the new
+  `--profile <name>`; `./.env`, if it has `POLICY_FILE`; then the default
+  profile, `payments/test/settings.env` in your own state folder. A `./.env`
+  that is not the server's settings is passed over. One that holds a wallet
+  key stops the search, as before. `mcp install --print` says which file it
+  found and why, and `status` names the file it read.
+- **Profiles.** A profile is a folder under `payments/` in your own state
+  folder, with settings, a rule and a ledger of its own. `test` is the
+  default and is refused if it names a network with real funds. No other
+  profile is used unless it is named.
+- **`mcp install` asks before real funds.** For settings that name a
+  network with real funds, it writes the entry only after a person at the
+  terminal types the network's name. With nobody at a terminal it writes
+  nothing; `--print` still shows the entry.
 - **One writer per ledger.** A ledger opened for writing holds a lock file
   beside it, `<ledger>.lock`, until it is closed, and a second writer is
   refused with `LedgerLocked`, which says which process has it. Reading

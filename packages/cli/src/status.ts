@@ -22,9 +22,9 @@
  *   exit 0   shown
  *   exit 2   the command or the settings could not be used
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
-import { parseEnv } from 'node:util';
+import { findSettings, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
 import { approvalSeconds, COUNTS_AS_SPENT, decimalFromUnits, hardCapFor, Ledger, NEEDS_RECOVERY, readPublicKey, readSignedPolicy, verifyPolicy, type Payment, type SignedPolicy } from '@withanchor/core';
 import { ConfigError, loadConfig, webhookAlerts } from '@withanchor/mcp';
 import { fingerprintOf, signerControl, type SignerInfo } from '@withanchor/signer';
@@ -38,14 +38,15 @@ export interface StatusIo extends Io {
   reach?: { chain?: ChainReader };
 }
 
-const USAGE = `usage: withanchor status [--env <settings file>]
+const USAGE = `usage: withanchor status [--env <settings file> | --profile <name>]
 
 Shows the rule in force, what is spent and left under it, payments that are
 open or waiting for your approval, the signer and whether it is paused, what
 the wallet holds, and where alerts go. Reads only: nothing is paid, signed
 or changed.
 
-  --env   the settings file "withanchor init" wrote. Default: .env`;
+  --env   the settings file the payment server reads, by path. Or --profile <name>: a profile in your own state folder.
+          With neither: ./.env if it is the payment server's settings, then your default profile, "test"`;
 
 class Usage extends Error {}
 
@@ -79,32 +80,30 @@ async function soon<T>(promise: Promise<T>, ms: number): Promise<T | undefined> 
 
 /** Run `withanchor status ...`. Returns the exit code. */
 export async function runStatus(args: string[], io: StatusIo): Promise<number> {
-  let envPath: string;
+  let found: FoundSettings;
   let config;
   try {
-    let named: string | undefined;
+    const named: { env?: string; profile?: string } = {};
     for (let i = 0; i < args.length; i++) {
       const arg = args[i]!;
       if (!arg.startsWith('--')) throw new Usage('unexpected argument');
       const equals = arg.indexOf('=');
       const name = equals < 0 ? arg : arg.slice(0, equals);
-      if (name !== '--env') throw new Usage(`unknown option ${name.slice(0, 30)}`);
+      if (name !== '--env' && name !== '--profile') throw new Usage(`unknown option ${name.slice(0, 30)}`);
       const value = equals < 0 ? args[++i] : arg.slice(equals + 1);
       if (value === undefined || value === '') throw new Usage(`${name} needs a value`);
-      named = value;
+      named[name === '--env' ? 'env' : 'profile'] = value;
     }
-    envPath = resolve(io.cwd, named ?? '.env');
-    if (!existsSync(envPath)) throw new Usage(`${envPath} is not there. Run "npx @withanchor/cli init" in this folder first, or name the settings file with --env`);
-    const settings: Record<string, string | undefined> = { ...parseEnv(readFileSync(envPath, 'utf8')) };
-    for (const [name, value] of Object.entries(io.env)) if (value !== undefined) settings[name] = value;
-    config = loadConfig(settings);
+    // Found as every command finds them: the file or profile named, ./.env, then the default profile. The environment wins over the file.
+    found = findSettings(named, io);
+    config = loadConfig(found.settings);
   } catch (error) {
-    if (error instanceof Usage) {
+    if (error instanceof Usage || error instanceof SettingsNotFound) {
       io.err(`status: ${error.message}`);
       io.err(USAGE);
       return 2;
     }
-    if (error instanceof ConfigError) {
+    if (error instanceof ConfigError || error instanceof SettingsRefused) {
       io.err(`status: ${error.message}`);
       return 2;
     }
@@ -118,6 +117,8 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
   const amount = (units: string | bigint) => `${decimalFromUnits(units.toString(), token.decimals)} ${token.label}`;
   const more = (line: string) => io.out(`           ${line}`);
 
+  // Which settings this is the status of: with a project file and profiles, it is not always the one a person has in mind.
+  io.out(`settings   ${found.path}${found.profile === undefined ? '' : ` (the profile "${found.profile}")`}`);
   io.out(`network    ${network.name} (${network.id})${network.realFunds ? ', where FUNDS ARE REAL' : ', a test network'}`);
   if (network.realFunds) {
     const cap = hardCapFor(network, token.label);

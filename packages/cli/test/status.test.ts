@@ -49,7 +49,7 @@ test('status is in the usage, and with no settings file it says to run init', as
   assert.match(CLI_USAGE, /^ {2}status /m);
   const nowhere = await runCli(['status'], { ...w.io, cwd: mkdtempSync(join(tmpdir(), 'cli-empty-')) });
   assert.equal(nowhere, 2);
-  assert.match(w.err.join('\n'), /status: .*\.env is not there\. Run "npx @withanchor\/cli init"/);
+  assert.match(w.err.join('\n'), /status: no settings were found: .*\.env is not there, and .*settings\.env is not there either\. Run "npx @withanchor\/cli init"/);
   assert.equal((await anchor('status', 'extra')).code, 2);
   assert.equal((await anchor('status', '--no-such-option')).code, 2);
 });

@@ -17,9 +17,7 @@
  *   exit 2   the command or the settings could not be used
  *   exit 3   it is not here, and the money moved or may have: do not pay again
  */
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { parseEnv } from 'node:util';
+import { findSettings, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
 import { ConfigError, LedgerLocked, openAnchor, PaymentError, PolicyNotUsable, type Anchor, type AnchorOptions, type PaidResponse } from '@withanchor/fetch';
 import type { Io } from './policy.ts';
 
@@ -32,7 +30,7 @@ export interface FetchIo extends Io {
   reach?: Pick<AnchorOptions, 'fetch' | 'chain' | 'httpTimeoutMs' | 'submitTimeoutMs'>;
 }
 
-const USAGE = `usage: withanchor fetch <url> --max <amount> [--intent <name>] [--env <settings file>]
+const USAGE = `usage: withanchor fetch <url> --max <amount> [--intent <name>] [--env <settings file> | --profile <name>]
 
   --max     the most to pay, in whole tokens, such as 0.01
   --intent  your name for this purchase, such as order-17. Run again with
@@ -42,7 +40,8 @@ const USAGE = `usage: withanchor fetch <url> --max <amount> [--intent <name>] [-
             Without it, the purchase is the URL at its price: run again
             while a payment is open and nothing is sent, after it completed
             and it is bought again
-  --env     the settings file "withanchor init" wrote. Default: .env
+  --env     the settings file the payment server reads, by path. Or --profile <name>: a profile in your own state folder.
+            With neither: ./.env if it is the payment server's settings, then your default profile, "test"
 
 The content goes to standard output when it is text. What was paid goes to
 standard error, with whether it is safe to run again. Exit 0: the content is
@@ -71,8 +70,7 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
   let url: string;
   let max: string;
   let intent: string | undefined;
-  let envPath: string;
-  let envNamed: string | undefined;
+  let named: { env?: string; profile?: string };
   try {
     const positional: string[] = [];
     const options = new Map<string, string>();
@@ -84,7 +82,7 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
       }
       const equals = arg.indexOf('=');
       const name = equals < 0 ? arg : arg.slice(0, equals);
-      if (name !== '--max' && name !== '--intent' && name !== '--env') throw new Usage(`unknown option ${name.slice(0, 30)}`);
+      if (name !== '--max' && name !== '--intent' && name !== '--env' && name !== '--profile') throw new Usage(`unknown option ${name.slice(0, 30)}`);
       const value = equals < 0 ? args[++i] : arg.slice(equals + 1);
       if (value === undefined || value === '') throw new Usage(`${name} needs a value`);
       options.set(name, value);
@@ -95,8 +93,7 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
     url = positional[0]!;
     max = options.get('--max')!;
     intent = options.get('--intent');
-    envNamed = options.get('--env');
-    envPath = resolve(io.cwd, envNamed ?? '.env');
+    named = { env: options.get('--env'), profile: options.get('--profile') };
   } catch (error) {
     if (!(error instanceof Usage)) throw error;
     io.err(`fetch: ${error.message}`);
@@ -104,13 +101,17 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
     return 2;
   }
 
-  if (!existsSync(envPath)) {
-    io.err(`fetch: ${envPath} is not there. Run "npx @withanchor/cli init" in this folder first, or name the settings file with --env`);
+  // The settings, found as every command finds them: the file or profile named, ./.env, then the
+  // default profile. As `node --env-file` would give them: the environment wins over the file.
+  let found: FoundSettings;
+  try {
+    found = findSettings(named, io);
+  } catch (error) {
+    if (!(error instanceof SettingsNotFound) && !(error instanceof SettingsRefused)) throw error;
+    io.err(`fetch: ${error.message}`);
     return 2;
   }
-  // The settings, as `node --env-file` would give them: the environment wins over the file.
-  const settings: Record<string, string | undefined> = { ...parseEnv(readFileSync(envPath, 'utf8')) };
-  for (const [name, value] of Object.entries(io.env)) if (value !== undefined) settings[name] = value;
+  const { settings } = found;
 
   let anchor: Anchor;
   try {
@@ -157,7 +158,7 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
       io.err(`       ${error.askAgainNote}`);
       // The rule asks a person. Said with the settings file this run used, so the command can be run as it stands.
       if (error.approveWith) {
-        io.err(`       a person can approve this one payment at a terminal: ${error.approveWith}${envNamed === undefined ? '' : ` --env ${envNamed}`}`);
+        io.err(`       a person can approve this one payment at a terminal: ${error.approveWith}${named.env !== undefined ? ` --env ${named.env}` : named.profile !== undefined ? ` --profile ${named.profile}` : ''}`);
         io.err('       then run this command again');
       }
       if (error.file) io.err(`       what arrived is kept in ${error.file}`);

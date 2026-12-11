@@ -28,9 +28,9 @@
  *            to ask
  */
 import { createPublicKey, type KeyObject } from 'node:crypto';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
-import { parseEnv } from 'node:util';
+import { findSettings, SettingsNotFound, SettingsRefused } from './settings.ts';
 import {
   DEFAULT_SIGNER_URL,
   fingerprintOf,
@@ -55,23 +55,25 @@ export interface PauseIo extends PolicyIo {
   cwd: string;
 }
 
-const PAUSE_USAGE = `usage: withanchor pause [--env <settings file>] [--dir <signer folder>]
+const PAUSE_USAGE = `usage: withanchor pause [--env <settings file> | --profile <name>] [--dir <signer folder>]
 
 Stops the signer from signing anything, at once: no payment is made on any
 network until "withanchor resume" lifts it. Needs no passphrase.
 
-  --env   the settings file that says where the signer listens. Default: .env
+  --env   the settings file that says where the signer listens, by path. Or --profile <name>: a profile in your own state folder.
+          With neither: ./.env if it is the payment server's settings, then your default profile, "test"
           in this folder if there is one, else the signer's usual address
   --dir   the signer's folder, for when no signer answers: the pause is
           written there, and the next signer started from it starts paused.
           Default: your own state folder`;
 
-const RESUME_USAGE = `usage: withanchor resume [--env <settings file>] [--dir <signer folder>] [--signing-key <sealed file>]
+const RESUME_USAGE = `usage: withanchor resume [--env <settings file> | --profile <name>] [--dir <signer folder>] [--signing-key <sealed file>]
 
 Lifts a pause. It needs a person at a terminal: it asks for the rule
 passphrase, and no option takes one.
 
-  --env          the settings file that says where the signer listens. Default: .env
+  --env          the settings file that says where the signer listens, by path. Or --profile <name>: a profile in your own state folder.
+                 With neither: ./.env if it is the payment server's settings, then your default profile, "test"
   --dir          the signer's folder, for a pause set while no signer ran
   --signing-key  the sealed key rules are signed with. Default: the one in
                  your own state folder`;
@@ -100,12 +102,15 @@ function parse(args: string[], io: PauseIo, allowed: readonly string[]): Options
     if (value === undefined || value === '') throw new Usage(`${name} needs a value`);
     options.set(name, value);
   }
-  // Where the signer listens: the settings file, if there is one, as the payment server reads it.
-  const named = options.get('--env');
-  const envPath = resolve(io.cwd, named ?? '.env');
-  if (named !== undefined && !existsSync(envPath)) throw new Usage(`${envPath} is not there`);
-  const settings: Record<string, string | undefined> = existsSync(envPath) ? { ...parseEnv(readFileSync(envPath, 'utf8')) } : {};
-  for (const [name, value] of Object.entries(io.env)) if (value !== undefined) settings[name] = value;
+  // Where the signer listens: the settings, if there are any, found as the payment server finds them.
+  // With none, the environment and then the signer's usual address: a pause is never held up for want of a file.
+  let settings: Record<string, string | undefined>;
+  try {
+    settings = findSettings({ env: options.get('--env'), profile: options.get('--profile') }, io, { lenient: true })?.settings ?? { ...io.env };
+  } catch (error) {
+    if (error instanceof SettingsNotFound || error instanceof SettingsRefused) throw new Usage(error.message);
+    throw error;
+  }
   let url: string;
   try {
     url = signerOrigin(settings.ANCHOR_SIGNER_URL || DEFAULT_SIGNER_URL);
@@ -133,7 +138,7 @@ function report(error: unknown, io: PauseIo, command: string, usage: string): nu
 /** Run `withanchor pause ...`. Returns the exit code. */
 export async function runPause(args: string[], io: PauseIo): Promise<number> {
   try {
-    const { url, dir } = parse(args, io, ['--env', '--dir']);
+    const { url, dir } = parse(args, io, ['--env', '--profile', '--dir']);
     try {
       const pause = await signerControl({ url }).pause();
       io.out(`paused     since ${shown(pause.at)}`);
@@ -162,7 +167,7 @@ export async function runPause(args: string[], io: PauseIo): Promise<number> {
 /** Run `withanchor resume ...`. Returns the exit code. */
 export async function runResume(args: string[], io: PauseIo): Promise<number> {
   try {
-    const { url, dir, signingKey } = parse(args, io, ['--env', '--dir', '--signing-key']);
+    const { url, dir, signingKey } = parse(args, io, ['--env', '--profile', '--dir', '--signing-key']);
     // Lifting a pause takes a person. Nothing is asked, signed or removed without one.
     if (!io.terminal) {
       io.err('resume: this needs a person at a terminal. The rule passphrase is typed there, and is taken from nowhere else. Nothing was resumed');

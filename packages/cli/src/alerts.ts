@@ -18,9 +18,7 @@
  *   exit 1   no webhook is set to test, or the test alert did not arrive
  *   exit 2   the command or the settings could not be used
  */
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { parseEnv } from 'node:util';
+import { findSettings, SettingsNotFound, SettingsRefused } from './settings.ts';
 import { ConfigError, loadConfig, webhookAlerts } from '@withanchor/mcp';
 import type { Io } from './policy.ts';
 
@@ -29,11 +27,12 @@ export interface AlertsIo extends Io {
   cwd: string;
 }
 
-const USAGE = `usage: withanchor alerts [test] [--env <settings file>]
+const USAGE = `usage: withanchor alerts [test] [--env <settings file> | --profile <name>]
 
   alerts        say where alerts are sent, and what is sent
   alerts test   send one test alert now, and say whether it arrived
-  --env         the settings file "withanchor init" wrote. Default: .env
+  --env         the settings file the payment server reads, by path. Or --profile <name>: a profile in your own state folder.
+                With neither: ./.env if it is the payment server's settings, then your default profile, "test"
 
 To be sent alerts, add a line to the settings file:
   ANCHOR_ALERT_WEBHOOK=https://...
@@ -54,7 +53,7 @@ export async function runAlerts(args: string[], io: AlertsIo): Promise<number> {
   let envPath: string;
   let config;
   try {
-    let named: string | undefined;
+    const named: { env?: string; profile?: string } = {};
     const positional: string[] = [];
     for (let i = 0; i < args.length; i++) {
       const arg = args[i]!;
@@ -64,25 +63,24 @@ export async function runAlerts(args: string[], io: AlertsIo): Promise<number> {
       }
       const equals = arg.indexOf('=');
       const name = equals < 0 ? arg : arg.slice(0, equals);
-      if (name !== '--env') throw new Usage(`unknown option ${name.slice(0, 30)}`);
+      if (name !== '--env' && name !== '--profile') throw new Usage(`unknown option ${name.slice(0, 30)}`);
       const value = equals < 0 ? args[++i] : arg.slice(equals + 1);
       if (value === undefined || value === '') throw new Usage(`${name} needs a value`);
-      named = value;
+      named[name === '--env' ? 'env' : 'profile'] = value;
     }
     if (positional.length > 1 || (positional.length === 1 && positional[0] !== 'test')) throw new Usage('the only thing to ask for is "test"');
     test = positional.length === 1;
-    envPath = resolve(io.cwd, named ?? '.env');
-    if (!existsSync(envPath)) throw new Usage(`${envPath} is not there. Run "npx @withanchor/cli init" in this folder first, or name the settings file with --env`);
-    const settings: Record<string, string | undefined> = { ...parseEnv(readFileSync(envPath, 'utf8')) };
-    for (const [name, value] of Object.entries(io.env)) if (value !== undefined) settings[name] = value;
-    config = loadConfig(settings);
+    // Found as every command finds them: the file or profile named, ./.env, then the default profile. The environment wins over the file.
+    const found = findSettings(named, io);
+    envPath = found.path;
+    config = loadConfig(found.settings);
   } catch (error) {
-    if (error instanceof Usage) {
+    if (error instanceof Usage || error instanceof SettingsNotFound) {
       io.err(`alerts: ${error.message}`);
       io.err(USAGE);
       return 2;
     }
-    if (error instanceof ConfigError) {
+    if (error instanceof ConfigError || error instanceof SettingsRefused) {
       io.err(`alerts: ${error.message}`);
       return 2;
     }
