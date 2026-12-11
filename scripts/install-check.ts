@@ -199,14 +199,22 @@ export async function installCheck(origin: 'tarballs' | 'registry' = 'tarballs')
     await Promise.all(running);
     shop.close();
   }
-  const ledgers = readdirSync(work).filter((file) => file.endsWith('.ledger.jsonl'));
+  // The ledger is with the settings init wrote: in the person's own state folder, not in the folder the commands were run in.
+  const ledgersIn = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? ledgersIn(join(dir, entry.name)) : entry.name.endsWith('.ledger.jsonl') ? [join(dir, entry.name)] : []));
+  const ledgers = ledgersIn(own);
   assert.equal(ledgers.length, 1, 'one ledger');
+  assert.deepEqual(ledgersIn(work).filter((path) => !path.includes(`${sep}node_modules${sep}`)), [], 'no ledger in the folder the commands were run in');
   assert.equal(chain.transfers, 1, 'exactly one transfer');
 
-  // 5. The installed ledger check, as a process.
-  const check = spawnSync(process.execPath, [bin, 'ledger', 'check', ledgers[0]!], { cwd: work, encoding: 'utf8' });
-  assert.equal(check.status, 0, check.stdout + check.stderr);
-  log(`withanchor ledger check ${ledgers[0]}: ${check.stdout.trim().split('\n').at(-1)}`);
+  // 5. The installed ledger check, as a process, from the same folder: with no file named, as the quickstart runs it, and with the file named.
+  for (const args of [[], [ledgers[0]!]]) {
+    const check = spawnSync(process.execPath, [bin, 'ledger', 'check', ...args], { cwd: work, encoding: 'utf8', env: { ...process.env, LOCALAPPDATA: own, XDG_STATE_HOME: own } });
+    assert.equal(check.status, 0, check.stdout + check.stderr);
+    // The settings name the ledger with forward slashes, on every platform.
+    assert.ok(check.stdout.replaceAll('\\', '/').includes(ledgers[0]!.replaceAll('\\', '/')), check.stdout);
+    log(`withanchor ledger check${args.length ? ' <the ledger>' : ''}: ${check.stdout.trim().split('\n').at(-1)}`);
+  }
 
   // Nothing that pays came from this repository's source.
   const source = [...loaded].filter((path) => path.startsWith(join(REPO, 'packages') + sep));
