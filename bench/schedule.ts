@@ -54,14 +54,14 @@ function generator(seed: string): () => number {
 }
 
 /**
- * `count` faults in the order the payments meet them. Every fault comes up
- * as often as every other, give or take one, and the seed decides the order.
- * `from` narrows the faults drawn on; the default is all of them.
+ * `count` of the given kinds, in the order the payments meet them. Every kind
+ * comes up as often as every other, give or take one, and the seed decides
+ * the order.
  */
-export function schedule(seed: string, count: number, from: readonly Fault[] = FAULTS): Fault[] {
+export function spread<Kind>(seed: string, count: number, from: readonly Kind[]): Kind[] {
   if (!Number.isInteger(count) || count < 1) throw new Error(`the number of payments must be a whole number above zero, got ${count}`);
   const random = generator(seed);
-  // Which faults get the odd ones out when the count does not divide evenly is the seed's choice too.
+  // Which kinds get the odd ones out when the count does not divide evenly is the seed's choice too.
   const kinds = [...from];
   const shuffle = <T>(items: T[]) => {
     for (let i = items.length - 1; i > 0; i -= 1) {
@@ -70,7 +70,16 @@ export function schedule(seed: string, count: number, from: readonly Fault[] = F
     }
   };
   shuffle(kinds);
-  const faults = Array.from({ length: count }, (_, index) => kinds[index % kinds.length]!);
-  shuffle(faults);
-  return faults;
+  const met = Array.from({ length: count }, (_, index) => kinds[index % kinds.length]!);
+  shuffle(met);
+  return met;
+}
+
+/**
+ * `count` faults in the order the payments meet them: `spread` over the
+ * benchmark's faults. `from` narrows the faults drawn on; the default is all
+ * of them.
+ */
+export function schedule(seed: string, count: number, from: readonly Fault[] = FAULTS): Fault[] {
+  return spread(seed, count, from);
 }
