@@ -31,7 +31,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, posix, resolve, win32 } from 'node:path';
 import { parseEnv } from 'node:util';
 import { stateDir } from '@withanchor/signer';
-import { networkNamed } from '@withanchor/x402';
+import { networkNamed, type X402Network } from '@withanchor/x402';
 
 /** The profile used when none is named. Only ever a test network. */
 export const DEFAULT_PROFILE = 'test';
@@ -103,14 +103,23 @@ export function profileDir(name: string, env: Record<string, string | undefined>
   return path.join(paymentsDir(env, platform, home), name);
 }
 
-/** Whether these settings name a network with real funds. A name that is no network is not one: the command that loads the settings says so. */
-export function namesRealFunds(settings: Record<string, string | undefined>): string | undefined {
-  const name = settings.ANCHOR_NETWORK || NETWORK_WHEN_UNNAMED;
+/**
+ * The network the payment server pays on with these settings: the one they
+ * name, or the test network when they name none. Undefined for a name that
+ * is not on the list: the command that loads the settings says so.
+ */
+export function networkOf(settings: Record<string, string | undefined>): X402Network | undefined {
   try {
-    return networkNamed(name).realFunds ? name : undefined;
+    return networkNamed(settings.ANCHOR_NETWORK || NETWORK_WHEN_UNNAMED);
   } catch {
     return undefined;
   }
+}
+
+/** Whether these settings name a network with real funds. A name that is no network is not one: the command that loads the settings says so. */
+export function namesRealFunds(settings: Record<string, string | undefined>): string | undefined {
+  const network = networkOf(settings);
+  return network?.realFunds ? network.name : undefined;
 }
 
 const walletKeyIn = (values: Record<string, string>) => WALLET_KEY_NAMES.find((name) => values[name] !== undefined);

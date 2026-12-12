@@ -35,6 +35,14 @@
  * `.anchor/` in the folder the command is run in, as it did before there
  * were profiles.
  *
+ * Who the rule may pay is checked before anybody is asked for anything. A
+ * rule signed for something that is no address pays nobody, and says so
+ * only when a payment is refused. Where the settings found say which network
+ * the payment server pays on, each `--destination` must be an address
+ * there. Where no settings were read, nothing says what an address looks
+ * like, and the engine's destinations are plain text: only what is plainly a
+ * placeholder is refused.
+ *
  * Amounts are whole numbers of the asset's smallest unit, as everywhere else.
  */
 import { createPrivateKey, createPublicKey, generateKeyPairSync, verify, type KeyObject } from 'node:crypto';
@@ -42,7 +50,7 @@ import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, writeFile
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { approvalSeconds, canonical, decimalFromUnits, PolicyNotUsable, readPublicKey, readSignedPolicy, signPolicy, type Policy } from '@withanchor/core';
 import { fingerprintOf, MIN_PASSPHRASE_LENGTH, openRuleKey, readSealed, RULE_KEY_FILE, SealError, sealRuleKey, spaced, stateDir, writeSealed } from '@withanchor/signer';
-import { findSettings, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
+import { findSettings, networkOf, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
 
 export interface Io {
   out: (line: string) => void;
@@ -90,6 +98,10 @@ A rule already at --out is not replaced unless --replace is given, or it has
 expired and you type "replace" when asked. The rule it replaces, and the
 public key if the signing key changes, are kept beside the new ones under a
 dated name.
+Each --destination is checked before anything is asked. Where settings were
+found, it must be an address on the network they name (base-sepolia when
+they name none): 0x and 40 hexadecimal digits. With no settings read, only a
+placeholder such as 0xRECIPIENT or <address> is refused.
 With --approve-above, a payment above that amount is refused until a person
 approves that one payment with "withanchor approve <payment id>". An approval is
 good for 15 minutes unless --approval-lasts says otherwise. Without
@@ -152,6 +164,31 @@ function duration(options: Options, name: string): number {
   const match = /^(\d+)([mhd])$/.exec(value);
   if (!match || Number(match[1]) === 0) throw new Usage(`${name} must be a number of minutes, hours or days such as 30m, 12h or 7d, got ${value}`);
   return Number(match[1]) * DURATION_MS[match[2] as keyof typeof DURATION_MS];
+}
+
+/** An address as every network on the list writes one: 20 bytes in hexadecimal. */
+const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+
+/** What was typed, for a message: in quotes so that a space shows, printable, and cut short. */
+const typed = (value: string) => JSON.stringify((value.length > 80 ? `${value.slice(0, 80)}...` : value).replace(/[^\x20-\x7E]/g, '?'));
+
+/**
+ * Why a rule is not signed for this destination, or undefined. `settings`
+ * is the settings file the command found, when it found one: the network
+ * the payment server pays on with it says what an address is.
+ */
+function destinationProblem(value: string, settings: FoundSettings | undefined): string | undefined {
+  const network = settings === undefined ? undefined : networkOf(settings.settings);
+  if (network !== undefined) {
+    if (ADDRESS.test(value)) return undefined;
+    return `is not an address on ${network.name}, the network of the settings used (${settings!.path}): an address is 0x and 40 hexadecimal digits`;
+  }
+  // No network is known. Another protocol may name who is paid in its own way, so only a placeholder is refused.
+  const text = value.trim();
+  if (text === '') return 'is blank';
+  if (text.startsWith('<') && text.endsWith('>')) return 'is a placeholder for who may be paid, and not an address';
+  if (/^0x/i.test(text) && !/^0x[0-9a-f]+$/i.test(text)) return 'starts as an address does and is not one: after 0x an address has hexadecimal digits only';
+  return undefined;
 }
 
 /** Write a file, making its folder if needed. `wx` fails if the file exists, so a key is never overwritten. */
@@ -294,6 +331,10 @@ async function create(args: string[], io: PolicyIo): Promise<number> {
   const publicKeyPath = one('--public-key', place.publicKey);
   const outPath = one('--out', place.policy);
   if (new Set([signingKeyPath, publicKeyPath, outPath]).size < 3) throw new Usage('the signing key, the public key and the rule must be three different files');
+  for (const destination of options.get('--destination')!) {
+    const problem = destinationProblem(destination, place.settings);
+    if (problem !== undefined) throw new Usage(`--destination ${typed(destination)} ${problem}. Nothing was signed`);
+  }
 
   const agentId = one('--agent', 'agent');
   const id = one('--id', `pol_${agentId}`);

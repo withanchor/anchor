@@ -525,6 +525,107 @@ test('policy create beside a wallet key writes nothing until it is told where th
 });
 
 // ---------------------------------------------------------------------------
+// policy create: who the rule may pay is checked against the network the settings name
+// ---------------------------------------------------------------------------
+
+const ADDRESS = '0x5085249D9cf732f9B54cCd7991A5799Ef86F509e';
+/** `policy create` for these destinations, each given with `--destination`. */
+const createFor = (destinations: string[], ...more: string[]) => [
+  'policy', 'create', '--asset', 'USDC', '--max-per-payment', '10000', '--max-total', '50000',
+  ...destinations.flatMap((destination) => ['--destination', destination]), '--expires-in', '1h', ...more,
+];
+/** A profile whose settings name this network, or none, with whole paths in its own folder. */
+const profileOn = (w: ReturnType<typeof world>, name: string, network: string | undefined) => {
+  const dir = profileDir(name, w.env).replaceAll('\\', '/');
+  return w.profile(name, `${network === undefined ? '' : `ANCHOR_NETWORK=${network}\n`}POLICY_FILE=${dir}/policy.json\nPOLICY_PUBLIC_KEY_FILE=${dir}/public-key.pem\nLEDGER_PATH=${dir}/anchor.ledger.jsonl\n`);
+};
+/** The person is there, and is never asked: a passphrase asked for fails the test. */
+const neverAsked = (w: ReturnType<typeof world>): CliIo => ({ ...w.io, secret: () => assert.fail('a passphrase was asked for by a command that could not be used') });
+
+test('policy create: a destination that is not an address on the network the settings name is refused before anything is asked or signed', async () => {
+  await signing(async (w) => {
+    // The rule that was signed on 2026-12-12: settings for a network with real funds, and a placeholder for who may be paid.
+    profileOn(w, 'real', 'base-mainnet');
+    const dir = profileDir('real', w.env);
+
+    const bad: Array<[destinations: string[], named: string]> = [
+      [['0xRECIPIENT'], '0xRECIPIENT'],
+      [[ADDRESS.slice(0, -1)], ADDRESS.slice(0, -1)], // a digit short
+      [[`${ADDRESS}0`], `${ADDRESS}0`], // a digit long
+      [[`${ADDRESS.slice(0, -1)}g`], `${ADDRESS.slice(0, -1)}g`], // not a hexadecimal digit
+      [[ADDRESS.slice(2)], ADDRESS.slice(2)], // no 0x
+      [[` ${ADDRESS}`], ` ${ADDRESS}`], // a rule is matched letter for letter, and a space is one
+      [['merchant-1'], 'merchant-1'],
+      [['<address>'], '<address>'],
+      // One bad value among good ones refuses the whole rule, and it is the bad one that is named.
+      [[ADDRESS, '0xRECIPIENT', '0x000000000000000000000000000000000000dEaD'], '0xRECIPIENT'],
+    ];
+    for (const [destinations, named] of bad) {
+      w.err.length = 0;
+      assert.equal(await runCli(createFor(destinations, '--profile', 'real'), neverAsked(w)), 2, `${destinations.join(' ')}\n${w.said()}`);
+      const refusal = w.err[0]!;
+      assert.ok(refusal.includes(JSON.stringify(named)), `the bad value is not named: ${refusal}`);
+      assert.match(refusal, /--destination/);
+      assert.match(refusal, /base-mainnet/);
+      assert.match(refusal, /0x and 40 hexadecimal digits/);
+      assert.match(refusal, /Nothing was signed/);
+    }
+    assert.deepEqual(filesUnder(dir), ['settings.env'], 'a rule, a public key or a signing key was written');
+    assert.deepEqual(filesUnder(w.project), []);
+    assert.ok(!existsSync(stateDir(w.env)), 'a signing key was made');
+
+    // The same for a settings file named with --env, for a test network, and for settings that name no network:
+    // the payment server pays on base-sepolia then.
+    const here = w.project.replaceAll('\\', '/');
+    w.projectEnv(`ANCHOR_NETWORK=base-sepolia\nPOLICY_FILE=${here}/served/policy.json\nPOLICY_PUBLIC_KEY_FILE=${here}/served/public-key.pem\n`, 'server.env');
+    w.err.length = 0;
+    assert.equal(await runCli(createFor(['0xRECIPIENT'], '--env', 'server.env'), neverAsked(w)), 2, w.said());
+    assert.match(w.err[0]!, /"0xRECIPIENT".*base-sepolia.*Nothing was signed/);
+    profileOn(w, 'unnamed', undefined);
+    w.err.length = 0;
+    assert.equal(await runCli(createFor(['merchant-1'], '--profile', 'unnamed'), neverAsked(w)), 2, w.said());
+    assert.match(w.err[0]!, /"merchant-1".*base-sepolia.*Nothing was signed/);
+    assert.ok(!existsSync(join(w.project, 'served')) && !ruleIn(profileDir('unnamed', w.env)));
+
+    // An address is still signed for, in either case of its letters, and the rule holds it as it was given.
+    for (const [address, id] of [[ADDRESS, 'pol_mixed'], [ADDRESS.toLowerCase(), 'pol_lower']] as const) {
+      assert.equal(await runCli(createFor([address, '0x000000000000000000000000000000000000dEaD'], '--profile', 'real', '--id', id, '--replace'), w.io), 0, w.said());
+      const written = JSON.parse(readFileSync(join(dir, 'policy.json'), 'utf8')) as { policy: { allowedDestinations: string[] } };
+      assert.deepEqual(written.policy.allowedDestinations, [address, '0x000000000000000000000000000000000000dEaD']);
+    }
+  });
+});
+
+test('policy create with no network known: a plain placeholder is still refused, and any other text is left as it is', async () => {
+  // No settings anywhere, so nothing says what an address looks like: the engine's destinations are plain text.
+  await signing(async (w) => {
+    for (const placeholder of ['0xRECIPIENT', '0x', '0x...', '0xYOUR_ADDRESS_HERE', '<address>', '<0x5085249D9cf732f9B54cCd7991A5799Ef86F509e>', '   ']) {
+      w.err.length = 0;
+      assert.equal(await runCli(createFor([ADDRESS, placeholder]), neverAsked(w)), 2, `${JSON.stringify(placeholder)}\n${w.said()}`);
+      assert.ok(w.err[0]!.includes(JSON.stringify(placeholder)), `the bad value is not named: ${w.err[0]}`);
+      assert.match(w.err[0]!, /--destination/);
+      assert.match(w.err[0]!, /Nothing was signed/);
+    }
+    assert.deepEqual(filesUnder(w.project), [], 'something was written');
+    assert.ok(!existsSync(stateDir(w.env)), 'a signing key was made');
+
+    // Text that is not an address here, and hexadecimal of another length, may be how another protocol names who is paid.
+    const others = ['merchant-1', `0x${'ab'.repeat(32)}`];
+    assert.equal(await runCli(createFor(others), w.io), 0, w.said());
+    const written = JSON.parse(readFileSync(join(w.project, '.anchor', 'policy.json'), 'utf8')) as { policy: { allowedDestinations: string[] } };
+    assert.deepEqual(written.policy.allowedDestinations, others);
+  });
+  // Settings that name a network this version does not list say nothing of its addresses either.
+  await signing(async (w) => {
+    profileOn(w, 'elsewhere', 'not-a-listed-network');
+    assert.equal(await runCli(createFor(['0xRECIPIENT'], '--profile', 'elsewhere'), neverAsked(w)), 2, w.said());
+    assert.match(w.err[0]!, /"0xRECIPIENT".*Nothing was signed/);
+    assert.equal(await runCli(createFor(['merchant-1'], '--profile', 'elsewhere'), w.io), 0, w.said());
+    assert.ok(ruleIn(profileDir('elsewhere', w.env)));
+  });
+});
+
+// ---------------------------------------------------------------------------
 // ledger check: with no file named, the ledger the settings name
 // ---------------------------------------------------------------------------
 
