@@ -38,6 +38,45 @@
       ],
       "ledgerNote": "the command read the chain at the newest block, as it does on a test network, and ended with exit 0. The times are this machine's clock, which ran some seconds behind the chain's",
       "askedAgain": "the same command again printed \"already sent ... Nothing was sent now\" and ended with exit 0; ledger check: clean, nothing needs recovery"
+    },
+    {
+      "network": "eip155:8453",
+      "networkName": "base-mainnet",
+      "realFunds": true,
+      "date": "2026-12-12",
+      "command": "withanchor send 0xA3b74f01364e8456e4a5128707AC76cc16F6393F 0.01 --intent real-send-20261212-1 --label first-real-transfer --wait 600, with --env naming the settings for real funds of docs/mainnet.md (paths only, no key)",
+      "throughSigner": true,
+      "state": "completed",
+      "route": "the send command (no wallet key) and the separate signer for real funds, under a rule signed by the developer that lists the recipient only: 0.01 USDC a payment, 0.05 in total, two hours, within the hard caps. The developer signed the rule, started the signer and gave the go-ahead for this one transfer, with its amount and recipient shown",
+      "facilitator": "https://facilitator.payai.network",
+      "facilitatorNote": "PayAI, the default; no setting named another. The first transfer with no seller seen through PayAI",
+      "from": "0x125DeF1DEA3D1341c72aCD520A28Ff7dfeCF1084",
+      "recipient": "0xA3b74f01364e8456e4a5128707AC76cc16F6393F",
+      "recipientNote": "a wallet of the developer's own",
+      "asset": "USDC",
+      "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "amount": "0.01",
+      "amountUnits": "10000",
+      "transactionHash": "0x693617bf270e93edfbd277cd49110aefd6506dac32607910ce90ff8c73b19f1a",
+      "block": 69350481,
+      "blockTime": "2026-12-12T07:27:51Z",
+      "submittedBy": "0xB2Bd29925CBbCEA7628279c91945Ca5B98bf371B, one of the senders PayAI lists: the wallet paid no network fee and holds no ETH",
+      "transfers": "exactly one USDC transfer in the receipt, of 10000 units from the wallet to the recipient",
+      "balanceChange": "at the finalised block the wallet went from 4790000 to 4780000 units and the recipient from 0 to 10000",
+      "finalisedRead": {
+        "at": "2026-12-12T07:45:24Z",
+        "finalisedBlock": 69351487,
+        "result": "the receipt succeeded, and its block is at or below the finalised block"
+      },
+      "ledger": [
+        { "at": "2026-12-12T07:27:40.831Z", "from": null, "to": "created", "source": "reported" },
+        { "at": "2026-12-12T07:27:40.842Z", "from": "created", "to": "authorized", "source": "reported" },
+        { "at": "2026-12-12T07:27:40.858Z", "from": "authorized", "to": "submitting", "source": "reported" },
+        { "at": "2026-12-12T07:27:42.492Z", "from": "submitting", "to": "submitted", "source": "reported" },
+        { "at": "2026-12-12T07:45:07.112Z", "from": "submitted", "to": "completed", "source": "verified" }
+      ],
+      "ledgerNote": "the first run asked the chain at the finalised block for 600 seconds, which trailed the transfer's block that long, and ended with exit 3 and the payment submitted. Once the finalised block had passed it, the same command with the same --intent sent nothing and recorded the payment completed on the chain's word, exit 0",
+      "askedAgain": "\"already sent ... (REAL FUNDS) ... Nothing was sent now\", exit 0; ledger check: clean, nothing needs recovery"
     }
   ]
 }

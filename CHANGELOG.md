@@ -16,8 +16,9 @@ change behaviour.
   wrote is on record before it ends. A transfer there must have a name,
   `--intent`. The chain is read at the finalised block, minutes behind, so
   the first run usually ends with exit 3 and the second, with the same
-  name, sends nothing and says what the chain shows. No transfer of real
-  funds is on record yet.
+  name, sends nothing and says what the chain shows. The first transfer
+  of real funds, 0.01 USDC on Base through PayAI, is on record in
+  `docs/evidence/transfers.json`.
 - **`withanchor send <address> <amount>` sends tokens to an address, with
   nothing bought.** It runs under the signed rule and through the signer,
   like a purchase: the address must be on the rule's list, the amount within
