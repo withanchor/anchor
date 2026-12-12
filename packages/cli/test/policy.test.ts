@@ -583,6 +583,8 @@ test('policy create: bad input writes nothing and asks nothing', async () => {
     [['--version', '0'], /--version/],
     [['--surprise', 'x'], /unknown option --surprise/],
     [['--passphrase', 'x'], /unknown option --passphrase/],
+    // A placeholder for who may be paid, beside a real address. No settings here name a network.
+    [['--destination', '0xRECIPIENT'], /--destination "0xRECIPIENT".*Nothing was signed/],
   ];
   for (const [extra, message] of cases) {
     const w = workspace();
