@@ -62,9 +62,11 @@ the hard caps, one total across those networks, the ledger of the network
 in the folder for real funds, and reads at the finalised block. A transfer
 there must have a name, `--intent`. The chain's answer comes minutes later,
 so the first run usually ends with exit 3: run it again with the same name,
-and it sends nothing and says what the chain shows. No transfer of real
-funds is on record yet; the wallet, the rule and the settings are those of
+and it sends nothing and says what the chain shows. The wallet, the rule
+and the settings are those of
 [the guide for real funds](https://github.com/withanchor/anchor/blob/main/docs/mainnet.md).
+One transfer of real funds is on record, in
+[the evidence](https://github.com/withanchor/anchor/blob/main/docs/evidence/transfers.json).
 
 `withanchor pause` stops every payment at once, and `withanchor resume`
 lets them go on. See [the signer](/docs/signer/#stopping-every-payment).
