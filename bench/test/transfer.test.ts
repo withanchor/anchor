@@ -166,7 +166,7 @@ class Scene {
     if (intent !== undefined) args.push('--intent', intent);
     if (how.pauseAt !== undefined) args.push('--pause-at', how.pauseAt);
     const env = { EVM_PRIVATE_KEY: this.key, RPC_URL: this.chain.rpc.url, BENCH_CLOCK_AHEAD_S: String(this.chain.ahead), BENCH_HTTP_TIMEOUT_MS: '1500' };
-    const life = await runLife(this, { script: PAYER, args, env });
+    const life = await runLife(this, { script: PAYER, args, env, ledger: { path: this.ledger, network: TESTNET } });
     this.lives.push(life);
     if (life.killed && this.busy) {
       await this.busy;

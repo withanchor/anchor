@@ -299,7 +299,7 @@ function spec(payer: Payer, index: number, life?: number): LifeSpec {
   const stop = pause === undefined ? [] : ['--pause-at', pause];
   return payer === 'naive'
     ? { script: NAIVE, args: ['--url', resource, ...stop], env }
-    : { script: ANCHOR, args: ['--ledger', ledgerPath, '--url', resource, '--pay-to', payTo!, '--amount', AMOUNT, '--intent', keyOf(index), '--budget', budget, ...stop], env };
+    : { script: ANCHOR, args: ['--ledger', ledgerPath, '--url', resource, '--pay-to', payTo!, '--amount', AMOUNT, '--intent', keyOf(index), '--budget', budget, ...stop], env, ledger: { path: ledgerPath, network: TESTNET } };
 }
 
 async function runPayer(payer: Payer): Promise<{ made: Made[]; boundaries: bigint[] }> {
@@ -345,7 +345,7 @@ async function runPayer(payer: Payer): Promise<{ made: Made[]; boundaries: bigin
  */
 async function recoverAnchor(): Promise<void> {
   for (const giveUp = Date.now() + 8 * 60_000; ; ) {
-    const life = await runLife(target, { script: ANCHOR, args: ['--ledger', ledgerPath, '--recover'], env });
+    const life = await runLife(target, { script: ANCHOR, args: ['--ledger', ledgerPath, '--recover'], env, ledger: { path: ledgerPath, network: TESTNET } });
     const said = life.lines.filter((line) => line.startsWith('result ')).at(-1) ?? '';
     console.log(`  ${new Date().toISOString()} ${said}`);
     if (/, 0 still open$/.test(said) || Date.now() > giveUp) break;

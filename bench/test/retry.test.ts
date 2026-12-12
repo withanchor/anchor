@@ -46,6 +46,7 @@ function intent(name: string) {
         script: ANCHOR,
         args: ['--ledger', ledger, '--url', lane.url, '--pay-to', world.payTo, '--amount', PRICE, '--intent', name, '--budget', PRICE, ...(pauseAt && life === 1 ? ['--pause-at', pauseAt] : [])],
         env: { EVM_PRIVATE_KEY: key, RPC_URL: world.rpcUrl, BENCH_CLOCK_AHEAD_S: String(world.chain.ahead) },
+        ledger: { path: ledger, network: TESTNET },
       }));
       return { said: outcome.result, kills: outcome.lives.filter((life) => life.killed).length, transfers: [...lane.transfers] };
     },

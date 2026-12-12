@@ -164,6 +164,7 @@ async function runPayer(payer: Payer, faults: Fault[], options: BenchmarkOptions
           script: ANCHOR,
           args: ['--ledger', ledgerOf(lane), '--url', lane.url, '--pay-to', world.payTo, '--amount', PRICE, '--intent', keyOf(index), '--budget', budget, ...stop],
           env: anchorEnv(),
+          ledger: { path: ledgerOf(lane), network: TESTNET },
         };
   };
 
@@ -217,7 +218,7 @@ async function runPayer(payer: Payer, faults: Fault[], options: BenchmarkOptions
     const used = world.lanes.filter((lane) => existsSync(ledgerOf(lane)));
     const wait = async () => {
       world.chain.skip(3600);
-      await Promise.all(used.map((lane) => runLife(lane, { script: ANCHOR, args: ['--ledger', ledgerOf(lane), '--recover'], env: anchorEnv() })));
+      await Promise.all(used.map((lane) => runLife(lane, { script: ANCHOR, args: ['--ledger', ledgerOf(lane), '--recover'], env: anchorEnv(), ledger: { path: ledgerOf(lane), network: TESTNET } })));
     };
     await wait();
 
