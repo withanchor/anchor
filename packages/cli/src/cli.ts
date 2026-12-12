@@ -6,6 +6,7 @@
  *   withanchor signer [init|start] ...        the separate signer, in a terminal of its own
  *   withanchor quote <url> [--network <name>] what a paid URL costs, and who would be paid; pays nothing
  *   withanchor fetch <url> --max <amount>     get a URL, paying for it under the rule if it asks
+ *   withanchor send <address> <amount>        send tokens to an address on the rule's list
  *   withanchor approve <payment id>           a person's yes to one payment the rule holds back
  *   withanchor status                         the rule, what is spent and left, the signer, the wallet
  *   withanchor alerts [test]                  where alerts are sent; or send one now
@@ -26,12 +27,13 @@ import { runMcp, type McpIo } from './mcp.ts';
 import { runPause, runResume } from './pause.ts';
 import { runPolicy } from './policy.ts';
 import { runQuote } from './quote.ts';
+import { runSend, type SendIo } from './send.ts';
 import { runStatus } from './status.ts';
 import { cliVersion } from './version.ts';
 
 export { cliVersion };
 
-export interface CliIo extends InitIo, FetchIo, ApproveIo, McpIo {
+export interface CliIo extends InitIo, FetchIo, SendIo, ApproveIo, McpIo {
   /**
    * Run the signer with these arguments and resolve with its exit code. The
    * signer holds the wallet key, so the real one is a process of its own.
@@ -50,6 +52,8 @@ export const CLI_USAGE = `usage: withanchor <command> ...
                        what a paid URL costs, and who would be paid. Pays nothing
   fetch <url> --max <amount>
                        get a URL, paying for it under the rule if it asks
+  send <address> <amount>
+                       send tokens to an address on the rule's list. Buys nothing
   approve <payment id> approve one payment that the rule asks a person about
   status               the rule in force, what is spent and left, the signer and the wallet
   alerts [test]        where alerts are sent, and how to be sent them; "test" sends one now
@@ -78,6 +82,7 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
   if (command === 'signer') return io.signer(rest);
   if (command === 'quote') return runQuote(rest, io);
   if (command === 'fetch') return runFetch(rest, io);
+  if (command === 'send') return runSend(rest, io);
   if (command === 'approve') return runApprove(rest, io);
   if (command === 'status') return runStatus(rest, io);
   if (command === 'alerts') return runAlerts(rest, io);

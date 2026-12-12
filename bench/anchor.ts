@@ -24,6 +24,7 @@ import { writeSync } from 'node:fs';
 import { privateKeyToAccount } from 'viem/accounts';
 import { Engine, intentStatus, Ledger, signPolicy, TERMINAL, type Payment } from '@withanchor/core';
 import { chainReaderFor, networkNamed, nonceFor, X402Adapter, type ChainReader } from '@withanchor/x402';
+import { moveClockAhead } from './clock.ts';
 
 const TESTNET = networkNamed('base-sepolia'); // Not a setting.
 const HTTP_TIMEOUT_MS = Number(process.env.BENCH_HTTP_TIMEOUT_MS ?? 5000);
@@ -48,20 +49,8 @@ const pause = (point: string): never => {
   for (;;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
 };
 
-// TEST ONLY. The benchmark stands in for waiting by moving its fake chain's
-// clock on. A payer started after that lives in the same later time, so its
-// own clock is moved on by as much: what it signs is then valid on that
-// chain. Never against a real chain, where it would sign the wrong times.
-const aheadMs = Number(process.env.BENCH_CLOCK_AHEAD_S ?? 0) * 1000;
-if (aheadMs !== 0) {
-  if (!Number.isFinite(aheadMs) || aheadMs < 0) throw new Error('BENCH_CLOCK_AHEAD_S must be a number of seconds, zero or more');
-  if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(process.env.RPC_URL ?? '')) throw new Error("the payer's clock is moved only against the benchmark's fake chain on this machine");
-  const Real = Date;
-  globalThis.Date = new Proxy(Real, {
-    construct: (target, given) => (given.length === 0 ? new target(target.now() + aheadMs) : Reflect.construct(target, given)),
-    get: (target, name, receiver) => (name === 'now' ? () => target.now() + aheadMs : Reflect.get(target, name, receiver)),
-  });
-}
+// TEST ONLY: this payer lives in the fake chain's time (clock.ts).
+moveClockAhead();
 
 const ledger = new Ledger(needed('--ledger'), TESTNET);
 const intentId = option('--intent');

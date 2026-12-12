@@ -48,6 +48,7 @@ import {
 } from '@withanchor/core';
 import { approvalsDir, ConfigError, loadConfig } from '@withanchor/mcp';
 import { fingerprintOf, openRuleKey, readSealed, SealError } from '@withanchor/signer';
+import { isTransferResource } from '@withanchor/x402';
 import { defaultSealedKey, type PolicyIo } from './policy.ts';
 
 export interface ApproveIo extends PolicyIo {
@@ -183,7 +184,11 @@ async function approve(args: string[], io: ApproveIo): Promise<number> {
   io.out(`  under rule   ${plain(policy.id, 60)}, version ${policy.version}, which asks for a person above ${amount(policy.approveAbove)}`);
   io.out(`  refused as   payment ${paymentId}${refusedAt ? `, at ${plain(refusedAt, 40)}` : ''}`);
   io.out(`  good for     ${lasting(seconds)}, until ${expiresAt.toISOString()}, and for one payment`);
-  io.out('The price is the seller\'s, read when the payment was refused. If it has changed when the payment is asked for again, this approval pays nothing.');
+  if (isTransferResource(request.resource)) {
+    io.out('This is a transfer: nothing is bought. The approval is for this amount to this address, recorded as above, and for nothing else.');
+  } else {
+    io.out('The price is the seller\'s, read when the payment was refused. If it has changed when the payment is asked for again, this approval pays nothing.');
+  }
 
   // ---- The key the rule is signed with, opened with its passphrase.
   const signingKeyPath = options.get('--signing-key') ?? defaultSealedKey(io);

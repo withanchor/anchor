@@ -295,6 +295,10 @@ export class FakeFacilitator {
     this.verifyCalls += 1;
     this.lastPayload = payload;
     if (this.mode === 'refuse') return { isValid: false, invalidReason: this.refuseReason, payer: payload.payload.authorization.from };
+    return this.check(payload, requirements);
+  }
+  /** Whether the signature is the payer's own, over this token's domain, for this recipient and amount. Counts nothing. */
+  async check(payload: any, requirements: any) {
     const { signature, authorization } = payload.payload;
     const isValid = await verifyTypedData({
       address: authorization.from,
@@ -386,4 +390,91 @@ export async function startSeller(facilitator: FakeFacilitator, routes: PaidRout
       server.close();
     },
   };
+}
+
+export interface FacilitatorServer {
+  server: Server;
+  /** `http://127.0.0.1:<port>`, with no trailing slash: what a transfer adapter is given as its facilitator. */
+  url: string;
+  /** Every request that reached it, in order, with its body as it was parsed. */
+  requests: Array<{ method: string; path: string; body: any }>;
+  /** Set to answer every `/settle` with this, whatever was asked, and to settle nothing. */
+  answer?: { status: number; body: string; headers?: Record<string, string> };
+  /**
+   * Called as a `/settle` request passes each point: `received`, once it has
+   * been read and checked and before anything is settled; `executed`, once
+   * the facilitator has done whatever its mode does and before it answers.
+   * A test uses it to kill the payer at exactly that point.
+   */
+  at?: (point: 'received' | 'executed') => void | Promise<void>;
+  close(): void;
+}
+
+/**
+ * A facilitator's own HTTP interface on a free local port, for a payer that
+ * talks to a facilitator itself: `POST /settle` with the body the official
+ * client sends (`x402Version`, `paymentPayload`, `paymentRequirements`).
+ * It checks what the reference facilitator checks before it settles: the
+ * scheme, the network, the token's signing domain, the signature, the
+ * recipient and the amount. What it then does is the fake facilitator's
+ * `mode`. No other path is served: a request to one is answered 404 and
+ * remembered.
+ */
+export async function startFacilitator(facilitator: FakeFacilitator): Promise<FacilitatorServer> {
+  const requests: FacilitatorServer['requests'] = [];
+  const json = (res: import('node:http').ServerResponse, status: number, body: unknown) => {
+    res.writeHead(status, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(body));
+  };
+  const server = createServer((req, res) => {
+    let text = '';
+    req.on('data', (chunk) => (text += chunk));
+    req.on('end', () => {
+      void (async () => {
+        let body: any;
+        try {
+          body = text === '' ? undefined : JSON.parse(text);
+        } catch {
+          body = text;
+        }
+        requests.push({ method: req.method ?? '', path: req.url ?? '', body });
+        if (req.method !== 'POST' || req.url !== '/settle') return json(res, 404, { title: 'Not Found', status: 404 });
+        if (handle.answer) {
+          res.writeHead(handle.answer.status, { 'content-type': 'application/json', ...handle.answer.headers });
+          return res.end(handle.answer.body);
+        }
+        const payload = body?.paymentPayload;
+        const requirements = body?.paymentRequirements;
+        const refused = (errorReason: string, status = 400) =>
+          json(res, status, { success: false, errorReason, transaction: '', network: requirements?.network ?? NETWORK, payer: payload?.payload?.authorization?.from });
+        if (body?.x402Version !== 2 || payload?.x402Version !== 2 || !payload?.payload?.authorization || !requirements) return refused('invalid_payload');
+        if (payload.accepted?.scheme !== 'exact' || requirements.scheme !== 'exact') return refused('unsupported_scheme');
+        if (payload.accepted?.network !== requirements.network || requirements.network !== NETWORK) return refused('invalid_network');
+        if (!requirements.extra?.name || !requirements.extra?.version) return refused('missing_eip712_domain');
+        if (!(await facilitator.check(payload, requirements)).isValid) return refused('invalid_exact_evm_payload_signature');
+        await handle.at?.('received');
+        if (facilitator.mode === 'refuse') {
+          // As PayAI answered on 2026-12-12: HTTP 200, no success, no transaction, and its own reason.
+          facilitator.settleCalls += 1;
+          facilitator.lastPayload = payload;
+          await handle.at?.('executed');
+          return refused(facilitator.refuseReason, 200);
+        }
+        const answer = await facilitator.settle(payload);
+        await handle.at?.('executed');
+        json(res, 200, answer);
+      })().catch(() => res.destroy());
+    });
+  }).listen(0);
+  await new Promise((resolve) => server.once('listening', resolve));
+  const handle: FacilitatorServer = {
+    server,
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    requests,
+    close: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+  return handle;
 }

@@ -6,6 +6,30 @@ change behaviour.
 
 ## Unreleased
 
+- **`withanchor send <address> <amount>` sends tokens to an address, with
+  nothing bought.** It runs under the signed rule and through the signer,
+  like a purchase: the address must be on the rule's list, the amount within
+  its limits, and above the rule's `approveAbove` a person approves first.
+  `--label <text>` records what it is for (`transfer:<text>`; without it,
+  `transfer`), and `--intent <name>` names it, so that one name is one
+  transfer however often the command is run. It asks the chain before it
+  ends: exit 0 is sent and confirmed, 1 is not sent, 3 is "the money moved
+  or may have, do not send again". `--json` prints one line for a program.
+  Test networks only, for now. The payment server has no tool for it: an
+  agent cannot send a transfer.
+- **A transfer adapter, `TransferAdapter`, in `@withanchor/x402`.** It signs
+  the same EIP-3009 authorisation a purchase does, with the same nonce,
+  expiry and recovery (`Eip3009Adapter`, which both adapters now extend), and
+  hands it once to a facilitator's `/settle`, with no seller. It follows no
+  redirect, asks no second facilitator, and treats whatever the facilitator
+  says as a report: only the chain makes a transfer `completed` or `failed`.
+- **One setting for the facilitator, `ANCHOR_FACILITATOR_URL`.** Left out,
+  it is PayAI (`https://facilitator.payai.network`). There is no automatic
+  fallback. It must be `https`, with no user name, password or query; plain
+  `http` is taken only for a facilitator on the same machine.
+- **`approve` knows a transfer.** It says that nothing is bought, where it
+  used to speak of a seller's price.
+
 - **`init` writes your settings once, for every folder.** With no option,
   `withanchor init` writes the payment server's settings to the profile
   `test` in your own state folder (`payments/test/settings.env`), with the
