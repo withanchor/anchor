@@ -6,6 +6,18 @@ change behaviour.
 
 ## Unreleased
 
+- **`send` where funds are real.** `withanchor send` now sends on a network
+  with real funds, with the guards the payment server has there and taken
+  from the same code: the ledger is the network's own, in the folder for
+  real funds, and is not a setting; every registered ledger must be there
+  and as long as recorded; the hard caps count one total across those
+  networks, under one lock; the endpoint must be the right chain and
+  readable at the finalised block before anything is signed; and what a run
+  wrote is on record before it ends. A transfer there must have a name,
+  `--intent`. The chain is read at the finalised block, minutes behind, so
+  the first run usually ends with exit 3 and the second, with the same
+  name, sends nothing and says what the chain shows. No transfer of real
+  funds is on record yet.
 - **`withanchor send <address> <amount>` sends tokens to an address, with
   nothing bought.** It runs under the signed rule and through the signer,
   like a purchase: the address must be on the rule's list, the amount within
@@ -15,8 +27,7 @@ change behaviour.
   transfer however often the command is run. It asks the chain before it
   ends: exit 0 is sent and confirmed, 1 is not sent, 3 is "the money moved
   or may have, do not send again". `--json` prints one line for a program.
-  Test networks only, for now. The payment server has no tool for it: an
-  agent cannot send a transfer.
+  The payment server has no tool for it: an agent cannot send a transfer.
 - **A transfer adapter, `TransferAdapter`, in `@withanchor/x402`.** It signs
   the same EIP-3009 authorisation a purchase does, with the same nonce,
   expiry and recovery (`Eip3009Adapter`, which both adapters now extend), and
