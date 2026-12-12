@@ -13,6 +13,7 @@
  * same folder lets one server at a time take it. See `sharedTotal`.
  */
 import { closeSync, openSync, readFileSync, unlinkSync, writeSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { Ledger, type Payment } from '@withanchor/core';
 import { NETWORKS, type X402Network } from '@withanchor/x402';
@@ -73,11 +74,16 @@ interface LockHolder {
   started?: string;
   /** When it took the lock. */
   taken?: string;
+  /** The machine it ran on. */
+  host?: string;
+  /** Its operating system. */
+  platform?: string;
 }
 
 const time = (value: unknown): string | undefined => (typeof value === 'string' && value.length <= 40 && !Number.isNaN(Date.parse(value)) ? value : undefined);
 /** A process id that can be asked about: a whole number above zero. Zero and below mean a group of processes to the system. */
 const processId = (value: unknown): number | undefined => (typeof value === 'number' && Number.isInteger(value) && value > 0 && value < 2 ** 31 ? value : undefined);
+const name = (value: unknown): string | undefined => (typeof value === 'string' && value.length > 0 && value.length <= 255 && !/[^\x20-\x7e]/.test(value) ? value : undefined);
 
 /** Read who took a lock. Only ever reads: the file is not this server's to change. */
 function holderOf(path: string): LockHolder {
@@ -93,8 +99,8 @@ function holderOf(path: string): LockHolder {
   try {
     const said: unknown = JSON.parse(text);
     if (typeof said !== 'object' || said === null || Array.isArray(said)) return {};
-    const { pid, started, taken } = said as Record<string, unknown>;
-    return { pid: processId(pid), started: time(started), taken: time(taken) };
+    const { pid, started, taken, host, platform } = said as Record<string, unknown>;
+    return { pid: processId(pid), started: time(started), taken: time(taken), host: name(host), platform: name(platform) };
   } catch {
     return {};
   }
@@ -122,11 +128,14 @@ function isRunning(pid: number): boolean | undefined {
  */
 function leftover(path: string): string {
   const holder = holderOf(path);
+  const otherMachine = holder.host !== undefined && holder.host !== hostname();
+  const otherSystem = holder.platform !== undefined && holder.platform !== process.platform;
   const who =
     holder.pid === undefined
       ? 'The file does not say which process took it.'
-      : `It was taken${holder.taken ? ` at ${holder.taken}` : ''} by process ${holder.pid}${holder.started ? `, which started at ${holder.started}` : ''}.`;
-  const running = holder.pid === undefined ? undefined : isRunning(holder.pid);
+      : `It was taken${holder.taken ? ` at ${holder.taken}` : ''} by process ${holder.pid}${holder.started ? `, which started at ${holder.started}` : ''}${otherMachine ? `, on another machine (${holder.host})` : otherSystem ? `, on another operating system (${holder.platform})` : ''}.`;
+  // A process id from another machine or system names a process there. Asking this one about it would answer for a stranger.
+  const running = holder.pid === undefined || otherMachine || otherSystem ? undefined : isRunning(holder.pid);
   const state =
     running === false
       ? ' That process is not running: a payment server stopped while it was counting and left the lock behind.'
@@ -179,7 +188,7 @@ function holdingLock<T>(home: string, waitMs: number, section: () => T): T {
   }
   try {
     try {
-      writeSync(fd, `${JSON.stringify({ pid: process.pid, started: PROCESS_STARTED, taken: new Date().toISOString() })}\n`);
+      writeSync(fd, `${JSON.stringify({ pid: process.pid, started: PROCESS_STARTED, taken: new Date().toISOString(), host: hostname(), platform: process.platform })}\n`);
     } catch {
       // Who holds it is for a person reading the file. Holding it does not depend on that.
     }

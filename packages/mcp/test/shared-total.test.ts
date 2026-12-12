@@ -19,7 +19,7 @@ import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
@@ -202,11 +202,14 @@ function refusal(home: string): string {
 test('the lock says which process took it, when that process started, and when it took it', () => {
   const home = tmp('lock-');
   const before = Date.now();
-  let said: { pid?: unknown; started?: unknown; taken?: unknown } = {};
+  let said: { pid?: unknown; started?: unknown; taken?: unknown; host?: unknown; platform?: unknown } = {};
   sharedTotal(ARBITRUM, home).exclusive!(() => {
     said = JSON.parse(readFileSync(join(home, TOTAL_LOCK), 'utf8'));
   });
   assert.equal(said.pid, process.pid);
+  // Which machine and system, without which the id says nothing.
+  assert.equal(said.host, hostname());
+  assert.equal(said.platform, process.platform);
   // When this process started, to the second: not when the lock was taken.
   const started = Date.parse(String(said.started));
   const really = Date.now() - process.uptime() * 1000;
@@ -267,6 +270,31 @@ test('a lock whose process is running says so, and does not say it was left behi
   } finally {
     other.kill();
   }
+});
+
+test('a lock taken on another machine or operating system: its process id says nothing here, and the refusal does not judge it', () => {
+  // This process's own id is certainly running here. Named by a lock from elsewhere, it is someone else's process.
+  const other = process.platform === 'win32' ? 'linux' : 'win32';
+  for (const [why, from] of [
+    ['another machine', { host: `${hostname()}-elsewhere`, platform: process.platform }],
+    ['another operating system', { host: hostname(), platform: other }],
+  ] as const) {
+    for (const pid of [process.pid, endedProcess()]) {
+      const home = tmp('lock-');
+      const lock = join(home, TOTAL_LOCK);
+      const left = `${JSON.stringify({ pid, started: '2026-12-01T10:00:00.000Z', taken: '2026-12-01T10:05:00.000Z', ...from })}\n`;
+      writeFileSync(lock, left);
+      const message = refusal(home);
+      assert.ok(message.includes(`process ${pid}`), why);
+      assert.doesNotMatch(message, /That process is not running|A process with that id is running/, `${why}, process ${pid}`);
+      assert.match(message, /remove the file yourself/);
+      assert.equal(readFileSync(lock, 'utf8'), left);
+    }
+  }
+  // Taken on another machine, and the message says which.
+  const home = tmp('lock-');
+  writeFileSync(join(home, TOTAL_LOCK), `${JSON.stringify({ pid: process.pid, host: 'another-machine', platform: process.platform })}\n`);
+  assert.match(refusal(home), /on another machine \(another-machine\)/);
 });
 
 test('a lock that does not say who took it is still named, and still left alone', () => {
