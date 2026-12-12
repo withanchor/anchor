@@ -12,8 +12,15 @@
  *                    The supervisor kills it. The payer never ends itself:
  *                    every death in the benchmark is a kill from outside.
  *   result <words>   its last word on the payment, before it exits by itself.
+ *
+ * One thing more is done between lives: a payer that is killed leaves its
+ * ledger's lock behind, and the supervisor, which saw it end, removes that
+ * lock before the next life (see `clearLeftLock`).
  */
 import { spawn, type ChildProcess } from 'node:child_process';
+import { readFileSync, unlinkSync } from 'node:fs';
+import { hostname } from 'node:os';
+import { LOCK_SUFFIX, type Network } from '@withanchor/core';
 
 /** Whatever a payer runs against. It is told which process the payer is, so that a fault can kill it. */
 export interface Target {
@@ -26,6 +33,8 @@ export interface LifeSpec {
   args: string[];
   /** Added to this process's environment for the payer. */
   env?: Record<string, string>;
+  /** The ledger the payer writes, and the network it opens it on. Its lock is removed once the payer is gone (`clearLeftLock`). */
+  ledger?: { path: string; network: Network };
 }
 
 export interface Life {
@@ -61,6 +70,75 @@ function onLines(stream: NodeJS.ReadableStream, handle: (line: string) => void):
   });
 }
 
+/** What a lock file says, if it is one. */
+function lockIn(text: string): { pid?: unknown; host?: unknown; platform?: unknown } | undefined {
+  try {
+    const said: unknown = JSON.parse(text);
+    return typeof said === 'object' && said !== null && !Array.isArray(said) ? said : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The networks the ledger file at `path` says it belongs to. Empty when it is not there or says none. */
+function boundIn(path: string): string[] {
+  let text: string;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch {
+    return [];
+  }
+  const ids: string[] = [];
+  for (const line of text.split('\n')) {
+    if (!line.includes('"ledger"')) continue;
+    try {
+      const id = (JSON.parse(line) as { ledger?: { network?: unknown } }).ledger?.network;
+      if (typeof id === 'string') ids.push(id);
+    } catch {
+      // A torn last line: the payer was killed while writing it.
+    }
+  }
+  return ids;
+}
+
+/**
+ * Remove the lock that the payer process `pid`, now gone, left on its ledger
+ * at `path`, which it opened on `network`. True when it was removed.
+ *
+ * The ledger takes such a lock over by itself when the system says no process
+ * has the id the lock names. But an id is given out again once its process
+ * has ended, and on Windows that is soon: often to the next payer, started a
+ * moment later. The ledger then sees the id running and refuses, which is
+ * right for it, since it cannot tell a new holder of the id from a live
+ * writer. The supervisor can: it started that process, saw it end, and runs
+ * nothing else on this ledger in the meantime. So it removes the lock, as the
+ * ledger's refusal asks a person to do. The ledger's own rule is not changed.
+ *
+ * Only a lock that names `pid` on this machine and this system is removed;
+ * anything else is left for the next life to judge. Where funds are real, or
+ * the file belongs to a network other than `network`, nothing is removed.
+ * Call it only once the process has ended: its `close` has been seen.
+ */
+export function clearLeftLock(path: string, network: Network, pid: number): boolean {
+  if (network.realFunds) return false;
+  if (boundIn(path).some((id) => id !== network.id)) return false;
+  const lockPath = path + LOCK_SUFFIX;
+  let text: string;
+  try {
+    text = readFileSync(lockPath, 'utf8');
+  } catch {
+    return false;
+  }
+  const holder = lockIn(text);
+  if (holder?.pid !== pid || holder.host !== hostname() || holder.platform !== process.platform) return false;
+  try {
+    unlinkSync(lockPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** One life of a payer process on a lane: from its start to its exit or its kill. */
 export function runLife(lane: Target, spec: LifeSpec): Promise<Life> {
   // The payer gets this process's environment and what the spec adds. A wallet
@@ -89,6 +167,8 @@ export function runLife(lane: Target, spec: LifeSpec): Promise<Life> {
     child.on('close', (code, signal) => {
       clearTimeout(limit);
       if (lane.payer === child) lane.payer = undefined;
+      // The process has ended. A lock it left is removed now, before anything can start the next life.
+      if (spec.ledger !== undefined && child.pid !== undefined) clearLeftLock(spec.ledger.path, spec.ledger.network, child.pid);
       if (stuck) return reject(new Error(`a payer did not finish within ${LIFE_LIMIT_MS} ms: ${spec.script}`));
       life.killed = signal !== null;
       if (!life.killed && code !== 0) {
