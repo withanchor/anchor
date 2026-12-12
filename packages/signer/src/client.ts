@@ -20,11 +20,13 @@
 import type { SignedPolicy } from '@withanchor/core';
 import type { TypedDataSigner } from '@withanchor/x402';
 import { DEFAULT_SIGNER_PORT, SIGNER_HOST } from './http.ts';
+import type { Pause, SignedResume } from './pause.ts';
 import type { SignerInfo } from './signer.ts';
 
 export { fingerprintOf, spaced } from './fingerprint.ts';
 export { DEFAULT_SIGNER_PORT, SIGNER_HOST } from './http.ts';
 export type { SignerInfo } from './signer.ts';
+export type { Pause, SignedResume } from './pause.ts';
 
 type Hex = `0x${string}`;
 
@@ -75,18 +77,16 @@ export function signerOrigin(url: string): string {
   return target.origin;
 }
 
-export function remoteSigner(options: RemoteSignerOptions): RemoteSigner {
-  const origin = signerOrigin(options.url ?? DEFAULT_SIGNER_URL);
-  const timeoutMs = options.timeoutMs ?? 5000;
-  const doFetch = options.fetch ?? fetch;
-  let known: Hex | undefined;
+type Call = (path: string, init: RequestInit) => Promise<{ status: number; body: Record<string, unknown> }>;
 
-  async function call(path: string, init: RequestInit): Promise<{ status: number; body: Record<string, unknown> }> {
+/** How every request to the signer is made: to its one address, with a time to give up, and an answer that is an object or nothing. */
+function caller(origin: string, timeoutMs: number, doFetch: typeof fetch, signal?: AbortSignal): Call {
+  return async (path, init) => {
     let response: Response;
     let body: unknown;
     try {
       const waiting = AbortSignal.timeout(timeoutMs);
-      response = await doFetch(origin + path, { ...init, redirect: 'error', signal: options.signal ? AbortSignal.any([waiting, options.signal]) : waiting });
+      response = await doFetch(origin + path, { ...init, redirect: 'error', signal: signal ? AbortSignal.any([waiting, signal]) : waiting });
       body = await response.json();
     } catch (error) {
       const name = (error as Error).name;
@@ -95,7 +95,75 @@ export function remoteSigner(options: RemoteSignerOptions): RemoteSigner {
     }
     if (typeof body !== 'object' || body === null) throw new SignerUnreachable(`the signer at ${origin} does not answer as a signer does`);
     return { status: response.status, body: body as Record<string, unknown> };
+  };
+}
+
+/** A pause as a signer states it, or undefined if what it states is not one. */
+function pauseIn(value: unknown): Pause | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { id, at } = value as Record<string, unknown>;
+  return typeof id === 'string' && id.length <= 100 && typeof at === 'string' && at.length <= 40 ? { id, at } : undefined;
+}
+
+/** What `/v1/info` answered, checked. Throws `SignerUnreachable` for anything that is not a signer's answer. */
+async function infoFrom(call: Call, origin: string): Promise<SignerInfo> {
+  const { status, body } = await call('/v1/info', { method: 'GET' });
+  const { address, networks, ruleKey, realFunds } = body;
+  if (
+    status !== 200 ||
+    typeof address !== 'string' ||
+    !/^0x[0-9a-fA-F]{40}$/.test(address) ||
+    !Array.isArray(networks) ||
+    !networks.every((id) => typeof id === 'string') ||
+    typeof ruleKey !== 'string' ||
+    typeof realFunds !== 'boolean'
+  ) {
+    throw new SignerUnreachable(`the signer at ${origin} does not answer as a signer does`);
   }
+  // Anything stated under `paused` is a pause: one that cannot be read is still not a signer that signs.
+  const paused = body.paused === undefined ? undefined : (pauseIn(body.paused) ?? { id: '', at: '' });
+  return { address: address as Hex, networks: networks as string[], ruleKey, realFunds, ...(paused ? { paused } : {}) };
+}
+
+export interface SignerControl {
+  /** Ask the signer what it is, and whether it is paused. Throws `SignerUnreachable` if it is not there. */
+  info(): Promise<SignerInfo>;
+  /** Stop it signing. Answers with the pause in force. Throws `SignerUnreachable` if it is not there. */
+  pause(): Promise<Pause>;
+  /** Hand it the statement that lifts a pause. Throws `SignerRefused` with its reason if it does not take it. */
+  resume(signed: SignedResume): Promise<void>;
+}
+
+/**
+ * The signer's switch, for a command a person runs: ask what it is, pause
+ * it, and hand it a signed statement that lifts a pause. Nothing here signs
+ * a payment, and nothing here can make that statement.
+ */
+export function signerControl(options: { url?: string; timeoutMs?: number; fetch?: typeof fetch } = {}): SignerControl {
+  const origin = signerOrigin(options.url ?? DEFAULT_SIGNER_URL);
+  const call = caller(origin, options.timeoutMs ?? 5000, options.fetch ?? fetch);
+  const json = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  return {
+    info: () => infoFrom(call, origin),
+    async pause() {
+      const { status, body } = await call('/v1/pause', json({}));
+      const pause = status === 200 ? pauseIn(body.paused) : undefined;
+      // A signer from before there was a pause answers that there is nothing here.
+      if (!pause) throw new SignerUnreachable(`the signer at ${origin} did not pause${status === 404 ? ': it is an older signer, with no pause. Stop it with Ctrl-C in its terminal' : ''}`);
+      return pause;
+    },
+    async resume(signed) {
+      const { status, body } = await call('/v1/resume', json(signed));
+      if (status !== 200) throw new SignerRefused(typeof body.refused === 'string' ? body.refused.slice(0, 300) : `HTTP ${status}`);
+    },
+  };
+}
+
+export function remoteSigner(options: RemoteSignerOptions): RemoteSigner {
+  const origin = signerOrigin(options.url ?? DEFAULT_SIGNER_URL);
+  const timeoutMs = options.timeoutMs ?? 5000;
+  const call = caller(origin, timeoutMs, options.fetch ?? fetch, options.signal);
+  let known: Hex | undefined;
 
   return {
     get address(): Hex {
@@ -104,21 +172,9 @@ export function remoteSigner(options: RemoteSignerOptions): RemoteSigner {
     },
 
     async info(): Promise<SignerInfo> {
-      const { status, body } = await call('/v1/info', { method: 'GET' });
-      const { address, networks, ruleKey, realFunds } = body;
-      if (
-        status !== 200 ||
-        typeof address !== 'string' ||
-        !/^0x[0-9a-fA-F]{40}$/.test(address) ||
-        !Array.isArray(networks) ||
-        !networks.every((id) => typeof id === 'string') ||
-        typeof ruleKey !== 'string' ||
-        typeof realFunds !== 'boolean'
-      ) {
-        throw new SignerUnreachable(`the signer at ${origin} does not answer as a signer does`);
-      }
-      known = address as Hex;
-      return { address: known, networks: networks as string[], ruleKey, realFunds };
+      const info = await infoFrom(call, origin);
+      known = info.address;
+      return info;
     },
 
     async signTypedData(args, along): Promise<Hex> {

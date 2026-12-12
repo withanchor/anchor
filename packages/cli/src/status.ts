@@ -1,0 +1,235 @@
+/**
+ * `withanchor status`: how things stand, on one screen.
+ *
+ *   withanchor status
+ *
+ * It answers what a person asks before and after letting something pay:
+ * which rule is in force and until when, how much of its total is spent and
+ * how much is left, whether any payment is still open or waiting for them,
+ * whether the signer is there and whether it is paused, what the wallet
+ * holds, and whether anybody is told when something happens.
+ *
+ * It only reads. The ledger is not opened for writing, nothing is signed,
+ * sent, recovered or repaired, and the signer is asked what it is and
+ * nothing else. So it is safe to run beside a payment server that is
+ * running, and what it shows of an open payment is what the ledger last
+ * recorded, not what the chain would say now.
+ *
+ * A part that cannot be read says so in its own line and the rest is still
+ * shown: a signer that is not running is a fact worth showing, not a reason
+ * to show nothing.
+ *
+ *   exit 0   shown
+ *   exit 2   the command or the settings could not be used
+ */
+import { existsSync } from 'node:fs';
+import { isAbsolute, resolve } from 'node:path';
+import { findSettings, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
+import { approvalSeconds, COUNTS_AS_SPENT, decimalFromUnits, hardCapFor, Ledger, NEEDS_RECOVERY, readPublicKey, readSignedPolicy, verifyPolicy, type Payment, type SignedPolicy } from '@withanchor/core';
+import { ConfigError, loadConfig, webhookAlerts } from '@withanchor/mcp';
+import { fingerprintOf, signerControl, type SignerInfo } from '@withanchor/signer';
+import { chainReaderFor, type ChainReader } from '@withanchor/x402';
+import type { Io } from './policy.ts';
+
+export interface StatusIo extends Io {
+  env: Record<string, string | undefined>;
+  cwd: string;
+  /** For tests: how the chain is read. Left out, the network's RPC endpoint. The same field `fetch` reads. */
+  reach?: { chain?: ChainReader };
+}
+
+const USAGE = `usage: withanchor status [--env <settings file> | --profile <name>]
+
+Shows the rule in force, what is spent and left under it, payments that are
+open or waiting for your approval, the signer and whether it is paused, what
+the wallet holds, and where alerts go. Reads only: nothing is paid, signed
+or changed.
+
+  --env   the settings file the payment server reads, by path. Or --profile <name>: a profile in your own state folder.
+          With neither: ./.env if it is the payment server's settings, then your default profile, "test"`;
+
+class Usage extends Error {}
+
+/** Text from a file or from another program, as it may be shown at a terminal. */
+const plain = (text: string, longest = 200): string => text.slice(0, longest).replace(/[^\x20-\x7e]/g, '?') + (text.length > longest ? '...' : '');
+
+/** How long from now, in the largest unit that fits. */
+function lasting(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return 'less than a minute';
+  if (minutes < 120) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours} h`;
+  return `${Math.floor(hours / 24)} days`;
+}
+
+/** The promise's answer, or undefined once `ms` have passed or it failed. */
+async function soon<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: NodeJS.Timeout;
+  const late = new Promise<undefined>((done) => {
+    timer = setTimeout(() => done(undefined), ms);
+  });
+  try {
+    return await Promise.race([promise, late]);
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer!);
+  }
+}
+
+/** Run `withanchor status ...`. Returns the exit code. */
+export async function runStatus(args: string[], io: StatusIo): Promise<number> {
+  let found: FoundSettings;
+  let config;
+  try {
+    const named: { env?: string; profile?: string } = {};
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i]!;
+      if (!arg.startsWith('--')) throw new Usage('unexpected argument');
+      const equals = arg.indexOf('=');
+      const name = equals < 0 ? arg : arg.slice(0, equals);
+      if (name !== '--env' && name !== '--profile') throw new Usage(`unknown option ${name.slice(0, 30)}`);
+      const value = equals < 0 ? args[++i] : arg.slice(equals + 1);
+      if (value === undefined || value === '') throw new Usage(`${name} needs a value`);
+      named[name === '--env' ? 'env' : 'profile'] = value;
+    }
+    // Found as every command finds them: the file or profile named, ./.env, then the default profile. The environment wins over the file.
+    found = findSettings(named, io);
+    config = loadConfig(found.settings);
+  } catch (error) {
+    if (error instanceof Usage || error instanceof SettingsNotFound) {
+      io.err(`status: ${error.message}`);
+      io.err(USAGE);
+      return 2;
+    }
+    if (error instanceof ConfigError || error instanceof SettingsRefused) {
+      io.err(`status: ${error.message}`);
+      return 2;
+    }
+    throw error;
+  }
+
+  const { network } = config;
+  const { token } = network;
+  const now = io.now?.() ?? new Date();
+  const here = (path: string) => (isAbsolute(path) ? path : resolve(io.cwd, path));
+  const amount = (units: string | bigint) => `${decimalFromUnits(units.toString(), token.decimals)} ${token.label}`;
+  const more = (line: string) => io.out(`           ${line}`);
+
+  // Which settings this is the status of: with a project file and profiles, it is not always the one a person has in mind.
+  io.out(`settings   ${found.path}${found.profile === undefined ? '' : ` (the profile "${found.profile}")`}`);
+  io.out(`network    ${network.name} (${network.id})${network.realFunds ? ', where FUNDS ARE REAL' : ', a test network'}`);
+  if (network.realFunds) {
+    const cap = hardCapFor(network, token.label);
+    if (cap) more(`hard caps: ${amount(cap.maxPerPayment)} a payment, ${amount(cap.maxTotal)} in total across every network with real funds. No rule raises them`);
+  }
+
+  // ---- The rule, as the payment server would load it.
+  let signed: SignedPolicy | undefined;
+  let ruleKey: string | undefined;
+  try {
+    const publicKey = readPublicKey(here(config.publicKeyFile));
+    ruleKey = fingerprintOf(publicKey);
+    signed = readSignedPolicy(here(config.policyFile));
+    const { policy } = signed;
+    const usable = verifyPolicy(signed, publicKey, now, 0);
+    io.out(`rule       ${plain(policy.id, 60)}, version ${policy.version}${usable.allowed ? '' : `. IT CANNOT BE USED: ${plain(usable.reason)}`}`);
+    more(`up to ${amount(policy.maxPerPayment)} a payment, ${amount(policy.maxTotal)} in total, to ${policy.allowedDestinations.map((to) => plain(to, 60)).join(', ')}`);
+    if (policy.approveAbove !== undefined) more(`above ${amount(policy.approveAbove)} it asks for your approval, which is good for ${lasting(approvalSeconds(policy) * 1000)}`);
+    const expires = Date.parse(policy.expiresAt);
+    if (!Number.isNaN(expires)) more(expires > now.getTime() ? `until ${plain(policy.expiresAt, 40)}, ${lasting(expires - now.getTime())} from now` : `it expired at ${plain(policy.expiresAt, 40)}. Sign another with: npx @withanchor/cli policy create`);
+    if (!usable.allowed) signed = usable.reason.includes('expired') || usable.reason.includes('not valid yet') ? signed : undefined;
+  } catch (error) {
+    signed = undefined;
+    io.out(`rule       none that can be read (${plain((error as Error).message)})`);
+    more('Sign one with: npx @withanchor/cli policy create   (run "npx @withanchor/cli policy" for its options)');
+  }
+
+  // ---- The ledger, read without opening it for writing.
+  const ledgerPath = here(config.ledgerPath);
+  let payments: Payment[] | undefined;
+  if (!existsSync(ledgerPath)) {
+    payments = [];
+  } else {
+    try {
+      payments = Ledger.read(ledgerPath, network);
+    } catch (error) {
+      io.out(`payments   the ledger ${ledgerPath} cannot be read (${plain((error as Error).message)})`);
+      more(`Check it with: npx @withanchor/cli ledger check ${ledgerPath}`);
+    }
+  }
+  if (payments !== undefined) {
+    if (signed) {
+      const { policy } = signed;
+      let spent = 0n;
+      for (const payment of payments) if (payment.policyId === policy.id && COUNTS_AS_SPENT.has(payment.state)) spent += BigInt(payment.request.amount);
+      const total = BigInt(policy.maxTotal);
+      const left = total > spent ? total - spent : 0n;
+      io.out(`spent      ${amount(spent)} of ${amount(total)} under this rule; ${amount(left)} left${left === 0n ? '. Nothing more is paid under it' : ''}`);
+      more('A payment whose money may have moved counts as spent until the chain says it did not.');
+    }
+
+    const counts = new Map<string, number>();
+    for (const payment of payments) counts.set(payment.state, (counts.get(payment.state) ?? 0) + 1);
+    const said: Record<string, string> = { completed: 'paid', submitted: 'paid and being confirmed', rejected: 'refused', failed: 'failed', unknown: 'unknown', submitting: 'interrupted', authorized: 'allowed and not sent', created: 'recorded only' };
+    const byState = [...counts].map(([state, count]) => `${count} ${said[state] ?? state}`).join(', ');
+    io.out(payments.length === 0 ? `payments   none yet in ${ledgerPath}` : `payments   ${payments.length} in ${ledgerPath}: ${byState}`);
+
+    const open = payments.filter((payment) => NEEDS_RECOVERY.has(payment.state));
+    for (const payment of open.slice(-5)) {
+      more(`OPEN: ${payment.id}, ${amount(payment.request.amount)} to ${plain(payment.request.destination, 60)}, ${payment.state} since ${plain(payment.history.at(-1)?.at ?? '', 40)}`);
+    }
+    if (open.length > 0) more(`${open.length === 1 ? 'Its money' : 'Their money'} may have moved. Do not pay for ${open.length === 1 ? 'it' : 'them'} again: the payment server asks the chain and records what happened.`);
+
+    // Refused for want of an approval, not long ago, and not paid since.
+    if (signed?.policy.approveAbove !== undefined) {
+      const window = approvalSeconds(signed.policy) * 1000 + 24 * 3_600_000;
+      const waiting = payments.filter((payment, at) => {
+        if (payment.state !== 'rejected') return false;
+        const last = payment.history.at(-1);
+        if (!last?.note?.includes("person's approval") || now.getTime() - Date.parse(last.at) > window) return false;
+        const same = (other: Payment) => other.request.resource === payment.request.resource && other.request.amount === payment.request.amount && other.request.destination === payment.request.destination;
+        return !payments!.slice(at + 1).some(same);
+      });
+      for (const payment of waiting.slice(-5)) {
+        more(`WAITING FOR YOU: ${amount(payment.request.amount)} to ${plain(payment.request.destination, 60)}${payment.request.resource ? ` for ${plain(payment.request.resource, 120)}` : ''}`);
+        more(`  approve it at a terminal with: npx @withanchor/cli approve ${payment.id}`);
+      }
+    }
+  }
+
+  // ---- The signer: asked what it is, and nothing else.
+  let info: SignerInfo | undefined;
+  try {
+    info = await signerControl({ url: config.signerUrl, timeoutMs: 3000 }).info();
+  } catch {
+    info = undefined;
+  }
+  if (!info) {
+    io.out(`signer     does not answer at ${config.signerUrl}. Nothing can be paid until a person starts it: npx @withanchor/cli signer`);
+  } else {
+    io.out(`signer     at ${config.signerUrl}, signs as ${info.address}${info.realFunds ? ' (a wallet for REAL FUNDS)' : ' (a test wallet)'}`);
+    if (info.paused) more(`PAUSED since ${plain(info.paused.at, 40) || 'a time it did not state'}: it signs nothing. Lift it with: npx @withanchor/cli resume`);
+    if (ruleKey !== undefined && info.ruleKey !== ruleKey) more('IT OBEYS ANOTHER RULE KEY than the one this project\'s rule is signed with, and would refuse this rule.');
+    if (info.realFunds !== network.realFunds) more(`It holds a wallet for ${info.realFunds ? 'real funds' : 'test networks'}, and ${network.name} is ${network.realFunds ? 'a network with real funds' : 'a test network'}: it signs nothing here.`);
+    else if (!info.networks.includes(network.id)) more(`It does not sign on ${network.name}.`);
+  }
+
+  // ---- What the wallet holds, asked of the chain now. The wallet is the signer's, or the one that last paid.
+  let lastPayer: unknown;
+  for (const payment of payments ?? []) if (typeof payment.providerContext?.payer === 'string') lastPayer = payment.providerContext.payer;
+  const wallet = info?.address ?? (typeof lastPayer === 'string' && /^0x[0-9a-fA-F]{40}$/.test(lastPayer) ? (lastPayer as `0x${string}`) : undefined);
+  if (!wallet) {
+    io.out('wallet     not known: no signer answers, and no payment in the ledger names one');
+  } else {
+    const chain = io.reach?.chain ?? chainReaderFor(network, config.rpcUrl);
+    const held = chain.balanceOf ? await soon(chain.balanceOf(token.address, wallet), 5000) : undefined;
+    io.out(held === undefined ? `wallet     ${wallet}: what it holds could not be read from the chain just now` : `wallet     ${wallet} holds ${amount(held)} on ${network.name}`);
+    if (held === 0n && !network.realFunds) more('Test USDC is handed out at https://faucet.circle.com (choose Base Sepolia).');
+  }
+
+  // ---- Alerts.
+  io.out(config.alertWebhook === undefined ? 'alerts     none. To be told of refusals, failures and spending: npx @withanchor/cli alerts' : `alerts     sent to the webhook at ${webhookAlerts({ url: config.alertWebhook, network }).destination}`);
+  return 0;
+}

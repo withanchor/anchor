@@ -99,8 +99,10 @@ is copied or synced, and are out of reach of anything confined to the project
 folder. They are not out of reach of a shell that runs as the same user;
 section 7 says what that means.
 
-The signed rule stays in the project (`.anchor/policy.json`): it is public,
-and the server needs it. The public key file stays too, for `policy show` and
+The signed rule is kept with the payment server's settings: in the same
+per-user state folder for a profile (`payments/<profile>/policy.json`), or in
+the project (`.anchor/policy.json`) when the project has a settings file of
+its own. It is public, and the server needs it. The public key file stays too, for `policy show` and
 for the engine's own early check. Neither is read by the signer.
 
 Two passphrases, on purpose. A running signer cannot sign a rule, and

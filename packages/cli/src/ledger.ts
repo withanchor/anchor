@@ -1,5 +1,9 @@
 /**
- * `ledger check <file>`.
+ * `ledger check [<file>]`.
+ *
+ * With no file named, the ledger the payment server's settings name, the
+ * settings being found as every command finds them (settings.ts): so the
+ * check is the same command from any folder.
  *
  * Reads a ledger file and says what state it is in: whether every line can
  * be read, whether every event is one the ledger would have written, whether
@@ -12,14 +16,27 @@
  * A writer caught part-way through a line shows up as an unfinished last
  * line: run it again.
  */
+import { isAbsolute, resolve } from 'node:path';
 import { checkLedger, type LedgerCheck } from '@withanchor/core';
+import { ConfigError, loadConfig } from '@withanchor/mcp';
 import type { Io } from './policy.ts';
+import { findSettings, SettingsNotFound, SettingsRefused } from './settings.ts';
+
+/** What the command needs to find the settings when no file is named. Without these, a file must be. */
+export interface LedgerIo extends Io {
+  cwd?: string;
+  env?: Record<string, string | undefined>;
+}
 
 const USAGE = `usage:
-  ledger check <file> [--network <id>]
+  ledger check [<file>] [--network <id>]
+  ledger check [--env <settings file> | --profile <name>]
 
-Reads the ledger and changes nothing. With --network, the ledger must be bound
-to that network (for Base Sepolia: eip155:84532).
+Reads the ledger and changes nothing. With no file, the ledger the payment
+server's settings name: the settings file named with --env, the profile named
+with --profile, ./.env if it is the server's settings, then your default
+profile, "test". With --network, the ledger must be bound to that network
+(for Base Sepolia: eip155:84532).
 
 Exit code: 0  clean: every line reads, every event is legal, the last line is
               finished, and no payment is waiting for recovery
@@ -30,23 +47,45 @@ Exit code: 0  clean: every line reads, every event is legal, the last line is
 /** Bad input from whoever ran the command. */
 class Usage extends Error {}
 
-function parse(args: string[]): { file: string; network?: string } {
+function parse(args: string[]): { file?: string; network?: string; env?: string; profile?: string } {
   const files: string[] = [];
   let network: string | undefined;
+  const named: { env?: string; profile?: string } = {};
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i]!;
     if (arg === '--network' || arg.startsWith('--network=')) {
       const value = arg === '--network' ? args[++i] : arg.slice('--network='.length);
       if (value === undefined || value === '') throw new Usage('--network needs a value');
       network = value;
+    } else if (arg === '--env' || arg === '--profile' || arg.startsWith('--env=') || arg.startsWith('--profile=')) {
+      const equals = arg.indexOf('=');
+      const name = equals < 0 ? arg : arg.slice(0, equals);
+      const value = equals < 0 ? args[++i] : arg.slice(equals + 1);
+      if (value === undefined || value === '') throw new Usage(`${name} needs a value`);
+      named[name === '--env' ? 'env' : 'profile'] = value;
     } else if (arg.startsWith('--')) {
       throw new Usage(`unknown option ${arg}`);
     } else {
       files.push(arg);
     }
   }
-  if (files.length !== 1) throw new Usage(files.length === 0 ? 'missing the ledger file' : 'one ledger file at a time');
-  return { file: files[0]!, network };
+  if (files.length > 1) throw new Usage('one ledger file at a time');
+  if (files.length === 1 && (named.env !== undefined || named.profile !== undefined)) throw new Usage('name the ledger file, or the settings that name it, not both');
+  return { ...(files.length === 1 ? { file: files[0]! } : {}), network, ...named };
+}
+
+/** The ledger the settings name, and the network they bind it to. */
+function ledgerOf(named: { env?: string; profile?: string }, io: LedgerIo): { file: string; network: string } {
+  if (io.cwd === undefined || io.env === undefined) throw new Usage('missing the ledger file');
+  try {
+    const found = findSettings(named, { cwd: io.cwd, env: io.env });
+    const config = loadConfig(found.settings);
+    // The server reads a path that is not whole from the folder its settings are in. So does this.
+    return { file: isAbsolute(config.ledgerPath) ? config.ledgerPath : resolve(found.folder, config.ledgerPath), network: config.network.id };
+  } catch (error) {
+    if (error instanceof SettingsNotFound || error instanceof SettingsRefused || error instanceof ConfigError) throw new Usage(error.message);
+    throw error;
+  }
 }
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -76,12 +115,14 @@ function report(check: LedgerCheck, io: Io): number {
 }
 
 /** Run `ledger check ...`. Returns the exit code; what each one means is in the usage text. */
-export function runLedger(args: string[], io: Io): number {
+export function runLedger(args: string[], io: LedgerIo): number {
   try {
     const [command, ...rest] = args;
     if (command !== 'check') throw new Usage(command ? `unknown command ${command}` : 'missing command');
-    const { file, network } = parse(rest);
-    return report(checkLedger(file, { network }), io);
+    const parsed = parse(rest);
+    if (parsed.file !== undefined) return report(checkLedger(parsed.file, { network: parsed.network }), io);
+    const settled = ledgerOf(parsed, io);
+    return report(checkLedger(settled.file, { network: parsed.network ?? settled.network }), io);
   } catch (error) {
     if (error instanceof Usage) {
       io.err(`ledger: ${error.message}`);

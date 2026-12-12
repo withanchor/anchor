@@ -406,5 +406,6 @@ test('find: with discovery down, quote and pay work as before', async () => {
   assert.equal(ledger.all().length, 1, 'one payment, and nothing else, on record');
 
   unavailable(await hanging);
-  assert.equal(new Ledger(ledgerPath).all()[0].state, 'completed', 'the outage left the ledger as the payment wrote it');
+  // Read, not opened for writing: the ledger above is still this file's one writer.
+  assert.equal(new Ledger(ledgerPath, undefined, 'read').all()[0].state, 'completed', 'the outage left the ledger as the payment wrote it');
 });

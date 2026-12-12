@@ -135,6 +135,28 @@ attempts](https://withanchor.dev/docs/attempts/).
 The server writes its log to standard error. It never holds a key, and no
 answer or log line contains one.
 
+## Two sessions on one ledger
+
+A ledger has one writer at a time. The payment server holds a lock file
+beside it, `<ledger>.lock`, from the moment it starts until it stops. Most
+clients start a server for each session, so a second session with the same
+settings finds the ledger held.
+
+The second server starts all the same. It answers `quote` and `read`,
+including `read` for what the first one paid for. `pay` answers `not_paid`,
+with `ask_again: "safe"` and a reason that says another payment server has
+the ledger; nothing is signed or recorded. At the first `pay` after the other
+server has stopped, the second becomes the writer: it reads the whole ledger,
+so a purchase the first one made is not made again, and then pays as usual.
+
+If a server stops without closing its ledger (the process was killed, the
+machine lost power), the lock file stays. On a test network the next writer
+takes it over when it can see that the process that held it is gone. On a
+network with real funds it never does: the server's log says who held the
+lock and since when, and a person checks that nothing else is writing the
+ledger and removes the file. `pay` tells the agent only that a person is
+needed.
+
 ## What is tested
 
 `packages/mcp/test/generic-client.test.ts` starts the server from the JSON

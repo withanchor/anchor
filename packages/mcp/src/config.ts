@@ -19,6 +19,12 @@
  *                           A larger one is handed back as a file, with a preview.
  *   MAX_RESPONSE_BYTES      the most of a paid response read and kept at all
  *                           (default 10485760). Reading stops there.
+ *   ANCHOR_ALERT_WEBHOOK    optional. A webhook that is sent a message when a
+ *                           payment is refused, needs a person, fails or is left
+ *                           unknown, and when spending under the rule passes
+ *                           50%, 80% and 100% of its total. An https URL. See
+ *                           alerts.ts. Its value is never logged: with most
+ *                           services the URL is the secret.
  *
  * No key is among these, on purpose.
  *
@@ -52,6 +58,7 @@ import { basename, join, posix, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { networkNamed, UnknownNetwork, UntestedNetwork, usableNetwork, type X402Network } from '@withanchor/x402';
 import { DEFAULT_SIGNER_URL, signerOrigin } from '@withanchor/signer/client';
+import { alertWebhookProblem } from './alerts.ts';
 import { ledgerNameFor, OLD_MAINNET_LEDGER, realFundsLedgers } from './ledgers.ts';
 import { DEFAULT_CEILING_BYTES, DEFAULT_INLINE_BYTES } from './responses.ts';
 
@@ -100,6 +107,8 @@ export interface ServerConfig {
   maxResponseBytes: number;
   /** Where paid responses are written. */
   responsesDir: string;
+  /** Where alerts are sent, when the developer named a webhook. Never logged or shown whole. */
+  alertWebhook?: string;
 }
 
 /** The server was configured wrongly. The message is safe to print: it never quotes a value that could be a key. */
@@ -179,6 +188,11 @@ export function loadConfig(env: Env, home: string = HOME): ServerConfig {
     }
   }
 
+  // The value is never quoted: it may hold a token.
+  const alertWebhook = env.ANCHOR_ALERT_WEBHOOK || undefined;
+  const unusable = alertWebhook === undefined ? undefined : alertWebhookProblem(alertWebhook);
+  if (unusable !== undefined) throw new ConfigError(`ANCHOR_ALERT_WEBHOOK cannot be used: ${unusable}`);
+
   const required = (name: string): string => {
     const value = env[name];
     if (!value) throw new ConfigError(`${name} is not set`);
@@ -195,5 +209,6 @@ export function loadConfig(env: Env, home: string = HOME): ServerConfig {
     maxContentBytes: wholeNumber(env, 'MAX_CONTENT_BYTES', DEFAULT_INLINE_BYTES, 1, 1024 * 1024),
     maxResponseBytes: wholeNumber(env, 'MAX_RESPONSE_BYTES', DEFAULT_CEILING_BYTES, 1, 1024 * 1024 * 1024),
     responsesDir: network.realFunds ? join(home, RESPONSES_FOLDER) : RESPONSES_FOLDER,
+    ...(alertWebhook === undefined ? {} : { alertWebhook }),
   };
 }

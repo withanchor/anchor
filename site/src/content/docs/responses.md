@@ -5,8 +5,9 @@ description: "Where the content a payment bought is kept, and what pay says abou
 
 **What was paid for is kept.** The whole paid response is written to disk as
 it arrives, before `pay` answers, at `.anchor/responses/<payment
-reference>.<ext>`: under the folder the server was started in on the test
-network, beside the ledgers where funds are real. The name is the payment's
+reference>.<ext>`: beside the settings on a test network (in your state
+folder for a profile, in the project for a project's own settings file),
+beside the ledgers where funds are real. The name is the payment's
 reference and an extension from a fixed list by content type (`.bin` for
 anything not on it). No header the seller sends reaches the name, and a file
 is never written over. The folder is git-ignored.

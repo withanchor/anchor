@@ -12,6 +12,9 @@
  * endpoint may refuse every log search while it answers everything else;
  * the Base mainnet one did on 2026-12-06.
  *
+ * It also reads a wallet's token balance (`balanceOf(address)`), which is
+ * asked before a payment is signed and decides nothing afterwards.
+ *
  * Which block it reads is the network's setting. On a test network it is
  * the `latest` block. On a network with real funds it is the `finalized`
  * block and nothing newer: a recent block can still be reorganised, and a
@@ -31,6 +34,16 @@ const EIP3009_ABI = [
       { name: 'nonce', type: 'bytes32' },
     ],
     outputs: [{ name: '', type: 'bool' }],
+  },
+] as const;
+
+const BALANCE_OF_ABI = [
+  {
+    type: 'function',
+    name: 'balanceOf',
+    stateMutability: 'view',
+    inputs: [{ name: 'owner', type: 'address' }],
+    outputs: [{ name: '', type: 'uint256' }],
   },
 ] as const;
 
@@ -197,6 +210,14 @@ export function rpcChainReader(rpcUrl: string, options: RpcChainReaderOptions = 
         if ((await timeOf(to)) > toTime) return undefined; // searched past the end of the range
       }
       return undefined;
+    },
+    // Always at the latest block, whatever this reader reads outcomes at. The
+    // question is "what can this wallet pay with now", asked before anything
+    // is signed, and it decides no outcome: at a finalised block a wallet
+    // funded a minute ago would still look empty for a quarter of an hour.
+    balanceOf: async (token, owner) => {
+      await rightChain();
+      return client.readContract({ address: token, abi: BALANCE_OF_ABI, functionName: 'balanceOf', args: [owner], blockTag: 'latest' });
     },
     authorizationUseIn: async (token, authorizer, nonce, transaction) => {
       await rightChain();

@@ -29,8 +29,9 @@ in place of `withanchor` runs the same command.
 
    `init` makes a test wallet and a key for signing rules, each sealed under a
    passphrase you type, and keeps them in your own state folder, outside this
-   one. It writes the payment server's settings to `.env` here (paths, no key)
-   and adds ignore lines to `.gitignore`. It prints the wallet's address: put
+   one. It writes the payment server's settings there too (paths, no key), as
+   the profile `test`, so every command finds them from any folder. In a git
+   project it adds ignore lines to `.gitignore`. It prints the wallet's address: put
    test USDC on it at https://faucet.circle.com, network Base Sepolia. The
    wallet needs no ETH. [What `init` makes](/docs/init/) has the details.
 
@@ -61,19 +62,19 @@ in place of `withanchor` runs the same command.
    nothing. If the address it shows is not the one in your rule, the seller has
    changed: sign a rule for the address it shows. `fetch` prints the page it
    paid for. Standard error says what was paid, to whom, and where the whole
-   response is kept, under `.anchor/responses/`.
+   response is kept: beside the ledger, in your state folder.
 
 5. **Check the record.**
 
    ```bash
-   withanchor ledger check anchor.ledger.jsonl
+   withanchor ledger check
    ```
 
 </Steps>
 
 ## Have an agent pay instead
 
-Add the payment server to your agent tool, from this folder:
+Add the payment server to your agent tool, from any folder:
 `withanchor mcp install claude-code --print` shows what it would change, and
 without `--print` it makes the change. Put your tool's id in place of
 `claude-code`: [Agents](/docs/agents/) lists them. An agent can also set

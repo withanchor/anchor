@@ -6,6 +6,73 @@ change behaviour.
 
 ## Unreleased
 
+- **`init` writes your settings once, for every folder.** With no option,
+  `withanchor init` writes the payment server's settings to the profile
+  `test` in your own state folder (`payments/test/settings.env`), with the
+  rule, its public key and the ledger named beside them. Nothing is written
+  in the folder it is run in, except the ignore lines when that folder is a
+  git project. `init --profile <name>` makes a profile of another name.
+  `init --env <file>` writes the project files it always wrote, unchanged.
+- **`policy create` writes the rule where the settings say.** It finds the
+  settings as every command does, and takes `--env` and `--profile`. A
+  folder that already has `.anchor/`, or no settings anywhere, keeps the
+  rule in `.anchor/` as before. Beside a `./.env` that holds a wallet key
+  it asks to be told where the rule goes.
+- **`ledger check` with no file** checks the ledger the settings name.
+- **`policy show` with no file** shows the rule the settings name, and checks
+  its signature against the public key beside it.
+- **SKILL.md works from any folder.** The person runs `init`, `policy create`
+  and `signer` wherever they like; the agent adds the payment server from
+  the folder it works in. The page, the README and the docs say where the
+  settings, the rule and the ledger now are.
+- **Settings are found the same way by every command, and from any
+  folder.** `mcp`, `mcp install`, `status`, `alerts`, `pause`, `resume`,
+  `approve` and `fetch` look for the payment server's settings in this
+  order: the file named with `--env`; the profile named with the new
+  `--profile <name>`; `./.env`, if it has `POLICY_FILE`; then the default
+  profile, `payments/test/settings.env` in your own state folder. A `./.env`
+  that is not the server's settings is passed over. One that holds a wallet
+  key stops the search, as before. `mcp install --print` says which file it
+  found and why, and `status` names the file it read.
+- **Profiles.** A profile is a folder under `payments/` in your own state
+  folder, with settings, a rule and a ledger of its own. `test` is the
+  default and is refused if it names a network with real funds. No other
+  profile is used unless it is named.
+- **`mcp install` asks before real funds.** For settings that name a
+  network with real funds, it writes the entry only after a person at the
+  terminal types the network's name. With nobody at a terminal it writes
+  nothing; `--print` still shows the entry.
+- **One writer per ledger.** A ledger opened for writing holds a lock file
+  beside it, `<ledger>.lock`, until it is closed, and a second writer is
+  refused with `LedgerLocked`, which says which process has it. Reading
+  takes no lock. A second payment server on the same ledger still starts:
+  it answers `quote` and `read`, `pay` answers `not_paid` until the first
+  has stopped, and then it takes the ledger over. `withanchor fetch` and
+  `openAnchor` refuse with the message. A lock left behind by a writer that
+  was killed is taken over on a test network when that process is certainly
+  gone, and never where funds are real: there a person removes it. `init`
+  adds `*.ledger.jsonl.lock*` to the ignore lines. `@withanchor/core`
+  exports `LedgerLocked`, `LOCK_SUFFIX` and `LockHolder`.
+- **A balance check before signing.** The x402 adapter reads the wallet's
+  token balance before anything is signed. A wallet that holds less than the
+  price is refused there, with what it holds and what was asked: the payment
+  ends `failed`, nothing was signed and no money moved. A balance that
+  cannot be read in time changes nothing. `ChainReader` has an optional
+  `balanceOf`, and `X402Options` an optional `balanceTimeoutMs`.
+- **`withanchor status`.** The rule in force, what is spent and left under
+  it, payments that are open or waiting for approval, the signer and whether
+  it is paused, what the wallet holds, and where alerts go. Reads only.
+- **`withanchor pause` and `withanchor resume`.** A paused signer signs
+  nothing, so no payment is made. Pausing needs no passphrase; resuming asks
+  for the rule passphrase at a terminal. The signer has `POST /v1/pause` and
+  `POST /v1/resume`, `/v1/info` says when it is paused, and a signer that is
+  restarted starts paused. The pause file is not sealed: deleting it lets
+  the next start be an unpaused one.
+- **Alerts.** With `ANCHOR_ALERT_WEBHOOK` set, the payment server and
+  `@withanchor/fetch` post a message to that webhook when a payment is
+  refused, waits for approval, fails or is left unknown, and when spending
+  passes 50%, 80% and 100% of the rule's total. Never in the path of a
+  payment. `withanchor alerts test` sends one.
 - The payment server's refusal to start beside a wallet key now names the
   signer command a person installed, `npx @withanchor/cli signer`, and not a
   script of this repository.

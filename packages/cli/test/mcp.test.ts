@@ -41,7 +41,8 @@ function world(options: { terminal?: boolean; answer?: string; platform?: string
       asked.push(question);
       return options.answer ?? '';
     },
-    env: { HOME: home, USERPROFILE: home, APPDATA: join(home, 'AppData', 'Roaming') },
+    // The person's own state folder is a made-up one too: settings are looked for there when the project has none.
+    env: { HOME: home, USERPROFILE: home, APPDATA: join(home, 'AppData', 'Roaming'), LOCALAPPDATA: join(home, 'AppData', 'Local'), XDG_STATE_HOME: join(home, '.local', 'state') },
     cwd: project,
     platform: options.platform ?? process.platform,
     signer: async () => assert.fail('the signer is not started'),
@@ -260,9 +261,16 @@ test('no entry is written for settings that hold a wallet key, or for a file tha
   assert.doesNotMatch(said, /abab/);
 
   const other = world();
+  // A project's own .env is passed over, and with no settings anywhere else there are none.
   writeFileSync(other.envFile, 'SOMETHING=else\n');
-  assert.equal(await run(['mcp', 'install', 'cursor'], other.io), 1);
+  assert.equal(await run(['mcp', 'install', 'cursor'], other.io), 2);
+  assert.match(other.err.join('\n'), /no settings were found/);
   assert.match(other.err.join('\n'), /no POLICY_FILE/);
+  assert.equal(existsSync(expectedFile('cursor', other)), false);
+  // Named outright, a file that is not the settings is refused as it always was.
+  assert.equal(await run(['mcp', 'install', 'cursor', '--env', '.env'], other.io), 1);
+  assert.match(other.err.join('\n'), /does not look like the payment server's settings/);
+  assert.equal(existsSync(expectedFile('cursor', other)), false);
 
   const none = world();
   assert.equal(await run(['mcp', 'install', 'cursor', '--env', 'missing.env'], none.io), 2);

@@ -54,6 +54,7 @@ import {
   readApprovals,
   RESPONSES_FOLDER,
   signerLink,
+  webhookAlerts,
   type PayAnswer,
 } from '@withanchor/mcp';
 import { chainReaderFor, fetchOnNewConnection, type ChainReader } from '@withanchor/x402';
@@ -232,8 +233,13 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
   // Beside the ledger, wherever this process was started.
   const responsesDir = join(dirname(resolve(config.ledgerPath)), RESPONSES_FOLDER);
 
+  // A ledger has one writer. If a payment server or another script has this
+  // one open, this throws `LedgerLocked`, which says who has it; nothing is
+  // asked of any seller and nothing is paid.
   const ledger = new Ledger(config.ledgerPath, network);
   const closing = new AbortController();
+  // The same alerts the payment server sends, when the settings name a webhook (ANCHOR_ALERT_WEBHOOK).
+  const alerts = config.alertWebhook === undefined ? undefined : webhookAlerts({ url: config.alertWebhook, network, log });
   let service: PaymentService;
   try {
     const { signedPolicy, publicKey } = loadPolicyForStart({ policyPath: config.policyFile, publicKeyPath: config.publicKeyFile, ledger });
@@ -256,6 +262,7 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
       responsesDir,
       // What a person approved at a terminal, in the folder beside the rule. Read before each payment.
       approvals: () => readApprovals(approvalsDir(config.policyFile)),
+      ...(alerts ? { alerts } : {}),
       fetch: doFetch,
       httpTimeoutMs,
       ...(options.submitTimeoutMs ? { submitTimeoutMs: options.submitTimeoutMs } : {}),
@@ -368,6 +375,8 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
       service.stop();
       // One more look at the chain for whatever is still open, and for the pass a payment started.
       await service.recover();
+      // An alert on its way is let arrive, or give up, before the process is let go.
+      await alerts?.flush();
       closing.abort();
       ledger.close();
     },
@@ -380,4 +389,4 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
 }
 
 export { ConfigError } from '@withanchor/mcp';
-export { PolicyNotUsable } from '@withanchor/core';
+export { LedgerLocked, PolicyNotUsable } from '@withanchor/core';

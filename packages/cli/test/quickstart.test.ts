@@ -44,7 +44,7 @@ import { parseEnv } from 'node:util';
 import { decimalFromUnits, Ledger } from '@withanchor/core';
 import { KEYSTORE_FILE, stateDir } from '@withanchor/signer';
 import { networkNamed } from '@withanchor/x402';
-import { FAUCET_URL, INIT_LEDGER, runCli } from '../src/index.ts';
+import { FAUCET_URL, INIT_LEDGER, profileDir, runCli } from '../src/index.ts';
 import { makeWorld, RULE_PASSPHRASE, WALLET_PASSPHRASE, type World } from './world.ts';
 
 const REPO = join(import.meta.dirname, '..', '..', '..');
@@ -134,24 +134,29 @@ async function runAll(w: World, lines: string[], allowed: (args: string[]) => vo
 }
 
 function leftBehind(w: World) {
-  for (const file of ['.env', '.gitignore', join('.anchor', 'policy.json'), join('.anchor', 'public-key.pem'), INIT_LEDGER]) {
-    assert.ok(existsSync(join(w.project, file)), `${file} is in the project`);
+  // The settings, the rule, its public key, the ledger and the paid response: in the person's own state folder, as the profile "test".
+  const profile = profileDir('test', w.io.env);
+  for (const file of ['settings.env', 'policy.json', 'public-key.pem', INIT_LEDGER]) {
+    assert.ok(existsSync(join(profile, file)), `${file} is in the profile`);
   }
-  assert.equal(readdirSync(join(w.project, '.anchor', 'responses')).length, 1, 'the paid response was kept');
+  assert.equal(readdirSync(join(profile, '.anchor', 'responses')).length, 1, 'the paid response was kept');
+  // Nothing in the folder the commands were run in: it is not a git project, so not even ignore lines.
+  assert.deepEqual(readdirSync(w.project), [], 'the folder the commands were run in is as it was');
   // The wallet is outside the project, in the state folder.
   assert.ok(existsSync(join(stateDir(w.io.env), KEYSTORE_FILE)));
   assert.ok(!stateDir(w.io.env).startsWith(w.project));
+  assert.ok(!profile.startsWith(w.project));
 
   const all = w.said.join('\n');
   assert.ok(!all.includes(RULE_PASSPHRASE) && !all.includes(WALLET_PASSPHRASE));
   const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(join(dir, entry.name)) : [join(dir, entry.name)]));
-  for (const file of walk(w.project)) {
+  for (const file of [...walk(w.project), ...walk(profile)]) {
     const text = readFileSync(file, 'utf8');
     assert.ok(!text.includes(RULE_PASSPHRASE) && !text.includes(WALLET_PASSPHRASE), file);
     assert.doesNotMatch(text, /PRIVATE KEY/, file);
   }
   // The settings file sets five things, none of them a key.
-  const settings = parseEnv(readFileSync(join(w.project, '.env'), 'utf8'));
+  const settings = parseEnv(readFileSync(join(profile, 'settings.env'), 'utf8'));
   assert.deepEqual(Object.keys(settings).sort(), ['ANCHOR_NETWORK', 'ANCHOR_SIGNER_URL', 'LEDGER_PATH', 'POLICY_FILE', 'POLICY_PUBLIC_KEY_FILE']);
   for (const value of Object.values(settings)) assert.doesNotMatch(value ?? '', /[0-9a-fA-F]{64}/);
 }
@@ -190,7 +195,7 @@ describe("the README's quickstart, which pays the x402 test seller", () => {
     assert.ok(LINES.includes(`withanchor quote ${url}`));
     // The docs show the same lines, and then check the ledger.
     assert.deepEqual(PAGE_LINES.slice(0, LINES.length), LINES);
-    assert.deepEqual(PAGE_LINES.slice(LINES.length), ['withanchor ledger check anchor.ledger.jsonl']);
+    assert.deepEqual(PAGE_LINES.slice(LINES.length), ['withanchor ledger check']);
   });
 
   test('run as written in a clean folder, the commands end in one payment to the seller', async () => {
@@ -215,7 +220,7 @@ describe("the README's quickstart, which pays the x402 test seller", () => {
     assert.equal(w.chain.transfers, 1);
     assert.equal(w.facilitator.settleCalls, 1);
 
-    const [payment, ...others] = Ledger.read(join(w.project, INIT_LEDGER), networkNamed('base-sepolia'));
+    const [payment, ...others] = Ledger.read(join(profileDir('test', w.io.env), INIT_LEDGER), networkNamed('base-sepolia'));
     assert.deepEqual(others, []);
     assert.equal(payment!.state, 'completed');
     assert.equal(payment!.request.destination.toLowerCase(), payTo!.toLowerCase());
@@ -292,7 +297,7 @@ describe('the docs quickstart with a seller of its own, from a clone', () => {
     assert.equal(w.facilitator.settleCalls, 1);
 
     // One payment in the ledger the settings name, to the seller, confirmed by the chain.
-    const [payment, ...others] = Ledger.read(join(w.project, INIT_LEDGER), networkNamed('base-sepolia'));
+    const [payment, ...others] = Ledger.read(join(profileDir('test', w.io.env), INIT_LEDGER), networkNamed('base-sepolia'));
     assert.deepEqual(others, []);
     assert.equal(payment!.state, 'completed');
     assert.equal(payment!.request.destination.toLowerCase(), sellerPayTo!.toLowerCase());

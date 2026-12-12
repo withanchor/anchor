@@ -134,7 +134,8 @@ before(async () => {
   leftRunning.push(() => void w.close());
   // The commands name files as a person does, from the folder they are in.
   process.chdir(w.project);
-  assert.equal((await anchor('init')).code, 0, w.said.join('\n'));
+  // An old setup: the settings in the project, in the file named. Every test here runs on one.
+  assert.equal((await anchor('init', '--env', '.env')).code, 0, w.said.join('\n'));
   // 0.05 a payment, 0.50 in total, and a person above 0.01. Valid from an hour ago, so that a test can stand in the past.
   const made = await anchor(
     'policy', 'create', '--asset', 'USDC', '--max-per-payment', '50000', '--max-total', '500000', '--approve-above', '10000',

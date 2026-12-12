@@ -28,9 +28,9 @@
  *            nobody at a terminal to ask
  */
 import { createPublicKey, randomUUID, type KeyObject } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
-import { parseEnv } from 'node:util';
+import { findSettings, SettingsNotFound, SettingsRefused } from './settings.ts';
 import {
   approvalSeconds,
   checkHardCaps,
@@ -55,10 +55,11 @@ export interface ApproveIo extends PolicyIo {
   cwd: string;
 }
 
-const USAGE = `usage: withanchor approve <payment id> [--env <settings file>] [--signing-key <sealed file>]
+const USAGE = `usage: withanchor approve <payment id> [--env <settings file> | --profile <name>] [--signing-key <sealed file>]
   <payment id>   the id of a payment that was refused for want of an approval.
                  The refusal gives it, and so does the ledger.
-  --env          the settings file "withanchor init" wrote. Default: .env
+  --env          the settings file the payment server reads, by path. Or --profile <name>: a profile in your own state folder.
+                 With neither: ./.env if it is the payment server's settings, then your default profile, "test"
   --signing-key  the sealed key rules are signed with. Default: the one in
                  your own state folder, where "withanchor policy create" keeps it
 Shows the payment, asks for the rule passphrase, and writes an approval for
@@ -85,12 +86,12 @@ export async function runApprove(args: string[], io: ApproveIo): Promise<number>
   try {
     return await approve(args, io);
   } catch (error) {
-    if (error instanceof Usage) {
+    if (error instanceof Usage || error instanceof SettingsNotFound) {
       io.err(`approve: ${error.message}`);
       io.err(USAGE);
       return 2;
     }
-    if (error instanceof ConfigError) {
+    if (error instanceof ConfigError || error instanceof SettingsRefused) {
       io.err(`approve: ${error.message}`);
       return 2;
     }
@@ -114,7 +115,7 @@ async function approve(args: string[], io: ApproveIo): Promise<number> {
     }
     const equals = arg.indexOf('=');
     const name = equals < 0 ? arg : arg.slice(0, equals);
-    if (name !== '--env' && name !== '--signing-key') throw new Usage(`unknown option ${name.slice(0, 30)}`);
+    if (name !== '--env' && name !== '--profile' && name !== '--signing-key') throw new Usage(`unknown option ${name.slice(0, 30)}`);
     const value = equals < 0 ? args[++i] : arg.slice(equals + 1);
     if (value === undefined || value === '') throw new Usage(`${name} needs a value`);
     options.set(name, value);
@@ -131,11 +132,8 @@ async function approve(args: string[], io: ApproveIo): Promise<number> {
   }
 
   // ---- The settings the payment server runs on: which network, which rule, which ledger.
-  const envPath = resolve(io.cwd, options.get('--env') ?? '.env');
-  if (!existsSync(envPath)) throw new Usage(`${envPath} is not there. Run this in the project folder, or name the settings file with --env`);
-  const settings: Record<string, string | undefined> = { ...parseEnv(readFileSync(envPath, 'utf8')) };
-  for (const [name, value] of Object.entries(io.env)) if (value !== undefined) settings[name] = value;
-  const config = loadConfig(settings);
+  // Found as every command finds them: the file or profile named, ./.env, then the default profile. The environment wins over the file.
+  const config = loadConfig(findSettings({ env: options.get('--env'), profile: options.get('--profile') }, io).settings);
   const { network } = config;
   const { token } = network;
   const here = (path: string) => (isAbsolute(path) ? path : resolve(io.cwd, path));

@@ -27,13 +27,22 @@
  * person typing "replace" will do. The rule and public key it replaces are
  * kept beside the new ones under a dated name, and never deleted.
  *
+ * Where the rule and its public key go, unless `--out` and `--public-key`
+ * say: where the payment server's settings name them (`POLICY_FILE`,
+ * `POLICY_PUBLIC_KEY_FILE`), the settings being found as every command finds
+ * them (settings.ts). A folder that already keeps its rule in `.anchor/`
+ * goes on keeping it there, and with no settings anywhere the rule goes in
+ * `.anchor/` in the folder the command is run in, as it did before there
+ * were profiles.
+ *
  * Amounts are whole numbers of the asset's smallest unit, as everywhere else.
  */
 import { createPrivateKey, createPublicKey, generateKeyPairSync, verify, type KeyObject } from 'node:crypto';
 import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { approvalSeconds, canonical, decimalFromUnits, PolicyNotUsable, readPublicKey, readSignedPolicy, signPolicy, type Policy } from '@withanchor/core';
 import { fingerprintOf, MIN_PASSPHRASE_LENGTH, openRuleKey, readSealed, RULE_KEY_FILE, SealError, sealRuleKey, spaced, stateDir, writeSealed } from '@withanchor/signer';
+import { findSettings, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
 
 export interface Io {
   out: (line: string) => void;
@@ -51,6 +60,8 @@ export interface PolicyIo extends Io {
   line?: (question: string) => Promise<string>;
   /** Read for where the user's own state folder is, and for nothing else. */
   env: Record<string, string | undefined>;
+  /** The folder the command was run in, where settings are looked for. Default: this process's. */
+  cwd?: string;
 }
 
 const USAGE = `usage:
@@ -60,14 +71,21 @@ const USAGE = `usage:
                 [--approve-above <units>] [--approval-lasts <15m|1h>]
                 [--agent <id>] [--id <policy id>] [--version <n>] [--not-before <ISO time>]
                 [--signing-key <sealed file>] [--public-key <file>] [--out <file>] [--replace]
+                [--env <settings file> | --profile <name>]
   policy seal-key --from <signing key in PEM form> [--out <sealed file>]
-  policy show   --policy <file> [--public-key <file>] [--decimals <n>]
+  policy show   [--policy <file>] [--public-key <file>] [--decimals <n>]
+                [--env <settings file> | --profile <name>]
 
 Amounts are whole numbers of the asset's smallest unit (USDC has six decimal
 places, so 0.01 USDC is 10000).
 
-Defaults: --public-key .anchor/public-key.pem, --out .anchor/policy.json,
---agent agent, --id pol_<agent>, --not-before now.
+Defaults: --agent agent, --id pol_<agent>, --not-before now. The rule and its
+public key go where the payment server's settings name them: the settings
+file named with --env, the profile named with --profile, ./.env if it is the
+server's settings, then your default profile, "test". A folder that already
+has .anchor/, or no settings anywhere: .anchor/policy.json and
+.anchor/public-key.pem. --out and --public-key name the files outright.
+policy show with no --policy shows the rule those settings name.
 A rule already at --out is not replaced unless --replace is given, or it has
 expired and you type "replace" when asked. The rule it replaces, and the
 public key if the signing key changes, are kept beside the new ones under a
@@ -198,6 +216,49 @@ async function sealKey(args: string[], io: PolicyIo): Promise<number> {
   return 0;
 }
 
+/** Where a rule and its public key went before there were profiles: in the folder the command is run in. */
+const IN_FOLDER = { policy: '.anchor/policy.json', publicKey: '.anchor/public-key.pem' } as const;
+
+/**
+ * Where the rule and its public key go when the command line does not name
+ * them: see the top of this file. `settings` is the settings file that
+ * decided it, when one did. Reads names and paths only.
+ */
+function rulePlace(named: { env?: string; profile?: string }, io: PolicyIo, bothNamed: boolean): { policy: string; publicKey: string; settings?: FoundSettings } {
+  const cwd = resolve(io.cwd ?? process.cwd());
+  const wasNamed = named.env !== undefined || named.profile !== undefined;
+  // Both files are named on the command line, and no settings were: there is nothing to look for.
+  if (bothNamed && !wasNamed) return IN_FOLDER;
+
+  const from = (settings: FoundSettings) => {
+    const { POLICY_FILE: policy, POLICY_PUBLIC_KEY_FILE: publicKey } = settings.file;
+    if (!policy || !publicKey) throw new Stop(`${settings.path} does not say where the rule goes: it has no ${policy ? 'POLICY_PUBLIC_KEY_FILE' : 'POLICY_FILE'}. Name the files with --out and --public-key`);
+    // The server reads a path that is not whole from the folder its settings are in. So does this.
+    const whole = (path: string) => (isAbsolute(path) ? path : resolve(settings.folder, path));
+    // The folder's own .anchor/, named as it always was.
+    const shown = (path: string, usual: string) => (relative(resolve(cwd, usual), whole(path)) === '' ? usual : whole(path));
+    return { policy: shown(policy, IN_FOLDER.policy), publicKey: shown(publicKey, IN_FOLDER.publicKey), settings };
+  };
+
+  let found: FoundSettings | undefined;
+  try {
+    found = findSettings(named, { cwd, env: io.env });
+  } catch (error) {
+    if (error instanceof SettingsNotFound) {
+      if (wasNamed) throw new Usage(error.message);
+      // No settings anywhere.
+      return IN_FOLDER;
+    }
+    if (!(error instanceof SettingsRefused)) throw error;
+    if (wasNamed) throw named.env !== undefined && named.profile !== undefined ? new Usage(error.message) : new Stop(error.message);
+    // A folder that already keeps its rule in .anchor/ is not asked anything new.
+    if (error.walletKeyInProject && existsSync(join(cwd, '.anchor'))) return IN_FOLDER;
+    throw new Stop(`${error.message}. Or say where the rule and its public key go with --out and --public-key. Nothing was written`);
+  }
+  if (found.by === 'default' && existsSync(join(cwd, '.anchor'))) return IN_FOLDER;
+  return from(found);
+}
+
 async function create(args: string[], io: PolicyIo): Promise<number> {
   const options = parse(args, {
     '--signing-key': 'one',
@@ -216,6 +277,8 @@ async function create(args: string[], io: PolicyIo): Promise<number> {
     '--expires-at': 'one',
     '--not-before': 'one',
     '--replace': 'flag',
+    '--env': 'one',
+    '--profile': 'one',
   });
   const one = (name: string, fallback: string) => options.get(name)?.[0] ?? fallback;
   const now = io.now?.() ?? new Date();
@@ -227,8 +290,9 @@ async function create(args: string[], io: PolicyIo): Promise<number> {
   if (options.has('--expires-in') && options.has('--expires-at')) throw new Usage('give --expires-in or --expires-at, not both');
 
   const signingKeyPath = one('--signing-key', defaultSealedKey(io));
-  const publicKeyPath = one('--public-key', '.anchor/public-key.pem');
-  const outPath = one('--out', '.anchor/policy.json');
+  const place = rulePlace({ env: options.get('--env')?.[0], profile: options.get('--profile')?.[0] }, io, options.has('--out') && options.has('--public-key'));
+  const publicKeyPath = one('--public-key', place.publicKey);
+  const outPath = one('--out', place.policy);
   if (new Set([signingKeyPath, publicKeyPath, outPath]).size < 3) throw new Usage('the signing key, the public key and the rule must be three different files');
 
   const agentId = one('--agent', 'agent');
@@ -326,9 +390,14 @@ async function create(args: string[], io: PolicyIo): Promise<number> {
   io.out('');
   describe(policy, io, now);
   io.out('');
-  io.out('Settings for the payment server. It needs these two files and nothing else:');
-  io.out(`  POLICY_FILE=${outPath}`);
-  io.out(`  POLICY_PUBLIC_KEY_FILE=${publicKeyPath}`);
+  if (place.settings !== undefined && !options.has('--out') && !options.has('--public-key')) {
+    io.out(`The payment server's settings, ${place.settings.path}, name these two files already.`);
+    io.out(`  They were used because ${place.settings.why}.`);
+  } else {
+    io.out('Settings for the payment server. It needs these two files and nothing else:');
+    io.out(`  POLICY_FILE=${outPath}`);
+    io.out(`  POLICY_PUBLIC_KEY_FILE=${publicKeyPath}`);
+  }
   if (keptKey) {
     io.out('');
     io.out(`THE RULE KEY HAS CHANGED, from ${oldKey === 'unreadable' ? 'a public key file that cannot be read' : spaced(oldKey!)}`);
@@ -425,10 +494,29 @@ function describe(policy: Policy, io: Io, now: Date, decimals?: number): { live:
   return { live: !expired && !early };
 }
 
-function show(args: string[], io: Io): number {
+function show(args: string[], io: PolicyIo): number {
   // There is deliberately no option here that takes the signing key.
-  const options = parse(args, { '--policy': 'one', '--public-key': 'one', '--decimals': 'one' });
-  if (!options.has('--policy')) throw new Usage('missing --policy');
+  const options = parse(args, { '--policy': 'one', '--public-key': 'one', '--decimals': 'one', '--env': 'one', '--profile': 'one' });
+  const named = { env: options.get('--env')?.[0], profile: options.get('--profile')?.[0] };
+  if (options.has('--policy')) {
+    if (named.env !== undefined || named.profile !== undefined) throw new Usage('name the rule with --policy, or the settings that name it, not both');
+  } else {
+    // No file named: the rule the payment server's settings name, and its public key beside it.
+    let found: FoundSettings;
+    try {
+      found = findSettings(named, { cwd: resolve(io.cwd ?? process.cwd()), env: io.env });
+    } catch (error) {
+      if (error instanceof SettingsNotFound) throw new Usage(named.env === undefined && named.profile === undefined ? `missing --policy, and ${error.message}` : error.message);
+      if (error instanceof SettingsRefused) throw new Usage(error.message);
+      throw error;
+    }
+    const whole = (path: string) => (isAbsolute(path) ? path : resolve(found.folder, path));
+    if (!found.file.POLICY_FILE) throw new Usage(`${found.path} names no rule: it has no POLICY_FILE`);
+    options.set('--policy', [whole(found.file.POLICY_FILE)]);
+    if (!options.has('--public-key') && found.file.POLICY_PUBLIC_KEY_FILE) options.set('--public-key', [whole(found.file.POLICY_PUBLIC_KEY_FILE)]);
+    io.out(`rule             ${options.get('--policy')![0]}`);
+    io.out(`                 named by ${found.path}`);
+  }
   let decimals: number | undefined;
   if (options.has('--decimals')) {
     const given = options.get('--decimals')![0]!;

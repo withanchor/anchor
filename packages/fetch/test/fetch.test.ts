@@ -19,7 +19,7 @@ import { Ledger, PolicyNotUsable, signPolicy, type Policy } from '@withanchor/co
 import { Journal, listen, Signer, type Listening } from '@withanchor/signer';
 import { networkNamed } from '@withanchor/x402';
 import { FakeChain, FakeFacilitator, startSeller, type Seller } from '@withanchor/x402/testing';
-import { ConfigError, openAnchor, PaymentError, type Anchor, type AnchorOptions } from '../src/index.ts';
+import { ConfigError, LedgerLocked, openAnchor, PaymentError, type Anchor, type AnchorOptions } from '../src/index.ts';
 
 const buyer = privateKeyToAccount(generatePrivateKey());
 const seller = privateKeyToAccount(generatePrivateKey()).address;
@@ -546,7 +546,9 @@ test('with no signer nothing is paid and nothing is recorded; a free resource st
   assert.deepEqual(Ledger.read(at.ledgerPath, networkNamed('base-sepolia')), []);
   assert.equal(await (await anchor.fetch(`${plainOrigin}/free`, { maxAmount: '0.05' })).text(), 'free words');
 
-  // A signer that obeys another key than the rule's: the same.
+  // A signer that obeys another key than the rule's: the same. The first is
+  // closed before this one opens, since a ledger has one writer.
+  await anchor.close();
   const other = await startSigner(generateKeyPairSync('ed25519').publicKey);
   const mismatched = await openAnchor({ env: at.env(other.url), chain });
   opened.push(mismatched);
@@ -555,6 +557,34 @@ test('with no signer nothing is paid and nothing is recorded; a free resource st
     assert.match(error.reason ?? '', /another key/);
   });
   assert.equal(signatures, 0);
+});
+
+test('a ledger has one writer: a second open on it is refused, and the first goes on paying', async () => {
+  const at = project();
+  const signer = await startSigner();
+  const anchor = await openAnchor({ env: at.env(signer.url), chain });
+  opened.push(anchor);
+
+  // Another script, or a payment server, on the same settings.
+  await assert.rejects(openAnchor({ env: at.env(signer.url), chain }), (error: Error) => {
+    assert.ok(error instanceof LedgerLocked, String(error));
+    assert.match(error.message, /another writer/);
+    assert.match(error.message, new RegExp(`process ${process.pid}\\b`));
+    return true;
+  });
+  assert.equal(signatures, 0);
+
+  // The refusal changed nothing for the one that holds the ledger.
+  const paid = await anchor.fetch(`${shop.origin}/report`, { maxAmount: '0.05' });
+  assert.equal(paid.payment?.replayed, false);
+  assert.equal(signatures, 1);
+  await anchor.close();
+
+  // Once it is closed the ledger is free, and the next writer knows what was paid.
+  const next = await openAnchor({ env: at.env(signer.url), chain });
+  opened.push(next);
+  assert.equal(Ledger.read(at.ledgerPath, networkNamed('base-sepolia')).length, 1);
+  await next.close();
 });
 
 test('it holds no key and does not open where funds are real or beside a wallet key', async () => {

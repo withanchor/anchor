@@ -79,7 +79,7 @@ before(async () => {
   // What the docs say a person does first: init, a rule, the signer.
   const said: string[] = [];
   const io = { ...person, out: (line: string) => said.push(line), err: (line: string) => said.push(line) };
-  assert.equal(await runCli(['init'], io), 0, said.join('\n'));
+  assert.equal(await runCli(['init', '--env', '.env'], io), 0, said.join('\n'));
   assert.equal(
     await runCli(
       ['policy', 'create', '--asset', 'USDC', '--max-per-payment', '10000', '--max-total', '100000', '--destination', seller, '--expires-in', '1h',

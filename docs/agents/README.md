@@ -2,7 +2,7 @@
 
 The payment server is one MCP server for any agent tool that can start a
 local (stdio) server. Every tool is given the same entry: a command that
-starts the server with the project's settings file, and nothing else.
+starts the server with your settings file, and nothing else.
 
 ```bash
 npx @withanchor/cli mcp install <tool> --print   # shows the change, makes none
@@ -13,7 +13,11 @@ npx @withanchor/cli mcp install <tool>           # makes it
 configuration file. It never replaces an `anchor` entry that differs unless
 the person at the terminal types `replace`, and it writes no setting, key,
 passphrase or token: the entry runs `npx -y @withanchor/cli@<version> mcp --env <settings file>`,
-and the settings stay in their file. A tool that is not listed, or a file in
+and the settings stay in their file. The settings are found as every
+command finds them: `--env`, `--profile`, a `.env` with `POLICY_FILE` in the
+folder the command is run in, then the profile `test` in your own state
+folder, where `withanchor init` writes them. `--print` says which file it
+found and why. A tool that is not listed, or a file in
 another place, takes the same entry: `--print` shows it, and `--file` names
 the file.
 

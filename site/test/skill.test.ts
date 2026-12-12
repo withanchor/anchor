@@ -45,11 +45,14 @@ const COMMANDS: Record<string, string> = {
   quote: 'packages/cli/src/quote.ts',
   fetch: 'packages/cli/src/fetch.ts',
   approve: 'packages/cli/src/approve.ts',
+  pause: 'packages/cli/src/pause.ts',
+  resume: 'packages/cli/src/pause.ts',
+  status: 'packages/cli/src/status.ts',
   'mcp install': 'packages/cli/src/mcp.ts',
 };
 
 /** The commands that need a person at a terminal, because they ask for a passphrase. */
-const THE_PERSONS = ['withanchor init', 'withanchor signer init', 'withanchor signer', 'withanchor policy create', 'withanchor approve'];
+const THE_PERSONS = ['withanchor init', 'withanchor signer init', 'withanchor signer', 'withanchor policy create', 'withanchor approve', 'withanchor resume'];
 
 test('the built site serves SKILL.md at /SKILL.md, as plain text, unchanged', () => {
   assert.equal(readFileSync(join(DIST, 'SKILL.md'), 'utf8'), raw);
@@ -96,7 +99,7 @@ test('every mcp install command names a tool it knows, and the list of ids is th
 
 test('the commands SKILL.md keeps for the person are the ones that ask for a passphrase, and it never tells the agent to run them', () => {
   // Each of them refuses to go on without a terminal.
-  for (const path of ['packages/cli/src/init.ts', 'packages/cli/src/policy.ts', 'packages/cli/src/approve.ts', 'packages/signer/src/commands.ts']) {
+  for (const path of ['packages/cli/src/init.ts', 'packages/cli/src/policy.ts', 'packages/cli/src/approve.ts', 'packages/cli/src/pause.ts', 'packages/signer/src/commands.ts']) {
     assert.match(source(path), /terminal/, `${path} has no terminal check`);
   }
   const rule = skill.match(/2\. \*\*Never run the person's commands\.\*\*([\s\S]*?)\n\d\./)![1]!;
@@ -135,8 +138,11 @@ test("the payment server's tools, fields and messages are the ones SKILL.md tell
     assert.match(answer, new RegExp(`\\b${field}\\b`), `the pay answer has no ${field}`);
   }
 
-  // The messages in the table are words the code says.
-  const said = [source('packages/core/src/policy.ts'), answer].join('\n');
+  // The messages in the table are words the code says: the rule, the pay answer, and the search for the settings.
+  const said = [source('packages/core/src/policy.ts'), answer, source('packages/cli/src/settings.ts')].join('\n');
+  // And what a second payment server on one ledger answers.
+  assert.ok(skill.includes('another payment server has this ledger open'));
+  assert.match(source('packages/mcp/src/standby.ts'), /another payment server\$\{who\} has this ledger open/);
   for (const [, quoted] of skill.matchAll(/^\| "([^"]+)" \|/gm)) assert.ok(said.includes(quoted!), `no message says "${quoted}"`);
 });
 

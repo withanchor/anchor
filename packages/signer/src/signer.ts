@@ -8,6 +8,9 @@
  * The decision and the count are one step with nothing waited for inside
  * it, so two requests cannot both pass a total. The count is on disk before
  * the key is used. If the count cannot be written, nothing is signed.
+ *
+ * Before any of that: a signer that is paused signs nothing at all. See
+ * pause.ts for who can pause it and who can lift that.
  */
 import type { KeyObject } from 'node:crypto';
 import { decimalFromUnits } from '@withanchor/core';
@@ -15,6 +18,7 @@ import { AUTHORIZATION_TYPES, NETWORKS, type TypedDataSigner } from '@withanchor
 import { decide, parseRequest } from './decide.ts';
 import { JournalError, type Journal } from './journal.ts';
 import { fingerprintOf } from './fingerprint.ts';
+import { PauseSwitch, type Pause, type ResumeAnswer } from './pause.ts';
 
 type Hex = `0x${string}`;
 
@@ -29,6 +33,8 @@ export interface SignerParts {
   /** Sign on a network that is configured but untested. Only the person starting the signer says so, with ALLOW_UNTESTED_NETWORKS=1. */
   allowUntested?: boolean;
   journal: Journal;
+  /** The pause, and where it is kept between runs. Left out: one that lasts as long as this signer. */
+  pause?: PauseSwitch;
   now?: () => Date;
   /** Where a line about each decision goes. Never a key, never a signature. */
   log?: (line: string) => void;
@@ -41,6 +47,8 @@ export interface SignerInfo {
   /** The fingerprint of the pinned rule key. */
   ruleKey: string;
   realFunds: boolean;
+  /** Present while the signer is paused and signs nothing: which pause, and since when. */
+  paused?: Pause;
 }
 
 export type SignAnswer =
@@ -54,12 +62,33 @@ export class Signer {
   private readonly now: () => Date;
   private readonly log: (line: string) => void;
   private readonly ruleKey: string;
+  private readonly switch: PauseSwitch;
 
   constructor(parts: SignerParts) {
     this.parts = parts;
     this.now = parts.now ?? (() => new Date());
     this.log = parts.log ?? (() => {});
     this.ruleKey = fingerprintOf(parts.pinned);
+    this.switch = parts.pause ?? new PauseSwitch();
+  }
+
+  /**
+   * Stop signing. Anyone who can reach the signer may ask: it only ever
+   * stops money. Asking again while paused changes nothing.
+   */
+  pause(): Pause {
+    const { pause, kept, already } = this.switch.pause(this.now());
+    if (!already) {
+      this.log(`PAUSED: nothing is signed until a person resumes it (${pause.id})${kept ? '' : '. The pause could not be written to disk: it holds while this signer runs, and a restart would not know of it'}`);
+    }
+    return pause;
+  }
+
+  /** Start signing again, on a statement signed by the pinned rule key that names the pause in force. Never throws. */
+  resume(body: unknown): ResumeAnswer {
+    const answer = this.switch.resume(body, this.parts.pinned);
+    this.log(answer.resumed ? `resumed: the pause of ${answer.pause.at} is lifted, by a statement signed with the rule key` : `not resumed: ${answer.reason}`);
+    return answer;
   }
 
   info(): SignerInfo {
@@ -70,6 +99,7 @@ export class Signer {
         .map((network) => network.id),
       ruleKey: this.ruleKey,
       realFunds: this.parts.realFunds,
+      ...(this.switch.current ? { paused: this.switch.current } : {}),
     };
   }
 
@@ -79,6 +109,13 @@ export class Signer {
     if ('problem' in request) {
       this.log(`refused: not a signing request (${request.problem})`);
       return { outcome: 'malformed', reason: request.problem };
+    }
+
+    // ---- Paused: nothing is decided, counted or signed, whatever the rule allows.
+    const paused = this.switch.current;
+    if (paused) {
+      this.log(`refused: paused since ${paused.at}`);
+      return { outcome: 'refused', reason: `the signer is paused, since ${paused.at}: nothing is signed until a person resumes it with: npx @withanchor/cli resume` };
     }
 
     // ---- One step: decide and count. Nothing is waited for until the line is on disk.

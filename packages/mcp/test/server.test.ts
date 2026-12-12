@@ -31,11 +31,11 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { Ledger, signApproval, signPolicy, type Approval, type Policy, type SignedApproval, type SignedPolicy } from '@withanchor/core';
+import { Ledger, LedgerLocked, LOCK_SUFFIX, signApproval, signPolicy, type Approval, type Policy, type SignedApproval, type SignedPolicy } from '@withanchor/core';
 import { NETWORKS, networkNamed, nonceFor, type TypedDataSigner, type X402Network } from '@withanchor/x402';
 import { FakeChain, FakeFacilitator, NETWORK, OTHER_NETWORK, startSeller, USDC, type Seller } from '@withanchor/x402/testing';
 import { fingerprintOf, Journal, listen, Signer, type Listening } from '@withanchor/signer';
-import { approvalsDir, ConfigError, countedOnOtherNetworks, ledgerNameFor, loadConfig, PaymentService, readApprovals, runServer, signerLink, type PaymentServiceOptions } from '../src/index.ts';
+import { approvalsDir, ConfigError, countedOnOtherNetworks, ledgerNameFor, loadConfig, PaymentService, readApprovals, runServer, signerLink, StandbyService, type PaymentServiceOptions, type ToolService } from '../src/index.ts';
 import { endChildren, onEnd, REAL_PROCESS } from './processes.ts';
 
 const walletKey = generatePrivateKey();
@@ -209,7 +209,7 @@ class LineTransport implements Transport {
 }
 
 /** Start the server on a pair of streams and connect the official client to it. */
-function wire(service: PaymentService) {
+function wire(service: ToolService) {
   const toServer = new PassThrough();
   const fromServer = new PassThrough();
   const started = runServer(service, toServer, fromServer);
@@ -218,7 +218,7 @@ function wire(service: PaymentService) {
   return { client, started, connected, toServer, fromServer };
 }
 
-async function connect(service: PaymentService) {
+async function connect(service: ToolService) {
   const wired = wire(service);
   await wired.started;
   await wired.connected;
@@ -1703,4 +1703,207 @@ test('the approvals folder sits beside the rule, and only what could be an appro
   const read = readApprovals(dir);
   assert.equal(read.length, 200);
   assert.ok(!read.some((signed) => signed.approval.id === older.approval.id), 'the oldest file was read past the limit');
+});
+
+// ---------------------------------------------------------------------------
+// One writer per ledger: a second payment server on the same ledger
+// ---------------------------------------------------------------------------
+
+/**
+ * A second payment server on the ledger of `first`, as serve.ts builds one
+ * when it finds the ledger held: it reads what the ledger holds for `quote`
+ * and `read`, and tries to become the writer at each `pay`.
+ */
+function secondServerOn(first: Awaited<ReturnType<typeof world>>) {
+  const link = signerLink({ url: first.signer.url, network: networkNamed('base-sepolia'), signedPolicy: first.signedPolicy, publicKey: developer.publicKey });
+  const responsesDir = (first.service as unknown as { responsesDir: string }).responsesDir;
+  const serviceOn = (ledger: Ledger) =>
+    new PaymentService({
+      signer: link.signer,
+      signerReady: link.ready,
+      chain,
+      ledger,
+      developerPublicKey: developer.publicKey,
+      signedPolicy: first.signedPolicy,
+      network: NETWORK,
+      asset: USDC,
+      assetLabel: 'USDC',
+      decimals: 6,
+      httpTimeoutMs: 500,
+      submitTimeoutMs: 1000,
+      recoverEveryMs: 0,
+      responsesDir,
+      log: () => {},
+    });
+  let held: LedgerLocked | undefined;
+  try {
+    new Ledger(first.ledgerPath).close();
+  } catch (error) {
+    held = error as LedgerLocked;
+  }
+  assert.ok(held instanceof LedgerLocked, 'the first server holds the ledger');
+  const took: Ledger[] = [];
+  const lines: string[] = [];
+  const standby = new StandbyService({
+    held,
+    view: () => serviceOn(new Ledger(first.ledgerPath, undefined, 'read')),
+    open: async () => {
+      const ledger = new Ledger(first.ledgerPath);
+      took.push(ledger);
+      const live = serviceOn(ledger);
+      await live.start();
+      return live;
+    },
+    log: (line) => lines.push(line),
+  });
+  return { standby, took, lines };
+}
+
+test('a second server on one ledger starts, quotes and reads, and pays nothing while the first holds the ledger', async () => {
+  const first = await world();
+  const paid = await first.service.pay(report, '0.02');
+  assert.equal(paid.delivered, true);
+  const signedByFirst = signatures;
+  const settledByFirst = facilitator.settleCalls;
+
+  const { standby, took } = secondServerOn(first);
+  const client = await connect(standby);
+  assert.deepEqual((await client.listTools()).tools.map((tool) => tool.name).sort(), ['pay', 'quote', 'read']);
+
+  const quoted = await call(client, 'quote', { url: report });
+  assert.equal(quoted.json.status, 'priced');
+  assert.equal(quoted.json.price, '0.01');
+
+  // What the first server was paid for can be read from the second.
+  const read = await call(client, 'read', { reference: paid.reference });
+  assert.equal(read.isError, false, read.text);
+  assert.match(read.json.content, /42/);
+
+  // Paying is the one thing it will not do.
+  const answers = await Promise.all([call(client, 'pay', { url: report, max_amount: '0.02' }), call(client, 'pay', { url: `${shop.origin}/big`, max_amount: '0.02' })]);
+  for (const refused of answers) {
+    assert.equal(refused.json.state, 'not_paid', refused.text);
+    assert.equal(refused.json.delivered, false);
+    assert.equal(refused.json.ask_again, 'safe');
+    assert.match(refused.json.reason, /another payment server/);
+    assert.match(refused.json.reason, new RegExp(`process ${process.pid}\\b`));
+    // An agent reads this. It is never told to remove the lock.
+    assert.doesNotMatch(refused.text, /remove the file yourself/);
+    assert.doesNotMatch(refused.text, new RegExp(LOCK_SUFFIX.replace('.', '\\.') + '\\b.*remove', 'i'));
+  }
+  assert.equal(took.length, 0, 'the ledger was never opened for writing');
+  assert.equal(signatures, signedByFirst, 'the second server asked the signer for a signature');
+  assert.equal(facilitator.settleCalls, settledByFirst);
+  assert.equal(first.ledger.all().length, 1, 'nothing reached the ledger');
+
+  // The first goes on paying while the second waits.
+  const more = await first.service.pay(`${shop.origin}/big`, '0.02');
+  assert.equal(more.delivered, true);
+  first.ledger.close();
+});
+
+test('when the first server stops, the second takes the ledger at its next pay, once, and knows what the first paid', async () => {
+  const first = await world();
+  const paid = await first.service.pay(report, '0.02', { intentId: 'the-report' });
+  assert.equal(paid.delivered, true);
+  const { standby, took, lines } = secondServerOn(first);
+  const client = await connect(standby);
+  assert.equal((await call(client, 'pay', { url: report, max_amount: '0.02', intent_id: 'the-report' })).json.state, 'not_paid');
+
+  // The first session ends.
+  first.service.stop();
+  first.ledger.close();
+  const before = signatures;
+
+  // Two calls at once: the ledger is opened once, and both are answered by the one writer.
+  const [again, other] = await Promise.all([
+    call(client, 'pay', { url: report, max_amount: '0.02', intent_id: 'the-report' }),
+    call(client, 'pay', { url: `${shop.origin}/big`, max_amount: '0.02' }),
+  ]);
+  assert.equal(took.length, 1, 'the ledger was opened for writing more than once');
+  // The purchase the first server paid for is not paid for again: this writer read it from the ledger.
+  assert.equal(again.json.replayed, true, again.text);
+  assert.equal(again.json.reference, paid.reference);
+  assert.equal(other.json.delivered, true, other.text);
+  assert.equal(signatures, before + 1, 'one new payment, and no second payment for the report');
+  assert.ok(lines.some((line) => /now its writer/.test(line)), lines.join(' | '));
+
+  // From here on it is an ordinary payment server, and the lock is its own.
+  assert.equal(existsSync(first.ledgerPath + LOCK_SUFFIX), true);
+  assert.equal((await call(client, 'read', { reference: other.json.reference })).isError, false);
+  standby.stop();
+  took[0]!.close();
+  assert.equal(existsSync(first.ledgerPath + LOCK_SUFFIX), false);
+});
+
+test('a lock that was left behind where it is not taken over is a person\'s to look at, and pay says so without saying how to remove it', async () => {
+  const first = await world();
+  first.ledger.close();
+  // As a writer on another machine would leave it: never judged, never taken over.
+  writeFileSync(first.ledgerPath + LOCK_SUFFIX, JSON.stringify({ pid: 4242, started: '2026-12-01T00:00:00.000Z', taken: '2026-12-01T00:00:01.000Z', host: 'another-machine', platform: process.platform }) + '\n');
+  const { standby, took } = secondServerOn(first);
+  const refused = await standby.pay(report, '20000');
+  assert.equal(refused.state, 'not_paid');
+  assert.equal(refused.ask_again, 'safe');
+  assert.match(refused.reason ?? '', /left behind|cannot tell/);
+  assert.match(refused.note, /person/);
+  assert.doesNotMatch(JSON.stringify(refused), /remove the file yourself/);
+  assert.equal(took.length, 0);
+  nothingSigned();
+});
+
+test('the real process, twice on one ledger: the second serves quote and read, pays nothing, and takes over when the first ends', REAL_PROCESS, async () => {
+  const f = files();
+  const running = await startSigner();
+  const childEnv = env(f, await deadRpc(), { RECOVER_EVERY_SECONDS: '1', ANCHOR_SIGNER_URL: running.url });
+  let lastLog = { text: '' };
+  const startOne = async () => {
+    const transport = new StdioClientTransport({ command: process.execPath, args: [MAIN], env: childEnv, stderr: 'pipe' });
+    onEnd(() => transport.close());
+    const log = { text: '' };
+    lastLog = log;
+    transport.stderr!.on('data', (chunk) => (log.text += chunk));
+    const client = new Client({ name: 'test-client', version: '0.0.0' });
+    await client.connect(transport);
+    return { client, log };
+  };
+
+  const first = await startOne();
+  const paid = await call(first.client, 'pay', { url: report, max_amount: '0.01', intent_id: 'the-report' });
+  assert.equal(paid.json.delivered, true, paid.text);
+  assert.equal(existsSync(f.ledgerPath + LOCK_SUFFIX), true);
+
+  // A second session of the same tool, on the same settings.
+  const second = await startOne().catch((error) => assert.fail(`the second server did not start: ${error.message}\n${lastLog.text}`));
+  assert.deepEqual((await second.client.listTools()).tools.map((t) => t.name), ['quote', 'pay', 'read']);
+  assert.equal((await call(second.client, 'quote', { url: report })).json.price, '0.01');
+  assert.match((await call(second.client, 'read', { reference: paid.json.reference })).json.content, /the answer is 42/);
+  const refused = await call(second.client, 'pay', { url: `${shop.origin}/big`, max_amount: '0.01' });
+  assert.equal(refused.json.state, 'not_paid', refused.text);
+  assert.match(refused.json.reason, /another payment server/);
+  assert.doesNotMatch(refused.text, /remove the file yourself/);
+  assert.equal(running.journal.entries.length, 1, 'the second server asked the signer for a signature');
+  // The person's log says the whole of it.
+  assert.match(second.log.text, /has another writer/);
+  assert.match(second.log.text, /starts all the same/);
+  assertNoSecret(second.log.text + refused.text, f, 'what the second server said');
+
+  // The first goes on as before, and then its session ends.
+  assert.equal((await call(first.client, 'pay', { url: report, max_amount: '0.01', intent_id: 'the-report' })).json.replayed, true);
+  await first.client.close();
+
+  // The second is the writer from its next pay. It knows the purchase the first made.
+  const again = await call(second.client, 'pay', { url: report, max_amount: '0.01', intent_id: 'the-report' });
+  assert.equal(again.json.replayed, true, again.text);
+  assert.equal(again.json.reference, paid.json.reference);
+  const other = await call(second.client, 'pay', { url: `${shop.origin}/big`, max_amount: '0.01' });
+  assert.equal(other.json.delivered, true, other.text);
+  assert.equal(running.journal.entries.length, 2);
+  assert.match(second.log.text, /now its writer/);
+  await second.client.close();
+
+  // Both are gone, and so is the lock. One ledger, two payments, written by one writer at a time.
+  await until(() => !existsSync(f.ledgerPath + LOCK_SUFFIX), 10_000);
+  const ledger = new Ledger(f.ledgerPath, networkNamed('base-sepolia'), 'read');
+  assert.deepEqual(ledger.all().map((p) => p.submissions), [1, 1]);
 });

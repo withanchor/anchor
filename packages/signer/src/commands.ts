@@ -22,6 +22,7 @@ import { DEFAULT_SIGNER_PORT, listen } from './http.ts';
 import { Journal, JournalError } from './journal.ts';
 import { spaced } from './fingerprint.ts';
 import { createKeystore, openKeystore, openRuleKey, sealRuleKey, type OpenKeystore } from './keystore.ts';
+import { PAUSE_FILE, PauseSwitch } from './pause.ts';
 import { MIN_PASSPHRASE_LENGTH, readSealed, SealError, writeSealed } from './seal.ts';
 import { Signer } from './signer.ts';
 
@@ -68,6 +69,8 @@ instead of making one. --real-funds makes a keystore that signs on networks
 with real funds, and only there.
 
 start asks for the passphrase and signs until you stop it with Ctrl-C.
+A signer that was paused ("withanchor pause") starts paused, and signs
+nothing until "withanchor resume" lifts that.
 It listens on 127.0.0.1, port ${DEFAULT_SIGNER_PORT} unless --port says otherwise.
 
 Passphrases and keys are typed at the terminal. No option takes one.`;
@@ -232,6 +235,8 @@ async function start(options: Options, io: SignerIo): Promise<number> {
 
   const allowUntested = io.env[ALLOW_UNTESTED_NETWORKS] === '1';
   try {
+    // A pause set before this start, by a signer that was stopped or by `withanchor pause` while none ran, still holds.
+    const pause = new PauseSwitch(join(options.dir, PAUSE_FILE));
     const signer = new Signer({
       address: keystore.address,
       signTypedData: keystore.signTypedData,
@@ -239,6 +244,7 @@ async function start(options: Options, io: SignerIo): Promise<number> {
       realFunds: keystore.realFunds,
       allowUntested,
       journal,
+      pause,
       log: (line) => io.out(`${new Date().toISOString()}  ${line}`),
     });
     io.out(`wallet     ${keystore.address}${keystore.realFunds ? '  REAL FUNDS' : '  (test networks only)'}`);
@@ -258,6 +264,10 @@ async function start(options: Options, io: SignerIo): Promise<number> {
       }
     }
     describeCount(journal, io);
+    if (pause.current) {
+      io.out(`PAUSED     since ${pause.current.at}. Nothing is signed until you resume it, from another terminal:`);
+      io.out('           npx @withanchor/cli resume');
+    }
     const listening = await listen(signer, { port: options.port });
     try {
       io.out(`listening  ${listening.url}  (this machine only). Stop with Ctrl-C.`);

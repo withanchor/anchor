@@ -12,9 +12,10 @@ comes first. Outside a clone, `npm run seller` is not there.
 
 <Aside type="note" title="Already have a .env?">
 If `.env` is already there and holds a test wallet's key for the older
-example scripts (see [Live runs](/docs/live-runs/)), give the quickstart a
-settings file of its own: `npx @withanchor/cli init --env .env.server`, and
-add `--env .env.server` to `withanchor fetch`.
+example scripts (see [Live runs](/docs/live-runs/)), the commands look for no
+settings in this folder: the payment server does not start beside a wallet
+key. Say which settings you mean: add `--profile test` to `policy create`,
+`fetch` and `ledger check`.
 </Aside>
 
 <Steps>
@@ -27,7 +28,8 @@ add `--env .env.server` to `withanchor fetch`.
    ```
 
    `withanchor init` makes a test wallet and a key for signing rules, each sealed
-   under a passphrase you type, and writes the settings to `.env`. It prints the
+   under a passphrase you type, and writes the payment server's settings beside
+   them in your own state folder, outside the clone. It prints the
    wallet's address. Put test USDC on Base Sepolia in that address at
    `https://faucet.circle.com` (choose Base Sepolia; the wallet needs no ETH).
 
@@ -69,7 +71,7 @@ add `--env .env.server` to `withanchor fetch`.
 6. **Check the record.**
 
    ```bash
-   npx @withanchor/cli ledger check anchor.ledger.jsonl
+   npx @withanchor/cli ledger check
    ```
 
 </Steps>
@@ -79,12 +81,12 @@ add `--env .env.server` to `withanchor fetch`.
 In order: the price was read from the seller; the rule was checked; the
 payment was written to the ledger before anything was signed; the signer
 checked the rule again for itself, counted the signature and gave it; the
-seller settled; the response was written to `.anchor/responses/`; and before
+seller settled; the response was kept beside the ledger; and before
 the command ended, the chain was asked whether the transfer is there. The
 ledger check says so.
 
 To have an agent make the payment, connect an MCP client to the payment
-server with the same `.env`: [`docs/mcp-clients.md`](https://github.com/withanchor/anchor/blob/main/docs/mcp-clients.md) has the configuration. To
+server with the same settings: [`docs/mcp-clients.md`](https://github.com/withanchor/anchor/blob/main/docs/mcp-clients.md) has the configuration. To
 pay from your own code, see [From plain code](/docs/from-code/).
 
 ## How this page is tested
