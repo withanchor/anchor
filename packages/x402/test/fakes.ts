@@ -302,7 +302,8 @@ export class FakeFacilitator {
     const { signature, authorization } = payload.payload;
     const isValid = await verifyTypedData({
       address: authorization.from,
-      domain: { name: requirements.extra.name, version: requirements.extra.version, chainId: 84532, verifyingContract: requirements.asset },
+      // The chain the requirements name, as a real facilitator reads it. Base Sepolia when they name none that can be read.
+      domain: { name: requirements.extra.name, version: requirements.extra.version, chainId: Number(/^eip155:(\d+)$/.exec(String(requirements.network))?.[1] ?? 84532), verifyingContract: requirements.asset },
       types: AUTHORIZATION_TYPES,
       primaryType: 'TransferWithAuthorization',
       message: {
@@ -418,9 +419,10 @@ export interface FacilitatorServer {
  * scheme, the network, the token's signing domain, the signature, the
  * recipient and the amount. What it then does is the fake facilitator's
  * `mode`. No other path is served: a request to one is answered 404 and
- * remembered.
+ * remembered. It settles on one network, Base Sepolia unless another is
+ * named, and refuses a request for any other.
  */
-export async function startFacilitator(facilitator: FakeFacilitator): Promise<FacilitatorServer> {
+export async function startFacilitator(facilitator: FakeFacilitator, network: string = NETWORK): Promise<FacilitatorServer> {
   const requests: FacilitatorServer['requests'] = [];
   const json = (res: import('node:http').ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { 'content-type': 'application/json' });
@@ -449,7 +451,7 @@ export async function startFacilitator(facilitator: FakeFacilitator): Promise<Fa
           json(res, status, { success: false, errorReason, transaction: '', network: requirements?.network ?? NETWORK, payer: payload?.payload?.authorization?.from });
         if (body?.x402Version !== 2 || payload?.x402Version !== 2 || !payload?.payload?.authorization || !requirements) return refused('invalid_payload');
         if (payload.accepted?.scheme !== 'exact' || requirements.scheme !== 'exact') return refused('unsupported_scheme');
-        if (payload.accepted?.network !== requirements.network || requirements.network !== NETWORK) return refused('invalid_network');
+        if (payload.accepted?.network !== requirements.network || requirements.network !== network) return refused('invalid_network');
         if (!requirements.extra?.name || !requirements.extra?.version) return refused('missing_eip712_domain');
         if (!(await facilitator.check(payload, requirements)).isValid) return refused('invalid_exact_evm_payload_signature');
         await handle.at?.('received');

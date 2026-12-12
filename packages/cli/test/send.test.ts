@@ -129,7 +129,7 @@ test('send is in the usage, and what it is given is checked before anything is a
   assert.deepEqual(payments(), []);
 });
 
-test('with no settings it says to run init; beside a wallet key it does not start; where funds are real it sends nothing', async () => {
+test('with no settings it says to run init; beside a wallet key it does not start; a test cannot reach the real ledgers', async () => {
   const missing = await anchor('send', friend, '0.01', '--env', 'nope.env');
   assert.equal(missing.code, 2);
   assert.match(missing.err, /nope\.env is not there/);
@@ -143,15 +143,15 @@ test('with no settings it says to run init; beside a wallet key it does not star
   assert.match(withKey.err, /EVM_PRIVATE_KEY/);
   assert.ok(!w.said.join('\n').includes(key) && !w.said.join('\n').includes(key.slice(2)));
 
-  // Settings for a network where funds are real, as docs/mainnet.md has them: no ledger named, since
-  // there it is not a setting. The command stops on the network's name, before it opens anything.
+  // Settings for a network where funds are real, as docs/mainnet.md has them. What `send` does there
+  // is in send-real-funds.test.ts, with a folder of its own for the ledgers. Here no such folder is
+  // named, and a test that names none is stopped before it can write a made-up payment into the
+  // ledgers this copy of the repository keeps.
   const realSettings = readFileSync(join(w.project, '.env'), 'utf8').replace('ANCHOR_NETWORK=base-sepolia', 'ANCHOR_NETWORK=base-mainnet');
   assert.notEqual(realSettings, readFileSync(join(w.project, '.env'), 'utf8'));
   writeFileSync(join(w.project, 'real.env'), realSettings.split('\n').filter((line) => !line.startsWith('LEDGER_PATH=')).join('\n'));
-  const real = await anchor('send', friend, '0.01', '--env', 'real.env');
-  assert.equal(real.code, 2, real.err);
-  assert.match(real.err, /^send: on base-mainnet funds are real, and this command sends on a test network only\. Nothing was sent$/);
-  assert.equal(real.out, '');
+  assert.equal(w.io.fundsHome, undefined);
+  await assert.rejects(runCli(['send', friend, '0.01', '--intent', 'never', '--env', 'real.env'], w.io), /a test on a network with real funds must name its own folder for the ledgers/);
   assert.equal(w.signersStarted(), 0, 'and no signer is running that could have been asked');
 
   assert.equal(settles(), 0);

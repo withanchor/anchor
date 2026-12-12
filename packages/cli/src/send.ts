@@ -13,8 +13,16 @@
  * It reads the settings every command reads, opens the ledger those settings
  * name, asks the chain about every payment an earlier run left open, sends
  * at most one request to the facilitator, and then asks the chain until it
- * confirms or `--wait` runs out. It holds no key, and it sends on a test
- * network only.
+ * confirms or `--wait` runs out. It holds no key.
+ *
+ * Where funds are real it has the guards the payment server has there
+ * (`serve.ts` in `@withanchor/mcp`), and takes them from that package: the
+ * ledger is the network's own, in the folder for real funds, and is not a
+ * setting; every registered ledger must be there and as long as recorded;
+ * the hard caps count one total across those networks, under one lock; the
+ * endpoint must be the right chain and readable at the finalised block
+ * before anything is signed; and what this run wrote is put on record
+ * before it ends. There a transfer must also have a name, `--intent`.
  *
  * The facilitator is one setting, ANCHOR_FACILITATOR_URL. Left out, it is
  * PayAI. There is no second one to fall back on: a transfer that the
@@ -37,6 +45,7 @@ import {
   decimalFromUnits,
   DERIVED_INTENT,
   Engine,
+  hardCapFor,
   intentStatus,
   Ledger,
   LedgerLocked,
@@ -49,14 +58,47 @@ import {
   type Payment,
   type SignedApproval,
 } from '@withanchor/core';
-import { approvalsDir, ConfigError, intentIdProblem, loadConfig, readApprovals, signerLink, type ServerConfig } from '@withanchor/mcp';
-import { chainReaderFor, DEFAULT_FACILITATOR_URL, facilitatorUrlProblem, fetchOnNewConnection, isTransferResource, TransferAdapter, transferRecipient, transferResource } from '@withanchor/x402';
+import {
+  approvalsDir,
+  assertLedgersAsRecorded,
+  ConfigError,
+  guardedByRegistry,
+  HOME,
+  intentIdProblem,
+  LedgerNotAsRecorded,
+  loadConfig,
+  readApprovals,
+  recordLedgerSize,
+  registerAtStart,
+  sharedTotal,
+  signerLink,
+  type ServerConfig,
+} from '@withanchor/mcp';
+import {
+  BlockNotReadable,
+  chainReaderFor,
+  DEFAULT_FACILITATOR_URL,
+  facilitatorUrlProblem,
+  fetchOnNewConnection,
+  isTransferResource,
+  TransferAdapter,
+  transferRecipient,
+  transferResource,
+  WrongChain,
+  type RpcChainReader,
+} from '@withanchor/x402';
 import type { FetchIo } from './fetch.ts';
 import { findSettings, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
 
 export interface SendIo extends FetchIo {
   /** For tests: how long to rest between two looks at the chain while waiting. Left out, two seconds. */
   sendPollMs?: number;
+  /**
+   * For tests: the folder the ledgers of the networks with real funds are
+   * kept in. Left out, the one the payment server uses (`HOME` in
+   * `@withanchor/mcp`). Given in code; no setting reaches it.
+   */
+  fundsHome?: string;
 }
 
 /** The setting that names the facilitator a transfer is handed to. */
@@ -72,7 +114,8 @@ const USAGE = `usage: withanchor send <address> <amount> [--label <text>] [--int
   <amount>   how much, in whole tokens, such as 0.01
   --label    what the transfer is for, such as refund-17: recorded as transfer:<text>.
              Without it, it is recorded as transfer
-  --intent   your name for this transfer, such as refund-17. One name is one
+  --intent   your name for this transfer, such as refund-17. Where funds are
+             real a transfer must have one. One name is one
              transfer: run again with the same name and, once it is sent,
              nothing is sent again; while it is open, nothing is sent; after
              the chain shows it failed, it is tried again, up to ${MAX_ATTEMPTS} attempts in all.
@@ -199,11 +242,13 @@ export async function runSend(args: string[], io: SendIo): Promise<number> {
   }
 
   // The settings, found as every command finds them. The environment wins over the file.
+  // Where funds are real the ledger is not among them: it is the network's own, in `home`.
+  const home = io.fundsHome ?? HOME;
   let found: FoundSettings;
   let config: ServerConfig;
   try {
     found = findSettings(named, io);
-    config = loadConfig(found.settings);
+    config = loadConfig(found.settings, home);
   } catch (error) {
     if (!(error instanceof SettingsNotFound) && !(error instanceof SettingsRefused) && !(error instanceof ConfigError)) throw error;
     io.err(`send: ${error.message}`);
@@ -211,9 +256,19 @@ export async function runSend(args: string[], io: SendIo): Promise<number> {
   }
   const { network } = config;
   const { token } = network;
-  if (network.realFunds) {
-    io.err(`send: on ${network.name} funds are real, and this command sends on a test network only. Nothing was sent`);
-    return 2;
+  const real = network.realFunds;
+  if (real) {
+    // A test that pays through fakes must name a folder of its own: a made-up payment never goes into a real ledger.
+    if (io.reach !== undefined && io.fundsHome === undefined) throw new Error('send: a test on a network with real funds must name its own folder for the ledgers');
+    // Without a name, "the same transfer" is only a guess from its address and amount. Where funds are real nothing rests on a guess.
+    if (intent === undefined) {
+      io.err(`send: on ${network.name} funds are real, and a transfer there must have a name: give it one with --intent <name>. One name is one transfer, however often this is run. Nothing was sent`);
+      return 2;
+    }
+    if (!hardCapFor(network, token.label)) {
+      io.err(`send: no hard cap is set for ${token.label}, so nothing can be sent on ${network.name}. Nothing was sent`);
+      return 2;
+    }
   }
   // The value is never printed: an address someone pasted may hold a credential.
   const facilitatorUrl = found.settings[FACILITATOR_SETTING] || DEFAULT_FACILITATOR_URL;
@@ -232,12 +287,24 @@ export async function runSend(args: string[], io: SendIo): Promise<number> {
   const here = (path: string) => (isAbsolute(path) ? path : resolve(io.cwd, path));
   const rerun = named.env !== undefined ? ` --env ${named.env}` : named.profile !== undefined ? ` --profile ${named.profile}` : '';
 
+  // Where funds are real, before anything is opened: every ledger with real funds that was ever
+  // registered must be there and as long as it was, and what the other networks have counted
+  // against the one total must be readable. Opening a ledger that is not there makes an empty
+  // one, and a missing ledger is not an empty ledger. On a test network `shared` is empty.
+  let shared: ReturnType<typeof sharedTotal>;
+  try {
+    if (real) assertLedgersAsRecorded(home);
+    shared = guardedByRegistry(sharedTotal(network, home), network, home);
+    shared.countedElsewhere?.();
+  } catch (error) {
+    io.err(`send: ${error instanceof LedgerNotAsRecorded ? error.message : `the ledgers of the other networks with real funds could not be counted: ${plain((error as Error).message)}`}`);
+    io.err('      Nothing was sent.');
+    return 2;
+  }
+
   // A ledger has one writer. A payment server on these settings holds it for as long as it runs.
   let ledger: Ledger;
   try {
-    // Checked a second time, at the one place it matters: a ledger of a network with real funds is
-    // never opened by this command, whatever becomes of the refusal above.
-    if (network.realFunds) throw new Error(`send does not open the ledger of ${network.name}, where funds are real`);
     ledger = new Ledger(here(config.ledgerPath), network);
   } catch (error) {
     if (!(error instanceof LedgerLocked)) throw error;
@@ -256,6 +323,9 @@ export async function runSend(args: string[], io: SendIo): Promise<number> {
   };
 
   try {
+    // Registered from its first moment, and brought up to date with whatever an earlier run left.
+    if (real) registerAtStart(network, home);
+
     let signedPolicy;
     let publicKey;
     try {
@@ -274,7 +344,7 @@ export async function runSend(args: string[], io: SendIo): Promise<number> {
     // The rule compares addresses as they are written. An address on its list is sent as the rule writes it.
     const destination = policy.allowedDestinations.find((listed) => listed.toLowerCase() === to.toLowerCase()) ?? to;
     const whatFor = label === undefined ? '' : ` for ${label}`;
-    const what = `${human(units)} to ${destination} on ${network.name}${whatFor}`;
+    const where = `${network.name}${real ? ' (REAL FUNDS)' : ''}`;
     const about = (payment?: Payment): Pick<SendAnswer, 'amount' | 'asset' | 'amount_units' | 'to' | 'network' | 'what_for'> => ({
       amount: decimalFromUnits(payment?.request.amount ?? units, token.decimals),
       asset: token.label,
@@ -284,13 +354,32 @@ export async function runSend(args: string[], io: SendIo): Promise<number> {
       what_for: payment?.request.resource ?? resource,
     });
 
+    // Where funds are real every outcome is decided by reading the chain at a finalised block. Find
+    // out now whether the endpoint is that chain and can do that, not after a transfer has been
+    // sent and is waiting on it.
+    const chain = io.reach?.chain ?? chainReaderFor(network, config.rpcUrl);
+    if (real) {
+      try {
+        const { check } = chain as Partial<RpcChainReader>;
+        if (check === undefined) throw new BlockNotReadable(`the chain reader for ${network.name} cannot be checked`);
+        await check.call(chain);
+      } catch (error) {
+        if (!(error instanceof WrongChain) && !(error instanceof BlockNotReadable)) throw error;
+        io.err(`send: ${error.message}. Nothing was sent`);
+        io.err('      RPC_URL in the settings names the endpoint. Nothing was signed or recorded.');
+        return 2;
+      }
+    }
+
     const link = signerLink({ url: config.signerUrl, network, signedPolicy, publicKey, signal: closing.signal });
     const submitTimeoutMs = io.reach?.submitTimeoutMs ?? 60_000;
     const engine = new Engine({
       ledger,
+      // Where funds are real: the one total with the other networks, counted and recorded in one step under one lock.
+      ...shared,
       provider: new TransferAdapter({
         signer: link.signer,
-        chain: io.reach?.chain ?? chainReaderFor(network, config.rpcUrl),
+        chain,
         network: network.id,
         asset: token.address,
         facilitatorUrl,
@@ -406,7 +495,7 @@ export async function runSend(args: string[], io: SendIo): Promise<number> {
       ask_again: ask,
       ...(reason === undefined ? {} : { reason }),
     });
-    const sentWhat = `${human(payment.request.amount)} to ${payment.request.destination} on ${network.name}${whatFor}`;
+    const sentWhat = `${human(payment.request.amount)} to ${payment.request.destination} on ${where}${whatFor}`;
 
     if (payment.state === 'completed') {
       const next = intent === undefined ? 'Running this again sends it again. A transfer with a name, --intent <name>, is never sent twice.' : 'Running this again with the same --intent sends nothing.';
@@ -455,6 +544,7 @@ export async function runSend(args: string[], io: SendIo): Promise<number> {
         head,
         line,
         `${waited} and has not confirmed it.`,
+        ...(network.readAt === 'finalized' ? [`On ${network.name} the chain is read at the finalized block, which trails the newest by minutes. Run this again in a while, ${again}.`] : []),
         `Do not send this again any other way. Running this command again ${again} sends nothing while this payment is open, and says how it stands.` +
           (intent === undefined ? ' A transfer with a name, --intent <name>, is never sent twice.' : ''),
       ],
@@ -463,5 +553,7 @@ export async function runSend(args: string[], io: SendIo): Promise<number> {
   } finally {
     closing.abort();
     ledger.close();
+    // What this run wrote is on record before the command ends. Nothing on a test network.
+    recordLedgerSize(network, home);
   }
 }
