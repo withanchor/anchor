@@ -184,6 +184,30 @@ test('lock: a lock that cannot be judged is never taken over', () => {
   }
 });
 
+test('lock: a process id from another machine or operating system says nothing here, so whether it runs cannot be told', () => {
+  // This process's own id is certainly running here. Named by a lock from elsewhere, it is someone else's process.
+  const elsewhere: Array<[string, Record<string, unknown>]> = [
+    ['another machine', { pid: process.pid, host: `${hostname()}-elsewhere` }],
+    ['another operating system', { pid: process.pid, platform: process.platform === 'win32' ? 'linux' : 'win32' }],
+    ['another machine, with an id that is free here', { pid: deadPid(), host: `${hostname()}-elsewhere` }],
+  ];
+  for (const [why, over] of elsewhere) {
+    for (const funds of [TEST, REAL]) {
+      const path = fresh();
+      const left = leaveLock(path, over);
+      const refused = locked(() => new Ledger(path, funds));
+      assert.equal(refused.running, undefined, `${why}, ${funds.id}`);
+      assert.doesNotMatch(refused.message, /That process is not running|A process with that id is running/, `${why}, ${funds.id}`);
+      assert.equal(readFileSync(path + LOCK_SUFFIX, 'utf8'), left, `${why}, ${funds.id}: never taken over`);
+    }
+  }
+
+  // The same id, named by a lock from this machine, is asked about here.
+  const path = fresh();
+  leaveLock(path, { pid: process.pid });
+  assert.equal(locked(() => new Ledger(path, TEST)).running, true);
+});
+
 test('lock: a takeover that another writer has begun is left to it', () => {
   const path = fresh();
   new Ledger(path, TEST).close();

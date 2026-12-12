@@ -1840,12 +1840,14 @@ test('a lock that was left behind where it is not taken over is a person\'s to l
   const first = await world();
   first.ledger.close();
   // As a writer on another machine would leave it: never judged, never taken over.
-  writeFileSync(first.ledgerPath + LOCK_SUFFIX, JSON.stringify({ pid: 4242, started: '2026-12-01T00:00:00.000Z', taken: '2026-12-01T00:00:01.000Z', host: 'another-machine', platform: process.platform }) + '\n');
+  // Its process id is one that runs here, and that says nothing of the other machine.
+  writeFileSync(first.ledgerPath + LOCK_SUFFIX, JSON.stringify({ pid: process.pid, started: '2026-12-01T00:00:00.000Z', taken: '2026-12-01T00:00:01.000Z', host: 'another-machine', platform: process.platform }) + '\n');
   const { standby, took } = secondServerOn(first);
   const refused = await standby.pay(report, '20000');
   assert.equal(refused.state, 'not_paid');
   assert.equal(refused.ask_again, 'safe');
   assert.match(refused.reason ?? '', /left behind|cannot tell/);
+  assert.doesNotMatch(refused.reason ?? '', /has this ledger open/);
   assert.match(refused.note, /person/);
   assert.doesNotMatch(JSON.stringify(refused), /remove the file yourself/);
   assert.equal(took.length, 0);

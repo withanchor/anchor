@@ -108,7 +108,11 @@ export class LedgerLocked extends Error {
   /** The ledger that could not be opened. */
   readonly path: string;
   readonly holder: LockHolder;
-  /** Whether a process with the holder's id is running now. Undefined when the lock names none, or the system will not say. */
+  /**
+   * Whether a process with the holder's id is running now. Undefined when the
+   * lock names none, when it was taken on another machine or operating system
+   * (an id from there says nothing here), or when the system will not say.
+   */
   readonly running: boolean | undefined;
 
   constructor(path: string, holder: LockHolder, running: boolean | undefined, message: string) {
@@ -165,11 +169,14 @@ function isRunning(pid: number): boolean | undefined {
 /** The refusal, for a lock that is there. What to do is always a person's to act on. */
 function lockedBy(path: string, holder: LockHolder, why?: string): LedgerLocked {
   const lockPath = path + LOCK_SUFFIX;
-  const running = holder.pid === undefined ? undefined : isRunning(holder.pid);
+  const otherMachine = holder.host !== undefined && holder.host !== hostname();
+  const otherSystem = holder.platform !== undefined && holder.platform !== process.platform;
+  // A process id from another machine or system names a process there. Asking this one about it would answer for a stranger.
+  const running = holder.pid === undefined || otherMachine || otherSystem ? undefined : isRunning(holder.pid);
   const who =
     holder.pid === undefined
       ? 'The file does not say which process took it.'
-      : `It was taken${holder.taken ? ` at ${holder.taken}` : ''} by process ${holder.pid}${holder.started ? `, which started at ${holder.started}` : ''}${holder.host !== undefined && holder.host !== hostname() ? `, on another machine (${holder.host})` : ''}.`;
+      : `It was taken${holder.taken ? ` at ${holder.taken}` : ''} by process ${holder.pid}${holder.started ? `, which started at ${holder.started}` : ''}${otherMachine ? `, on another machine (${holder.host})` : otherSystem ? `, on another operating system (${holder.platform})` : ''}.`;
   const state =
     running === false
       ? ' That process is not running: a writer stopped without closing the ledger and left the lock behind.'
