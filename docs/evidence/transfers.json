@@ -1,0 +1,43 @@
+{
+  "about": "Transfers sent with `withanchor send`, one entry for each network it has been shown on. Each was confirmed by reading the chain at a finalised block.",
+  "transfers": [
+    {
+      "network": "eip155:84532",
+      "networkName": "base-sepolia",
+      "realFunds": false,
+      "date": "2026-12-12",
+      "command": "withanchor send 0x5085249D9cf732f9B54cCd7991A5799Ef86F509e 0.01 --intent live-send-20261212-1 --label live-test --wait 120",
+      "throughSigner": true,
+      "state": "completed",
+      "route": "the send command (no wallet key) and the separate signer, under a rule signed by the developer that lists the recipient: 0.01 USDC a payment, 0.10 in total, 12 hours. The developer signed the rule and started the signer at their own terminal",
+      "facilitator": "https://x402.org/facilitator",
+      "facilitatorNote": "named in ANCHOR_FACILITATOR_URL for this run. Not shown through PayAI, the default: on the same day its Base Sepolia sender failed two ordinary purchases with batch_send_failed:stale_pending_nonce, and no money moved",
+      "from": "0x465732187592a200227A02e75d2220d98d496657",
+      "recipient": "0x5085249D9cf732f9B54cCd7991A5799Ef86F509e",
+      "asset": "USDC",
+      "token": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+      "amount": "0.01",
+      "amountUnits": "10000",
+      "transactionHash": "0x26d29bda2c61e6e38374a2bff8e6a6682f39645682ceda1bfe8ee4866a6dbecc",
+      "block": 70657908,
+      "blockTime": "2026-12-12T05:30:50Z",
+      "submittedBy": "0xd407e409E34E0b9afb99EcCeb609bDbcD5e7f1bf, the facilitator's sender: the wallet paid no network fee",
+      "transfers": "exactly one USDC transfer in the receipt, of 10000 units from the wallet to the recipient",
+      "balanceChange": "the wallet held 19.99 USDC before and 19.98 after",
+      "finalisedRead": {
+        "at": "2026-12-12T06:07:27Z",
+        "finalisedBlock": 70661897,
+        "result": "the receipt succeeded, and the block at its height is at or below the finalised block and still has the receipt's block hash"
+      },
+      "ledger": [
+        { "at": "2026-12-12T05:30:38.559Z", "from": null, "to": "created", "source": "reported" },
+        { "at": "2026-12-12T05:30:38.574Z", "from": "created", "to": "authorized", "source": "reported" },
+        { "at": "2026-12-12T05:30:38.578Z", "from": "authorized", "to": "submitting", "source": "reported" },
+        { "at": "2026-12-12T05:30:41.068Z", "from": "submitting", "to": "submitted", "source": "reported" },
+        { "at": "2026-12-12T05:30:41.264Z", "from": "submitted", "to": "completed", "source": "verified" }
+      ],
+      "ledgerNote": "the command read the chain at the newest block, as it does on a test network, and ended with exit 0. The times are this machine's clock, which ran some seconds behind the chain's",
+      "askedAgain": "the same command again printed \"already sent ... Nothing was sent now\" and ended with exit 0; ledger check: clean, nothing needs recovery"
+    }
+  ]
+}
