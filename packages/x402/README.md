@@ -1,6 +1,6 @@
 # @withanchor/x402
 
-The x402 adapter: pays an x402 seller with a signed USDC authorisation (EIP-3009), and reads the chain to find out what happened to a payment. Also the fixed list of networks it pays on.
+The x402 adapter: pays an x402 seller with a signed USDC authorisation (EIP-3009), and reads the chain to find out what happened to a payment. Also a transfer adapter, which hands the same kind of authorisation to a facilitator with no seller, and the fixed list of networks both pay on.
 
 ```
 npm install @withanchor/x402

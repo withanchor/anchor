@@ -173,7 +173,8 @@ export interface QuoteOptions {
   httpTimeoutMs?: number;
 }
 
-export interface X402Options {
+/** What every adapter that pays by a signed EIP-3009 authorisation is built with. */
+export interface Eip3009Options {
   signer: TypedDataSigner;
   chain: ChainReader;
   /**
@@ -183,20 +184,16 @@ export interface X402Options {
   network: string;
   /** That network's token contract, as listed. Any other is refused too. */
   asset: Hex;
-  /** How the seller is reached. Default: `fetchOnNewConnection`, a new connection for every request. */
-  fetch?: typeof fetch;
   /**
    * Longest an authorisation may stay valid, in seconds. Default 60. A shorter
    * value means an unpaid payment is confirmed `failed` sooner; it must leave
-   * the seller's facilitator time to broadcast. The value in force is written
+   * the facilitator time to broadcast. The value in force is written
    * to the ledger with each payment's intent, and recovery uses that recorded
    * value, so changing this setting never changes how an open payment is judged.
    */
   maxValiditySeconds?: number;
   /** Extra chain time to wait past expiry before declaring failure. */
   expiryMarginSeconds?: number;
-  /** Abort an HTTP call after this long. */
-  httpTimeoutMs?: number;
   /**
    * How long to wait for the wallet's balance before a payment is signed.
    * Default 3 seconds. A balance that has not come by then is not waited
@@ -205,6 +202,13 @@ export interface X402Options {
    * times, and a call that outlasts that is recorded as unknown.
    */
   balanceTimeoutMs?: number;
+}
+
+export interface X402Options extends Eip3009Options {
+  /** How the seller is reached. Default: `fetchOnNewConnection`, a new connection for every request. */
+  fetch?: typeof fetch;
+  /** Abort an HTTP call after this long. */
+  httpTimeoutMs?: number;
   /**
    * Called with the paid resource's response when the seller delivers it. If
    * it throws, the goods are taken not to have arrived. It may return what
@@ -239,7 +243,8 @@ function refusalReason(response: Response, settle?: { errorReason?: unknown; err
 }
 
 const PAYMENT_IDENTIFIER = 'payment-identifier';
-const DEFAULT_HTTP_TIMEOUT_MS = 30_000;
+/** How long an adapter of this package waits for an HTTP answer unless told otherwise. */
+export const DEFAULT_HTTP_TIMEOUT_MS = 30_000;
 const DEFAULT_BALANCE_TIMEOUT_MS = 3000;
 
 /** The promise's answer, or a rejection once `ms` have passed. The timer never outlives the answer. */
@@ -384,8 +389,28 @@ export const DEFAULT_MAX_VALIDITY_SECONDS = 60;
  */
 export const LEGACY_MAX_VALIDITY_SECONDS = 300;
 
-export class X402Adapter implements ProviderAdapter {
-  readonly name = 'x402';
+/** A signed authorisation as it is written into an x402 payment payload: every number as text. */
+export interface SignedAuthorization {
+  signature: Hex;
+  authorization: { from: Hex; to: Hex; value: string; validAfter: string; validBefore: string; nonce: Hex };
+}
+
+/**
+ * What the adapters of this package share: everything a payment's outcome
+ * is judged by. The x402 adapter and the transfer adapter differ in who is
+ * handed the signed authorisation, and in nothing that comes after.
+ *
+ * An engine asks its one adapter about every open payment in its ledger,
+ * whichever adapter made it. A ledger can hold purchases and transfers, so
+ * either adapter may be asked about the other's payments. That is safe only
+ * because both answer from this one piece of code: the nonce, the wallet,
+ * the expiry, the status and the settlement lookup are here and nowhere
+ * else. An adapter that extends this class does not override them. A test
+ * holds the two to one answer.
+ */
+export abstract class Eip3009Adapter implements ProviderAdapter {
+  /** Written to the ledger with each payment's intent: which adapter sent it. */
+  abstract readonly name: string;
   readonly capabilities: ProviderCapabilities = {
     // The token contract accepts each nonce once, so the same payment cannot settle twice.
     idempotentSubmit: true,
@@ -398,18 +423,15 @@ export class X402Adapter implements ProviderAdapter {
    * The engine checks it against the network its ledger is bound to.
    */
   readonly network: X402Network;
-  private readonly signer: TypedDataSigner;
-  private readonly chain: ChainReader;
-  private readonly chainId: number;
-  private readonly asset: Hex;
-  private readonly fetch: typeof fetch;
-  private readonly maxValiditySeconds: number;
-  private readonly expiryMarginSeconds: number;
-  private readonly httpTimeoutMs: number;
-  private readonly balanceTimeoutMs: number;
-  private readonly onDelivered?: X402Options['onDelivered'];
+  protected readonly signer: TypedDataSigner;
+  protected readonly chain: ChainReader;
+  protected readonly chainId: number;
+  protected readonly asset: Hex;
+  protected readonly maxValiditySeconds: number;
+  protected readonly expiryMarginSeconds: number;
+  protected readonly balanceTimeoutMs: number;
 
-  constructor(options: X402Options) {
+  constructor(options: Eip3009Options) {
     if (!/^eip155:\d+$/.test(options.network)) throw new Error(`x402 adapter supports eip155 networks only, got ${quoted(options.network)}`);
     // An adapter exists only for a network on the list, paying in that
     // network's own token. Whether its money is real is the list's to say,
@@ -424,28 +446,15 @@ export class X402Adapter implements ProviderAdapter {
     this.network = network;
     this.chainId = network.chainId;
     this.asset = network.token.address;
-    this.fetch = options.fetch ?? fetchOnNewConnection;
     this.maxValiditySeconds = options.maxValiditySeconds ?? DEFAULT_MAX_VALIDITY_SECONDS;
     if (!Number.isInteger(this.maxValiditySeconds) || this.maxValiditySeconds <= 0) {
       throw new Error(`maxValiditySeconds must be a whole number of seconds above zero, got ${options.maxValiditySeconds}`);
     }
     this.expiryMarginSeconds = options.expiryMarginSeconds ?? 30;
-    this.httpTimeoutMs = options.httpTimeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS;
     this.balanceTimeoutMs = options.balanceTimeoutMs ?? DEFAULT_BALANCE_TIMEOUT_MS;
-    this.onDelivered = options.onDelivered;
   }
 
-  /**
-   * What the URL costs and who it pays, in this adapter's asset and network.
-   * It does not use the signer and does not touch the chain or any ledger.
-   */
-  quote(url: string): Promise<Quote> {
-    return quote(url, this.reading());
-  }
-
-  private reading(): Required<QuoteOptions> {
-    return { network: this.network.id, asset: this.asset, fetch: this.fetch, httpTimeoutMs: this.httpTimeoutMs };
-  }
+  abstract submit(request: SubmitRequest): Promise<SubmitResult>;
 
   /** Stored in the ledger with the intent, before anything is signed or sent. */
   recoveryContext(): RecoveryContext {
@@ -459,13 +468,13 @@ export class X402Adapter implements ProviderAdapter {
    * An entry with no record, from before the payer was stored, can only be
    * given the wallet held now.
    */
-  private payerOf(context?: RecoveryContext): Hex {
+  protected payerOf(context?: RecoveryContext): Hex {
     const value = context?.payer;
     return typeof value === 'string' && /^0x[0-9a-fA-F]{40}$/.test(value) ? (value as Hex) : this.signer.address;
   }
 
   /** The validity recorded for a payment, or undefined if its ledger entry has none. */
-  private static recordedValidity(context?: RecoveryContext): number | undefined {
+  protected static recordedValidity(context?: RecoveryContext): number | undefined {
     const value = context?.maxValiditySeconds;
     return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : undefined;
   }
@@ -475,8 +484,8 @@ export class X402Adapter implements ProviderAdapter {
    * ledger recorded, or for an entry with no record, the larger of the old
    * default and today's setting.
    */
-  private validityBound(context?: RecoveryContext): number {
-    return X402Adapter.recordedValidity(context) ?? Math.max(LEGACY_MAX_VALIDITY_SECONDS, this.maxValiditySeconds);
+  protected validityBound(context?: RecoveryContext): number {
+    return Eip3009Adapter.recordedValidity(context) ?? Math.max(LEGACY_MAX_VALIDITY_SECONDS, this.maxValiditySeconds);
   }
 
   /**
@@ -491,8 +500,11 @@ export class X402Adapter implements ProviderAdapter {
    * A reader that cannot say, an endpoint that fails and one that is slow
    * all come back as undefined: someone else's outage does not stop a
    * payment, and the payment goes on exactly as it did before this was asked.
+   *
+   * `needed` says what the amount is, for the sentence: a price, or an
+   * amount to send.
    */
-  private async shortOfFunds(payer: Hex, amount: bigint): Promise<string | undefined> {
+  protected async shortOfFunds(payer: Hex, amount: bigint, needed: (shown: string) => string = (shown) => `the price of ${shown}`): Promise<string | undefined> {
     if (!this.chain.balanceOf) return undefined;
     let held: bigint;
     try {
@@ -503,7 +515,136 @@ export class X402Adapter implements ProviderAdapter {
     if (typeof held !== 'bigint' || held >= amount) return undefined;
     const { label, decimals } = this.network.token;
     const shown = (units: bigint) => `${decimalFromUnits(units.toString(), decimals)} ${label}`;
-    return `the wallet ${payer} holds ${shown(held)} on ${this.network.name}, less than the price of ${shown(amount)}. Nothing was signed`;
+    return `the wallet ${payer} holds ${shown(held)} on ${this.network.name}, less than ${needed(shown(amount))}. Nothing was signed`;
+  }
+
+  /**
+   * Sign the one authorisation a payment has. Every signed value is derived
+   * from the payment's reference and its intent time, so recovery can
+   * compute them again: the nonce is `nonceFor(reference)`, and the
+   * authorisation is valid from `CLOCK_SKEW_SECONDS` before the intent time
+   * until `validity` seconds after it. `validity` must never be longer than
+   * the validity the ledger recorded, or recovery could give up too early.
+   *
+   * Nothing has left this machine when this returns, whatever it returns. A
+   * signer that refuses, is not there or fails comes back as `refused`,
+   * with the sentence to decline the payment with.
+   */
+  protected async authorise(request: SubmitRequest, to: Hex, value: bigint, validity: number): Promise<SignedAuthorization | { refused: string }> {
+    const intent = seconds(request.intentAt);
+    const { eip712Name, eip712Version } = this.network.token;
+    const authorization = {
+      from: this.signer.address,
+      to,
+      value,
+      validAfter: BigInt(intent - CLOCK_SKEW_SECONDS),
+      validBefore: BigInt(intent + validity),
+      nonce: nonceFor(request.reference),
+    };
+    let signature: Hex;
+    try {
+      signature = await this.signer.signTypedData(
+        {
+          domain: { name: eip712Name, version: eip712Version, chainId: this.chainId, verifyingContract: this.asset },
+          types: AUTHORIZATION_TYPES,
+          primaryType: 'TransferWithAuthorization',
+          message: authorization,
+        },
+        // The approval the engine let this payment through on, for a signer that checks it again.
+        request.approval === undefined ? undefined : { approval: request.approval },
+      );
+    } catch (error) {
+      return { refused: `could not sign the authorisation: ${(error as Error).message}` };
+    }
+    return {
+      signature,
+      authorization: {
+        from: authorization.from,
+        to: authorization.to,
+        value: authorization.value.toString(),
+        validAfter: authorization.validAfter.toString(),
+        validBefore: authorization.validBefore.toString(),
+        nonce: authorization.nonce,
+      },
+    };
+  }
+
+  async getStatus(reference: string, intentAt: string, context?: RecoveryContext): Promise<StatusResult> {
+    const nonce = nonceFor(reference);
+    const payer = this.payerOf(context);
+    const used = () => this.chain.authorizationUsed(this.asset, payer, nonce);
+    const completed: StatusResult = { status: 'completed', providerRef: `eip3009:${nonce}` };
+
+    if (await used()) return completed;
+
+    // Could it still execute? Only chain time counts, and only past the widest
+    // expiry this payment could have been signed with, plus a margin.
+    const deadline = seconds(intentAt) + this.validityBound(context) + this.expiryMarginSeconds;
+    if ((await this.chain.latestBlockTime()) <= deadline) return { status: 'not_found' };
+
+    // Expired. Look once more AFTER reading the time, so a settlement that
+    // landed just before expiry cannot be missed between the two reads.
+    if (await used()) return completed;
+    return { status: 'failed', reason: 'authorisation expired without being used' };
+  }
+
+  /**
+   * The transaction that used this payment's nonce, read from the token
+   * contract's own `AuthorizationUsed` event. What the seller or the
+   * facilitator said is never the answer. It is used in one way: the hash
+   * that was reported says which receipt to read first, and that hash is
+   * returned only if the receipt holds this payment's event. That costs one
+   * receipt and no log search, which matters because some public endpoints
+   * refuse log searches.
+   *
+   * If nothing was reported, or the reported transaction is not this
+   * payment's, or its receipt could not be read, the logs are searched as
+   * before. The transaction can only sit between the signing and the expiry,
+   * so the likely range is searched first and the clock-skew allowance second.
+   */
+  async findSettlement(reference: string, intentAt: string, context?: RecoveryContext, reported?: string): Promise<string | undefined> {
+    const nonce = nonceFor(reference);
+    const intent = seconds(intentAt);
+    const payer = this.payerOf(context);
+    if (reported !== undefined && TRANSACTION_HASH.test(reported)) {
+      const transaction = reported.toLowerCase() as Hex;
+      try {
+        if (await this.chain.authorizationUseIn(this.asset, payer, nonce, transaction)) return transaction;
+      } catch {
+        // The receipt could not be read. The search below does not depend on it.
+      }
+    }
+    const find = (from: number, to: number) => this.chain.findAuthorizationUse(this.asset, payer, nonce, from, to);
+    return (
+      (await find(intent - LIKELY_SKEW_SECONDS, intent + this.validityBound(context))) ??
+      (await find(intent - CLOCK_SKEW_SECONDS, intent - LIKELY_SKEW_SECONDS - 1))
+    );
+  }
+}
+
+export class X402Adapter extends Eip3009Adapter {
+  readonly name = 'x402';
+  private readonly fetch: typeof fetch;
+  private readonly httpTimeoutMs: number;
+  private readonly onDelivered?: X402Options['onDelivered'];
+
+  constructor(options: X402Options) {
+    super(options);
+    this.fetch = options.fetch ?? fetchOnNewConnection;
+    this.httpTimeoutMs = options.httpTimeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS;
+    this.onDelivered = options.onDelivered;
+  }
+
+  /**
+   * What the URL costs and who it pays, in this adapter's asset and network.
+   * It does not use the signer and does not touch the chain or any ledger.
+   */
+  quote(url: string): Promise<Quote> {
+    return quote(url, this.reading());
+  }
+
+  private reading(): Required<QuoteOptions> {
+    return { network: this.network.id, asset: this.asset, fetch: this.fetch, httpTimeoutMs: this.httpTimeoutMs };
   }
 
   async submit(request: SubmitRequest): Promise<SubmitResult> {
@@ -547,50 +688,13 @@ export class X402Adapter implements ProviderAdapter {
     if (short !== undefined) return declined(short);
 
     // ---- Phase 2: sign. Every value is derived from the reference and the intent time.
-    const intent = seconds(request.intentAt);
     // Never sign for longer than the ledger says, or recovery could give up too early.
     // The seller's own limit caps it further, when the seller states a usable one.
     const sellerLimit = typeof choice.maxTimeoutSeconds === 'number' && choice.maxTimeoutSeconds >= 1 ? Math.floor(choice.maxTimeoutSeconds) : Infinity;
-    const validity = Math.min(sellerLimit, X402Adapter.recordedValidity(request.context) ?? this.maxValiditySeconds);
-    const authorization = {
-      from: this.signer.address,
-      to: choice.payTo as Hex,
-      value: BigInt(choice.amount),
-      validAfter: BigInt(intent - CLOCK_SKEW_SECONDS),
-      validBefore: BigInt(intent + validity),
-      nonce: nonceFor(request.reference),
-    };
-    let signature: Hex;
-    try {
-      signature = await this.signer.signTypedData(
-        {
-          domain: { name: eip712Name, version: eip712Version, chainId: this.chainId, verifyingContract: this.asset },
-          types: AUTHORIZATION_TYPES,
-          primaryType: 'TransferWithAuthorization',
-          message: authorization,
-        },
-        // The approval the engine let this payment through on, for a signer that checks it again.
-        request.approval === undefined ? undefined : { approval: request.approval },
-      );
-    } catch (error) {
-      return declined(`could not sign the authorisation: ${(error as Error).message}`); // nothing left this machine
-    }
-    const paymentPayload = {
-      x402Version: 2,
-      resource: required.resource,
-      accepted: choice,
-      payload: {
-        signature,
-        authorization: {
-          from: authorization.from,
-          to: authorization.to,
-          value: authorization.value.toString(),
-          validAfter: authorization.validAfter.toString(),
-          validBefore: authorization.validBefore.toString(),
-          nonce: authorization.nonce,
-        },
-      },
-    };
+    const validity = Math.min(sellerLimit, Eip3009Adapter.recordedValidity(request.context) ?? this.maxValiditySeconds);
+    const signed = await this.authorise(request, choice.payTo as Hex, BigInt(choice.amount), validity);
+    if ('refused' in signed) return declined(signed.refused); // nothing left this machine
+    const paymentPayload = { x402Version: 2, resource: required.resource, accepted: choice, payload: signed };
 
     // ---- Phase 3: send. From here on, anything short of a transaction hash is
     // ---- "we do not know", and is thrown so the engine records `unknown`.
@@ -629,57 +733,6 @@ export class X402Adapter implements ProviderAdapter {
     const reason = refusalReason(response, settle);
     throw new Error(
       `seller answered HTTP ${response.status} without a settlement transaction` + (reason ? `; seller's reason: ${reason}` : ''),
-    );
-  }
-
-  async getStatus(reference: string, intentAt: string, context?: RecoveryContext): Promise<StatusResult> {
-    const nonce = nonceFor(reference);
-    const payer = this.payerOf(context);
-    const used = () => this.chain.authorizationUsed(this.asset, payer, nonce);
-    const completed: StatusResult = { status: 'completed', providerRef: `eip3009:${nonce}` };
-
-    if (await used()) return completed;
-
-    // Could it still execute? Only chain time counts, and only past the widest
-    // expiry this payment could have been signed with, plus a margin.
-    const deadline = seconds(intentAt) + this.validityBound(context) + this.expiryMarginSeconds;
-    if ((await this.chain.latestBlockTime()) <= deadline) return { status: 'not_found' };
-
-    // Expired. Look once more AFTER reading the time, so a settlement that
-    // landed just before expiry cannot be missed between the two reads.
-    if (await used()) return completed;
-    return { status: 'failed', reason: 'authorisation expired without being used' };
-  }
-
-  /**
-   * The transaction that used this payment's nonce, read from the token
-   * contract's own `AuthorizationUsed` event. The seller's word is never the
-   * answer. It is used in one way: the hash the seller reported says which
-   * receipt to read first, and that hash is returned only if the receipt
-   * holds this payment's event. That costs one receipt and no log search,
-   * which matters because some public endpoints refuse log searches.
-   *
-   * If nothing was reported, or the reported transaction is not this
-   * payment's, or its receipt could not be read, the logs are searched as
-   * before. The transaction can only sit between the signing and the expiry,
-   * so the likely range is searched first and the clock-skew allowance second.
-   */
-  async findSettlement(reference: string, intentAt: string, context?: RecoveryContext, reported?: string): Promise<string | undefined> {
-    const nonce = nonceFor(reference);
-    const intent = seconds(intentAt);
-    const payer = this.payerOf(context);
-    if (reported !== undefined && TRANSACTION_HASH.test(reported)) {
-      const transaction = reported.toLowerCase() as Hex;
-      try {
-        if (await this.chain.authorizationUseIn(this.asset, payer, nonce, transaction)) return transaction;
-      } catch {
-        // The receipt could not be read. The search below does not depend on it.
-      }
-    }
-    const find = (from: number, to: number) => this.chain.findAuthorizationUse(this.asset, payer, nonce, from, to);
-    return (
-      (await find(intent - LIKELY_SKEW_SECONDS, intent + this.validityBound(context))) ??
-      (await find(intent - CLOCK_SKEW_SECONDS, intent - LIKELY_SKEW_SECONDS - 1))
     );
   }
 }
