@@ -564,3 +564,33 @@ test('ledger check with no file checks the ledger the settings name, found as ev
   assert.equal(await runCli(['ledger', 'check', ledgerPath, '--profile', 'other'], w.io), 2);
   assert.deepEqual(filesUnder(w.project), []);
 });
+
+test('policy show with no file shows the rule the settings name, and checks its signature', async () => {
+  await signing(async (w) => {
+    // No settings and no file: there is no rule to name.
+    assert.equal(await runCli(['policy', 'show'], w.io), 2);
+    assert.match(w.err.join('\n'), /missing --policy/);
+    assert.match(w.err.join('\n'), /no settings were found/);
+
+    profileSettings(w, 'test');
+    profileSettings(w, 'other');
+    assert.equal(await runCli(CREATE, w.io), 0, w.said());
+    assert.equal(await runCli([...CREATE.map((arg) => (arg === '50000' ? '70000' : arg)), '--profile', 'other'], w.io), 0, w.said());
+
+    w.out.length = 0;
+    assert.equal(await runCli(['policy', 'show', '--decimals', '6'], w.io), 0, w.said());
+    assert.ok(w.out.join('\n').includes(join(profileDir('test', w.env), 'policy.json').replaceAll('\\', '/')), w.out.join('\n'));
+    assert.match(w.out.join('\n'), /0\.05/);
+    assert.match(w.out.join('\n'), /signature {8}valid for this public key/);
+
+    w.out.length = 0;
+    assert.equal(await runCli(['policy', 'show', '--profile', 'other', '--decimals', '6'], w.io), 0, w.said());
+    assert.match(w.out.join('\n'), /0\.07/);
+
+    // A file named outright is shown as it always was, and a file and settings together say two things.
+    w.out.length = 0;
+    assert.equal(await runCli(['policy', 'show', '--policy', join(profileDir('other', w.env), 'policy.json')], w.io), 0, w.said());
+    assert.match(w.out.join('\n'), /signature {8}not checked/);
+    assert.equal(await runCli(['policy', 'show', '--policy', join(profileDir('other', w.env), 'policy.json'), '--profile', 'test'], w.io), 2);
+  });
+});

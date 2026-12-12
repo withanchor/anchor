@@ -73,7 +73,8 @@ const USAGE = `usage:
                 [--signing-key <sealed file>] [--public-key <file>] [--out <file>] [--replace]
                 [--env <settings file> | --profile <name>]
   policy seal-key --from <signing key in PEM form> [--out <sealed file>]
-  policy show   --policy <file> [--public-key <file>] [--decimals <n>]
+  policy show   [--policy <file>] [--public-key <file>] [--decimals <n>]
+                [--env <settings file> | --profile <name>]
 
 Amounts are whole numbers of the asset's smallest unit (USDC has six decimal
 places, so 0.01 USDC is 10000).
@@ -84,6 +85,7 @@ file named with --env, the profile named with --profile, ./.env if it is the
 server's settings, then your default profile, "test". A folder that already
 has .anchor/, or no settings anywhere: .anchor/policy.json and
 .anchor/public-key.pem. --out and --public-key name the files outright.
+policy show with no --policy shows the rule those settings name.
 A rule already at --out is not replaced unless --replace is given, or it has
 expired and you type "replace" when asked. The rule it replaces, and the
 public key if the signing key changes, are kept beside the new ones under a
@@ -492,10 +494,29 @@ function describe(policy: Policy, io: Io, now: Date, decimals?: number): { live:
   return { live: !expired && !early };
 }
 
-function show(args: string[], io: Io): number {
+function show(args: string[], io: PolicyIo): number {
   // There is deliberately no option here that takes the signing key.
-  const options = parse(args, { '--policy': 'one', '--public-key': 'one', '--decimals': 'one' });
-  if (!options.has('--policy')) throw new Usage('missing --policy');
+  const options = parse(args, { '--policy': 'one', '--public-key': 'one', '--decimals': 'one', '--env': 'one', '--profile': 'one' });
+  const named = { env: options.get('--env')?.[0], profile: options.get('--profile')?.[0] };
+  if (options.has('--policy')) {
+    if (named.env !== undefined || named.profile !== undefined) throw new Usage('name the rule with --policy, or the settings that name it, not both');
+  } else {
+    // No file named: the rule the payment server's settings name, and its public key beside it.
+    let found: FoundSettings;
+    try {
+      found = findSettings(named, { cwd: resolve(io.cwd ?? process.cwd()), env: io.env });
+    } catch (error) {
+      if (error instanceof SettingsNotFound) throw new Usage(named.env === undefined && named.profile === undefined ? `missing --policy, and ${error.message}` : error.message);
+      if (error instanceof SettingsRefused) throw new Usage(error.message);
+      throw error;
+    }
+    const whole = (path: string) => (isAbsolute(path) ? path : resolve(found.folder, path));
+    if (!found.file.POLICY_FILE) throw new Usage(`${found.path} names no rule: it has no POLICY_FILE`);
+    options.set('--policy', [whole(found.file.POLICY_FILE)]);
+    if (!options.has('--public-key') && found.file.POLICY_PUBLIC_KEY_FILE) options.set('--public-key', [whole(found.file.POLICY_PUBLIC_KEY_FILE)]);
+    io.out(`rule             ${options.get('--policy')![0]}`);
+    io.out(`                 named by ${found.path}`);
+  }
   let decimals: number | undefined;
   if (options.has('--decimals')) {
     const given = options.get('--decimals')![0]!;

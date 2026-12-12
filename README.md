@@ -63,7 +63,7 @@ On a test network, with test money. Two terminals, a few minutes.
 ```bash
 npm install -g @withanchor/cli
 
-withanchor init     # a test wallet, a rule key and settings, in this folder
+withanchor init     # a test wallet, a rule key and settings, in your own state folder
 # a rule: 0.01 USDC a payment, 0.05 in all, for one day, to the test seller below
 withanchor policy create --asset USDC --max-per-payment 10000 --max-total 50000 --destination 0x209693Bc6afc0C5328bA36FaF03C514EF312287C --expires-in 1d
 withanchor signer   # leave it running in a second terminal
@@ -87,7 +87,7 @@ Paste this into Claude Code, Codex, Cursor, Gemini CLI or another agent tool:
 set up https://withanchor.dev/SKILL.md
 ```
 
-Or add the payment server yourself, from the quickstart's folder:
+Or add the payment server yourself, from any folder:
 `withanchor mcp install claude-code`, with your tool's id in place of
 `claude-code`. [Agent setup](https://withanchor.dev/docs/agents/) lists every
 tool.

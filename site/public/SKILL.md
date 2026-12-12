@@ -26,9 +26,11 @@ Follow these steps in order. Tell the person what you are doing at each step.
 3. **Never create, sign or edit a spending rule.** Only the person signs
    rules. If a payment is refused by the rule, do not look for another way
    to pay.
-4. **Never open or print** the settings file (`.env`, or any `.env.*`),
-   anything under `.anchor/`, any keystore or sealed file, or any ledger
-   (`*.ledger.jsonl`).
+4. **Never open or print** anything in the person's Anchor state folder
+   (the settings file `settings.env`, the signed rule, the keystore, the
+   sealed files), a settings file in a project (`.env`, or any `.env.*`),
+   anything under `.anchor/`, or any ledger (`*.ledger.jsonl`). The
+   commands below tell you what you need to know about them.
 5. **Use a test network** unless the person has set up real funds
    themselves and tells you so. With real funds, show the person the price
    and the recipient and wait for their go-ahead before every payment.
@@ -51,29 +53,29 @@ of `withanchor` in every command below.
 
 ## Step 3: hand over to the person
 
-The person runs these three commands at their own terminal, in **this
-project folder** (the folder you are working in): the payment server looks
-for its settings and the signed rule there. Do not run them. Show them to
-the person, explain each in a line, and wait until they say all three are
-done.
+The person runs these three commands at their own terminal, in any folder:
+the settings, the signed rule and the record of payments are kept in the
+person's own state folder, and every command finds them from wherever it is
+run. Do not run them. Show them to the person, explain each in a line, and
+wait until they say all three are done.
 
 ```
 withanchor init
 ```
 
 Makes a test wallet and a rule key, each sealed under a passphrase the
-person types, and keeps them in the person's own state folder outside the
-project. Writes the payment server's settings to `.env` in this folder (it
-holds paths and no key) and adds ignore lines to `.gitignore`. It prints the
-wallet's address and where to get free test USDC: https://faucet.circle.com,
+person types, and keeps them in the person's own state folder, outside any
+project. Writes the payment server's settings there too, as the profile
+`test` (the file holds paths and no key). It prints the wallet's address
+and where to get free test USDC: https://faucet.circle.com,
 network Base Sepolia. The person needs some there before the first payment.
 
 ```
 withanchor policy create --asset USDC --max-per-payment 10000 --max-total 50000 --destination 0x209693Bc6afc0C5328bA36FaF03C514EF312287C --expires-in 1d
 ```
 
-Signs a spending rule with the rule key, and asks for its passphrase.
-Amounts are in USDC's smallest unit (six decimal places): 10000 is 0.01 USDC
+Signs a spending rule with the rule key, and asks for its passphrase. The
+rule is written where the settings name it, beside them. Amounts are in USDC's smallest unit (six decimal places): 10000 is 0.01 USDC
 a payment, 50000 is 0.05 USDC in all. The rule pays only the addresses given
 with `--destination`, and lasts a day. The address above is the x402
 project's own test seller, https://x402.org/protected, which charges 0.01
@@ -99,18 +101,24 @@ Find your own tool's id in this list:
 `claude-code`, `codex`, `cursor`, `vscode`, `gemini-cli`, `windsurf`,
 `claude-desktop`, `cline`, `antigravity`, `opencode`
 
-In this project folder, first show the person what would change, without
-changing anything. For Claude Code that is:
+In the folder you are working in, first show the person what would change,
+without changing anything. For Claude Code that is:
 
 ```
 withanchor mcp install claude-code --print
 ```
 
-Put your own id in place of `claude-code`. When the person agrees, run the
-same command without `--print`. It adds one entry, named `anchor`, that
-starts the payment server with this folder's settings. It holds a command
-and a path, and no key. Then tell the person to restart or reload you if
-your tool needs that to see new tools.
+Put your own id in place of `claude-code`. It prints which settings the
+entry would use and why: they should be the person's own, in their state
+folder. If it says no settings were found, the person has not run
+`withanchor init` yet. If it names a `.env` in this folder, the project has
+settings of its own, and they come first: tell the person which file it
+named.
+
+When the person agrees, run the same command without `--print`. It adds one
+entry, named `anchor`, that starts the payment server with those settings.
+It holds a command and the settings file's path, and no key. Then tell the
+person to restart or reload you if your tool needs that to see new tools.
 
 ## Step 5: check that it works
 
@@ -156,11 +164,13 @@ You should now have three tools: `quote`, `pay` and `read`.
 
 | What you see | What to do |
 |---|---|
-| The payment server will not start, or your tool does not list `quote`, `pay` and `read` | Ask the person whether `withanchor init` and `withanchor policy create` were run in this project folder, then run `withanchor mcp install` again here |
+| The payment server will not start, or your tool does not list `quote`, `pay` and `read` | Run `withanchor status`: it says which settings are used, which rule is in force and whether the signer is there. Ask the person whether `withanchor init` and `withanchor policy create` have been run, then run `withanchor mcp install` again |
+| "no settings were found" | The person has not run `withanchor init`. Show them the command and wait |
+| "holds a wallet key" | A `.env` in this folder is not the payment server's. Do not open it. Add `--profile test` to the command, and tell the person |
 | "there is no signer to sign it" | Ask the person to start it with `withanchor signer`, in a terminal of its own |
 | "is not on the allowed list" | The rule does not include this recipient. Tell the person; only they can sign a new rule |
 | "has expired" | The rule is out of date. Tell the person; only they can sign a new one |
-| A lock file is reported | Tell the person exactly what the message says. Do not delete files yourself |
+| The answer says another payment server has this ledger open, or a lock file is reported | Another session is paying from the same record. Tell the person exactly what the message says. Do not delete files yourself |
 
 Documentation: https://withanchor.dev/docs/ (each page has a Markdown copy,
 listed in https://withanchor.dev/llms.txt). Source:

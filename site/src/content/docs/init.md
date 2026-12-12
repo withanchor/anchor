@@ -3,16 +3,19 @@ title: "What withanchor init makes"
 description: "The test wallet, the rule key and the settings that init makes, and where each is kept."
 ---
 
-Run it at a terminal, in your project's folder. It makes what a first payment on
-a test network needs, and replaces nothing that is already there:
+Run it at a terminal, in any folder. It makes what a first payment on a test
+network needs, keeps all of it in your own state folder
+(`%LOCALAPPDATA%\Anchor` on Windows, `$XDG_STATE_HOME/anchor` or
+`~/.local/state/anchor` elsewhere), and replaces nothing that is already
+there:
 
 | What | Where | What it is |
 |---|---|---|
-| A test wallet | `wallet.keystore.json`, in your own state folder outside the project | Made by the command and sealed under a passphrase you type. The key exists in no other form |
+| A test wallet | `signer/wallet.keystore.json` | Made by the command and sealed under a passphrase you type. The key exists in no other form |
 | A rule key | `rule-key.sealed.json`, beside it | The key that signs spending rules, sealed under a passphrase of its own. The wallet's keystore is pinned to it: the signer obeys rules signed by this key and no others |
 | The signer's count | `signatures.journal.jsonl`, beside it | Empty. Every signature the signer gives is counted here |
-| Settings | `.env`, in the project | For the payment server, on Base Sepolia. Whole paths to the rule, the public key and the ledger, and the signer's address. No key |
-| Ignore lines | `.gitignore`, in the project | For every file above, the ledger and `.anchor/`. Lines are only ever added |
+| Settings | `payments/test/settings.env` | For the payment server, on Base Sepolia: the profile `test`. Whole paths to the rule, the public key and the ledger, all in the same folder, and the signer's address. No key |
+| Ignore lines | `.gitignore`, in the folder it is run in, when that is a git project | For a ledger, a settings file and `.anchor/`, should one be made there later. Lines are only ever added. Outside a git project nothing is written in the folder |
 
 Before the first prompt it says what is coming: a rule passphrase, which
 protects the rule key, and a wallet passphrase, which protects the wallet
@@ -25,12 +28,35 @@ wallet needs no ETH). It prints no key and no passphrase. Run by a script,
 through a pipe or by an agent's tool it makes no wallet: a passphrase is
 typed at a terminal and comes from nowhere else.
 
-A second run changes nothing and asks nothing. A keystore that is already
-there is kept, so a second project gets the same wallet. An env file that is
-already there is never replaced: if yours holds a wallet key for the example
-scripts, as `.env` in this repository does, run `npx @withanchor/cli init --env
-.env.server` and the settings go there. `--dir` puts the signer's files
+A second run changes nothing and asks nothing. A keystore and a settings
+file that are already there are kept. `--dir` puts the signer's files
 somewhere else.
+
+## Where every command looks for the settings
+
+`policy create`, `fetch`, `status`, `approve`, `alerts`, `ledger check`,
+`mcp` and `mcp install` find the settings in the same order:
+
+1. the file named with `--env <file>`;
+2. the profile named with `--profile <name>`;
+3. `.env` in the folder the command is run in, if it has `POLICY_FILE`;
+4. the profile `test` in your state folder.
+
+So after `init`, every command works from any folder, and a project that has
+settings of its own uses those. A `.env` that holds a wallet key, as the one
+for this repository's example scripts does, is never the payment server's:
+the commands stop and ask you to name the settings. `withanchor status`
+says in its first line which settings it used.
+
+## More than one set of settings
+
+`withanchor init --profile <name>` makes another profile, with a rule and a
+ledger of its own, for a test network. It is used only when a command names
+it with `--profile <name>`: nothing but `test` is ever chosen for you.
+
+`withanchor init --env <file>` writes the settings to a file in the folder
+it is run in, with the rule in `.anchor/` and the ledger beside it, as
+version 0.1.0 did. A project set up that way goes on working unchanged.
 
 The wallet is for a test network. This command cannot make one for real
 funds.

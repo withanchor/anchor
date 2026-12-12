@@ -6,12 +6,12 @@ description: "Give Anchor to your agent tool: one command for Claude Code, Codex
 import { Tabs, TabItem, Aside } from '@astrojs/starlight/components';
 
 Every agent tool that starts a local MCP server is given the same entry: a
-command that starts the server with the project's settings file, and no
+command that starts the server with your settings file, and no
 setting, key or passphrase. One command writes it into a tool's own
 configuration, never replacing an `anchor` entry that differs unless you
 type `replace`.
 
-Run it in the folder where `withanchor init` wrote the settings. Pick your tool:
+Run it in any folder once `withanchor init` has been run: it finds the settings in your own state folder, or a project's own `.env` if the folder has one, and `--print` says which. Pick your tool:
 
 <Tabs syncKey="agent">
   <TabItem label="Claude Code">

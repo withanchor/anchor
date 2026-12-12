@@ -39,9 +39,9 @@ node --env-file=.env.server packages/mcp/src/main.ts
 
 `.env.server` holds the settings in the table below and nothing else. In a
 clone it is not `.env`: there that file holds the test wallet's key for the
-example scripts, and a server started from it does not start. (The `.env`
-that `withanchor init` writes in a folder of your own holds no key, and is
-the server's settings file.)
+example scripts, and a server started from it does not start. (The settings
+`withanchor init` writes hold no key; they are in your own state folder, and
+`withanchor mcp` finds them from any folder.)
 
 To try it against something, the local seller (`npm run seller`) has two
 paid pages: `http://localhost:4021/report` at 0.01 test USDC and

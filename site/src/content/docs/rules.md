@@ -16,7 +16,7 @@ signer checks every payment against the rule's signature again.
 
 ```bash
 withanchor policy create --asset USDC --max-per-payment 10000 --max-total 50000 --destination 0x209693Bc6afc0C5328bA36FaF03C514EF312287C --expires-in 1h
-withanchor policy show --policy .anchor/policy.json --public-key .anchor/public-key.pem --decimals 6
+withanchor policy show --decimals 6
 ```
 
 The address is the one the x402 test seller at https://x402.org/protected is

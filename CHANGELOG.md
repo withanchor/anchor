@@ -19,6 +19,12 @@ change behaviour.
   rule in `.anchor/` as before. Beside a `./.env` that holds a wallet key
   it asks to be told where the rule goes.
 - **`ledger check` with no file** checks the ledger the settings name.
+- **`policy show` with no file** shows the rule the settings name, and checks
+  its signature against the public key beside it.
+- **SKILL.md works from any folder.** The person runs `init`, `policy create`
+  and `signer` wherever they like; the agent adds the payment server from
+  the folder it works in. The page, the README and the docs say where the
+  settings, the rule and the ledger now are.
 - **Settings are found the same way by every command, and from any
   folder.** `mcp`, `mcp install`, `status`, `alerts`, `pause`, `resume`,
   `approve` and `fetch` look for the payment server's settings in this
