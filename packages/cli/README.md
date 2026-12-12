@@ -1,6 +1,6 @@
 # @withanchor/cli
 
-The `withanchor` command: set up a test wallet, sign a spending rule, start the signer, pay for a URL, approve a payment, and check a ledger file.
+The `withanchor` command: set up a test wallet, sign a spending rule, start the signer, pay for a URL, send tokens to an address the rule lists, approve a payment, and check a ledger file.
 
 ```
 npx @withanchor/cli init

@@ -27,8 +27,8 @@ wrong with the file, and 3 means the file is sound and payments in it need
 recovery.
 
 `withanchor` is the command line: `init`, `policy`, `signer`, `quote`,
-`fetch`, `approve`, `status`, `alerts`, `pause`, `resume`, `ledger` and
-`mcp`; `withanchor --help` lists them. It is
+`fetch`, `send`, `approve`, `status`, `alerts`, `pause`, `resume`, `ledger`
+and `mcp`; `withanchor --help` lists them. It is
 the one command of `@withanchor/cli`, so
 `npx @withanchor/cli <command>` runs it. `npm run withanchor --` is the same
 thing, and so are the older
@@ -43,6 +43,19 @@ ledger is not opened for writing, and nothing is signed, sent or recovered.
 `withanchor alerts` says where alerts are sent, and `withanchor alerts test`
 sends one now. Alerts are a line in the settings file,
 [`ANCHOR_ALERT_WEBHOOK`](/docs/payment-server/#alerts).
+
+`withanchor send <address> <amount>` sends tokens to an address, with
+nothing bought. The rule decides as it does for a purchase: the address must
+be on its list and the amount within its limits, and the signer checks
+again. `--label <text>` records what the transfer is for, and
+`--intent <name>` names it: one name is one transfer, however often the
+command is run. Without a name, running it again while a transfer is open
+sends nothing, and running it again after that one is confirmed sends
+another. It asks the chain before it ends. Exit 0 means sent and confirmed;
+1, not sent; 3, the money moved or may have, and the chain has not confirmed
+it. It sends on a test network only, and the payment server has no tool for
+it. See [transfers](/docs/x402/#transfers) for how one is sent and which
+facilitator sends it.
 
 `withanchor pause` stops every payment at once, and `withanchor resume`
 lets them go on. See [the signer](/docs/signer/#stopping-every-payment).
