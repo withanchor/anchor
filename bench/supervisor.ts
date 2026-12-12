@@ -91,7 +91,12 @@ export function runLife(lane: Target, spec: LifeSpec): Promise<Life> {
       if (lane.payer === child) lane.payer = undefined;
       if (stuck) return reject(new Error(`a payer did not finish within ${LIFE_LIMIT_MS} ms: ${spec.script}`));
       life.killed = signal !== null;
-      if (!life.killed && code !== 0) return reject(new Error(`a payer exited with code ${code}: ${life.stderr.trim().split('\n').at(-1) ?? ''}`));
+      if (!life.killed && code !== 0) {
+        // The error's own line, not the last one: Node ends what it prints with its version.
+        const lines = life.stderr.trim().split('\n').map((line) => line.trimEnd());
+        const why = lines.find((line) => /^[A-Za-z_$][\w$.]*( \[[^\]]+\])?: /.test(line)) ?? lines.at(-1) ?? '';
+        return reject(new Error(`a payer exited with code ${code}: ${why.slice(0, 600)}`));
+      }
       resolve(life);
     });
   });
