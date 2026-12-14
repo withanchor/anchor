@@ -42,6 +42,11 @@ export class FakeChain implements ChainReader {
   readonly used = new Set<string>();
   /** nonce key -> the transaction that used it, and the chain time it landed. */
   readonly settlements = new Map<string, { hash: string; at: number }>();
+  /** transaction -> the authorisation it executed, as the token contract would log it. */
+  readonly executed = new Map<string, Auth>();
+  /** How often a receipt was read for a transfer (`transferIn`), and whether that read fails. */
+  transferLookups = 0;
+  transferLookupFails = false;
   transfers = 0;
   logLookups = 0;
   logLookupFails = false;
@@ -69,6 +74,7 @@ export class FakeChain implements ChainReader {
     this.transfers += 1;
     const hash = `0x${this.transfers.toString(16).padStart(64, 'c')}`;
     this.settlements.set(this.key(auth.from, auth.nonce), { hash, at: this.now });
+    this.executed.set(hash, { ...auth });
     return hash;
   }
   async findAuthorizationUse(_token: string, authorizer: string, nonce: string, fromTime: number, toTime: number) {
@@ -82,6 +88,16 @@ export class FakeChain implements ChainReader {
     if (this.receiptLookupFails) throw new Error('rpc: eth_getTransactionReceipt unavailable');
     return this.settlements.get(this.key(authorizer, nonce))?.hash === transaction.toLowerCase();
   }
+  /** Whether `transaction` used this authorisation and moved exactly `value` from `from` to `to`. One token only: the fake has one. */
+  async transferIn(_token: string, from: string, to: string, value: string, nonce: string, transaction: string) {
+    this.transferLookups += 1;
+    if (this.transferLookupFails) throw new Error('rpc: eth_getTransactionReceipt unavailable');
+    const auth = this.executed.get(transaction.toLowerCase());
+    if (!auth) return undefined;
+    const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+    if (!same(auth.from, from) || !same(auth.nonce, nonce) || !same(auth.to, to) || BigInt(auth.value) !== BigInt(value)) return undefined;
+    return { block: 1, logIndex: 1 };
+  }
   async authorizationUsed(_token: string, authorizer: string, nonce: string) {
     return this.used.has(this.key(authorizer, nonce));
   }
@@ -93,6 +109,7 @@ export class FakeChain implements ChainReader {
 const AUTHORIZATION_STATE_SELECTOR = '0xe94a0102'; // authorizationState(address,bytes32)
 const BALANCE_OF_SELECTOR = '0x70a08231'; // balanceOf(address)
 const AUTHORIZATION_USED_TOPIC = toEventSelector('AuthorizationUsed(address,bytes32)');
+const TRANSFER_TOPIC = toEventSelector('Transfer(address,address,uint256)');
 const hex = (value: number) => `0x${value.toString(16)}`;
 
 /**
@@ -123,7 +140,7 @@ export class FakeRpc {
   /** Transactions whose receipt names a block that is not the chain's block at that height. */
   readonly offChain = new Set<string>();
   readonly requests: Array<{ method: string; params: unknown[] }> = [];
-  private readonly uses = new Map<string, { block: number; hash: string }>();
+  private readonly uses = new Map<string, { block: number; hash: string; transfer?: { from: string; to: string; value: string; token?: string } }>();
   /** What a wallet holds, by its address in lower case. A wallet not named holds nothing. */
   readonly balances = new Map<string, bigint>();
   private server?: Server;
@@ -134,10 +151,15 @@ export class FakeRpc {
   }
   private key = (authorizer: string, nonce: string) => `${authorizer.toLowerCase()}:${nonce.toLowerCase()}`;
 
-  /** Record that `authorizer` used `nonce` in `block`. Returns the transaction hash. */
-  use(authorizer: string, nonce: string, block: number): string {
+  /**
+   * Record that `authorizer` used `nonce` in `block`. Returns the transaction
+   * hash. With `transfer`, the receipt also holds a `Transfer` log for it,
+   * logged by `transfer.token` (this endpoint's token unless another is named),
+   * after the `AuthorizationUsed` log, as USDC logs them.
+   */
+  use(authorizer: string, nonce: string, block: number, transfer?: { from?: string; to: string; value: string; token?: string }): string {
     const hash = `0x${(this.uses.size + 1).toString(16).padStart(64, 'd')}`;
-    this.uses.set(this.key(authorizer, nonce), { block, hash });
+    this.uses.set(this.key(authorizer, nonce), { block, hash, ...(transfer ? { transfer: { from: transfer.from ?? authorizer, to: transfer.to, value: transfer.value, ...(transfer.token ? { token: transfer.token } : {}) } } : {}) });
     return hash;
   }
 
@@ -191,6 +213,8 @@ export class FakeRpc {
         if (!found || found[1].block > this.latest) return null;
         const [authorizer, nonce] = found[0].split(':');
         const block = found[1].block;
+        const transfer = found[1].transfer;
+        const word = (address: string) => `0x${address.slice(2).toLowerCase().padStart(64, '0')}`;
         const blockHash = this.offChain.has(hash) ? `0x${'f'.repeat(64)}` : `0x${block.toString(16).padStart(64, '0')}`;
         const place = { blockNumber: hex(block), blockHash, transactionHash: hash, transactionIndex: '0x0' };
         return {
@@ -206,7 +230,12 @@ export class FakeRpc {
           type: '0x2',
           logs: this.reverted.has(hash)
             ? []
-            : [{ ...place, address: this.token, topics: [AUTHORIZATION_USED_TOPIC, `0x${authorizer.slice(2).padStart(64, '0')}`, nonce], data: '0x', logIndex: '0x0', removed: false }],
+            : [
+                { ...place, address: this.token, topics: [AUTHORIZATION_USED_TOPIC, `0x${authorizer.slice(2).padStart(64, '0')}`, nonce], data: '0x', logIndex: '0x0', removed: false },
+                ...(transfer
+                  ? [{ ...place, address: transfer.token ?? this.token, topics: [TRANSFER_TOPIC, word(transfer.from), word(transfer.to)], data: `0x${BigInt(transfer.value).toString(16).padStart(64, '0')}`, logIndex: '0x1', removed: false }]
+                  : []),
+              ],
         };
       }
       case 'eth_getLogs': {

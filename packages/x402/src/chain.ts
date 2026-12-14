@@ -22,7 +22,7 @@
  */
 import { createPublicClient, encodeEventTopics, http, parseAbiItem, TransactionReceiptNotFoundError } from 'viem';
 import type { X402Network } from './networks.ts';
-import type { ChainReader } from './x402.ts';
+import type { ChainReader, TransferFound } from './x402.ts';
 
 const EIP3009_ABI = [
   {
@@ -48,6 +48,7 @@ const BALANCE_OF_ABI = [
 ] as const;
 
 const AUTHORIZATION_USED = parseAbiItem('event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)');
+const TRANSFER = parseAbiItem('event Transfer(address indexed from, address indexed to, uint256 value)');
 
 export interface RpcChainReaderOptions {
   /**
@@ -74,6 +75,7 @@ export interface RpcChainReaderOptions {
 }
 
 export interface RpcChainReader extends ChainReader {
+  transferIn(token: `0x${string}`, from: `0x${string}`, to: `0x${string}`, value: string, nonce: `0x${string}`, transaction: `0x${string}`): Promise<TransferFound | undefined>;
   /**
    * Ask the endpoint the two things every later read depends on: that it is
    * the right chain, and that it can give the block this reader reads at.
@@ -218,6 +220,30 @@ export function rpcChainReader(rpcUrl: string, options: RpcChainReaderOptions = 
     balanceOf: async (token, owner) => {
       await rightChain();
       return client.readContract({ address: token, abi: BALANCE_OF_ABI, functionName: 'balanceOf', args: [owner], blockTag: 'latest' });
+    },
+    transferIn: async (token, from, to, value, nonce, transaction) => {
+      await rightChain();
+      const head = finalised ? (await finalisedBlock()).number : undefined;
+      let receipt;
+      try {
+        receipt = await client.getTransactionReceipt({ hash: transaction });
+      } catch (error) {
+        if (error instanceof TransactionReceiptNotFoundError) return undefined;
+        throw error;
+      }
+      if (receipt.status !== 'success') return undefined;
+      if (head !== undefined && receipt.blockNumber > head) return undefined;
+      const block = await client.getBlock({ blockNumber: receipt.blockNumber });
+      if (block.hash?.toLowerCase() !== receipt.blockHash.toLowerCase()) return undefined;
+      const fromToken = receipt.logs.filter((log) => log.address.toLowerCase() === token.toLowerCase());
+      const topicsAre = (topics: readonly string[], wanted: readonly string[]) => topics.length === wanted.length && topics.every((topic, i) => topic.toLowerCase() === wanted[i]);
+      const used = encodeEventTopics({ abi: [AUTHORIZATION_USED], args: { authorizer: from, nonce } }).map((topic) => String(topic).toLowerCase());
+      if (!fromToken.some((log) => topicsAre(log.topics, used))) return undefined;
+      const moved = encodeEventTopics({ abi: [TRANSFER], args: { from, to } }).map((topic) => String(topic).toLowerCase());
+      const wanted = BigInt(value);
+      const transfer = fromToken.find((log) => topicsAre(log.topics, moved) && log.data !== '0x' && BigInt(log.data) === wanted);
+      if (!transfer) return undefined;
+      return { block: Number(receipt.blockNumber), logIndex: Number(transfer.logIndex) };
     },
     authorizationUseIn: async (token, authorizer, nonce, transaction) => {
       await rightChain();

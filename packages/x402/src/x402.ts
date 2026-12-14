@@ -84,6 +84,41 @@ export interface ChainReader {
    * the question is not asked.
    */
   balanceOf?(token: Hex, owner: Hex): Promise<bigint>;
+  /**
+   * Optional; the seller asks it. Where in `transaction` the token contract
+   * moved exactly `value` from `from` to `to` while using the authorisation
+   * `(from, nonce)`: the transaction succeeded, it is in a block this reader
+   * reads, its block is the chain's block at that height, and its receipt
+   * holds both `AuthorizationUsed(from, nonce)` and `Transfer(from, to,
+   * value)` logged by `token`. Undefined when the receipt does not show
+   * that, or the chain does not have the transaction. Throws when the chain
+   * could not be read: that is not an answer.
+   *
+   * `AuthorizationUsed` alone is not enough for a seller. A payer can sign a
+   * second authorisation with the same nonce, to another address, and have it
+   * executed first: the nonce is then used, and the seller is not paid.
+   */
+  transferIn?(token: Hex, from: Hex, to: Hex, value: string, nonce: Hex, transaction: Hex): Promise<TransferFound | undefined>;
+}
+
+/** Where a transfer was found: the block of its transaction and the index of its `Transfer` log. */
+export interface TransferFound {
+  block: number;
+  logIndex: number;
+}
+
+/**
+ * The key of a sale: one possible transfer, for ever. An EIP-3009 nonce can
+ * be used once per payer on the token contract, so network, token, payer and
+ * nonce together name exactly one. Lower case, joined by `|`.
+ */
+export function saleKey(network: string, token: string, payer: string, nonce: string): string {
+  if (typeof network !== 'string' || !/^[a-z0-9-]+:[a-zA-Z0-9-]+$/.test(network)) throw new Error('saleKey: the network must be a CAIP-2 id');
+  for (const [name, value] of [['token', token], ['payer', payer]] as const) {
+    if (typeof value !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(value)) throw new Error(`saleKey: the ${name} must be an address`);
+  }
+  if (typeof nonce !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(nonce)) throw new Error('saleKey: the nonce must be 32 bytes in hex');
+  return [network, token, payer, nonce].map((part) => part.toLowerCase()).join('|');
 }
 
 export const AUTHORIZATION_TYPES = {
