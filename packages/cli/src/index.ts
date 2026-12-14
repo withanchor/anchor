@@ -9,5 +9,6 @@ export * from './pause.ts';
 export * from './policy.ts';
 export * from './quote.ts';
 export * from './send.ts';
+export * from './sell.ts';
 export * from './settings.ts';
 export * from './status.ts';

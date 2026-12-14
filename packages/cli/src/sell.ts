@@ -1,0 +1,233 @@
+/**
+ * `withanchor sell init` and `withanchor sell start`: put a price on an API
+ * (docs/seller.md).
+ *
+ *   sell init    writes the seller's configuration by asking plain
+ *                questions. It takes the address payments go to; it never
+ *                makes, asks for or keeps a key. With no address, it says how
+ *                to make a wallet with the signer, and writes nothing.
+ *   sell start   reads the configuration and runs the proxy in front of the
+ *                API, until it is stopped with Ctrl-C.
+ *
+ * The configuration lives in the person's own state folder, beside
+ * `payments/`: `selling/<name>/seller.json`, `default` unless `--seller`
+ * names another. `--config <file>` names a file directly instead.
+ *
+ * `sell init` writes Base Sepolia and PayAI unless told otherwise, and never
+ * real funds: a seller on a network with real funds writes
+ * `"realFunds": true` in the file by hand. Credentials are never asked for:
+ * Coinbase's and the API's come from the environment where `sell start`
+ * runs.
+ */
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { posix, resolve, win32 } from 'node:path';
+import { stateDir } from '@withanchor/signer';
+import type { RunningSeller } from '@withanchor/seller';
+import type { PolicyIo } from './policy.ts';
+import { profileProblem } from './settings.ts';
+
+export interface SellIo extends PolicyIo {
+  cwd: string;
+  /**
+   * Resolves when the running proxy should stop. Default: when the process
+   * is asked to stop (Ctrl-C). A test gives its own.
+   */
+  stopSeller?: (seller: RunningSeller) => Promise<void>;
+}
+
+/** The folder of sellers, in the person's own state folder beside `payments` and `signer`. */
+export const SELLING_FOLDER = 'selling';
+/** The seller used when none is named. */
+export const DEFAULT_SELLER = 'default';
+/** The configuration file, in a seller's folder. */
+export const SELLER_FILE = 'seller.json';
+
+/** A seller's folder. The name is checked by the caller. */
+export function sellerDir(name: string, env: Record<string, string | undefined>, platform: string = process.platform, home: string = homedir()): string {
+  const path = platform === 'win32' ? win32 : posix;
+  return path.join(path.dirname(stateDir(env, platform, home)), SELLING_FOLDER, name);
+}
+
+const USAGE = `usage:
+  sell init  [--seller <name> | --config <file>]
+  sell start [--seller <name> | --config <file>]
+
+init asks a few plain questions and writes the seller's configuration: the
+API to put a price on, the address payments go to, the routes and their
+prices, and your refund terms. It takes an address and never makes or keeps
+a key. It writes Base Sepolia, through PayAI unless you choose Coinbase.
+
+start runs the proxy in front of your API until you stop it with Ctrl-C.
+A request to a priced route is asked to pay; a paid one reaches the API.
+Paths that are not listed are answered 404. The proxy holds no key.
+
+--seller   another seller's configuration, kept beside the default one
+--config   a configuration file of your own, named directly`;
+
+class Usage extends Error {}
+class Stop extends Error {}
+
+function parse(args: string[], io: SellIo): string {
+  let seller: string | undefined;
+  let config: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg !== '--seller' && arg !== '--config') throw new Usage(arg.startsWith('--') ? `unknown option ${arg.split('=')[0]!.slice(0, 30)}` : 'unexpected argument');
+    const value = args[++i];
+    if (value === undefined || value === '') throw new Usage(`${arg} needs a value`);
+    if (arg === '--seller') seller = value;
+    else config = value;
+  }
+  if (seller !== undefined && config !== undefined) throw new Usage('--seller names a seller in your own folder and --config a file: give one of them, not both');
+  if (config !== undefined) return resolve(io.cwd, config);
+  const name = seller ?? DEFAULT_SELLER;
+  const problem = profileProblem(name);
+  if (problem !== undefined) throw new Usage(`--seller: ${problem.replace('profile', 'seller')}`);
+  return resolve(sellerDir(name, io.env), SELLER_FILE);
+}
+
+/** Run `withanchor sell ...`. Returns the exit code. */
+export async function runSell(args: string[], io: SellIo): Promise<number> {
+  const [command, ...rest] = args;
+  try {
+    if (command === 'init') return await init(parse(rest, io), io);
+    if (command === 'start') return await start(parse(rest, io), io);
+    if (command === '--help' || command === 'help' || command === undefined) {
+      (command === undefined ? io.err : io.out)(USAGE);
+      return command === undefined ? 2 : 0;
+    }
+    throw new Usage(`unknown command sell ${command.slice(0, 30)}`);
+  } catch (error) {
+    if (error instanceof Usage) {
+      io.err(`sell: ${error.message}`);
+      io.err(USAGE);
+      return 2;
+    }
+    if (error instanceof Stop) {
+      io.err(`sell ${command}: ${error.message}`);
+      return 1;
+    }
+    throw error;
+  }
+}
+
+/** Something that is a 32-byte key in hex, typed where an address goes. */
+const LOOKS_LIKE_KEY = /^(0x)?[0-9a-fA-F]{64}$/;
+
+async function init(path: string, io: SellIo): Promise<number> {
+  if (existsSync(path)) throw new Stop(`${path} is already there, and is never replaced. Edit it, or name another with --seller <name>`);
+  if (!io.terminal || !io.line) throw new Stop('this asks a few questions, at a terminal. Without one, write the file yourself: docs/seller.md section 3 says what it holds');
+  const ask = async (question: string, fallback?: string): Promise<string> => {
+    const answer = (await io.line!(`${question}${fallback !== undefined ? ` [${fallback}]` : ''}: `)).trim();
+    return answer === '' && fallback !== undefined ? fallback : answer;
+  };
+
+  io.out('Anchor puts a price on an API you run, or one you are allowed to wrap. A few questions; nothing is written until the end.');
+  const upstream = await ask('The address of the API, as the proxy reaches it', 'http://127.0.0.1:8080');
+  const payTo = await ask('The address payments go to (0x...). An address only, never a key');
+  if (payTo === '') {
+    throw new Stop(
+      'no address was given, so nothing was written. This command never makes or keeps a key. ' +
+        'If you have no wallet yet, make one with the signer, at your own terminal: "npx @withanchor/cli signer init" seals a new wallet under a passphrase you type and prints its address. ' +
+        'Then run "npx @withanchor/cli sell init" again with that address',
+    );
+  }
+  if (LOOKS_LIKE_KEY.test(payTo)) {
+    throw new Stop('that is a key, and this asks for an address, not a key. Nothing was written and the key was not kept. If that key holds anything, treat it as seen and move what it holds');
+  }
+
+  const routes: Array<Record<string, unknown>> = [];
+  for (;;) {
+    const route = await ask(routes.length === 0 ? 'A route to put a price on, as METHOD /path (for example GET /v1/search, or GET /v1/reports/* for everything under it)' : 'Another route, as METHOD /path (leave empty when done)');
+    if (route === '') {
+      if (routes.length === 0) throw new Stop('at least one route is needed. Nothing was written');
+      break;
+    }
+    const match = /^(\S+)\s+(\S+)$/.exec(route);
+    if (!match) throw new Stop('a route is a method and a path, such as GET /v1/search. Nothing was written');
+    const [, method, routePath] = match;
+    const price = await ask(`Its price in USDC, such as 0.01, or "free" to pass it through unpriced`);
+    routes.push(price.toLowerCase() === 'free' ? { method: method!.toUpperCase(), path: routePath, free: true } : { method: method!.toUpperCase(), path: routePath, price });
+  }
+  const terms = await ask('Your refund terms, in a sentence buyers will see (for example: Refunded in full if the API fails after payment)');
+  const contact = await ask('Where a buyer asks for a refund (a mailto: or https: address)');
+  const days = await ask('How many days a buyer has to ask', '7');
+  const facilitator = await ask('The facilitator: payai or coinbase', 'payai');
+  if (facilitator !== 'payai' && facilitator !== 'coinbase') throw new Stop('the facilitator is payai or coinbase. Nothing was written');
+
+  const file = {
+    version: 1,
+    upstream: { url: upstream },
+    network: 'base-sepolia',
+    payTo,
+    facilitator: { use: facilitator },
+    delivery: 'included',
+    routes,
+    refunds: { terms, contact, windowDays: /^\d+$/.test(days) ? Number(days) : days },
+  };
+  // Checked as `sell start` will check it. Coinbase's credential is set where the proxy starts, not now.
+  const { parseSellerConfig, SellerConfigError } = await import('@withanchor/seller');
+  const forTheCheck = facilitator === 'coinbase' ? { ...io.env, CDP_API_KEY_ID: 'set where the proxy starts', CDP_API_KEY_SECRET: 'set where the proxy starts' } : io.env;
+  try {
+    parseSellerConfig(JSON.stringify(file), forTheCheck);
+  } catch (error) {
+    if (error instanceof SellerConfigError) throw new Stop(`${error.message}. Nothing was written`);
+    throw error;
+  }
+  mkdirSync(resolve(path, '..'), { recursive: true });
+  writeFileSync(path, `${JSON.stringify(file, null, 2)}\n`, { flag: 'wx' });
+
+  io.out(`Written: ${path}`);
+  io.out('It is for Base Sepolia, a test network. A seller with real funds writes "network" and "realFunds": true in the file by hand.');
+  if (facilitator === 'coinbase') {
+    io.out('Coinbase\'s facilitator needs a CDP API key. Set CDP_API_KEY_ID and CDP_API_KEY_SECRET in the environment where the proxy runs; they are never written in this file.');
+  }
+  io.out(`Next: npx @withanchor/cli sell start${path.endsWith(`${DEFAULT_SELLER}${win32.sep}${SELLER_FILE}`) || path.endsWith(`${DEFAULT_SELLER}/${SELLER_FILE}`) ? '' : ` --config ${path}`}`);
+  return 0;
+}
+
+async function start(path: string, io: SellIo): Promise<number> {
+  if (!existsSync(path)) throw new Stop(`there is no seller configuration at ${path}. Make one with "npx @withanchor/cli sell init", or name a file with --config`);
+  const { loadSellerConfig, SellerConfigError, SellerStartRefused, startSeller } = await import('@withanchor/seller');
+  const { decimalFromUnits } = await import('@withanchor/core');
+  let config;
+  try {
+    config = loadSellerConfig(path, io.env);
+  } catch (error) {
+    if (error instanceof SellerConfigError) throw new Stop(error.message);
+    throw error;
+  }
+  let seller: RunningSeller;
+  try {
+    seller = await startSeller(config, { env: io.env, log: (line) => io.err(line) });
+  } catch (error) {
+    if (error instanceof SellerStartRefused) throw new Stop(error.message);
+    throw error;
+  }
+  io.out(`Selling ${config.upstream.url} on ${config.network.name}${config.realFunds ? ' (REAL FUNDS)' : ''}, paid to ${config.payTo}, through ${config.facilitator.use}${config.facilitator.use === 'other' ? ` at ${config.facilitator.url} (not one of the two facilitators Anchor tests against)` : ''}`);
+  io.out(`Listening on ${seller.url}. Delivery: ${config.delivery}. Any path not listed is answered 404.`);
+  const width = Math.max(...config.routes.map((route) => `${route.method} ${route.path}`.length));
+  for (const route of config.routes) {
+    const name = `${route.method} ${route.path}`.padEnd(width);
+    io.out(`  ${name}  ${route.free ? 'free' : `${decimalFromUnits(route.amount!, config.network.token.decimals)} ${config.token}${route.flow === 'upfront' ? ', settled before the API is called' : ''}`}`);
+  }
+  if (!seller.ready()) io.out('The facilitator is not answering yet: priced routes answer 503 until it does.');
+  io.out('Stop it with Ctrl-C.');
+  await (io.stopSeller ?? untilStopped)(seller);
+  await seller.close();
+  return 0;
+}
+
+/** Until the process is asked to stop. */
+function untilStopped(): Promise<void> {
+  return new Promise((resolve) => {
+    const stop = () => {
+      process.off('SIGINT', stop);
+      process.off('SIGTERM', stop);
+      resolve();
+    };
+    process.on('SIGINT', stop);
+    process.on('SIGTERM', stop);
+  });
+}

@@ -14,6 +14,7 @@
  *   withanchor resume                         let payments go on; asks for the rule passphrase
  *   withanchor ledger check <file>
  *   withanchor mcp [install <tool>]           the payment server, for an agent tool; or add it to one
+ *   withanchor sell init|start                put a price on an API, and run the proxy in front of it
  *
  * `runCli` is given everything it touches, so that a test can stand in for
  * the person and for the terminal. `main.ts` gives it the real ones.
@@ -24,6 +25,7 @@ import { runFetch, type FetchIo } from './fetch.ts';
 import { runInit, type InitIo } from './init.ts';
 import { runLedger } from './ledger.ts';
 import { runMcp, type McpIo } from './mcp.ts';
+import { runSell, type SellIo } from './sell.ts';
 import { runPause, runResume } from './pause.ts';
 import { runPolicy } from './policy.ts';
 import { runQuote } from './quote.ts';
@@ -33,7 +35,7 @@ import { cliVersion } from './version.ts';
 
 export { cliVersion };
 
-export interface CliIo extends InitIo, FetchIo, SendIo, ApproveIo, McpIo {
+export interface CliIo extends InitIo, FetchIo, SendIo, ApproveIo, McpIo, SellIo {
   /**
    * Run the signer with these arguments and resolve with its exit code. The
    * signer holds the wallet key, so the real one is a process of its own.
@@ -63,6 +65,8 @@ export const CLI_USAGE = `usage: withanchor <command> ...
                        check a ledger file; with no file, the one your settings name
   mcp                  start the payment server for an agent tool (run by the tool)
   mcp install <tool>   add the payment server to an agent tool's configuration
+  sell init            put a price on an API: a few questions, and a seller's configuration
+  sell start           run the proxy in front of that API, asking buyers to pay
   --help               this list
   --version            the version of this command`;
 
@@ -90,6 +94,7 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
   if (command === 'resume') return runResume(rest, io);
   if (command === 'ledger') return runLedger(rest, io);
   if (command === 'mcp') return runMcp(rest, io);
+  if (command === 'sell') return runSell(rest, io);
   io.err(command ? `withanchor: unknown command ${command.slice(0, 30)}` : 'withanchor: missing command');
   io.err(CLI_USAGE);
   return 2;

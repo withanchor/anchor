@@ -62,7 +62,7 @@ const npmRuns = wouldPack(PACKAGES[0].dir) !== undefined;
 
 test('nothing can be published by accident: every package is private, and so is the root', () => {
   assert.equal(ROOT.private, true, 'the root');
-  assert.deepEqual(PACKAGES.map((pkg) => pkg.name), ['cli', 'core', 'fetch', 'mcp', 'signer', 'x402'], 'a new package needs a line here and a look at what it ships');
+  assert.deepEqual(PACKAGES.map((pkg) => pkg.name), ['cli', 'core', 'fetch', 'mcp', 'seller', 'signer', 'x402'], 'a new package needs a line here and a look at what it ships');
   for (const { name, manifest } of PACKAGES) {
     assert.equal(manifest.private, true, name);
     assert.equal(manifest.name, `@withanchor/${name}`);
