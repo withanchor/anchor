@@ -6,20 +6,24 @@
  *
  * 1. `npm run build`, then `npm pack` each released package.
  * 2. In an empty folder under the system's temporary folder, `npm install`
- *    the six tarballs. Their dependencies (viem, undici) come from the npm
- *    registry, so this needs the network.
+ *    the seven tarballs. Their dependencies (viem, undici, and the x402 and
+ *    Coinbase libraries the seller uses) come from the npm registry, so this
+ *    needs the network.
  * 3. Run the installed command as a process: `withanchor --help`,
  *    `--version`.
  * 4. Run the quickstart's command lines, read from the docs, through the
  *    installed `runCli`, with the installed signer, in a clean folder.
  * 5. Run the installed `withanchor ledger check` on the ledger it left.
+ * 6. Selling, which is in beta: the installed `sell init` answers its
+ *    questions and writes a seller's file, and the installed command, as a
+ *    process, explains `sell init` and `sell start`.
  *
  * What stands in for what, as in packages/cli/test/quickstart.test.ts: a
  * person who types made-up passphrases (the commands refuse to read one from
  * anything but a terminal); a local seller with the quickstart's route, price and
  * recipient, a fake facilitator and a fake chain, taken from this
  * repository's test fakes. Those stand-ins are the far side of the payment.
- * Everything that pays (cli, fetch, mcp, signer, x402, core) is loaded from
+ * Everything that pays or sells (cli, fetch, mcp, signer, seller, x402, core) is loaded from
  * the folder the tarballs were installed in, and the check fails if any of
  * those is loaded from this repository's source.
  *
@@ -72,7 +76,7 @@ function quickstartLines(): string[] {
 
 /**
  * `origin: 'registry'` (`npm run install-check -- --registry`) skips the build
- * and installs this version of the six packages from the npm registry
+ * and installs this version of the seven packages from the npm registry
  * instead: the check after publishing, of what anyone would get.
  */
 export async function installCheck(origin: 'tarballs' | 'registry' = 'tarballs'): Promise<void> {
@@ -216,10 +220,47 @@ export async function installCheck(origin: 'tarballs' | 'registry' = 'tarballs')
     log(`withanchor ledger check${args.length ? ' <the ledger>' : ''}: ${check.stdout.trim().split('\n').at(-1)}`);
   }
 
-  // Nothing that pays came from this repository's source.
+  // 6. Selling (in beta), through what was installed: `sell init` writes a seller's file from its answers, and the command explains `sell init` and `sell start`.
+  const answers: [RegExp, string][] = [
+    [/^The address of the API/, 'http://127.0.0.1:4030'],
+    [/^The address payments go to/, payTo],
+    [/^A route to put a price on/, 'GET /v1/fact'],
+    [/^Its price in USDC/, '0.01'],
+    [/^Another route/, ''],
+    [/^Your refund terms/, 'Refunded in full if the API fails after payment.'],
+    [/^Where a buyer asks for a refund/, 'mailto:refunds@example.com'],
+  ];
+  const asked: string[] = [];
+  const line = async (question: string) => {
+    asked.push(question);
+    const known = answers.find(([pattern]) => pattern.test(question));
+    if (known) return known[1];
+    // Any other question has a default in brackets, which an empty answer takes.
+    assert.match(question, /\[[^\]]+\]: $/, `a question the install check has no answer for: ${question}`);
+    return '';
+  };
+  const sellerFile = join(top, 'seller', 'seller.json');
+  said.length = 0;
+  const sold = await cli.runCli(['sell', 'init', '--config', sellerFile], { ...io, line });
+  assert.equal(sold, 0, said.join('\n'));
+  const written = JSON.parse(readFileSync(sellerFile, 'utf8')) as { network: string; payTo: string; routes: unknown[] };
+  assert.equal(written.network, 'base-sepolia');
+  assert.equal(written.payTo, payTo);
+  assert.deepEqual(written.routes, [{ method: 'GET', path: '/v1/fact', price: '0.01' }]);
+  log(`ran: withanchor sell init (${asked.length} questions answered), which wrote a seller's file for ${written.network}`);
+  for (const command of ['init', 'start']) {
+    const explained = spawnSync(process.execPath, [bin, 'sell', command, '--help'], { cwd: project, encoding: 'utf8' });
+    assert.equal(explained.status, 0, explained.stdout + explained.stderr);
+    assert.match(explained.stdout, /sell init/);
+    assert.match(explained.stdout, /sell start/);
+    log(`withanchor sell ${command} --help answers`);
+  }
+  assert.ok([...loaded].some((path) => path.startsWith(join(installed, 'seller') + sep)), 'the seller was loaded from the install');
+
+  // Nothing that pays or sells came from this repository's source.
   const source = [...loaded].filter((path) => path.startsWith(join(REPO, 'packages') + sep));
   const paying = source.filter((path) => !/[\\/]packages[\\/](x402|core)[\\/]/.test(path) && !path.includes(`${sep}test${sep}`));
-  assert.deepEqual(paying, [], 'cli, fetch, mcp or signer was loaded from the repository');
+  assert.deepEqual(paying, [], 'cli, fetch, mcp, signer or seller was loaded from the repository');
   const fromInstall = [...loaded].filter((path) => path.startsWith(installed)).length;
   log(`${fromInstall} modules loaded from the install; from this repository only the stand-ins (${source.length} files of the x402 test fakes and what they import)`);
   log(`passed, on ${process.platform} with Node ${process.version}`);
