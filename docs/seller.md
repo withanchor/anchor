@@ -143,6 +143,8 @@ authentication page before building the Coinbase switch.
 - Request bodies are limited in size (default 1 MB) and the API in time
   (default 15 seconds). An answer held back while settling is limited to 5
   MB by default; a larger one is not settled and the buyer pays nothing.
+  Rate limits per source and per buyer address, and a block list of buyer
+  addresses, are on by default too: section 6, "Limits".
 - What the API returns is passed back as bytes. The proxy does not read
   it, and it is never written to the ledger: only its size and SHA-256.
 - Nothing that carries a signed authorisation is ever logged (x402 issue
@@ -220,6 +222,12 @@ real-funds ledger always goes to `funds/` (the rule the buyer side follows).
     "type": 1,
     "category": "data",
     "tags": ["search", "social"]
+  },
+  "limits": {
+    "perSource": { "requests": 120, "seconds": 60 },
+    "perBuyer": { "requests": 60, "seconds": 60 },
+    "blockedBuyers": [],
+    "forwardedFrom": ["127.0.0.1", "::1"]
   }
 }
 ```
@@ -230,7 +238,7 @@ real-funds ledger always goes to `funds/` (the rule the buyer side follows).
 |---|---|---|
 | `upstream.url` | The API behind the proxy | http or https. Paths are joined to it exactly as matched. |
 | `upstream.headersFromEnv` | Headers the API needs, each naming the environment variable that holds its value | The value is read at start and never written anywhere. A missing variable stops the start, naming the variable and not a value. |
-| `upstream` limits | Time and size limits | The defaults above. The time limit must leave room in the payment's validity (§5). |
+| `upstream` limits | Time and size limits | The defaults above, written out by `sell init`. The time limit must leave room in the payment's validity (§5). What each is for: §6, "Limits". |
 | `listen` | Where the proxy listens | `127.0.0.1` by default. |
 | `network`, `token` | Anchor's network name and the token's label, from `packages/x402/src/networks.ts` | Only networks listed there. Base Sepolia by default. A network with real funds also needs `"realFunds": true` written in the file, and only a `proven` network is accepted. |
 | `payTo` | The receiving address | An address only, checked for form and checksum. `sell init` takes one the person gives, or tells them how to make a wallet with the signer; it never makes or stores a key. |
@@ -242,6 +250,7 @@ real-funds ledger always goes to `funds/` (the rule the buyer side follows).
 | `routes[].flow` | `authorization` (default) or `upfront` | §5. |
 | `routes[].description`, `mimeType`, `inputSchema`, `outputSchema` | What the 402 answer describes, and what step 4.8 lists | Plain text. Never treated as an instruction by Anchor (PLAN-4 rule 8). |
 | `refunds` | The seller's refund terms | Required: `sell init` asks and there is no default text. They appear in every 402 answer (in the route's description, and in an `anchor` extension an Anchor buyer reads) and in every receipt. Anchor records refunds and never decides disputes (`DECISIONS-4.md` line 4). |
+| `limits` | Rate limits per source and per buyer address, the block list, and the front servers whose `X-Forwarded-For` is believed | On by default, at the values above; `sell init` writes them out. A rate limit is turned off only by writing `false`. Blocked addresses are checked like `payTo`. §6, "Limits". |
 | `listing` | Name, description, domain, type, category and tags, for step 4.8 | Unused until 4.8. The type and category lists are fixed there; an excluded category is refused from the first version of this file (PLAN-4 rule 10). |
 
 **The facilitator setting.**
@@ -565,8 +574,81 @@ writing nothing:
 | **Release after verify** in the official seller SDKs | The proxy never sends the answer before settle and the receipt read. Under `authorization` the API is called after verify; routes with effects that cannot be undone use `upfront`. |
 | **Contract-wallet tricks** (ERC-1271 checks that pass off the chain and fail on it) | Check 6 refuses them. |
 | **Asset theft, gas abuse** (ERC-6492 deployment data, costly settlement) | The proxy never settles itself and holds no key: nothing of the seller's can be spent. ERC-6492 signatures are refused at check 6. |
-| **Service denial**: cheap proofs that are costly to check | Checks 1 to 6 are local and cheap, and run before any facilitator call. Zero prices are refused. Rate limits per buyer address and per source, and a block list, come in step 4.6.5. |
+| **Service denial**: cheap proofs that are costly to check | Checks 1 to 6 are local and cheap, and run before any facilitator call. Zero prices are refused. Rate limits per source and per buyer address, a block list, and limits on a request's size and time, each refusing before the facilitator is asked or the ledger written: "Limits", below. |
 | **`/settle` "failure" after a transaction was sent** | A settle failure is `unknown`, never `failed`: only the chain resolves it, as I5 does for the buyer. |
+
+### Limits
+
+Step 4.6.5. Every limit is on by default. `sell init` writes them all out,
+so a seller sees what there is to change, and a file without them gets the
+same defaults. They are held in memory by the running proxy.
+
+**The order of every refusal.** Cheapest first. Everything above the line
+is refused before the facilitator is asked anything and before a line is
+written to the sales ledger, so a flood can neither fill the seller's disk
+nor spend its facilitator allowance. A payment refused there is not used:
+the buyer may send the same one again while it is valid.
+
+| | Check | Answer |
+|---|---|---|
+| 1 | Rate limit per source, on every request: priced, free or not listed | 429, with `Retry-After` |
+| 2 | The path is safe and is a listed route | 400, 404 |
+| 3 | The request's body is within `upstream.maxRequestBytes`, by its `Content-Length` before anything is read and then as it arrives; the request arrives within 30 seconds, its headers within 10 | 413; 408 or closed |
+| 4 | A free route is passed to the API here | |
+| 5 | Priced routes are open: not stopped (§5), the facilitator answering | 503 |
+| 6 | A payment is attached | 402 |
+| 7 | The buyer address the payment names is not on the block list | 403 |
+| 8 | The ledger does not already hold this authorisation | 402 |
+| 9 | Checks 1 to 6 above | 402 |
+| 10 | Check 7 again, then the rate limit per buyer address | 402, 429 |
+| | *`received` is written; then `/verify`* | |
+
+Step 8 makes a replay cost a lookup, not a signature recovery: replaying
+one payment a thousand times at once buys one delivery, one `/verify` and
+one `/settle`, with one sale in the ledger, and the copies write nothing.
+Step 10 is the reservation of check 7, taken in the same turn as the
+`received` line, which is what makes that hold however the copies race.
+
+**Each limit, its default, and why.**
+
+| Setting | Default | What it counts, and why this default |
+|---|---|---|
+| `limits.perSource` | 120 requests in 60 s | Every request from one source, counted on arrival, in a bucket that holds 120 and refills at two a second. A buyer pays in two requests (the 402, then the payment), so this is 60 purchases a minute from one source, in bursts of up to 60: more than an agent working through a task needs, and it bounds what one source can make the seller do to about 60 `/verify` calls and 120 ledger lines a minute. It also guards the API behind free routes, which is the seller's own. |
+| the source | the connection's address | An IPv6 source is its /64, the block one machine is usually given, so one machine is not a million sources. Behind a front server (nginx, Caddy, a load balancer) every connection comes from the front, so its `X-Forwarded-For` is read, but only on a connection from an address in `limits.forwardedFrom` (default `127.0.0.1` and `::1`, a front on the same machine), and only the last address in it that is not itself a front: the one the front saw, not anything the buyer wrote before it. A front that does not set the header makes all buyers one source: Caddy sets it; nginx needs `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. A front on another machine is listed by its address. |
+| `limits.perBuyer` | 60 payments in 60 s | Payments from one buyer address that pass checks 1 to 6 and are new to the ledger. Counted only there: a forged payment naming someone's address fails check 6, and a replay of their real one is refused at step 8, so nobody can use up another buyer's allowance. Each counted payment is one `/verify` and, when valid, one `/settle`, and PayAI gives 1,000 free credits per receiving address: 60 a minute is one paid call a second for an honest buyer, and keeps one address from spending them all in a few minutes. |
+| `limits.blockedBuyers` | none | Buyer addresses whose payments are refused, 403, before the signature is checked: naming a blocked address hurts nobody but whoever sent it. Edited in the file; the proxy reads it when it starts. |
+| `upstream.maxRequestBytes` | 1,000,000 | The body is held in memory to forward it and to hash it for the sale's fingerprint. 1 MB is ample for a query to a data API; a seller taking uploads raises it. |
+| request time | 30 s, headers 10 s | Not a setting. A buyer that sends a request a byte at a time holds a connection; these close it. 30 seconds carries 1 MB at about 33 KB a second. |
+| `upstream.timeoutSeconds` | 15 | How long the API may take, from the call to the last byte of its answer. At the limit the connection to the API is closed, and anything still arriving is never read or sent. 15 seconds is room for most APIs, and with settle (20 s), the receipt read (10 s) and a margin (5 s) it fits the 60 seconds a buyer signs for (§5); it can be at most 24. On a free route the answer is streamed, so there the limit is on silence: the connection is closed after that long with no byte. |
+| `upstream.maxResponseBytes` | 5,000,000 | The answer of a priced route is held in memory: until the payment is shown to have settled, or, on an `upfront` route, until it is recorded as delivered. A larger one is not sent; on an `authorization` route it is not settled either. |
+
+**What a limit does to a payment.**
+
+- Refused by a rate limit, the block list, or the request's size or time:
+  nothing is charged, nothing is recorded, and the payment is not used.
+- An API too slow, or an answer too large, on an `authorization` route
+  (the default): the sale is `cancelled` before settle is asked; nothing is
+  charged. The API may have done the work, unpaid: one call per
+  authorisation, as §5 says.
+- The same on an `upfront` route: settle came first, so the money has moved.
+  The sale records `delivery_failed` and is listed for redelivery or refund
+  (step 4.7), as §5 says of any failure of the API after an upfront
+  settle. This is the one place a limit leaves a buyer charged without a
+  delivery, and it is the cost of `upfront`, which is for calls that cannot
+  be undone. A seller whose upfront API is slow raises `timeoutSeconds`.
+
+**What the limits do not do.**
+
+- They live in the running proxy: a restart starts them afresh, and two
+  proxies in front of one API count apart.
+- Each keeps at most 100,000 sources or buyers, forgetting idle ones first
+  and then the oldest.
+- A flood from many sources, each with fresh addresses whose payments are
+  well signed and unfunded, still reaches `/verify`, at up to 60 payments a
+  minute per source, and writes `received` and `refused` for each. The
+  bound is per source; many sources at once need limits in front of the
+  proxy (a host's firewall, a CDN).
+- There is no limit per route, and none over all sources together.
 
 ---
 

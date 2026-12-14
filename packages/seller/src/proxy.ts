@@ -15,6 +15,22 @@
  * decodes the payment itself and runs its checks between the packages'
  * calls, so that nothing a facilitator says is asked before them.
  *
+ * Before any of that, the limits (docs/seller.md section 6, "Limits"),
+ * cheapest first, so that a request they refuse costs the seller no
+ * facilitator call and no ledger line, and its payment is not used:
+ *
+ *   per source     every request, before anything else: 429
+ *   size, time     a request body over `upstream.maxRequestBytes` (413), or
+ *                  a request that takes longer than REQUEST_SECONDS to arrive
+ *   block list     a payment from a blocked buyer address: 403
+ *   already held   an authorisation the ledger holds: 402, before even its
+ *                  signature is checked, so a flood of replays is cheap
+ *   checks 1 to 6  as below
+ *   per buyer      a new payment whose signature proves its buyer: 429.
+ *                  Counted only here, so nobody can use up a buyer's
+ *                  allowance with forged payments or with that buyer's own
+ *                  payments replayed
+ *
  * Every sale is written to the sales ledger (`SaleLedger` in core) by the
  * proxy's own code, between the packages' calls, never from a package hook
  * (a hook's errors can be ignored). Each line is on disk before the call it
@@ -72,15 +88,16 @@ import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { SaleLedger, type DeliveryRecord, type Sale, type SaleRequest } from '@withanchor/core';
-import type { ChainReader, TransferFound } from '@withanchor/x402';
+import { saleKey, type ChainReader, type TransferFound } from '@withanchor/x402';
 import { decodePaymentSignatureHeader, encodePaymentRequiredHeader, PAYMENT_REQUIRED_CACHE_CONTROL } from '@x402/core/http';
 import { HTTPFacilitatorClient, x402HTTPResourceServer, x402ResourceServer, type HTTPAdapter, type HTTPRequestContext, type RouteConfig } from '@x402/core/server';
 import { VerifyError } from '@x402/core/types';
 import { ExactEvmScheme } from '@x402/evm/exact/server';
 import { coinbaseAuthHeaders } from './cdp.ts';
 import { checkPayment } from './checks.ts';
-import { BUYER_VALIDITY_SECONDS, RECEIPT_SECONDS, routeFor, SETTLE_SECONDS, WALLET_VARIABLES, type SellerConfig, type SellerRoute } from './config.ts';
+import { BUYER_VALIDITY_SECONDS, HEADERS_SECONDS, RECEIPT_SECONDS, REQUEST_SECONDS, routeFor, SETTLE_SECONDS, WALLET_VARIABLES, type SellerConfig, type SellerRoute } from './config.ts';
 import { BodyTooLarge, callAndHold, callAndStream, headersForApi, headersFromApi, readRequestBody } from './forward.ts';
+import { RateLimit, sourceOf } from './limits.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 type Hex = `0x${string}`;
@@ -118,8 +135,8 @@ export interface StartOptions {
   log?: (line: string) => void;
   /** The time, in seconds. Default: this machine's clock. */
   now?: () => number;
-  /** For tests: shorter limits for settling and for the receipt read, in milliseconds. */
-  limits?: { settleMs?: number; receiptMs?: number };
+  /** For tests: shorter limits for settling, for the receipt read and for a request to arrive, in milliseconds. */
+  limits?: { settleMs?: number; receiptMs?: number; requestMs?: number };
 }
 
 export interface RunningSeller {
@@ -185,6 +202,7 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
   const now = options.now ?? (() => Math.floor(Date.now() / 1000));
   const settleMs = options.limits?.settleMs ?? SETTLE_SECONDS * 1000;
   const receiptMs = options.limits?.receiptMs ?? RECEIPT_SECONDS * 1000;
+  const requestMs = options.limits?.requestMs ?? REQUEST_SECONDS * 1000;
 
   // No key, anywhere in reach. The value is never read, quoted or checked for shape.
   for (const name of WALLET_VARIABLES) {
@@ -442,7 +460,18 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
   let pass: Promise<void> = Promise.resolve();
   const confirm = (): Promise<void> => (pass = pass.then(confirmOnce, confirmOnce));
 
-  const server = createServer((req, res) => {
+  // The limits, in memory, for this process. A restart starts them afresh.
+  const { limits } = config;
+  const perSource = limits.perSource === false ? undefined : new RateLimit(limits.perSource);
+  const perBuyer = limits.perBuyer === false ? undefined : new RateLimit(limits.perBuyer);
+  const blocked = new Set(limits.blockedBuyers);
+
+  const server = createServer({
+    // A request, and its headers, must arrive within these, or the connection is closed (408).
+    requestTimeout: requestMs,
+    headersTimeout: Math.min(HEADERS_SECONDS * 1000, requestMs),
+    connectionsCheckingInterval: Math.min(1000, Math.max(50, Math.floor(requestMs / 4))),
+  }, (req, res) => {
     handle(req, res).catch((error) => {
       log(`anchor seller: ${req.method} ${pathOf(req)} failed inside the proxy (${errorName(error)})`);
       if (!res.headersSent) json(res, 500, { error: 'the proxy failed; nothing was charged' });
@@ -456,6 +485,16 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
     const method = req.method ?? 'GET';
     const target = req.url ?? '/';
     const path = target.split('?')[0]!;
+    // The limit per source, before anything else: nothing is read, matched, asked or written.
+    if (perSource) {
+      const forwarded = req.headers['x-forwarded-for'];
+      const source = sourceOf(req.socket.remoteAddress ?? '', Array.isArray(forwarded) ? forwarded.join(', ') : forwarded, limits.forwardedFrom);
+      const taken = perSource.take(source);
+      if (!taken.ok) {
+        if (taken.firstRefusal) log(`anchor seller: ${method} ${path} 429 (rate limit per source); more from this source are not logged until it is let through again`);
+        return json(res, 429, { error: `too many requests from this source: ${perSource.rule.requests} in ${perSource.rule.seconds} seconds. Nothing was charged, and a payment sent with this request was not used` }, { 'retry-after': String(taken.retryAfterSeconds) });
+      }
+    }
     if (unsafePath(path)) return json(res, 400, { error: 'this path is not taken here' });
     const route = routeFor(config, method, path);
     if (!route) {
@@ -538,6 +577,26 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
     } catch {
       return paymentRequired('invalid_payment: the PAYMENT-SIGNATURE header does not hold a payment');
     }
+    // The block list, by the address the payment names. Naming a blocked
+    // address is refused whoever signed it: that hurts nobody but the sender.
+    const claimed = (payment as any)?.payload?.authorization;
+    const claimedFrom = typeof claimed?.from === 'string' ? claimed.from.toLowerCase() : undefined;
+    if (claimedFrom !== undefined && blocked.has(claimedFrom)) {
+      log(`anchor seller: ${method} ${path} 403 (blocked buyer)`);
+      return json(res, 403, { error: 'this buyer\'s payments are not taken here. Nothing was charged' });
+    }
+    // An authorisation the ledger already holds is refused before its
+    // signature is checked: a replay costs a lookup, not a signature
+    // recovery. The same look is made again below, after the checks.
+    let early: string | undefined;
+    try {
+      early = typeof claimed?.nonce === 'string' && claimedFrom !== undefined ? saleKey(config.network.id, token, claimedFrom, claimed.nonce) : undefined;
+    } catch {
+      early = undefined; // not well formed: the checks below say why
+    }
+    const heldEarly = early === undefined ? undefined : ledger.byKey(early);
+    if (heldEarly) return paymentRequired('authorization_already_used: this authorisation was already offered here; a payment buys one call', heldEarly.id);
+
     // Checks 1 to 6.
     const checked = await checkPayment(payment, route, config, now());
     if (!checked.ok) return paymentRequired(checked.reason);
@@ -550,6 +609,16 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
     const { authorization } = checked;
     const held = ledger.byKey(checked.key);
     if (held) return paymentRequired('authorization_already_used: this authorisation was already offered here; a payment buys one call', held?.id);
+    // The limit per buyer: only a new payment, signed by its buyer, counts.
+    if (perBuyer) {
+      const taken = perBuyer.take(authorization.from.toLowerCase());
+      if (!taken.ok) {
+        if (taken.firstRefusal) log(`anchor seller: ${method} ${path} 429 (rate limit per buyer); more from this buyer are not logged until it is let through again`);
+        return json(res, 429, {
+          error: `too many payments from this buyer address: ${perBuyer.rule.requests} in ${perBuyer.rule.seconds} seconds. Nothing was charged; this payment was not used, and may be sent again after Retry-After while it is still valid`,
+        }, { 'retry-after': String(taken.retryAfterSeconds) });
+      }
+    }
     const request: SaleRequest = {
       key: checked.key,
       route: `${route.method} ${route.path}`,

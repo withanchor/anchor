@@ -81,6 +81,9 @@ test('sell init asks plain questions and writes a file that sell start accepts, 
     { method: 'GET', path: '/health', free: true },
   ]);
   assert.equal(file.refunds.windowDays, 7);
+  // Every protection is on, and written out, so a seller sees what to change (PLAN-4 4.6.5).
+  assert.deepEqual(file.upstream, { url: 'http://127.0.0.1:8080', timeoutSeconds: 15, maxRequestBytes: 1_000_000, maxResponseBytes: 5_000_000 });
+  assert.deepEqual(file.limits, { perSource: { requests: 120, seconds: 60 }, perBuyer: { requests: 60, seconds: 60 }, blockedBuyers: [], forwardedFrom: ['127.0.0.1', '::1'] });
   assert.equal(parseSellerConfig(readFileSync(path, 'utf8'), {}).payTo, PAY_TO);
   assert.match(result.out, /sell start/);
   for (const question of result.asked) assert.doesNotMatch(question, /private key|secret|passphrase|seed/i, 'no key is ever asked for');
@@ -167,6 +170,7 @@ test('sell start reads the file and runs the proxy; it refuses to start beside a
   assert.equal(ok.code, 0, ok.err);
   assert.ok(started);
   assert.match(ok.out, /GET \/health\s+free/);
+  assert.match(ok.out, /Limits: 120 per source in 60 s, 60 per buyer in 60 s, 0 buyers blocked; requests up to 1000000 bytes, the API 15 s/, 'the limits in force are said at start');
   // On a test network the sales ledger is beside the file, bound to its network and receiving address.
   const ledger = join(at.cwd, 'sales.ledger.jsonl');
   assert.ok(ok.out.includes(`Sales are recorded in ${ledger}`), ok.out);
