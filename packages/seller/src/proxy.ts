@@ -104,6 +104,24 @@ type Hex = `0x${string}`;
 
 /** How often the confirmer reads the chain, by default. A finalised block on Base trails by minutes, so more often buys nothing. */
 export const CONFIRM_EVERY_MS = 60_000;
+/**
+ * The JSON Schema of the `anchor` extension's `info`, sent beside it in every 402 answer, as x402
+ * version 2 extensions carry theirs: the seller's refund terms, when it delivers, and the order of work.
+ */
+const ANCHOR_EXTENSION_SCHEMA = {
+  $schema: 'https://json-schema.org/draft/2020-12/schema',
+  type: 'object',
+  properties: {
+    refunds: {
+      type: 'object',
+      properties: { terms: { type: 'string' }, contact: { type: 'string' }, windowDays: { type: 'integer', minimum: 0 } },
+      required: ['terms', 'contact', 'windowDays'],
+    },
+    delivery: { type: 'string', enum: ['facilitator', 'included', 'finalised'] },
+    flow: { type: 'string', enum: ['authorization', 'upfront'] },
+  },
+  required: ['refunds', 'delivery', 'flow'],
+} as const;
 /** How far before its `received` line the confirmer looks for a sale's transfer, in chain seconds: clocks differ. */
 const SEARCH_MARGIN_SECONDS = 600;
 
@@ -311,7 +329,9 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
     },
     description: route.description ? `${route.description} ${refundText}` : refundText,
     ...(route.mimeType ? { mimeType: route.mimeType } : {}),
-    extensions: { anchor: { refunds: config.refunds, delivery: config.delivery, flow: route.flow } },
+    // An x402 version 2 extension keeps its data under `info`, described by `schema`. The official
+    // client copies it into the payment, and PayAI refuses a payment whose extension has no `info`.
+    extensions: { anchor: { info: { refunds: config.refunds, delivery: config.delivery, flow: route.flow }, schema: ANCHOR_EXTENSION_SCHEMA } },
   });
   const priced = config.routes.filter((route) => !route.free);
   const httpServers = new Map(priced.map((route) => [route, new x402HTTPResourceServer(resourceServer, routeConfig(route))]));
