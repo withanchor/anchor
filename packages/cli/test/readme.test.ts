@@ -207,6 +207,7 @@ test('the name is used as agreed', () => {
   for (const text of [README, ...DOCS.values()]) assert.doesNotMatch(text, /anchor-lang|Anchor framework|npx anchor\b/i);
   assert.match(flat(doc('naming')), /every package stays marked `private`/);
   assert.match(flat(doc('naming')), /The six packages are published on npm at 0\.1\.0/);
+  assert.match(flat(doc('naming')), /Selling is in beta. Version 0\.2\.0-beta\.0 adds a seventh package/);
 });
 
 test('every command in the code blocks names a script or a command that exists, and none is a placeholder', async () => {
