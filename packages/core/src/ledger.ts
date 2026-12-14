@@ -70,224 +70,13 @@
  * Anything else that needs to know what a ledger holds uses `Ledger.read`,
  * which opens nothing for writing and takes no lock.
  */
-import { closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, openSync, readFileSync, unlinkSync, writeSync } from 'node:fs';
-import { hostname } from 'node:os';
-import { assertNetwork, LedgerNetworkMismatch, type Network } from './network.ts';
+import { existsSync, readFileSync } from 'node:fs';
+import { AppendFile, bindingsIn, moveAside, releaseLock, takeLock, textOf } from './ledgerfile.ts';
+import { assertNetwork, LedgerKindMismatch, LedgerNetworkMismatch, type Network } from './network.ts';
 import type { SignedApproval } from './policy.ts';
 import { assertTransition, NEEDS_RECOVERY, type Source, type State } from './state.ts';
 
-/** Added to a ledger's path: the file beside it where its unfinished last lines are kept once they are taken out. */
-export const TORN_SUFFIX = '.torn';
-
-/** Added to a ledger's path: the file that says the ledger has a writer. */
-export const LOCK_SUFFIX = '.lock';
-
-/** Added to a lock's path for the moment a lock left behind is replaced, so that one writer at a time does that. */
-const TAKEOVER_SUFFIX = '.takeover';
-
-/** What a lock file says of the writer that made it. Any part may be missing: the file is read as found. */
-export interface LockHolder {
-  pid?: number;
-  /** When that process started. An id is given out again once a process has ended; this tells one holder of it from the next. */
-  started?: string;
-  /** When it took the lock. */
-  taken?: string;
-  /** The machine it ran on, by name. */
-  host?: string;
-  /** The operating system it ran on, as Node names it. */
-  platform?: string;
-}
-
-/**
- * The ledger has another writer, or one stopped without closing it and left
- * its lock behind. Nothing was opened and nothing was written. The message
- * is for a person: it names the lock file, who took it, whether that process
- * is running, and what to do.
- */
-export class LedgerLocked extends Error {
-  /** The ledger that could not be opened. */
-  readonly path: string;
-  readonly holder: LockHolder;
-  /**
-   * Whether a process with the holder's id is running now. Undefined when the
-   * lock names none, when it was taken on another machine or operating system
-   * (an id from there says nothing here), or when the system will not say.
-   */
-  readonly running: boolean | undefined;
-
-  constructor(path: string, holder: LockHolder, running: boolean | undefined, message: string) {
-    super(message);
-    this.name = 'LedgerLocked';
-    this.path = path;
-    this.holder = holder;
-    this.running = running;
-  }
-}
-
-/** When this process started, to the second. */
-const PROCESS_STARTED = new Date(Math.floor(Date.now() / 1000 - process.uptime()) * 1000).toISOString();
-
-const lockTime = (value: unknown): string | undefined => (typeof value === 'string' && value.length <= 40 && !Number.isNaN(Date.parse(value)) ? value : undefined);
-/** A process id that can be asked about: a whole number above zero. Zero and below mean a group of processes to the system. */
-const lockPid = (value: unknown): number | undefined => (typeof value === 'number' && Number.isInteger(value) && value > 0 && value < 2 ** 31 ? value : undefined);
-const lockName = (value: unknown): string | undefined => (typeof value === 'string' && value.length > 0 && value.length <= 255 && !/[^\x20-\x7e]/.test(value) ? value : undefined);
-
-/** What a lock file holds, and who it says took it. Only ever reads. Undefined text: the file is not there. */
-function lockAt(lockPath: string): { text: string | undefined; holder: LockHolder } {
-  let text: string;
-  try {
-    text = readFileSync(lockPath, 'utf8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { text: undefined, holder: {} };
-    // It is there and cannot be read: nothing is known of who took it.
-    return { text: '', holder: {} };
-  }
-  try {
-    const said: unknown = JSON.parse(text.slice(0, 2000));
-    if (typeof said !== 'object' || said === null || Array.isArray(said)) return { text, holder: {} };
-    const { pid, started, taken, host, platform } = said as Record<string, unknown>;
-    return { text, holder: { pid: lockPid(pid), started: lockTime(started), taken: lockTime(taken), host: lockName(host), platform: lockName(platform) } };
-  } catch {
-    return { text, holder: {} };
-  }
-}
-
-/** Whether a process with this id exists now. Signal 0 asks and sends nothing. Undefined when the system will not say. */
-function isRunning(pid: number): boolean | undefined {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ESRCH') return false;
-    // It is there, and belongs to someone else.
-    if (code === 'EPERM') return true;
-    return undefined;
-  }
-}
-
-/** The refusal, for a lock that is there. What to do is always a person's to act on. */
-function lockedBy(path: string, holder: LockHolder, why?: string): LedgerLocked {
-  const lockPath = path + LOCK_SUFFIX;
-  const otherMachine = holder.host !== undefined && holder.host !== hostname();
-  const otherSystem = holder.platform !== undefined && holder.platform !== process.platform;
-  // A process id from another machine or system names a process there. Asking this one about it would answer for a stranger.
-  const running = holder.pid === undefined || otherMachine || otherSystem ? undefined : isRunning(holder.pid);
-  const who =
-    holder.pid === undefined
-      ? 'The file does not say which process took it.'
-      : `It was taken${holder.taken ? ` at ${holder.taken}` : ''} by process ${holder.pid}${holder.started ? `, which started at ${holder.started}` : ''}${otherMachine ? `, on another machine (${holder.host})` : otherSystem ? `, on another operating system (${holder.platform})` : ''}.`;
-  const state =
-    running === false
-      ? ' That process is not running: a writer stopped without closing the ledger and left the lock behind.'
-      : running === true
-        ? ' A process with that id is running. If it is a payment server or another Anchor command, it is writing this ledger now, and the lock goes when it stops. If nothing of Anchor is running, the lock was left behind and the id has been given to another process since.'
-        : '';
-  return new LedgerLocked(
-    path,
-    holder,
-    running,
-    `ledger ${path} has another writer, or one stopped without closing it: the lock file ${lockPath} is there. ${who}${state}${why ? ` ${why}` : ''} ` +
-      'What to do, for the person who runs it: make sure nothing else is writing this ledger, then remove the file yourself and start again. Nothing removes it for you',
-  );
-}
-
-/**
- * Take the lock of the ledger at `path`, or throw `LedgerLocked`. Returns
- * what was written into the lock, which is how this writer knows the lock
- * as its own when it lets go.
- *
- * `mayTakeOver`: whether a lock left by a process that is certainly gone may
- * be replaced. Replacing is done while holding a second file, made the same
- * way, so that of several writers that find the same lock left behind only
- * one replaces it. Under it the lock is read again: if it is no longer the
- * one that was judged, another writer has it, and this one is refused.
- */
-function takeLock(path: string, mayTakeOver: boolean): string {
-  const lockPath = path + LOCK_SUFFIX;
-  const mine = `${JSON.stringify({ pid: process.pid, started: PROCESS_STARTED, taken: new Date().toISOString(), host: hostname(), platform: process.platform })}\n`;
-  /** Make the lock file, if it is not there. False: it is there. */
-  const make = (): boolean => {
-    let fd: number;
-    try {
-      fd = openSync(lockPath, 'wx');
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === 'EEXIST') return false;
-      throw new Error(`ledger ${path}: its lock file ${lockPath} could not be made (${code ?? 'unknown error'}), so the ledger was not opened`);
-    }
-    try {
-      const bytes = Buffer.from(mine);
-      if (writeSync(fd, bytes) !== bytes.length) throw new Error('short write');
-      closeSync(fd);
-    } catch {
-      // A lock that does not say whose it is could never be let go of. It is taken away again, and the ledger does not open.
-      try {
-        closeSync(fd);
-      } catch {
-        /* already closed */
-      }
-      try {
-        unlinkSync(lockPath);
-      } catch {
-        /* stays, and says nothing */
-      }
-      throw new Error(`ledger ${path}: its lock file ${lockPath} could not be written, so the ledger was not opened`);
-    }
-    return true;
-  };
-
-  if (make()) return mine;
-  const found = lockAt(lockPath);
-  // Gone between the two calls: its writer closed. Once more, and no more than that.
-  if (found.text === undefined) {
-    if (make()) return mine;
-    throw lockedBy(path, lockAt(lockPath).holder);
-  }
-  const { holder } = found;
-  const gone = holder.pid !== undefined && holder.host === hostname() && holder.platform === process.platform && isRunning(holder.pid) === false;
-  if (!gone || !mayTakeOver) throw lockedBy(path, holder);
-
-  const guard = lockPath + TAKEOVER_SUFFIX;
-  let held: number;
-  try {
-    held = openSync(guard, 'wx');
-  } catch {
-    throw lockedBy(path, holder, `Another writer has begun the takeover of that lock, or stopped in the middle of one: the file ${guard} is there too, and is removed the same way.`);
-  }
-  try {
-    const now = lockAt(lockPath);
-    if (now.text !== undefined) {
-      // Another writer replaced it first. The lock is that writer's.
-      if (now.text !== found.text) throw lockedBy(path, now.holder);
-      unlinkSync(lockPath);
-    }
-    if (!make()) throw lockedBy(path, lockAt(lockPath).holder);
-    return mine;
-  } finally {
-    try {
-      closeSync(held);
-    } catch {
-      /* closed */
-    }
-    try {
-      unlinkSync(guard);
-    } catch {
-      /* stays, and stops the next takeover until a person removes it */
-    }
-  }
-}
-
-/** Remove the lock of the ledger at `path`, if it is still the one this writer made. Never throws. */
-function releaseLock(path: string, mine: string): void {
-  const lockPath = path + LOCK_SUFFIX;
-  try {
-    if (readFileSync(lockPath, 'utf8') !== mine) return;
-    unlinkSync(lockPath);
-  } catch {
-    /* not there, or not ours to remove */
-  }
-}
+export { LedgerLocked, LOCK_SUFFIX, TORN_SUFFIX, type LockHolder } from './ledgerfile.ts';
 
 export interface PaymentRequest {
   idempotencyKey: string;
@@ -403,11 +192,16 @@ export interface LedgerEvent {
   delivery?: DeliveryRecord;
 }
 
-/** The line that binds a ledger file to a network. It names no payment and moves none. */
+/**
+ * The line that binds a ledger file to a network. It names no payment and
+ * moves none. A seller's sales ledger (saleledger.ts) is bound by the same
+ * line, with `kind: 'sales'` and the receiving address it belongs to; a
+ * buyer's binding has neither, and is written exactly as before.
+ */
 export interface LedgerBinding {
   seq: number;
   at: string;
-  ledger: { network: string };
+  ledger: { network: string; kind?: 'sales'; payTo?: string };
 }
 
 export interface Payment {
@@ -445,7 +239,7 @@ export function paidNotDelivered(payment: Payment): boolean {
 
 export class Ledger {
   /** Undefined for a ledger that was only read. */
-  private readonly fd: number | undefined;
+  private readonly file: AppendFile | undefined;
   private seq = 0;
   private readonly payments = new Map<string, Payment>();
   private readonly byKey = new Map<string, string>();
@@ -458,12 +252,6 @@ export class Ledger {
   readonly network?: Network;
   /** The network id found in the file, if the file has a binding. */
   private boundTo?: string;
-  /**
-   * Set when a write to the file failed part-way. What the file holds is
-   * then no longer what this object holds, and it writes nothing more. The
-   * way out is to open the ledger again, which reads the file as it is.
-   */
-  private broken?: string;
   /** What this writer wrote into the lock file. Undefined for a ledger that was only read, and once it is closed. */
   private lock?: string;
 
@@ -479,7 +267,7 @@ export class Ledger {
     if (network) assertNetwork(network);
     this.network = network;
     if (mode === 'read') {
-      this.fd = this.open(path, network, mode);
+      this.file = this.open(path, network, mode);
       return;
     }
     // A file that belongs to another network is refused as that, and its lock is not touched.
@@ -491,7 +279,7 @@ export class Ledger {
     // One writer. A lock left behind is taken over only where no real funds are involved.
     const lock = takeLock(path, !network?.realFunds);
     try {
-      this.fd = this.open(path, network, mode);
+      this.file = this.open(path, network, mode);
     } catch (error) {
       releaseLock(path, lock);
       throw error;
@@ -499,20 +287,18 @@ export class Ledger {
     this.lock = lock;
   }
 
-  /** The network the file at `path` says it belongs to, if it says. Only reads. */
+  /**
+   * The network the file at `path` says it belongs to, if it says. Only
+   * reads. A file bound as a seller's sales ledger is refused: neither kind
+   * of ledger opens the other.
+   */
   private static boundIn(path: string): string | undefined {
-    const text = Ledger.textOf(path);
+    const text = textOf(path);
     if (text === undefined) return undefined;
     let bound: string | undefined;
-    for (const line of text.split('\n')) {
-      if (!line.includes('"ledger"')) continue;
-      let id: unknown;
-      try {
-        id = (JSON.parse(line) as { ledger?: { network?: unknown } }).ledger?.network;
-      } catch {
-        // Not a line that can be read. Opening the ledger says what is wrong with it.
-        continue;
-      }
+    for (const { ledger } of bindingsIn(text)) {
+      if (ledger.kind !== undefined) throw new LedgerKindMismatch(Ledger.notMine(path, ledger.kind));
+      const id = ledger.network;
       if (typeof id !== 'string' || id.length === 0) continue;
       if (bound !== undefined && bound !== id) throw new LedgerNetworkMismatch(`ledger: the file is bound to two networks, ${bound} and ${id}`);
       bound = id;
@@ -520,13 +306,20 @@ export class Ledger {
     return bound;
   }
 
+  /** The refusal for a file that is some other kind of ledger. */
+  private static notMine(path: string, kind: unknown): string {
+    return kind === 'sales'
+      ? `ledger ${path} is a seller's sales ledger, not a buyer's: it is never opened as one. Open it with SaleLedger, and check it with checkSaleLedger`
+      : `ledger ${path} says it is a ledger of another kind (${String(kind).slice(0, 40)}), not a buyer's: it is not opened as one`;
+  }
+
   /** Read the file, check it against the network, and for a writer open it for appending. Returns the open file, or undefined for a reader. */
-  private open(path: string, network: Network | undefined, mode: 'write' | 'read'): number | undefined {
+  private open(path: string, network: Network | undefined, mode: 'write' | 'read'): AppendFile | undefined {
     // For a writer: what follows the last line ending, if anything, and where it starts.
     let unfinished: Buffer | undefined;
     let wholeLines = 0;
     if (mode === 'read') {
-      const text = Ledger.textOf(path);
+      const text = textOf(path);
       if (text !== undefined) this.replay(text, true);
     } else if (existsSync(path)) {
       const data = readFileSync(path);
@@ -551,20 +344,20 @@ export class Ledger {
 
     // A reader: nothing is opened and nothing is written, not the file, not a binding.
     if (mode === 'read') return undefined;
-    if (unfinished) Ledger.moveAside(path, wholeLines, unfinished);
-    const fd = openSync(path, 'a');
+    if (unfinished) moveAside(path, wholeLines, unfinished);
+    const file = new AppendFile(path);
     try {
       if (network && this.boundTo === undefined) {
         const binding: LedgerBinding = { seq: this.seq + 1, at: new Date().toISOString(), ledger: { network: network.id } };
-        this.writeLine(fd, JSON.stringify(binding));
+        file.write(JSON.stringify(binding));
         this.seq = binding.seq;
         this.boundTo = network.id;
       }
     } catch (error) {
-      closeSync(fd);
+      file.close();
       throw error;
     }
-    return fd;
+    return file;
   }
 
   /**
@@ -585,59 +378,6 @@ export class Ledger {
    */
   static read(path: string, network: Network): Payment[] {
     return new Ledger(path, network, 'read').all();
-  }
-
-  /**
-   * Take the unfinished last line out of the ledger at `path`: first copy it
-   * to the file beside the ledger and flush that, then cut it off the ledger
-   * and flush that. In that order, so that at no moment is it in neither. If
-   * the copy cannot be made, nothing is cut and the ledger does not open. A
-   * crash between the two leaves it in both, and the next opening copies it
-   * again: twice in the side file is harmless.
-   *
-   * The side file is one JSON object per line: when it was moved, where in
-   * the ledger it began, how many bytes, and the text. It is never read by
-   * the ledger. It holds whatever the line held, so it is as private as the
-   * ledger is.
-   */
-  private static moveAside(path: string, offset: number, unfinished: Buffer): void {
-    const text = unfinished.toString('utf8');
-    const record = Buffer.from(
-      JSON.stringify({
-        at: new Date().toISOString(),
-        offset,
-        bytes: unfinished.length,
-        text,
-        // Only when the text is not the bytes exactly, as when the cut fell inside a character.
-        ...(Buffer.from(text, 'utf8').equals(unfinished) ? {} : { base64: unfinished.toString('base64') }),
-      }) + '\n',
-    );
-    const side = openSync(path + TORN_SUFFIX, 'a');
-    try {
-      if (writeSync(side, record) !== record.length) throw new Error(`ledger ${path}: its unfinished last line could not be copied to ${path + TORN_SUFFIX}, so it was not removed`);
-      fsyncSync(side);
-    } finally {
-      closeSync(side);
-    }
-    const ledger = openSync(path, 'r+');
-    try {
-      if (fstatSync(ledger).size !== offset + unfinished.length) throw new Error(`ledger ${path} changed while it was being opened: it has another writer`);
-      ftruncateSync(ledger, offset);
-      fsyncSync(ledger);
-    } finally {
-      closeSync(ledger);
-    }
-  }
-
-  /** The text of the file at `path`, for a reader. Undefined only when there is no such file. */
-  private static textOf(path: string): string | undefined {
-    try {
-      return readFileSync(path, 'utf8');
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === 'ENOENT') return undefined;
-      throw new Error(`ledger ${path} could not be read: ${code ?? (error instanceof Error ? error.message : String(error))}`);
-    }
   }
 
   /**
@@ -665,6 +405,7 @@ export class Ledger {
         continue;
       }
       if (typeof event === 'object' && event !== null && 'ledger' in event) {
+        if (event.ledger?.kind !== undefined) throw new LedgerKindMismatch(Ledger.notMine(this.path, event.ledger.kind));
         const id = event.ledger?.network;
         if (typeof id !== 'string' || id.length === 0) throw new Error(`ledger: line ${event.seq} is a binding that names no network`);
         if (this.boundTo !== undefined && this.boundTo !== id) {
@@ -780,31 +521,6 @@ export class Ledger {
     payment.history.push(event);
   }
 
-  /**
-   * Put one line and its line ending on disk, all of it, and flush it. It
-   * returns only when that is done (I4). A write may take fewer bytes than
-   * it was given and say so only in the count it returns, so the count is
-   * checked and the rest written. If any of it fails, part of a line may be
-   * on disk: this object is marked broken, and the error goes to the caller.
-   */
-  private writeLine(fd: number, line: string): void {
-    if (this.broken !== undefined) throw new Error(this.broken);
-    const data = Buffer.from(line + '\n', 'utf8');
-    try {
-      let done = 0;
-      while (done < data.length) {
-        const wrote = writeSync(fd, data, done, data.length - done);
-        if (!(wrote > 0)) throw new Error('the disk took none of it');
-        done += wrote;
-      }
-      fsyncSync(fd);
-    } catch (error) {
-      const why = error instanceof Error ? error.message : String(error);
-      this.broken = `ledger ${this.path}: an earlier write failed part-way (${why}). This process writes nothing more to it; open the ledger again`;
-      throw error;
-    }
-  }
-
   /** Validate, write, flush, then update memory. Returns only once durable. */
   private append(partial: Omit<LedgerEvent, 'seq' | 'at'>): LedgerEvent {
     const event: LedgerEvent = { seq: this.seq + 1, at: new Date().toISOString(), ...partial };
@@ -820,8 +536,8 @@ export class Ledger {
       }
       this.assertOneOpenAttempt(current, event.to);
     }
-    if (this.fd === undefined) throw new Error(`ledger: ${this.path} was opened for reading only`);
-    this.writeLine(this.fd, JSON.stringify(event));
+    if (this.file === undefined) throw new Error(`ledger: ${this.path} was opened for reading only`);
+    this.file.write(JSON.stringify(event));
     this.apply(event);
     this.seq = event.seq;
     return event;
@@ -903,11 +619,11 @@ export class Ledger {
    * lock is removed only if it is still the one this writer made.
    */
   close(): void {
-    if (this.fd === undefined || this.lock === undefined) return;
+    if (this.file === undefined || this.lock === undefined) return;
     const lock = this.lock;
     this.lock = undefined;
     try {
-      closeSync(this.fd);
+      this.file.close();
     } finally {
       releaseLock(this.path, lock);
     }

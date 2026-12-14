@@ -20,6 +20,14 @@ export interface Network {
 /** The ledger file belongs to a different network, or to none that was recorded. */
 export class LedgerNetworkMismatch extends Error {}
 
+/**
+ * The file is the other kind of ledger: a buyer ledger was opened on a
+ * seller's sales file, or a sales ledger on a buyer's file. Nothing was
+ * opened and nothing was written. It is a kind of `LedgerNetworkMismatch`,
+ * so code that already refuses a ledger of another network refuses this too.
+ */
+export class LedgerKindMismatch extends LedgerNetworkMismatch {}
+
 const NETWORK_ID = /^[\x21-\x7E]{1,100}$/;
 
 /** Throws unless `network` is something a ledger can be bound to. */

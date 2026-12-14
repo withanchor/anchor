@@ -28,7 +28,8 @@
  *                         writer died, or has not finished yet
  *   network               the file is bound to two networks, has a binding
  *                         that names none, or does not belong to the network
- *                         it was asked about
+ *                         it was asked about; or it is a seller's sales
+ *                         ledger, which `checkSaleLedger` checks instead
  *   file                  the file is not there or cannot be read
  *
  * and, apart from the findings, which payments need recovery: the ones left
@@ -45,6 +46,10 @@
  * its writer could have written, no more.
  */
 import { readFileSync } from 'node:fs';
+import { bindingsIn } from './ledgerfile.ts';
+import { SALE_TERMINAL, type SaleState } from './sale.ts';
+import { SaleBook } from './salebook.ts';
+import type { SaleEvent } from './saleledger.ts';
 import { assertTransition, NEEDS_RECOVERY, TRANSITIONS, type State } from './state.ts';
 
 export type LedgerFindingKind = 'unreadable-line' | 'illegal-event' | 'unfinished-last-line' | 'network' | 'file';
@@ -150,6 +155,17 @@ export function checkLedger(path: string, options: LedgerCheckOptions = {}): Led
   // Everything up to the last line ending is whole lines. What follows it is not a line.
   const whole = data.lastIndexOf(0x0a) + 1;
   const lines = data.subarray(0, whole).toString('utf8').split('\n');
+  // A seller's sales ledger is not judged by a buyer's rules: it is said what it is, once.
+  const sales = bindingsIn(data.toString('utf8')).find((binding) => binding.ledger.kind !== undefined);
+  if (sales) {
+    check.lines = lines.filter((line) => line.trim()).length;
+    check.findings.push({
+      kind: 'network',
+      line: sales.line,
+      message: sales.ledger.kind === 'sales' ? 'this is a seller\'s sales ledger, not a buyer\'s: check it with checkSaleLedger (the ledger check command does so by itself)' : `this file says it is a ledger of another kind (${String(sales.ledger.kind).slice(0, 40)})`,
+    });
+    return check;
+  }
   const payments = new Map<string, Followed>();
   const keys = new Map<string, string>();
   /** Approval id -> the payment it authorised. */
@@ -312,6 +328,154 @@ export function checkLedger(path: string, options: LedgerCheckOptions = {}): Led
     if (payment.lost) continue;
     check.states[payment.state] = (check.states[payment.state] ?? 0) + 1;
     if (NEEDS_RECOVERY.has(payment.state)) check.needsRecovery.push({ paymentId, state: payment.state, line: payment.line, at: payment.at });
+  }
+  return check;
+}
+
+/** A sale left in a state that is not final. */
+export interface OpenSale {
+  saleId: string;
+  state: SaleState;
+  /** The line that put it in that state, and when that line says it was written. */
+  line: number;
+  at: string;
+}
+
+/** What `checkSaleLedger` found: `LedgerCheck`'s report, for a seller's sales ledger. */
+export interface SaleLedgerCheck {
+  path: string;
+  /** Whole lines that are not blank. An unfinished last line is not one of them. */
+  lines: number;
+  /** Sales the file makes, sound or not. */
+  sales: number;
+  /** How many sales are in each state. A sale with a finding has no state to count. */
+  states: Partial<Record<SaleState, number>>;
+  /** The network and the receiving address the file is bound to, if it has a binding. */
+  network?: string;
+  payTo?: string;
+  /** Everything wrong with the file. Empty for a file its writer could have written. */
+  findings: LedgerFinding[];
+  /**
+   * Sales that are not final, in the order the file makes them: `received`
+   * and `verified` ones the proxy cancels when it next starts, and
+   * `settling`, `claimed` and `unknown` ones only a read of the chain at
+   * the finalised block can decide.
+   */
+  open: OpenSale[];
+  /** Lines about a sale that already has a finding. They are counted and not judged. */
+  linesNotJudged: number;
+}
+
+/**
+ * Read the seller's sales ledger at `path` and report what is wrong with it
+ * and which of its sales are not final. What `checkLedger` is for a buyer's
+ * ledger, with the sales ledger's own rules (the ones `SaleLedger` enforces,
+ * from the same code). Nothing is written, moved or created, and nothing is
+ * thrown for what the file holds.
+ *
+ * `network` and `payTo`, when given, are what the file should be bound
+ * to; a file bound to another, or to none, is a finding.
+ */
+export function checkSaleLedger(path: string, options: { network?: string; payTo?: string } = {}): SaleLedgerCheck {
+  const check: SaleLedgerCheck = { path, lines: 0, sales: 0, states: {}, findings: [], open: [], linesNotJudged: 0 };
+  let data: Buffer;
+  try {
+    data = readFileSync(path);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    check.findings.push({ kind: 'file', message: code === 'ENOENT' ? `no such file: ${path}` : `${path} could not be read: ${code ?? (error instanceof Error ? error.message : String(error))}` });
+    return check;
+  }
+  const whole = data.lastIndexOf(0x0a) + 1;
+  const lines = data.subarray(0, whole).toString('utf8').split('\n');
+  const book = new SaleBook();
+  if (options.payTo !== undefined) book.payTo = options.payTo.toLowerCase();
+  /** Sale id -> where it was last moved; and the sales whose state is no longer known. */
+  const where = new Map<string, { line: number; at: string }>();
+  const lost = new Set<string>();
+  let bound: { network: string; payTo: string } | undefined;
+
+  for (const [index, line] of lines.entries()) {
+    if (!line.trim()) continue;
+    const number = index + 1;
+    check.lines += 1;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      check.findings.push({ kind: 'unreadable-line', line: number, message: 'cannot be read as JSON, and it is not a line left unfinished at the end. What it held is not known' });
+      continue;
+    }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      check.findings.push({ kind: 'unreadable-line', line: number, message: 'is JSON and is neither a sale\'s line nor a binding' });
+      continue;
+    }
+    const event = parsed as Record<string, unknown>;
+    if ('ledger' in event) {
+      const ledger = event.ledger as Record<string, unknown> | null;
+      if (typeof ledger !== 'object' || ledger === null || ledger.kind !== 'sales') {
+        check.findings.push({ kind: 'network', line: number, message: 'this is a buyer\'s ledger, not a seller\'s sales ledger: check it with checkLedger (the ledger check command does so by itself)' });
+        return check;
+      }
+      if (typeof ledger.network !== 'string' || ledger.network === '' || typeof ledger.payTo !== 'string' || ledger.payTo === '') {
+        check.findings.push({ kind: 'network', line: number, message: 'is a binding that names no network or no receiving address' });
+      } else if (bound !== undefined && (bound.network !== ledger.network || bound.payTo.toLowerCase() !== ledger.payTo.toLowerCase())) {
+        check.findings.push({ kind: 'network', line: number, message: `the file is bound twice: to ${bound.network} and ${bound.payTo}, and to ${ledger.network} and ${ledger.payTo}` });
+      } else {
+        bound = { network: ledger.network, payTo: ledger.payTo };
+        book.payTo ??= ledger.payTo.toLowerCase();
+      }
+      continue;
+    }
+    if ('paymentId' in event && !('saleId' in event)) {
+      check.findings.push({ kind: 'network', line: number, message: 'this is a buyer\'s ledger, not a seller\'s sales ledger: check it with checkLedger (the ledger check command does so by itself)' });
+      return check;
+    }
+    const id = event.saleId;
+    if (typeof id !== 'string' || id === '') {
+      check.findings.push({ kind: 'unreadable-line', line: number, message: 'is JSON and is neither a sale\'s line nor a binding: it names no sale' });
+      continue;
+    }
+    if (lost.has(id)) {
+      check.linesNotJudged += 1;
+      continue;
+    }
+    const why = book.judge(event);
+    if (why !== undefined) {
+      check.findings.push({ kind: 'illegal-event', line: number, message: `sale ${id}: ${why}` });
+      // What state the sale is in is no longer known, so what follows cannot be judged.
+      if (book.sale(id)) lost.add(id);
+      continue;
+    }
+    book.apply(event as unknown as SaleEvent);
+    if (event.kind === undefined) where.set(id, { line: number, at: typeof event.at === 'string' ? event.at : '' });
+  }
+
+  if (whole < data.length) {
+    check.findings.push({
+      kind: 'unfinished-last-line',
+      line: lines.length,
+      message: `${data.length - whole} bytes with no line ending after them: a line its writer did not finish, or has not finished yet. It is not a line of the ledger. The writer moves it aside when it next opens the ledger`,
+    });
+  }
+  check.network = bound?.network;
+  check.payTo = bound?.payTo;
+  if (bound === undefined && book.sales.size > 0) check.findings.push({ kind: 'network', message: 'the file holds sales and does not say which network and receiving address they belong to' });
+  if (options.network !== undefined && bound !== undefined && bound.network !== options.network) {
+    check.findings.push({ kind: 'network', message: `the file belongs to the network ${bound.network}, not ${options.network}` });
+  }
+  if (options.payTo !== undefined && bound !== undefined && bound.payTo.toLowerCase() !== options.payTo.toLowerCase()) {
+    check.findings.push({ kind: 'network', message: `the file belongs to the receiving address ${bound.payTo}, not ${options.payTo}` });
+  }
+  if ((options.network !== undefined || options.payTo !== undefined) && bound === undefined && book.sales.size === 0 && check.lines > 0) {
+    check.findings.push({ kind: 'network', message: 'the file does not say which network and receiving address it belongs to' });
+  }
+
+  check.sales = book.sales.size + [...lost].filter((id) => !book.sale(id)).length;
+  for (const sale of book.sales.values()) {
+    if (lost.has(sale.id)) continue;
+    check.states[sale.state] = (check.states[sale.state] ?? 0) + 1;
+    if (!SALE_TERMINAL.has(sale.state)) check.open.push({ saleId: sale.id, state: sale.state, ...(where.get(sale.id) ?? { line: 0, at: '' }) });
   }
   return check;
 }
