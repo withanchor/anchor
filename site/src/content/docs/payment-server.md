@@ -90,8 +90,9 @@ It carries the payment's id and state, the price, the recipient, the reason,
 and the URL paid for without its query string. Never a key, a signature or
 what was bought. The webhook must be an `https` URL. With most services the
 URL is itself a secret, so it is never logged or printed whole;
-`npx @withanchor/cli alerts` shows only its host, and
-`npx @withanchor/cli alerts test` sends one alert to try it.
+`npx @withanchor/cli@beta alerts` shows only its host, and
+`npx @withanchor/cli@beta alerts test` sends one alert to try it (`alerts`
+is new since 0.1.0, so it is the beta's).
 
 To connect an MCP client, register a server that runs over standard input and
 output with the command `node` and the arguments `--env-file=<path to the
