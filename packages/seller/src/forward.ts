@@ -10,7 +10,7 @@
  * credential, when the configuration names one, is set here from the value
  * read at start; it replaces any header of that name the buyer sent.
  */
-import { request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from 'node:http';
+import { request as httpRequest, type ClientRequest, type IncomingHttpHeaders, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 
 /** Headers about one connection (RFC 9110 section 7.6.1), never passed on in either direction. */
@@ -84,7 +84,8 @@ interface Call {
   timeoutMs: number;
 }
 
-function open(call: Call, onResponse: (response: IncomingMessage) => void, onError: (why: 'timeout' | 'unreachable') => void): void {
+/** Send the call. The request is returned so that a caller past its own deadline can close it. */
+function open(call: Call, onResponse: (response: IncomingMessage) => void, onError: (why: 'timeout' | 'unreachable') => void): ClientRequest {
   const url = new URL(call.url);
   const send = url.protocol === 'https:' ? httpsRequest : httpRequest;
   const headers = { ...call.headers, ...(call.body.length > 0 || !['GET', 'HEAD', 'DELETE'].includes(call.method) ? { 'content-length': String(call.body.length) } : {}) };
@@ -107,21 +108,32 @@ function open(call: Call, onResponse: (response: IncomingMessage) => void, onErr
     }
   });
   outgoing.end(call.body);
+  return outgoing;
 }
 
 /**
  * Call the API and hold its whole answer, up to `maxBytes`, within the time
  * limit. For a priced route: the answer is sent only once the payment has
  * settled, and is never read.
+ *
+ * The limit is on the whole answer, from the call to its last byte. At the
+ * limit the connection to the API is closed: an answer still arriving is
+ * never read, held or sent.
  */
 export function callAndHold(call: Call & { maxBytes: number }): Promise<Held> {
   return new Promise((resolve) => {
-    const deadline = setTimeout(() => resolve({ ok: false, why: 'timeout' }), call.timeoutMs);
+    let finished = false;
+    const deadline = setTimeout(() => {
+      outgoing.destroy();
+      done({ ok: false, why: 'timeout' });
+    }, call.timeoutMs);
     const done = (held: Held) => {
+      if (finished) return;
+      finished = true;
       clearTimeout(deadline);
       resolve(held);
     };
-    open(
+    const outgoing = open(
       call,
       (response) => {
         const chunks: Buffer[] = [];

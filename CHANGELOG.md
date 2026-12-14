@@ -6,6 +6,24 @@ change behaviour.
 
 ## Unreleased
 
+- **The seller protects itself, by default.** The proxy behind `withanchor
+  sell start` now has a rate limit per source (120 requests a minute, by
+  the connection's address, or by `X-Forwarded-For` from a front server on
+  the same machine; an IPv6 source is its /64), a rate limit per buyer
+  address (60 new, well-signed payments a minute), a block list of buyer
+  addresses, and a 30-second limit on a request arriving, beside the limits
+  it already had on a request's size and on the API's time and answer. All
+  are on by default and `sell init` writes them out; `sell start` says
+  which are in force. A request they refuse is answered 429, 403, 413 or
+  408 before the facilitator is asked anything and before a line is written
+  to the sales ledger, and the payment it carried is not used. A payment
+  the ledger already holds is refused before its signature is checked, so a
+  replay is cheap: one payment sent a thousand times at once buys one
+  delivery and one settlement. The API's time limit now covers the whole
+  answer, and closes the connection at the limit. `docs/seller.md` section
+  6, "Limits", says what each limit is, why it has its default, and what
+  happens to a payment when the API is too slow. Selling is not released
+  yet: `sell` runs from a clone of the repository.
 - **Earnings and receipts, for sellers and buyers.** `withanchor sell
   earnings` totals what a seller earned by day (UTC) and by route, from the
   sales the chain confirmed at its finalised block and at the amount it

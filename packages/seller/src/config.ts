@@ -13,9 +13,11 @@
  * when it starts, into the closures that send them.
  */
 import { readFileSync } from 'node:fs';
+import { isIP } from 'node:net';
 import { unitsFromDecimal } from '@withanchor/core';
 import { networkNamed, type X402Network } from '@withanchor/x402';
 import { getAddress, isAddress } from 'viem';
+import type { RateRule } from './limits.ts';
 
 /** The file is wrong, or something it needs is missing. The message is safe to print. */
 export class SellerConfigError extends Error {}
@@ -41,6 +43,31 @@ export const RECEIPT_SECONDS = 10;
 export const MARGIN_SECONDS = 5;
 /** The longest Anchor's buyer signs an authorisation for, and what the 402 answer states. */
 export const BUYER_VALIDITY_SECONDS = 60;
+/** How long a buyer may take to send a whole request, and its headers alone. Not a setting. */
+export const REQUEST_SECONDS = 30;
+export const HEADERS_SECONDS = 10;
+
+/** How long the API may take and how large a request and an answer may be, when the file does not say. `sell init` writes them out. */
+export const DEFAULT_UPSTREAM_LIMITS = Object.freeze({ timeoutSeconds: 15, maxRequestBytes: 1_000_000, maxResponseBytes: 5_000_000 });
+
+/** What the limits are when the file does not say (docs/seller.md section 6, "Limits"). `sell init` writes them out. */
+export const DEFAULT_LIMITS: Readonly<SellerLimits> = Object.freeze({
+  perSource: Object.freeze({ requests: 120, seconds: 60 }),
+  perBuyer: Object.freeze({ requests: 60, seconds: 60 }),
+  blockedBuyers: Object.freeze([]) as unknown as string[],
+  forwardedFrom: Object.freeze(['127.0.0.1', '::1']) as unknown as string[],
+});
+
+export interface SellerLimits {
+  /** Requests of any kind from one source (an IPv4 address or an IPv6 /64), or false for none. */
+  perSource: RateRule | false;
+  /** Payments from one buyer address that pass the proxy's own checks and are new to it, or false for none. */
+  perBuyer: RateRule | false;
+  /** Buyer addresses whose payments are refused, in lower case. */
+  blockedBuyers: string[];
+  /** Front servers whose X-Forwarded-For says where a request came from. */
+  forwardedFrom: string[];
+}
 
 export interface SellerRoute {
   method: string;
@@ -84,6 +111,7 @@ export interface SellerConfig {
   listing?: { name?: string; description?: string; domain?: string; type?: number; category?: string; tags?: string[] };
   /** The least validity a payment must have left when it arrives: the API's limit and the three below. */
   minimumValiditySeconds: number;
+  limits: SellerLimits;
 }
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -260,7 +288,7 @@ function readUpstream(value: unknown, env: Env): SellerConfig['upstream'] {
       headersFromEnv[header] = variable;
     }
   }
-  const timeoutSeconds = whole(value.timeoutSeconds, 'upstream.timeoutSeconds', 15, 1, 120);
+  const timeoutSeconds = whole(value.timeoutSeconds, 'upstream.timeoutSeconds', DEFAULT_UPSTREAM_LIMITS.timeoutSeconds, 1, 120);
   if (timeoutSeconds + SETTLE_SECONDS + RECEIPT_SECONDS + MARGIN_SECONDS >= BUYER_VALIDITY_SECONDS) {
     return fail(
       `upstream.timeoutSeconds is ${timeoutSeconds}: with ${SETTLE_SECONDS} s to settle, ${RECEIPT_SECONDS} s to read the receipt and ${MARGIN_SECONDS} s to spare, ` +
@@ -271,8 +299,48 @@ function readUpstream(value: unknown, env: Env): SellerConfig['upstream'] {
     url: url.href.replace(/\/+$/, ''),
     headersFromEnv,
     timeoutSeconds,
-    maxRequestBytes: whole(value.maxRequestBytes, 'upstream.maxRequestBytes', 1_000_000, 0, 100_000_000),
-    maxResponseBytes: whole(value.maxResponseBytes, 'upstream.maxResponseBytes', 5_000_000, 1, 100_000_000),
+    maxRequestBytes: whole(value.maxRequestBytes, 'upstream.maxRequestBytes', DEFAULT_UPSTREAM_LIMITS.maxRequestBytes, 0, 100_000_000),
+    maxResponseBytes: whole(value.maxResponseBytes, 'upstream.maxResponseBytes', DEFAULT_UPSTREAM_LIMITS.maxResponseBytes, 1, 100_000_000),
+  };
+}
+
+function readRate(value: unknown, at: string, fallback: RateRule | false): RateRule | false {
+  if (value === undefined) return fallback === false ? false : { ...fallback };
+  if (value === false) return false;
+  if (!isObject(value)) return fail(`${at} must be { "requests": 60, "seconds": 60 }, or false to turn it off`);
+  onlyFields(value, ['requests', 'seconds'], at);
+  if (value.requests === undefined) return fail(`${at}.requests is required: how many requests in a burst, and in each "seconds"`);
+  if (value.seconds === undefined) return fail(`${at}.seconds is required: over how many seconds "requests" are allowed`);
+  return { requests: whole(value.requests, `${at}.requests`, 0, 1, 1_000_000), seconds: whole(value.seconds, `${at}.seconds`, 0, 1, 86_400) };
+}
+
+function readLimits(value: unknown): SellerLimits {
+  if (value === undefined) value = {};
+  if (!isObject(value)) return fail('limits must be an object: perSource, perBuyer, blockedBuyers, forwardedFrom');
+  onlyFields(value, ['perSource', 'perBuyer', 'blockedBuyers', 'forwardedFrom'], 'limits');
+  const blockedBuyers: string[] = [];
+  if (value.blockedBuyers !== undefined) {
+    if (!Array.isArray(value.blockedBuyers)) return fail('limits.blockedBuyers must be a list of buyer addresses');
+    value.blockedBuyers.forEach((address, i) => {
+      const at = `limits.blockedBuyers[${i}]`;
+      if (typeof address !== 'string' || !isAddress(address, { strict: false })) fail(`${at} is not an address`);
+      if (address !== address.toLowerCase() && !isAddress(address, { strict: true })) fail(`${at} has a wrong checksum: one of its letters is in the wrong case`);
+      blockedBuyers.push(address.toLowerCase());
+    });
+  }
+  let forwardedFrom = [...DEFAULT_LIMITS.forwardedFrom];
+  if (value.forwardedFrom !== undefined) {
+    if (!Array.isArray(value.forwardedFrom)) return fail('limits.forwardedFrom must be a list of addresses, such as ["127.0.0.1", "::1"]');
+    value.forwardedFrom.forEach((address, i) => {
+      if (typeof address !== 'string' || isIP(address) === 0) fail(`limits.forwardedFrom[${i}] must be an IP address, such as 127.0.0.1: the address your front server connects from`);
+    });
+    forwardedFrom = value.forwardedFrom as string[];
+  }
+  return {
+    perSource: readRate(value.perSource, 'limits.perSource', DEFAULT_LIMITS.perSource),
+    perBuyer: readRate(value.perBuyer, 'limits.perBuyer', DEFAULT_LIMITS.perBuyer),
+    blockedBuyers,
+    forwardedFrom,
   };
 }
 
@@ -352,7 +420,7 @@ export function parseSellerConfig(source: string, env: Env): SellerConfig {
   }
   if (!isObject(value)) return fail('the file must hold one JSON object');
   refuseCredentials(value, '');
-  onlyFields(value, ['version', 'upstream', 'listen', 'network', 'realFunds', 'token', 'payTo', 'facilitator', 'delivery', 'routes', 'refunds', 'listing'], '');
+  onlyFields(value, ['version', 'upstream', 'listen', 'network', 'realFunds', 'token', 'payTo', 'facilitator', 'delivery', 'routes', 'refunds', 'listing', 'limits'], '');
   if (value.version !== 1) return fail('version must be 1');
 
   if (value.network !== undefined && typeof value.network !== 'string') return fail('network must be a name, such as "base-sepolia"');
@@ -405,6 +473,7 @@ export function parseSellerConfig(source: string, env: Env): SellerConfig {
 
   const refunds = readRefunds(value.refunds);
   const listing = readListing(value.listing);
+  const limits = readLimits(value.limits);
   return {
     upstream,
     listen,
@@ -418,6 +487,7 @@ export function parseSellerConfig(source: string, env: Env): SellerConfig {
     refunds,
     ...(listing ? { listing } : {}),
     minimumValiditySeconds: upstream.timeoutSeconds + SETTLE_SECONDS + RECEIPT_SECONDS + MARGIN_SECONDS,
+    limits,
   };
 }
 

@@ -249,18 +249,20 @@ async function init(path: string, io: SellIo): Promise<number> {
   const facilitator = await ask('The facilitator: payai or coinbase', 'payai');
   if (facilitator !== 'payai' && facilitator !== 'coinbase') throw new Stop('the facilitator is payai or coinbase. Nothing was written');
 
+  const { DEFAULT_LIMITS, DEFAULT_UPSTREAM_LIMITS, parseSellerConfig, SellerConfigError } = await loadSeller();
   const file = {
     version: 1,
-    upstream: { url: upstream },
+    // Every limit is written out, on at its default, so the seller sees what there is to change (docs/seller.md section 6).
+    upstream: { url: upstream, ...DEFAULT_UPSTREAM_LIMITS },
     network: 'base-sepolia',
     payTo,
     facilitator: { use: facilitator },
     delivery: 'included',
     routes,
     refunds: { terms, contact, windowDays: /^\d+$/.test(days) ? Number(days) : days },
+    limits: DEFAULT_LIMITS,
   };
   // Checked as `sell start` will check it. Coinbase's credential is set where the proxy starts, not now.
-  const { parseSellerConfig, SellerConfigError } = await loadSeller();
   const forTheCheck = facilitator === 'coinbase' ? { ...io.env, CDP_API_KEY_ID: 'set where the proxy starts', CDP_API_KEY_SECRET: 'set where the proxy starts' } : io.env;
   try {
     parseSellerConfig(JSON.stringify(file), forTheCheck);
@@ -308,6 +310,12 @@ async function start(path: string, io: SellIo): Promise<number> {
     const name = `${route.method} ${route.path}`.padEnd(width);
     io.out(`  ${name}  ${route.free ? 'free' : `${decimalFromUnits(route.amount!, config.network.token.decimals)} ${config.token}${route.flow === 'upfront' ? ', settled before the API is called' : ''}`}`);
   }
+  const { limits, upstream } = config;
+  const rate = (rule: false | { requests: number; seconds: number }, per: string) => (rule === false ? `no limit per ${per}` : `${rule.requests} per ${per} in ${rule.seconds} s`);
+  io.out(
+    `Limits: ${rate(limits.perSource, 'source')}, ${rate(limits.perBuyer, 'buyer')}, ${limits.blockedBuyers.length} buyer${limits.blockedBuyers.length === 1 ? '' : 's'} blocked; ` +
+      `requests up to ${upstream.maxRequestBytes} bytes, the API ${upstream.timeoutSeconds} s and ${upstream.maxResponseBytes} bytes.`,
+  );
   if (!seller.ready()) io.out('The facilitator is not answering yet: priced routes answer 503 until it does.');
   io.out('Stop it with Ctrl-C.');
   await (io.stopSeller ?? untilStopped)(seller);
