@@ -195,7 +195,7 @@ real-funds ledger always goes to `funds/` (the rule the buyer side follows).
   "network": "base-sepolia",
   "token": "USDC",
   "payTo": "0x1111111111111111111111111111111111111111",
-  "facilitator": { "use": "payai" },
+  "facilitator": { "use": "x402org" },
   "delivery": "included",
   "routes": [
     {
@@ -242,8 +242,8 @@ real-funds ledger always goes to `funds/` (the rule the buyer side follows).
 | `listen` | Where the proxy listens | `127.0.0.1` by default. |
 | `network`, `token` | Anchor's network name and the token's label, from `packages/x402/src/networks.ts` | Only networks listed there. Base Sepolia by default. A network with real funds also needs `"realFunds": true` written in the file, and only a `proven` network is accepted. |
 | `payTo` | The receiving address | An address only, checked for form and checksum. `sell init` takes one the person gives, or tells them how to make a wallet with the signer; it never makes or stores a key. |
-| `facilitator.use` | `payai` or `coinbase` | The two named choices. `payai` is the default (`DECISIONS-4.md` line 2). |
-| `facilitator.url` | Only for a facilitator other than the two | Allowed, marked in the start output as not one of the two Anchor tests against. |
+| `facilitator.use` | `x402org`, `payai` or `coinbase` | The three named choices. Left out, the network's default: `x402org` on Base Sepolia, `payai` where funds are real (`DECISIONS-4.md` line 2, as changed on 14 December 2026). `x402org` is refused on a network with real funds. |
+| `facilitator.url` | Only for a facilitator other than the three | Allowed, marked in the start output as not one of the three Anchor tests against. |
 | `delivery` | When the answer is sent: `facilitator`, `included` or `finalised` | §5. `included` by default. |
 | `routes[].method`, `.path` | What is priced | Exact paths, and `*` for one whole trailing segment or more. No patterns beyond that. Two routes that could match one request are refused at start. |
 | `routes[].price` | The price in the token's units, as decimal text | Converted once to an integer string in the smallest unit (`unitsFromDecimal`). Never a float. Zero is refused: a free route says `"free": true`. |
@@ -253,17 +253,35 @@ real-funds ledger always goes to `funds/` (the rule the buyer side follows).
 | `limits` | Rate limits per source and per buyer address, the block list, and the front servers whose `X-Forwarded-For` is believed | On by default, at the values above; `sell init` writes them out. A rate limit is turned off only by writing `false`. Blocked addresses are checked like `payTo`. §6, "Limits". |
 | `listing` | Name, description, domain, type, category and tags, for step 4.8 | Unused until 4.8. The type and category lists are fixed there; an excluded category is refused from the first version of this file (PLAN-4 rule 10). |
 
-**The facilitator setting.**
+**The facilitator setting.** Choosing one, for a seller, step by step:
+the site's page "Choosing a facilitator" (`site/src/content/docs/facilitators.mdx`).
 
 ```json
+"facilitator": { "use": "x402org" }
 "facilitator": { "use": "payai" }
 "facilitator": { "use": "coinbase" }
 ```
 
+- **The default is the network's**, and nothing else changes it: with
+  `facilitator` left out, or `{}`, it is `x402org` on Base Sepolia and
+  `payai` on every network with real funds (`defaultFacilitatorFor` in
+  `packages/x402/src/transfer.ts`, which `send` uses too). A file that names
+  one keeps it: a file written when PayAI was the default everywhere, and
+  says `"use": "payai"`, still means PayAI on Base Sepolia. Why each
+  default: x402.org's facilitator needs nothing and is the one x402's own
+  quickstart gives for testing, and PayAI's Base Sepolia sender has settled
+  nothing since 11 December 2026 (step 4.6.8); on Base, x402.org's does not
+  serve it, and PayAI settled a real transfer through Anchor on 12 December
+  2026 (owner's decision of 14 December 2026, `DECISIONS-4.md` line 2).
+- `x402org`: `https://x402.org/facilitator`, run by Coinbase for test
+  networks, no account and no key. Refused on a network with real funds.
 - `payai`: `https://facilitator.payai.network`, no account for the first
-  1,000 credits per receiving address (evidence, top section). `sell start`
-  asks PayAI's `GET /free-credits?payTo=` and prints `available`, `low` or
-  `exhausted`, so a seller learns before payments start failing with 403.
+  1,000 credits per receiving address; after them $1 buys 1,000 credits,
+  and testnets are free (PayAI's pricing page, read 14 December 2026).
+  `sell start` does not ask PayAI how many free credits are left: a seller
+  can ask `GET https://facilitator.payai.network/free-credits?payTo=<address>`
+  themselves. When they run out, PayAI stops settling for that address, and
+  the proxy answers as for any settlement that failed.
 - `coinbase`: `https://api.cdp.coinbase.com/platform/v2/x402`. **The
   credential is never in this file.** It comes from the environment,
   `CDP_API_KEY_ID` and `CDP_API_KEY_SECRET`, the names Coinbase's own
@@ -271,10 +289,15 @@ real-funds ledger always goes to `funds/` (the rule the buyer side follows).
   authorisation header on each call through `HTTPFacilitatorClient`'s
   `createAuthHeaders`, and holds them nowhere else. With `coinbase` chosen
   and either variable missing, `sell start` refuses and names the missing
-  variable. A configuration file with any field named like a credential
-  (`key`, `secret`, `token` other than the token label, `password`) is
-  refused at start. No credential appears in a log, an error or the ledger;
-  2.2's tests check this with a made-up credential.
+  variable. Before it takes any request, it then asks the facilitator's
+  `GET /supported` with the key, a read that needs the key and pays
+  nothing: a 401 or 403, no answer, or an answer that does not list `exact`
+  on the network stops the start, with what to fix (`checkCoinbaseKey` in
+  `packages/seller/src/cdp.ts`). A configuration file with any field named
+  like a credential (`key`, `secret`, `token` other than the token label,
+  `password`) is refused at start. No credential appears in a log, an
+  error, the configuration or the ledger; the tests check this with a key
+  made up for the test.
 - **One facilitator at a time, never an automatic second.** When the
   facilitator is down, a priced route answers 503 "payment unavailable",
   nothing reaches the API, and no money moves. A person switches by editing

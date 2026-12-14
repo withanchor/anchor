@@ -12,6 +12,7 @@
  * credential appears in any line the proxy or the packages print.
  */
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { decodePaymentRequiredHeader, decodePaymentResponseHeader } from '@x402/core/http';
 import { x402Client, x402HTTPClient } from '@x402/core/client';
@@ -64,8 +65,15 @@ for (const use of ['payai', 'coinbase'] as const) {
     let seller: RunningSeller;
     const payer = buyer();
 
+    /** Every sales ledger a proxy in this suite wrote. */
+    const ledgers: string[] = [];
+    const ledgerFor = () => {
+      const path = freshLedger();
+      ledgers.push(path);
+      return path;
+    };
     const start = (config: SellerConfig, extra: Partial<Parameters<typeof startSeller>[1]> = {}) =>
-      startSeller(config, { env: envFor(use), ledger: freshLedger(), facilitatorUrl: facilitator.url, chain: facilitator.chain, finalised: new FinalisedChain(facilitator.chain), confirmEveryMs: 0, log: keep, ...extra });
+      startSeller(config, { env: envFor(use), ledger: ledgerFor(), facilitatorUrl: facilitator.url, chain: facilitator.chain, finalised: new FinalisedChain(facilitator.chain), confirmEveryMs: 0, log: keep, ...extra });
 
     before(async () => {
       Object.assign(console, { log: keep, warn: keep, error: keep, info: keep, debug: keep });
@@ -324,7 +332,8 @@ for (const use of ['payai', 'coinbase'] as const) {
       assert.equal(api.requests.length, before + 1);
     });
 
-    test('a facilitator that is down at start: the proxy starts, priced routes answer 503, and open once it answers', async () => {
+    // With Coinbase's, a facilitator that does not answer at start stops the start: the key must be checked first (below).
+    if (use !== 'coinbase') test('a facilitator that is down at start: the proxy starts, priced routes answer 503, and open once it answers', async () => {
       facilitator.down = true;
       const late = await start(configFor(api.url, use));
       try {
@@ -384,12 +393,54 @@ for (const use of ['payai', 'coinbase'] as const) {
           return true;
         });
       });
+
+      test('coinbase: a key the facilitator does not accept stops the start, before any request is taken, and says what to fix', async () => {
+        const other = madeUpCdpKey(); // signs, and is not the key this facilitator knows
+        const asked = facilitator.requests.length;
+        const failures = facilitator.authFailures;
+        const lines: string[] = [];
+        await assert.rejects(start(configFor(api.url, 'coinbase'), { env: { ...envFor('coinbase'), CDP_API_KEY_ID: other.id, CDP_API_KEY_SECRET: other.secret }, log: (line) => lines.push(line) }), (error: unknown) => {
+          assert.ok(error instanceof SellerStartRefused);
+          const message = (error as Error).message;
+          assert.match(message, /Coinbase's facilitator refused the CDP API key \(HTTP 401\)/);
+          assert.match(message, /CDP_API_KEY_ID and CDP_API_KEY_SECRET/);
+          assert.match(message, /portal\.cdp\.coinbase\.com/);
+          for (const secret of [other.id, other.secret, cdp.secret]) assert.equal(message.includes(secret), false, 'no credential is quoted');
+          return true;
+        });
+        // One read, of the list of what it supports, and nothing else: no payment was verified or settled.
+        assert.deepEqual(facilitator.requests.slice(asked).map((r) => `${r.method} ${r.path}`), ['GET /supported']);
+        facilitator.authFailures = failures;
+        assert.equal(lines.some((line) => line.includes('listening')), false, 'it never listened');
+      });
+
+      test('coinbase: a facilitator that does not answer the check stops the start, and says so', async () => {
+        facilitator.down = true;
+        try {
+          await assert.rejects(start(configFor(api.url, 'coinbase')), (error: unknown) => {
+            assert.ok(error instanceof SellerStartRefused);
+            assert.match((error as Error).message, /Coinbase's facilitator did not answer.*not known to work/);
+            return true;
+          });
+        } finally {
+          facilitator.down = false;
+        }
+      });
     } else {
       test('payai: no credential is sent to the facilitator', () => {
         assert.ok(facilitator.requests.length > 0);
         for (const request of facilitator.requests) assert.equal(request.headers.authorization, undefined);
       });
     }
+
+    test('no credential appears in any sales ledger the suite wrote', () => {
+      const written = ledgers.filter((path) => existsSync(path)).map((path) => readFileSync(path, 'utf8'));
+      assert.ok(written.some((text) => text.includes('"to":"confirmed"') || text.includes('"claimed"')), 'the ledgers hold sales');
+      for (const text of written) {
+        for (const secret of [API_CREDENTIAL, cdp.secret, cdp.id, cdp.secret.slice(0, 43)]) assert.equal(text.includes(secret), false, 'a credential was written to a ledger');
+        assert.doesNotMatch(text, /Bearer|eyJ[\w-]{20,}/, 'a bearer token was written to a ledger');
+      }
+    });
 
     test('no credential, and no signed payment, appears in anything printed', () => {
       assert.ok(printed.length > 0, 'the proxy printed its lines');

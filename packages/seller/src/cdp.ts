@@ -15,6 +15,11 @@
  * and `CDP_API_KEY_SECRET`. The token is made by Coinbase's own helper,
  * `generateJwt` from `@coinbase/cdp-sdk/auth` (1.64.1), not by Anchor.
  *
+ * Before the proxy takes any request, `checkCoinbaseKey` asks the
+ * facilitator's `GET /supported` with the key: a read that needs the key
+ * (its specification lists `apiKeyAuth`) and moves nothing. A key it does
+ * not accept, or no answer, stops the start, with what to fix.
+ *
  * The SDK is loaded only when `coinbase` is chosen. The two values are read
  * from the environment once, when the proxy starts, and are held only in the
  * function returned here. Nothing here logs, and an error from the helper is
@@ -54,4 +59,60 @@ export async function coinbaseAuthHeaders(baseUrl: string, env: Env): Promise<()
   };
   await token('GET', '/supported');
   return headers;
+}
+
+/** Where a CDP Secret API key is made. */
+export const CDP_KEYS_PAGE = 'https://portal.cdp.coinbase.com/api-keys/secret';
+
+/** How long the start waits for Coinbase's facilitator to answer the check. */
+export const COINBASE_CHECK_MS = 10_000;
+
+/**
+ * Ask Coinbase's facilitator, at `baseUrl`, whether it accepts the key:
+ * one `GET /supported` with the key's token, a read that pays nothing. It
+ * also checks the answer lists `exact` payments on `network`. Throws
+ * `CoinbaseCredentialError`, saying what to fix and quoting nothing that
+ * was sent or answered.
+ */
+export async function checkCoinbaseKey(
+  baseUrl: string,
+  authHeaders: () => Promise<AuthHeaders>,
+  network: { id: string; name: string },
+  options: { fetch?: typeof fetch; timeoutMs?: number } = {},
+): Promise<void> {
+  const ask = options.fetch ?? fetch;
+  const { supported } = await authHeaders();
+  let response: Response;
+  try {
+    response = await ask(`${baseUrl.replace(/\/+$/, '')}/supported`, { method: 'GET', headers: { ...supported, accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(options.timeoutMs ?? COINBASE_CHECK_MS) });
+  } catch {
+    throw new CoinbaseCredentialError(
+      "Coinbase's facilitator did not answer when the CDP API key was checked, so the key is not known to work, and the proxy did not start. " +
+        'Check that this machine reaches api.cdp.coinbase.com, then start it again',
+    );
+  }
+  if (response.status === 401 || response.status === 403) {
+    await response.body?.cancel();
+    throw new CoinbaseCredentialError(
+      `Coinbase's facilitator refused the CDP API key (HTTP ${response.status}), and the proxy did not start. ` +
+        `Check that CDP_API_KEY_ID and CDP_API_KEY_SECRET are the ID and the secret of one Secret API key, made at ${CDP_KEYS_PAGE} and not deleted, ` +
+        'copied whole, and that the key\'s IP allowlist, if it has one, includes this machine',
+    );
+  }
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new CoinbaseCredentialError(
+      `Coinbase's facilitator answered HTTP ${response.status} when the CDP API key was checked, so the key is not known to work, and the proxy did not start. Start it again in a few minutes`,
+    );
+  }
+  let kinds: unknown;
+  try {
+    kinds = ((await response.json()) as { kinds?: unknown }).kinds;
+  } catch {
+    kinds = undefined;
+  }
+  const exact = Array.isArray(kinds) && kinds.some((kind) => kind?.x402Version === 2 && kind?.scheme === 'exact' && kind?.network === network.id);
+  if (!exact) {
+    throw new CoinbaseCredentialError(`Coinbase's facilitator accepted the CDP API key, and does not list x402 version 2 exact payments on ${network.name} (${network.id}), so the proxy did not start`);
+  }
 }

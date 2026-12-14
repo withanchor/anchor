@@ -24,8 +24,9 @@
  *                           here, with the address it printed
  *   `sell start`            left running, as in its own terminal. The proxy is
  *                           the real one, on a free port; the page's requests to
- *                           its default address reach it there. PayAI is a fake
- *                           facilitator on localhost, the chain a fake chain
+ *                           its default address reach it there. x402.org's
+ *                           facilitator is a fake one on localhost, the chain a
+ *                           fake chain
  *   `npx @withanchor/cli signer`
  *                           the signer started in this process on a port of its own
  *   the faucet              nothing: the fake chain does not look at balances
@@ -44,7 +45,7 @@
  *
  * So this shows that the commands, with the files and defaults each of them
  * leaves for the next, add up to one confirmed sale and its receipt. It does
- * not show PayAI, the real chain or the faucet.
+ * not show x402.org's facilitator, the real chain or the faucet.
  */
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -121,7 +122,7 @@ const NOT_THE_COMMAND: Record<string, string> = {
 /** The arguments of a line that runs the command, or undefined. */
 const argsOf = (line: string): string[] | undefined => (line.startsWith(RUN) ? words(line.slice(RUN.length)) : undefined);
 
-/** The facilitator's HTTP interface, over the fake facilitator and the fake chain: PayAI, as the proxy reaches it. */
+/** The facilitator's HTTP interface, over the fake facilitator and the fake chain: x402.org's, as the proxy reaches it. */
 async function facilitatorAt(facilitator: FakeFacilitator): Promise<{ url: string; server: Server; asked: string[] }> {
   const asked: string[] = [];
   const server = createServer(async (req, res) => {
@@ -178,7 +179,7 @@ const at = (start: string) => LINES.findIndex((line) => line === `${RUN}${start}
 describe('the seller quickstart', () => {
   const sellerPayTo = privateKeyToAccount(generatePrivateKey()).address;
   let w: World;
-  let payai: Awaited<ReturnType<typeof facilitatorAt>>;
+  let facilitator: Awaited<ReturnType<typeof facilitatorAt>>;
   let api: Awaited<ReturnType<typeof startSampleApi>> | undefined;
   let stopProxy: () => void = () => {};
   let proxyRun: Promise<number> | undefined;
@@ -187,7 +188,7 @@ describe('the seller quickstart', () => {
   before(async () => {
     assert.ok(SAMPLE_PORT, 'the sample API no longer says its default port in the form this test reads');
     w = await makeWorld([]);
-    payai = await facilitatorAt(w.facilitator);
+    facilitator = await facilitatorAt(w.facilitator);
     process.chdir(w.project);
   });
 
@@ -196,11 +197,11 @@ describe('the seller quickstart', () => {
     stopProxy();
     await proxyRun;
     api?.process.kill();
-    payai?.server.close();
+    facilitator?.server.close();
     await w?.close();
   });
 
-  test('it names every step, in an order that can work, on Base Sepolia through PayAI', () => {
+  test('it names every step, in an order that can work, on Base Sepolia through x402.org\'s facilitator', () => {
     assert.equal(QUESTIONS.length, 1, 'the page shows what sell init asks, in one text block');
     const order = ['sell init', 'sell start', 'init', 'policy create', 'signer', 'fetch', 'sell earnings', 'sell receipt'].map((step) => [step, at(step)] as const);
     for (const [step, index] of order) assert.ok(index >= 0, `the page has no "${RUN}${step}" line`);
@@ -215,7 +216,10 @@ describe('the seller quickstart', () => {
     // The prose says where the buyer's test USDC comes from, which network and facilitator, and where earnings go.
     assert.ok(PAGE.includes(FAUCET_URL), 'the page names the faucet');
     assert.match(PAGE, /Base Sepolia/);
-    assert.match(PAGE, /PayAI/);
+    assert.match(PAGE, /x402\.org/);
+    assert.match(PAGE, /the facilitator \(x402org\) answered; priced routes are open/, 'the page names the line the proxy prints');
+    // It says where to read about the other facilitators, Coinbase's among them.
+    assert.match(PAGE, /\/docs\/facilitators\//);
     assert.match(PAGE, /confirmed at the finalised block/, 'the page says which line to wait for before the earnings');
     // The reader's own words are where the page says, and nowhere else.
     assert.ok(QUESTIONS[0]!.lines.some((line) => line.endsWith(`: ${YOUR_ADDRESS}`)), 'sell init is answered with the reader\'s address');
@@ -271,7 +275,7 @@ describe('the seller quickstart', () => {
           ...w.io,
           out: (said) => (w.said.push(said), proxyLog.push(said)),
           err: (said) => (w.said.push(said), proxyLog.push(said)),
-          sellerReach: { facilitatorUrl: payai.url, chain: w.chain, finalised: w.chain, confirmEveryMs: 50, port: 0 },
+          sellerReach: { facilitatorUrl: facilitator.url, chain: w.chain, finalised: w.chain, confirmEveryMs: 50, port: 0 },
           stopSeller: (seller) => {
             listening(seller.url);
             return new Promise<void>((stop) => (stopProxy = stop));
@@ -303,16 +307,16 @@ describe('the seller quickstart', () => {
       }
     }
 
-    // The file sell init wrote: Base Sepolia, PayAI, the reader's address, the API the sample API printed.
+    // The file sell init wrote: Base Sepolia, x402.org's facilitator, the reader's address, the API the sample API printed.
     const file = JSON.parse(readFileSync(join(sellerDir('default', w.io.env), 'seller.json'), 'utf8'));
     assert.equal(file.network, 'base-sepolia');
-    assert.deepEqual(file.facilitator, { use: 'payai' });
+    assert.deepEqual(file.facilitator, { use: 'x402org' });
     assert.equal(file.payTo, sellerPayTo);
     assert.equal(file.upstream.url, api!.url);
-    assert.ok(proxyLog.some((said) => said.includes(`paid to ${sellerPayTo}, through payai`)), proxyLog.join('\n'));
-    // PayAI was asked to verify and settle, once each.
-    assert.equal(payai.asked.filter((call) => call === 'POST /verify').length, 1);
-    assert.equal(payai.asked.filter((call) => call === 'POST /settle').length, 1);
+    assert.ok(proxyLog.some((said) => said.includes(`paid to ${sellerPayTo}, through x402org`)), proxyLog.join('\n'));
+    // The facilitator was asked to verify and settle, once each.
+    assert.equal(facilitator.asked.filter((call) => call === 'POST /verify').length, 1);
+    assert.equal(facilitator.asked.filter((call) => call === 'POST /settle').length, 1);
     assert.equal(w.chain.transfers, 1);
 
     // The buyer got the sample API's answer, and paid 0.01 USDC to the seller.

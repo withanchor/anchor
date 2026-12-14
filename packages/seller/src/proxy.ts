@@ -93,7 +93,7 @@ import { decodePaymentSignatureHeader, encodePaymentRequiredHeader, PAYMENT_REQU
 import { HTTPFacilitatorClient, x402HTTPResourceServer, x402ResourceServer, type HTTPAdapter, type HTTPRequestContext, type RouteConfig } from '@x402/core/server';
 import { VerifyError } from '@x402/core/types';
 import { ExactEvmScheme } from '@x402/evm/exact/server';
-import { coinbaseAuthHeaders } from './cdp.ts';
+import { checkCoinbaseKey, coinbaseAuthHeaders, CoinbaseCredentialError } from './cdp.ts';
 import { checkPayment } from './checks.ts';
 import { BUYER_VALIDITY_SECONDS, HEADERS_SECONDS, RECEIPT_SECONDS, REQUEST_SECONDS, routeFor, SETTLE_SECONDS, WALLET_VARIABLES, type SellerConfig, type SellerRoute } from './config.ts';
 import { BodyTooLarge, callAndHold, callAndStream, headersForApi, headersFromApi, readRequestBody } from './forward.ts';
@@ -240,11 +240,15 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
   const facilitatorUrl = options.facilitatorUrl ?? config.facilitator.url;
   let createAuthHeaders: Awaited<ReturnType<typeof coinbaseAuthHeaders>> | undefined;
   if (config.facilitator.use === 'coinbase') {
+    // The key is set, it signs, and Coinbase accepts it: all three before any request is taken.
     try {
       createAuthHeaders = await coinbaseAuthHeaders(facilitatorUrl, env);
+      await checkCoinbaseKey(facilitatorUrl, createAuthHeaders, config.network);
     } catch (error) {
-      throw new SellerStartRefused((error as Error).message);
+      if (error instanceof CoinbaseCredentialError) throw new SellerStartRefused(error.message);
+      throw new SellerStartRefused(`the CDP API key could not be checked (${errorName(error)})`);
     }
+    log(`anchor seller: Coinbase's facilitator accepted the CDP API key`);
   }
   const facilitator = new HTTPFacilitatorClient({ url: facilitatorUrl, timeoutMs: settleMs, ...(createAuthHeaders ? { createAuthHeaders } : {}) });
   const resourceServer = new x402ResourceServer(facilitator).register(config.network.id as `${string}:${string}`, new ExactEvmScheme());

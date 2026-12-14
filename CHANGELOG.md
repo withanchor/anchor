@@ -6,6 +6,22 @@ change behaviour.
 
 ## Unreleased
 
+- **The facilitator's default is the network's, and Coinbase's is easy to
+  set up.** With no facilitator named, a seller and `withanchor send` use
+  x402.org's facilitator on Base Sepolia (no account; PayAI's Base Sepolia
+  sender stopped settling on 11 December) and PayAI's where funds are real,
+  as before. A failure never changes it, and nothing falls back to a second
+  facilitator. A `seller.json` that says `"use": "payai"` keeps PayAI.
+  `sell init` offers `x402org`, `coinbase` (with what it needs) and `payai`.
+  With Coinbase's, `sell start` checks before it takes any request that
+  `CDP_API_KEY_ID` and `CDP_API_KEY_SECRET` are set and that Coinbase's
+  facilitator accepts them, with one read that pays nothing, and says what
+  to fix if not; the key is never printed, logged or written. A new docs
+  page, "Choosing a facilitator" (`/docs/facilitators/`), compares the
+  three, says what each costs and needs, and sets up Coinbase's step by
+  step. `docs/seller.md` no longer says `sell start` asks PayAI for its
+  free credits: it never did. The x402 package exports
+  `FACILITATOR_URLS` and `defaultFacilitatorFor`.
 - **The seller, paid on Base Sepolia.** The seller proxy, in front of the
   sample API, was paid in test USDC by the official x402 client and by
   Anchor's own buyer through the signer. Each sale was confirmed at the
@@ -17,7 +33,8 @@ change behaviour.
   (`npm run pay:official`) pays one request with the official client.
 - **A quickstart for sellers, tested line by line.** The docs page "Sell
   an API" (`/docs/sell/`) takes an API with no price to a paid request on
-  Base Sepolia through PayAI: start the sample API, `sell init`, `sell
+  Base Sepolia through PayAI (x402.org's facilitator since the default
+  changed, above): start the sample API, `sell init`, `sell
   start`, a buyer's wallet, rule, signer and one `fetch`, then `sell
   earnings` and `sell receipt`. It says where the earnings go (straight to
   the seller's own address; the proxy holds no key) and how to see them. A

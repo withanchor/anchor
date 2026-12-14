@@ -1,0 +1,160 @@
+---
+title: "Choosing a facilitator"
+description: "The three facilitators a seller can use, which one is the default on which network and why, what each costs and needs, and how to set up Coinbase's."
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components';
+
+A facilitator is the service that checks an x402 payment and puts it on the
+chain. The buyer's USDC goes from the buyer's address to yours, on the
+chain; the facilitator never holds it. What a facilitator says is a claim:
+Anchor counts a sale only once the chain shows it at its finalised block.
+
+Every seller uses exactly one facilitator. Nothing switches to another when
+it fails: while it is not answering, a priced route answers 503, nothing is
+charged and the API is not called. A payment handed to one facilitator is
+never handed to a second, which might pay it again.
+
+## The three
+
+| In `seller.json` | Run by | Needs | Costs | Networks Anchor uses it on |
+|---|---|---|---|---|
+| `x402org` | Coinbase, for test networks, at `https://x402.org/facilitator` | Nothing: no account, no key | Nothing on a test network | Base Sepolia only. It is for test networks |
+| `payai` | PayAI, at `https://facilitator.payai.network` | No account for the first 1,000 credits | 1,000 free credits for each receiving address, then $1 for 1,000 credits; a payment on Base costs about 1.3 credits (PayAI's rate on 14 December), and testnets are free | Base Sepolia and Base |
+| `coinbase` | Coinbase Developer Platform, at `https://api.cdp.coinbase.com/platform/v2/x402` | A CDP API key, in two environment variables | The first 1,000 transactions each month are free, then $0.001 each; verifying a payment is always free | Base Sepolia and Base |
+
+Read on 14 December 2026 from each one's own pages (sources below). Prices
+change: check them before you rely on them.
+
+## The default depends on the network
+
+When `seller.json` names no facilitator, or `"facilitator": {}`, the
+network decides:
+
+- **Base Sepolia: `x402org`.** It needs nothing, and it is the facilitator
+  x402's own quickstart gives for testing. It settled Anchor's live test
+  sales and transfer on Base Sepolia in December 2026, while PayAI's Base
+  Sepolia sender stopped settling on 11 December.
+- **Base, where funds are real: `payai`.** x402.org's facilitator does not
+  serve Base. PayAI needs no account to start, and settled a real transfer
+  on Base through Anchor on 12 December 2026.
+
+A failure never changes the default, and a file that names a facilitator
+keeps it: a `seller.json` that says `"use": "payai"` uses PayAI on Base
+Sepolia too, as it did before the default changed. `sell init` writes the
+network's default unless you name another.
+
+The buyer's `send` follows the same rule: x402.org's facilitator on Base
+Sepolia and PayAI's where funds are real, unless `ANCHOR_FACILITATOR_URL`
+names another. Coinbase's facilitator is for sellers here: `send` has no
+way to carry its key.
+
+## Coinbase's facilitator
+
+Choose it to have your payments screened, or to be listed in Coinbase's
+discovery service, the Bazaar, which indexes a seller after one payment
+settled through Coinbase's facilitator. Coinbase says it runs OFAC and
+Know Your Transaction checks that decline payments involving sanctioned or
+high-risk addresses. It needs a key; the key never goes in `seller.json`,
+which refuses any field named like one.
+
+<Steps>
+
+1. **Make a key.** Sign in at https://portal.cdp.coinbase.com/api-keys/secret,
+   choose your project, open the **Secret API Keys** tab, click
+   **Create API key** and name it. Keep the signature algorithm on
+   **Ed25519**, which Coinbase recommends; its secret is one line. If you set
+   an IP allowlist, include the address of the machine that runs
+   `sell start`. Save the key's ID and its secret somewhere only you can
+   read, such as a password manager. They are the key: anyone with both can
+   use your account.
+
+2. **Choose Coinbase's facilitator.** In `sell init`, answer `coinbase` to
+   the facilitator question. Or, in an existing `seller.json`, write:
+
+   ```json
+   "facilitator": { "use": "coinbase" }
+   ```
+
+3. **Set the two variables in the terminal that runs `sell start`.** Each
+   line asks for the value, so that it is not kept in your shell's history.
+   They last until that terminal is closed, and Anchor never writes them
+   anywhere. In PowerShell:
+
+   ```powershell
+   $env:CDP_API_KEY_ID = Read-Host 'CDP API key ID'
+   $env:CDP_API_KEY_SECRET = [Net.NetworkCredential]::new('', (Read-Host -AsSecureString 'CDP API key secret')).Password
+   ```
+
+   In bash or zsh:
+
+   ```sh
+   read -r -p 'CDP API key ID: ' CDP_API_KEY_ID && export CDP_API_KEY_ID
+   read -r -s -p 'CDP API key secret: ' CDP_API_KEY_SECRET && echo && export CDP_API_KEY_SECRET
+   ```
+
+   In zsh, `read` takes the prompt differently: leave out `-p '...'` and
+   paste the value when the line waits.
+
+4. **Start the proxy, and check it.** In the same terminal:
+
+   ```sh
+   npx @withanchor/cli sell start
+   ```
+
+   Before it takes any request, it asks Coinbase's facilitator for its list
+   of what it supports, with the key: a read that pays nothing and needs the
+   key. When the key works it prints
+   `Coinbase's facilitator accepted the CDP API key`, then
+   `the facilitator (coinbase) answered; priced routes are open`. When it
+   does not, the proxy does not start, and says what to fix (below).
+
+5. **Take one paid request on Base Sepolia**, as in steps 4 to 8 of
+   [Sell an API](/docs/sell/), with this `seller.json`. Then the sale is in
+   your ledger, and in Coinbase's records for the Bazaar.
+
+</Steps>
+
+<Aside type="caution" title="Not run through Anchor yet">
+No payment has been made through Coinbase's facilitator with Anchor yet:
+that needs a real key. Anchor's tests use a fake Coinbase facilitator on
+localhost that accepts only tokens made with a key made up for the test.
+</Aside>
+
+### When `sell start` refuses
+
+| It says | Fix |
+|---|---|
+| `CDP_API_KEY_ID ... is not set`, or `CDP_API_KEY_SECRET` | Set it in the terminal that runs `sell start` (step 3). A variable set in another terminal is not seen. |
+| `CDP_API_KEY_SECRET could not sign a token` | The secret is not a CDP key's secret: copy it again, whole. An Ed25519 secret is one line of base64. |
+| `Coinbase's facilitator refused the CDP API key (HTTP 401)` | The ID and the secret are not one key's, the key was deleted, or its IP allowlist leaves this machine out. Make a new key if in doubt (step 1). |
+| `Coinbase's facilitator did not answer` | This machine does not reach `api.cdp.coinbase.com`, or Coinbase is down. Start it again later. |
+
+## Switching
+
+Edit the one line in `seller.json` and start the proxy again. Sales a
+facilitator was already asked to settle stay with it: the proxy keeps
+checking them on the chain, and never asks another facilitator to settle
+them.
+
+## Sources
+
+Read on 14 December 2026. None of these pages shows a last-updated date.
+
+- x402: https://docs.x402.org/getting-started/quickstart-for-sellers and
+  https://docs.x402.org/core-concepts/facilitator (x402.org's facilitator
+  is for test networks), and https://x402.org/facilitator/supported (it
+  lists Base Sepolia, `eip155:84532`, and not Base).
+- Coinbase: https://docs.cdp.coinbase.com/x402/core-concepts/facilitator and
+  https://docs.cdp.coinbase.com/x402/network-support (pricing, networks,
+  screening), https://docs.cdp.coinbase.com/api-reference/v2/authentication
+  (making a Secret API key, the token),
+  https://docs.cdp.coinbase.com/x402/quickstart-for-sellers (the two
+  variable names), and the facilitator's API reference,
+  https://docs.cdp.coinbase.com/api-reference/v2/rest-api/x402-facilitator/x402-facilitator
+  (`GET /supported` needs the key).
+- PayAI: https://docs.payai.network/x402/facilitators/pricing and
+  https://facilitator.payai.network (free credits for each receiving
+  address, the price after them, testnets free).
+- Anchor's own runs: the evidence files in
+  [`docs/evidence/`](https://github.com/withanchor/anchor/tree/main/docs/evidence).

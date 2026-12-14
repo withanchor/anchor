@@ -265,9 +265,9 @@ test('a facilitator says "settled" with no transfer: no delivery, unconfirmed (s
   assert.equal(sale.transaction, fake);
   assert.equal(sale.amounts.settled, undefined);
 
-  // Reported: a line naming the sale, the facilitator and the transaction, and the reason priced routes stopped.
+  // Reported: a line naming the sale, the facilitator (Base Sepolia's default, x402org) and the transaction, and the reason priced routes stopped.
   const report = w.lines.find((line) => line.includes('UNCONFIRMED'));
-  assert.ok(report?.includes(sale.id) && report.includes('settlement_unconfirmed') && report.includes(fake) && report.includes('payai'), report);
+  assert.ok(report?.includes(sale.id) && report.includes('settlement_unconfirmed') && report.includes(fake) && report.includes('x402org'), report);
   assert.match(seller.stopped() ?? '', new RegExp(sale.id));
 
   // Stopped: a new payment is not taken and the API is not called; free routes go on.

@@ -15,7 +15,7 @@
 import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { unitsFromDecimal } from '@withanchor/core';
-import { networkNamed, type X402Network } from '@withanchor/x402';
+import { defaultFacilitatorFor, FACILITATOR_URLS, networkNamed, type X402Network } from '@withanchor/x402';
 import { getAddress, isAddress } from 'viem';
 import type { RateRule } from './limits.ts';
 
@@ -24,13 +24,15 @@ export class SellerConfigError extends Error {}
 
 export type Flow = 'authorization' | 'upfront';
 export type Delivery = 'facilitator' | 'included';
-export type FacilitatorUse = 'payai' | 'coinbase' | 'other';
+export type FacilitatorUse = 'x402org' | 'payai' | 'coinbase' | 'other';
 
-/** The two named facilitators and where they are. */
-export const FACILITATORS = Object.freeze({
-  payai: 'https://facilitator.payai.network',
-  coinbase: 'https://api.cdp.coinbase.com/platform/v2/x402',
-} as const);
+/**
+ * The three named facilitators and where they are (`FACILITATOR_URLS` in
+ * the x402 package, which `send` uses too). Left out of the file, the
+ * facilitator is the network's: x402.org's on Base Sepolia, PayAI's where
+ * funds are real (`defaultFacilitatorFor`).
+ */
+export const FACILITATORS = FACILITATOR_URLS;
 
 /** Where Coinbase's credential is read from, by the names Coinbase's own quickstart uses. */
 export const CDP_VARIABLES = ['CDP_API_KEY_ID', 'CDP_API_KEY_SECRET'] as const;
@@ -344,11 +346,18 @@ function readLimits(value: unknown): SellerLimits {
   };
 }
 
-function readFacilitator(value: unknown, env: Env): SellerConfig['facilitator'] {
-  if (value === undefined) return { use: 'payai', url: FACILITATORS.payai };
-  if (!isObject(value)) return fail('facilitator must be { "use": "payai" } or { "use": "coinbase" }');
+const NAMED = '"x402org" (x402.org\'s, test networks only), "payai" or "coinbase"';
+
+/**
+ * The facilitator. Left out, or `{}`, it is the network's default; the
+ * network decides it, and nothing else ever changes it.
+ */
+function readFacilitator(value: unknown, env: Env, network: X402Network): SellerConfig['facilitator'] {
+  const byDefault = defaultFacilitatorFor(network);
+  if (value === undefined) return { use: byDefault, url: FACILITATORS[byDefault] };
+  if (!isObject(value)) return fail('facilitator must be an object, such as { "use": "coinbase" }, or left out for the network\'s default');
   onlyFields(value, ['use', 'url'], 'facilitator');
-  if (value.use !== undefined && value.url !== undefined) return fail('facilitator: give "use" for one of the two named facilitators, or "url" for another, not both');
+  if (value.use !== undefined && value.url !== undefined) return fail('facilitator: give "use" for one of the three named facilitators, or "url" for another, not both');
   if (value.url !== undefined) {
     if (typeof value.url !== 'string') return fail('facilitator.url must be an address');
     let url: URL;
@@ -361,19 +370,26 @@ function readFacilitator(value: unknown, env: Env): SellerConfig['facilitator'] 
     if (url.username || url.password || url.search || url.hash) return fail('facilitator.url must have no user name, password, query or fragment');
     return { use: 'other', url: url.href.replace(/\/+$/, '') };
   }
-  const use = value.use ?? 'payai';
+  const use = value.use ?? byDefault;
+  if (use === 'x402org') {
+    if (network.realFunds) {
+      return fail(`facilitator.use is "x402org", and x402.org's facilitator is for test networks only. On ${network.name} use "payai" (its default, or leave "facilitator" out) or "coinbase"`);
+    }
+    return { use, url: FACILITATORS.x402org };
+  }
   if (use === 'payai') return { use, url: FACILITATORS.payai };
   if (use === 'coinbase') {
     const missing = CDP_VARIABLES.filter((name) => env[name] === undefined || env[name] === '');
     if (missing.length > 0) {
       fail(
         `facilitator.use is "coinbase", and ${missing.join(' and ')} ${missing.length === 1 ? 'is' : 'are'} not set. ` +
-          'Coinbase\'s facilitator needs a CDP API key, from the environment only: set CDP_API_KEY_ID and CDP_API_KEY_SECRET where the proxy starts',
+          'Coinbase\'s facilitator needs a CDP API key, from the environment only: make a Secret API key at https://portal.cdp.coinbase.com/api-keys/secret, ' +
+          'then set CDP_API_KEY_ID and CDP_API_KEY_SECRET in the terminal where the proxy starts (https://withanchor.dev/docs/facilitators/)',
       );
     }
     return { use, url: FACILITATORS.coinbase };
   }
-  return fail('facilitator.use must be "payai" (the default) or "coinbase". Another facilitator is named with "url"');
+  return fail(`facilitator.use must be ${NAMED}, or left out for the network's default (x402org on Base Sepolia, payai where funds are real). Another facilitator is named with "url"`);
 }
 
 /** Categories the registry refuses (PLAN-4 rule 10), as a seller might write them. */
@@ -447,7 +463,7 @@ export function parseSellerConfig(source: string, env: Env): SellerConfig {
   if (BigInt(payTo) === 0n) return fail('payTo is the zero address: nothing sent there can be spent');
 
   const upstream = readUpstream(value.upstream, env);
-  const facilitator = readFacilitator(value.facilitator, env);
+  const facilitator = readFacilitator(value.facilitator, env, network);
 
   let listen = { host: '127.0.0.1', port: 4021 };
   if (value.listen !== undefined) {

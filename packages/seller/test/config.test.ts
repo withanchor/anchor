@@ -48,8 +48,8 @@ test('a minimal file gets the defaults the design names', () => {
   const config = parse(file());
   assert.equal(config.network.name, 'base-sepolia');
   assert.equal(config.token, 'USDC');
-  assert.equal(config.facilitator.use, 'payai');
-  assert.equal(config.facilitator.url, 'https://facilitator.payai.network');
+  assert.equal(config.facilitator.use, 'x402org', 'Base Sepolia\'s default');
+  assert.equal(config.facilitator.url, 'https://x402.org/facilitator');
   assert.equal(config.delivery, 'included');
   assert.deepEqual(config.listen, { host: '127.0.0.1', port: 4021 });
   assert.deepEqual(
@@ -141,14 +141,35 @@ test('the network: from the fixed list, Base Sepolia by default; real funds need
   refused(change((f) => (f.token = 'USDT')), /token.*USDC/);
 });
 
-test('the facilitator: payai by default, coinbase by name, any other only by url and marked so', () => {
+test('the facilitator by default is the network\'s: x402.org on Base Sepolia, PayAI on Base', () => {
+  const real = (f: any) => Object.assign(f, { network: 'base-mainnet', realFunds: true });
+  assert.deepEqual(parse(file()).facilitator, { use: 'x402org', url: 'https://x402.org/facilitator' });
+  assert.deepEqual(parse(change((f) => (f.facilitator = {}))).facilitator, { use: 'x402org', url: 'https://x402.org/facilitator' });
+  assert.deepEqual(parse(change(real)).facilitator, { use: 'payai', url: 'https://facilitator.payai.network' });
+  assert.deepEqual(parse(change((f) => (real(f).facilitator = {}))).facilitator, { use: 'payai', url: 'https://facilitator.payai.network' });
+  // Chosen by name, on either network.
+  assert.deepEqual(parse(change((f) => (f.facilitator = { use: 'x402org' }))).facilitator, { use: 'x402org', url: 'https://x402.org/facilitator' });
+  const env = { CDP_API_KEY_ID: 'made-up-id', CDP_API_KEY_SECRET: 'made-up-secret' };
+  assert.equal(parse(change((f) => (real(f).facilitator = { use: 'coinbase' })), env).facilitator.use, 'coinbase');
+  // x402.org's facilitator is for test networks only: on a network with real funds it is refused, and the file says what to use.
+  refused(change((f) => (real(f).facilitator = { use: 'x402org' })), /x402org.*test networks only.*payai.*coinbase/);
+});
+
+test('a file written before the default changed, which says payai, keeps PayAI on either network', () => {
+  const sepolia = parse(change((f) => (f.facilitator = { use: 'payai' })));
+  assert.deepEqual(sepolia.facilitator, { use: 'payai', url: 'https://facilitator.payai.network' });
+  const base = parse(change((f) => Object.assign(f, { network: 'base-mainnet', realFunds: true, facilitator: { use: 'payai' } })));
+  assert.deepEqual(base.facilitator, { use: 'payai', url: 'https://facilitator.payai.network' });
+});
+
+test('the facilitator: coinbase by name, any other only by url and marked so', () => {
   const env = { CDP_API_KEY_ID: 'made-up-id', CDP_API_KEY_SECRET: 'made-up-secret' };
   const coinbase = parse(change((f) => (f.facilitator = { use: 'coinbase' })), env);
   assert.deepEqual(coinbase.facilitator, { use: 'coinbase', url: 'https://api.cdp.coinbase.com/platform/v2/x402' });
   assert.equal(JSON.stringify(coinbase).includes('made-up'), false, 'the credential is not in the configuration');
   const other = parse(change((f) => (f.facilitator = { url: 'https://facilitator.example.com/x402/' })));
   assert.deepEqual(other.facilitator, { use: 'other', url: 'https://facilitator.example.com/x402' });
-  refused(change((f) => (f.facilitator = { use: 'dexter' })), /facilitator\.use.*payai.*coinbase/);
+  refused(change((f) => (f.facilitator = { use: 'dexter' })), /facilitator\.use.*x402org.*payai.*coinbase/);
   refused(change((f) => (f.facilitator = { use: 'payai', url: 'https://x.example.com' })), /facilitator.*not both/);
   refused(change((f) => (f.facilitator = { url: 'http://facilitator.example.com' })), /facilitator\.url.*https/);
 });
