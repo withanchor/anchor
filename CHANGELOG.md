@@ -6,6 +6,22 @@ change behaviour.
 
 ## Unreleased
 
+- **Earnings and receipts, for sellers and buyers.** `withanchor sell
+  earnings` totals what a seller earned by day (UTC) and by route, from the
+  sales the chain confirmed at its finalised block and at the amount it
+  showed, with refunds taken off. Sales still waiting for the chain, those a
+  facilitator claimed and the chain does not show, and payments that arrived
+  after a sale was cancelled are listed apart and never added in.
+  `withanchor sell receipt <payment>` gives the receipt for one confirmed
+  sale, by its id or its transaction: the seller, the buyer's address, what
+  was bought, the amount, the time, the transaction, whether it was
+  delivered and whether it was refunded, with the seller's refund terms.
+  `withanchor receipt <payment>` gives the buyer the same from its own
+  ledger. No receipt is made for a payment the ledger does not hold, or for
+  one that was never paid; one not confirmed yet exits 3. These commands
+  only read, and need none of the proxy's credentials.
+  `docs/earnings.md` says how to move earnings to a safer wallet. Selling
+  itself is not released yet: `sell` runs from a clone of the repository.
 - **`send` where funds are real.** `withanchor send` now sends on a network
   with real funds, with the guards the payment server has there and taken
   from the same code: the ledger is the network's own, in the folder for

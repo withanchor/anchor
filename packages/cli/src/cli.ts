@@ -9,12 +9,14 @@
  *   withanchor send <address> <amount>        send tokens to an address on the rule's list
  *   withanchor approve <payment id>           a person's yes to one payment the rule holds back
  *   withanchor status                         the rule, what is spent and left, the signer, the wallet
+ *   withanchor receipt <payment>              a receipt for one payment, from the buyer's ledger
  *   withanchor alerts [test]                  where alerts are sent; or send one now
  *   withanchor pause                          stop every payment, now
  *   withanchor resume                         let payments go on; asks for the rule passphrase
  *   withanchor ledger check <file>
  *   withanchor mcp [install <tool>]           the payment server, for an agent tool; or add it to one
  *   withanchor sell init|start                put a price on an API, and run the proxy in front of it
+ *   withanchor sell earnings|receipt          what the confirmed sales earned; a receipt for one sale
  *
  * `runCli` is given everything it touches, so that a test can stand in for
  * the person and for the terminal. `main.ts` gives it the real ones.
@@ -29,6 +31,7 @@ import { runSell, type SellIo } from './sell.ts';
 import { runPause, runResume } from './pause.ts';
 import { runPolicy } from './policy.ts';
 import { runQuote } from './quote.ts';
+import { runReceipt } from './receipt.ts';
 import { runSend, type SendIo } from './send.ts';
 import { runStatus } from './status.ts';
 import { cliVersion } from './version.ts';
@@ -58,6 +61,7 @@ export const CLI_USAGE = `usage: withanchor <command> ...
                        send tokens to an address on the rule's list. Buys nothing
   approve <payment id> approve one payment that the rule asks a person about
   status               the rule in force, what is spent and left, the signer and the wallet
+  receipt <payment>    a receipt for one payment the chain confirmed, from your ledger
   alerts [test]        where alerts are sent, and how to be sent them; "test" sends one now
   pause                stop every payment, now: the signer signs nothing
   resume               lift a pause. Asks for the rule passphrase
@@ -67,6 +71,9 @@ export const CLI_USAGE = `usage: withanchor <command> ...
   mcp install <tool>   add the payment server to an agent tool's configuration
   sell init            put a price on an API: a few questions, and a seller's configuration
   sell start           run the proxy in front of that API, asking buyers to pay
+  sell earnings        what the sales the chain confirmed earned, by day and by route
+  sell receipt <payment>
+                       a receipt for one sale the chain confirmed
   --help               this list
   --version            the version of this command`;
 
@@ -89,6 +96,7 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
   if (command === 'send') return runSend(rest, io);
   if (command === 'approve') return runApprove(rest, io);
   if (command === 'status') return runStatus(rest, io);
+  if (command === 'receipt') return runReceipt(rest, io);
   if (command === 'alerts') return runAlerts(rest, io);
   if (command === 'pause') return runPause(rest, io);
   if (command === 'resume') return runResume(rest, io);

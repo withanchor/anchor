@@ -8,6 +8,15 @@
  *                to make a wallet with the signer, and writes nothing.
  *   sell start   reads the configuration and runs the proxy in front of the
  *                API, until it is stopped with Ctrl-C.
+ *   sell earnings
+ *                what the confirmed sales earned, by day and by route, and
+ *                the sales that are not counted, listed apart (earnings.ts).
+ *   sell receipt <payment>
+ *                a receipt for one confirmed sale (receipt.ts).
+ *
+ * `earnings` and `receipt` only read the sales ledger: they open nothing for
+ * writing, take no lock and need none of the proxy's credentials, so they
+ * run beside a running proxy and in a shell that has no credential set.
  *
  * The configuration lives in the person's own state folder, beside
  * `payments/`: `selling/<name>/seller.json`, `default` unless `--seller`
@@ -25,11 +34,13 @@
  * Coinbase's and the API's come from the environment where `sell start`
  * runs.
  */
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, posix, resolve, win32 } from 'node:path';
 import { stateDir } from '@withanchor/signer';
+import { earningsReport, plain } from './earnings.ts';
 import type { PolicyIo } from './policy.ts';
+import { printReceipt, saleReceipt } from './receipt.ts';
 import { profileProblem } from './settings.ts';
 
 export interface SellIo extends PolicyIo {
@@ -100,8 +111,10 @@ export function sellerDir(name: string, env: Record<string, string | undefined>,
 }
 
 const USAGE = `usage:
-  sell init  [--seller <name> | --config <file>]
-  sell start [--seller <name> | --config <file>]
+  sell init     [--seller <name> | --config <file>]
+  sell start    [--seller <name> | --config <file>]
+  sell earnings [--seller <name> | --config <file>]
+  sell receipt <payment> [--seller <name> | --config <file>]
 
 init asks a few plain questions and writes the seller's configuration: the
 API to put a price on, the address payments go to, the routes and their
@@ -115,17 +128,37 @@ sale is recorded in the sales ledger beside the configuration, and counted
 as paid only once the chain shows it at its finalised block. Check that
 ledger with "ledger check <file>".
 
+earnings shows what the sales the chain confirmed earned, by day (UTC) and
+by route, with refunds taken off. Sales not confirmed yet, those a
+facilitator claimed and the chain does not show, and payments that arrived
+after a sale was cancelled are listed apart and never added in.
+
+receipt shows the receipt for one sale, named by its id or its transaction:
+who was paid, the buyer's address, what was bought, how much, when, the
+transaction, whether it was delivered and whether it was refunded, with your
+refund terms. Only for a sale the chain confirmed. Exit 1: the ledger holds
+no such sale, or holds one that was never paid; exit 3: not confirmed yet.
+
+earnings and receipt only read the ledger, and can run while the proxy does.
+To move what you earned to a safer wallet: docs/earnings.md.
+
 --seller   another seller's configuration, kept beside the default one
 --config   a configuration file of your own, named directly`;
 
 class Usage extends Error {}
 class Stop extends Error {}
 
-function parse(args: string[], io: SellIo): string {
+/** The configuration file the arguments name, and the one argument a command may take besides (`receipt`'s payment). */
+function parse(args: string[], io: SellIo, takes?: string): { path: string; argument?: string } {
   let seller: string | undefined;
   let config: string | undefined;
+  let argument: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
+    if (takes !== undefined && !arg.startsWith('--') && argument === undefined) {
+      argument = arg;
+      continue;
+    }
     if (arg !== '--seller' && arg !== '--config') throw new Usage(arg.startsWith('--') ? `unknown option ${arg.split('=')[0]!.slice(0, 30)}` : 'unexpected argument');
     const value = args[++i];
     if (value === undefined || value === '') throw new Usage(`${arg} needs a value`);
@@ -133,19 +166,26 @@ function parse(args: string[], io: SellIo): string {
     else config = value;
   }
   if (seller !== undefined && config !== undefined) throw new Usage('--seller names a seller in your own folder and --config a file: give one of them, not both');
-  if (config !== undefined) return resolve(io.cwd, config);
+  if (takes !== undefined && argument === undefined) throw new Usage(`name ${takes}`);
+  const named = argument === undefined ? {} : { argument };
+  if (config !== undefined) return { path: resolve(io.cwd, config), ...named };
   const name = seller ?? DEFAULT_SELLER;
   const problem = profileProblem(name);
   if (problem !== undefined) throw new Usage(`--seller: ${problem.replace('profile', 'seller')}`);
-  return resolve(sellerDir(name, io.env), SELLER_FILE);
+  return { path: resolve(sellerDir(name, io.env), SELLER_FILE), ...named };
 }
 
 /** Run `withanchor sell ...`. Returns the exit code. */
 export async function runSell(args: string[], io: SellIo): Promise<number> {
   const [command, ...rest] = args;
   try {
-    if (command === 'init') return await init(parse(rest, io), io);
-    if (command === 'start') return await start(parse(rest, io), io);
+    if (command === 'init') return await init(parse(rest, io).path, io);
+    if (command === 'start') return await start(parse(rest, io).path, io);
+    if (command === 'earnings') return await earnings(parse(rest, io).path, io);
+    if (command === 'receipt') {
+      const { path, argument } = parse(rest, io, 'the sale: its id, or its transaction');
+      return await receipt(path, argument!, io);
+    }
     if (command === '--help' || command === 'help' || command === undefined) {
       (command === undefined ? io.err : io.out)(USAGE);
       return command === undefined ? 2 : 0;
@@ -273,6 +313,54 @@ async function start(path: string, io: SellIo): Promise<number> {
   await (io.stopSeller ?? untilStopped)(seller);
   await seller.close();
   return 0;
+}
+
+/**
+ * The configuration, read to find the sales ledger and to describe the
+ * seller, and for nothing else. The proxy's credentials are not needed to
+ * read a ledger: the variables the file names, and Coinbase's, are given
+ * stand-ins, and no value from the environment is read at all.
+ */
+async function configForReading(path: string) {
+  if (!existsSync(path)) throw new Stop(`there is no seller configuration at ${path}. Name the seller with --seller, or its file with --config`);
+  const { CDP_VARIABLES, loadSellerConfig, SellerConfigError } = await loadSeller();
+  const names: string[] = [...CDP_VARIABLES];
+  try {
+    const named = (JSON.parse(readFileSync(path, 'utf8')) as { upstream?: { headersFromEnv?: unknown } } | null)?.upstream?.headersFromEnv;
+    if (typeof named === 'object' && named !== null) for (const variable of Object.values(named)) if (typeof variable === 'string') names.push(variable);
+  } catch {
+    // Not JSON: the loader says so.
+  }
+  const standIns = Object.fromEntries(names.map((name) => [name, 'not read: not needed to read the sales ledger']));
+  try {
+    return loadSellerConfig(path, standIns);
+  } catch (error) {
+    if (error instanceof SellerConfigError) throw new Stop(error.message);
+    throw error;
+  }
+}
+
+/** The seller's sales, read without opening the ledger for writing. A ledger that is not there holds none. */
+async function salesOf(path: string, io: SellIo) {
+  const config = await configForReading(path);
+  const ledger = salesLedgerFor(path, config, io.env);
+  const { SaleLedger } = await import('@withanchor/core');
+  try {
+    return { config, ledger, sales: SaleLedger.read(ledger, { network: config.network, payTo: config.payTo }) };
+  } catch (error) {
+    throw new Stop(`the sales ledger ${ledger} cannot be read (${plain((error as Error).message)}). Check it with: npx @withanchor/cli ledger check ${ledger}`);
+  }
+}
+
+async function earnings(path: string, io: SellIo): Promise<number> {
+  const { config, ledger, sales } = await salesOf(path, io);
+  for (const line of earningsReport(sales, { payTo: config.payTo, network: { name: config.network.name, id: config.network.id, realFunds: config.realFunds }, token: config.network.token }, ledger)) io.out(line);
+  return 0;
+}
+
+async function receipt(path: string, asked: string, io: SellIo): Promise<number> {
+  const { config, ledger, sales } = await salesOf(path, io);
+  return printReceipt(saleReceipt(sales, asked, { payTo: config.payTo, network: config.network, token: config.network.token, refunds: config.refunds, ...(config.listing ? { listing: config.listing } : {}) }, ledger), io, 'sell receipt');
 }
 
 /** Until the process is asked to stop. */
