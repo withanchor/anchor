@@ -37,13 +37,43 @@ import { getAddress } from 'viem';
 import type { SubmitRequest, SubmitResult } from '@withanchor/core';
 import { fetchOnNewConnection } from './connection.ts';
 import { isAddress, isObject, isUnits, quoted, same } from './text.ts';
+import type { X402Network } from './networks.ts';
 import { DEFAULT_HTTP_TIMEOUT_MS, Eip3009Adapter, type Eip3009Options } from './x402.ts';
 
 /**
- * The facilitator a transfer is handed to when none is set: PayAI, as for
- * sellers. There is no second one to fall back on, on purpose.
+ * The facilitators Anchor names and tests against, and where they are.
+ *
+ *   x402org   x402.org's facilitator, run by Coinbase for test networks. No
+ *             account and no key; "intended for testnet development only"
+ *             (docs.x402.org, quickstart for sellers).
+ *   payai     PayAI's. No account for its first free credits.
+ *   coinbase  Coinbase Developer Platform's. Needs a CDP API key; the
+ *             seller proxy reads it from the environment. Not a default.
  */
-export const DEFAULT_FACILITATOR_URL = 'https://facilitator.payai.network';
+export const FACILITATOR_URLS = Object.freeze({
+  x402org: 'https://x402.org/facilitator',
+  payai: 'https://facilitator.payai.network',
+  coinbase: 'https://api.cdp.coinbase.com/platform/v2/x402',
+} as const);
+
+/** A facilitator by its name. */
+export type FacilitatorName = keyof typeof FACILITATOR_URLS;
+
+/**
+ * The facilitator used when none is set, which the network decides: x402.org's
+ * on a test network (Base Sepolia), PayAI's where funds are real (Base). A
+ * failure never decides it, and there is no second one to fall back on, on
+ * purpose: a payment handed to one facilitator is never handed to another.
+ */
+export function defaultFacilitatorFor(network: Pick<X402Network, 'realFunds'>): 'x402org' | 'payai' {
+  return network.realFunds ? 'payai' : 'x402org';
+}
+
+/**
+ * PayAI's address: the default where funds are real. On a test network the
+ * default is x402.org's: `FACILITATOR_URLS[defaultFacilitatorFor(network)]`.
+ */
+export const DEFAULT_FACILITATOR_URL = FACILITATOR_URLS.payai;
 
 /** What a transfer records as what it is for, when the caller gives no label. */
 export const TRANSFER_RESOURCE = 'transfer';
@@ -120,8 +150,9 @@ export function facilitatorUrlProblem(value: unknown): string | undefined {
 export interface TransferOptions extends Eip3009Options {
   /**
    * The facilitator the signed authorisation is handed to: the address its
-   * `/settle` is under, such as `https://x402.org/facilitator`. Default
-   * `DEFAULT_FACILITATOR_URL`. One address; nothing falls back to another.
+   * `/settle` is under, such as `https://x402.org/facilitator`. Default: the
+   * network's (`defaultFacilitatorFor`). One address; nothing falls back to
+   * another.
    */
   facilitatorUrl?: string;
   /** How the facilitator is reached. Default: `fetchOnNewConnection`, a new connection for every request. */
@@ -141,7 +172,7 @@ export class TransferAdapter extends Eip3009Adapter {
 
   constructor(options: TransferOptions) {
     super(options);
-    const url = parsed(options.facilitatorUrl ?? DEFAULT_FACILITATOR_URL);
+    const url = parsed(options.facilitatorUrl ?? FACILITATOR_URLS[defaultFacilitatorFor(this.network)]);
     if (typeof url === 'string') throw new Error(`the facilitator's address cannot be used: ${url}`);
     this.facilitatorUrl = (url.origin + url.pathname).replace(/\/+$/, '');
     this.fetch = options.fetch ?? fetchOnNewConnection;

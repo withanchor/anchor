@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { DEFAULT_FACILITATOR_URL, facilitatorUrlProblem, nonceFor, TransferAdapter, transferRecipient, transferResource, type TransferOptions, type TypedDataSigner } from '../src/index.ts';
+import { DEFAULT_FACILITATOR_URL, defaultFacilitatorFor, FACILITATOR_URLS, facilitatorUrlProblem, networkNamed, nonceFor, TransferAdapter, transferRecipient, transferResource, type TransferOptions, type TypedDataSigner } from '../src/index.ts';
 import { Engine, Ledger, signPolicy, type Payment, type PaymentRequest, type Policy } from '@withanchor/core';
 import { FakeChain, FakeFacilitator, IMPATIENT, NETWORK, PATIENT, startFacilitator, USDC, type FacilitatorServer } from './fakes.ts';
 
@@ -528,10 +528,24 @@ test('the authorisation is signed for the configured validity, and recovery uses
   assert.throws(() => setup(undefined, { maxValiditySeconds: 0 }), /maxValiditySeconds/);
 });
 
-test('the facilitator is one setting: PayAI unless told otherwise, and an address that cannot be used is refused without being quoted', () => {
+test('the facilitator is one setting: by default the network\'s, and an address that cannot be used is refused without being quoted', () => {
   const built = (facilitatorUrl?: string) => new TransferAdapter({ signer: wallet, chain, network: NETWORK, asset: USDC, ...(facilitatorUrl === undefined ? {} : { facilitatorUrl }) }).facilitatorUrl;
-  assert.equal(DEFAULT_FACILITATOR_URL, 'https://facilitator.payai.network');
-  assert.equal(built(), 'https://facilitator.payai.network');
+  // The network decides the default, and nothing else does: x402.org on Base Sepolia, PayAI where funds are real.
+  assert.equal(NETWORK, 'eip155:84532');
+  assert.equal(built(), 'https://x402.org/facilitator');
+  assert.equal(defaultFacilitatorFor(networkNamed('base-sepolia')), 'x402org');
+  assert.equal(defaultFacilitatorFor(networkNamed('base-mainnet')), 'payai');
+  assert.equal(FACILITATOR_URLS[defaultFacilitatorFor(networkNamed('base-mainnet'))], 'https://facilitator.payai.network');
+  assert.deepEqual({ ...FACILITATOR_URLS }, {
+    x402org: 'https://x402.org/facilitator',
+    payai: 'https://facilitator.payai.network',
+    coinbase: 'https://api.cdp.coinbase.com/platform/v2/x402',
+  });
+  // Every network with real funds keeps PayAI; x402.org's facilitator is for test networks only.
+  for (const name of ['base-mainnet', 'arbitrum-one', 'optimism', 'avalanche', 'polygon', 'ethereum']) assert.equal(defaultFacilitatorFor(networkNamed(name)), 'payai', name);
+  const onBase = new TransferAdapter({ signer: wallet, chain, network: networkNamed('base-mainnet').id, asset: networkNamed('base-mainnet').token.address });
+  assert.equal(onBase.facilitatorUrl, 'https://facilitator.payai.network');
+  assert.equal(DEFAULT_FACILITATOR_URL, 'https://facilitator.payai.network', 'the default where funds are real, as before');
   assert.equal(built('https://x402.org/facilitator'), 'https://x402.org/facilitator');
   assert.equal(built('https://x402.org/facilitator/'), 'https://x402.org/facilitator', 'a trailing slash is the same address');
   assert.equal(built('http://127.0.0.1:4022'), 'http://127.0.0.1:4022');

@@ -90,6 +90,9 @@ const err: string[] = [];
 const stops: Array<() => void> = [];
 const stopped: Promise<number>[] = [];
 let io: CliIo;
+/** PayAI's address, and how often a request was sent there. */
+const PAYAI = 'https://facilitator.payai.network';
+let payaiAsked = 0;
 
 const payments = (): Payment[] => (existsSync(ledgerPath) ? Ledger.read(ledgerPath, MAINNET) : []);
 const named = (intent: string) => payments().filter((payment) => payment.request.intentId === intent);
@@ -159,6 +162,11 @@ before(async () => {
       fetch: (input, init) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
         if (url.startsWith(relay.url)) return fetchOnNewConnection(url, init);
+        // PayAI, the default where funds are real: reached here as the fake facilitator.
+        if (url.startsWith(`${PAYAI}/`)) {
+          payaiAsked += 1;
+          return fetchOnNewConnection(relay.url + url.slice(PAYAI.length), init);
+        }
         elsewhere.push(url);
         return Promise.reject(new Error('a test reached for the network'));
       },
@@ -259,6 +267,20 @@ test('a transfer where funds are real: the endpoint is checked, it is sent once,
   assert.match(again.out, /already sent: 0\.01 USDC .* on base-mainnet \(REAL FUNDS\).*Nothing was sent now/);
   assert.equal(settles(), 1);
   assert.equal(chain.transfers, 1);
+});
+
+test('with no facilitator set, a transfer where funds are real goes to PayAI, as before: the network decides the default', async () => {
+  const set = io.env.ANCHOR_FACILITATOR_URL;
+  delete io.env.ANCHOR_FACILITATOR_URL;
+  try {
+    const before = settles();
+    const ran = await send('0.01', 'default-facilitator-on-base');
+    assert.equal(ran.code, 0, ran.all);
+    assert.equal(payaiAsked, 1, 'the one request went to PayAI');
+    assert.equal(settles(), before + 1);
+  } finally {
+    io.env.ANCHOR_FACILITATOR_URL = set;
+  }
 });
 
 test('a transfer the chain has not finalised yet is exit 3 and says to ask again by its name; asked again later, nothing is sent', async () => {

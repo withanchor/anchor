@@ -16,7 +16,10 @@ import { after, before, beforeEach, test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { Ledger, type Payment } from '@withanchor/core';
 import { toolDefinitions } from '@withanchor/mcp';
-import { DEFAULT_FACILITATOR_URL, networkNamed, nonceFor } from '@withanchor/x402';
+import { networkNamed, nonceFor } from '@withanchor/x402';
+
+/** x402.org's facilitator, the default on Base Sepolia (the network decides the default). */
+const X402ORG = 'https://x402.org/facilitator';
 import { startFacilitator, type FacilitatorServer } from '@withanchor/x402/testing';
 import { CLI_USAGE, INIT_LEDGER, runCli, type CliIo } from '../src/index.ts';
 import { makeWorld, RULE_PASSPHRASE, WALLET_PASSPHRASE, type World } from './world.ts';
@@ -55,9 +58,9 @@ before(async () => {
     fetch: (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       if (url.startsWith(relay.url) || url.startsWith(w.shop.origin)) return through(url, init);
-      if (url.startsWith(`${DEFAULT_FACILITATOR_URL}/`)) {
+      if (url.startsWith(`${X402ORG}/`)) {
         defaultAsked += 1;
-        return through(relay.url + url.slice(DEFAULT_FACILITATOR_URL.length), init);
+        return through(relay.url + url.slice(X402ORG.length), init);
       }
       elsewhere.push(url);
       return Promise.reject(new Error('a test reached for the network'));
@@ -260,11 +263,11 @@ test('the address may be typed in small letters: it is the address the rule list
   assert.equal(payments().at(-1)!.request.destination, friend, 'recorded as the rule writes it');
 });
 
-test('with no facilitator set it is PayAI, and a facilitator that fails is not replaced by another', async () => {
+test('with no facilitator set it is the network\'s, x402.org on Base Sepolia, and a facilitator that fails is not replaced by another', async () => {
   const unset: CliIo = { ...w.io, env: { ...w.io.env, ANCHOR_FACILITATOR_URL: undefined } };
   const ran = await anchorAs(unset, 'send', friend, '0.01', '--intent', 'by-default');
   assert.equal(ran.code, 0, ran.all);
-  assert.equal(defaultAsked, 1, `the one request went to ${DEFAULT_FACILITATOR_URL}`);
+  assert.equal(defaultAsked, 1, `the one request went to ${X402ORG}`);
 
   // The facilitator the settings name refuses, as PayAI did on 2026-12-12. Nobody else is asked.
   const [asked, transfers] = [settles(), w.chain.transfers];
