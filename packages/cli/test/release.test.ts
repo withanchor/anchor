@@ -74,6 +74,7 @@ test('nothing can be published by accident: every package is private, and so is 
   }
 });
 
+
 test('each package names what it ships: its source, and everything it exports is in that', () => {
   for (const { name, manifest } of PACKAGES) {
     assert.deepEqual(manifest.files, ['src', ...(BESIDES_SRC[name] ?? [])], `${name}: "files"`);
@@ -209,6 +210,15 @@ test('what npm would pack from each built package is its JavaScript, its manifes
       assert.ok(path.startsWith('dist/src/') || ['package.json', 'README.md', 'LICENSE', 'NOTICE'].includes(path), `${name} would ship ${path}`);
       assert.doesNotMatch(path, NEVER, `${name} would ship ${path}`);
       assert.doesNotMatch(path, /\.test\.|(^|\/)test\/|PLAN|BRIEF|CLAUDE|DECISIONS/i, `${name} would ship ${path}`);
+    }
+  }
+});
+
+test('a released package depends on no package that is not released: an install from npm would fail', () => {
+  for (const { name, manifest } of PACKAGES) {
+    if (!(RELEASED as readonly string[]).includes(name)) continue;
+    for (const dependency of Object.keys(manifest.dependencies ?? {})) {
+      if (dependency.startsWith('@withanchor/')) assert.ok((RELEASED as readonly string[]).includes(dependency.slice('@withanchor/'.length)), `${name} -> ${dependency}, which is not released`);
     }
   }
 });

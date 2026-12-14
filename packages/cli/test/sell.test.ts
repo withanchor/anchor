@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { parseSellerConfig } from '@withanchor/seller';
-import { runCli, sellerDir, type CliIo } from '../src/index.ts';
+import { packageMissing, runCli, sellerDir, type CliIo } from '../src/index.ts';
 
 const PAY_TO = privateKeyToAccount(generatePrivateKey()).address;
 
@@ -203,4 +203,11 @@ test('sell start with no file says how to make one', async () => {
   const result = await run(place(), ['sell', 'start'], []);
   assert.equal(result.code, 1);
   assert.match(result.err, /sell init/);
+});
+
+test('an installed command line without the seller says selling is not released yet; any other failure is not hidden', async () => {
+  const missing = await import('@withanchor/no-such-package' as string).then(() => undefined, (error: unknown) => error);
+  assert.equal(packageMissing(missing, '@withanchor/no-such-package'), true);
+  assert.equal(packageMissing(missing, '@withanchor/seller'), false, 'only the package named');
+  assert.equal(packageMissing(new Error("Cannot find module '@withanchor/seller'"), '@withanchor/seller'), false, 'only a module that is not found');
 });

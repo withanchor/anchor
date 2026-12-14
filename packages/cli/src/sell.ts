@@ -23,7 +23,6 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { posix, resolve, win32 } from 'node:path';
 import { stateDir } from '@withanchor/signer';
-import type { RunningSeller } from '@withanchor/seller';
 import type { PolicyIo } from './policy.ts';
 import { profileProblem } from './settings.ts';
 
@@ -33,7 +32,30 @@ export interface SellIo extends PolicyIo {
    * Resolves when the running proxy should stop. Default: when the process
    * is asked to stop (Ctrl-C). A test gives its own.
    */
-  stopSeller?: (seller: RunningSeller) => Promise<void>;
+  stopSeller?: (seller: { url: string }) => Promise<void>;
+}
+
+/**
+ * True when an import failed because the package itself is not installed:
+ * not when the package is there and something inside it failed to load.
+ */
+export function packageMissing(error: unknown, name: string): boolean {
+  return error instanceof Error && (error as { code?: string }).code === 'ERR_MODULE_NOT_FOUND' && error.message.includes(`'${name}'`);
+}
+
+/**
+ * The seller, loaded only when a sell command runs. It stays private until
+ * its release task (docs/seller.md), so the released command line does not
+ * depend on it: in a clone of the repository it is there, and an installed
+ * command line says it is not released yet.
+ */
+async function loadSeller() {
+  try {
+    return await import('@withanchor/seller');
+  } catch (error) {
+    if (packageMissing(error, '@withanchor/seller')) throw new Stop('selling is not released yet: "sell" runs from a clone of the repository (https://github.com/withanchor/anchor) until it is');
+    throw error;
+  }
 }
 
 /** The folder of sellers, in the person's own state folder beside `payments` and `signer`. */
@@ -167,7 +189,7 @@ async function init(path: string, io: SellIo): Promise<number> {
     refunds: { terms, contact, windowDays: /^\d+$/.test(days) ? Number(days) : days },
   };
   // Checked as `sell start` will check it. Coinbase's credential is set where the proxy starts, not now.
-  const { parseSellerConfig, SellerConfigError } = await import('@withanchor/seller');
+  const { parseSellerConfig, SellerConfigError } = await loadSeller();
   const forTheCheck = facilitator === 'coinbase' ? { ...io.env, CDP_API_KEY_ID: 'set where the proxy starts', CDP_API_KEY_SECRET: 'set where the proxy starts' } : io.env;
   try {
     parseSellerConfig(JSON.stringify(file), forTheCheck);
@@ -189,7 +211,7 @@ async function init(path: string, io: SellIo): Promise<number> {
 
 async function start(path: string, io: SellIo): Promise<number> {
   if (!existsSync(path)) throw new Stop(`there is no seller configuration at ${path}. Make one with "npx @withanchor/cli sell init", or name a file with --config`);
-  const { loadSellerConfig, SellerConfigError, SellerStartRefused, startSeller } = await import('@withanchor/seller');
+  const { loadSellerConfig, SellerConfigError, SellerStartRefused, startSeller } = await loadSeller();
   const { decimalFromUnits } = await import('@withanchor/core');
   let config;
   try {
@@ -198,7 +220,7 @@ async function start(path: string, io: SellIo): Promise<number> {
     if (error instanceof SellerConfigError) throw new Stop(error.message);
     throw error;
   }
-  let seller: RunningSeller;
+  let seller: Awaited<ReturnType<typeof startSeller>>;
   try {
     seller = await startSeller(config, { env: io.env, log: (line) => io.err(line) });
   } catch (error) {
