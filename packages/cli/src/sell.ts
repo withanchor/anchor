@@ -28,11 +28,13 @@
  * from the network and the receiving address, which is what the ledger is
  * bound to for ever.
  *
- * `sell init` writes Base Sepolia and PayAI unless told otherwise, and never
- * real funds: a seller on a network with real funds writes
- * `"realFunds": true` in the file by hand. Credentials are never asked for:
+ * `sell init` writes Base Sepolia, and never real funds: a seller on a
+ * network with real funds writes `"realFunds": true` in the file by hand.
+ * The facilitator is Base Sepolia's default, x402.org's, unless the seller
+ * names Coinbase's (or PayAI's). Credentials are never asked for:
  * Coinbase's and the API's come from the environment where `sell start`
- * runs.
+ * runs, and `sell start` checks Coinbase's key with Coinbase before it takes
+ * any request.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -133,9 +135,14 @@ const USAGE = `usage:
 init asks a few plain questions and writes the seller's configuration: the
 API to put a price on, the address payments go to, the routes and their
 prices, and your refund terms. It takes an address and never makes or keeps
-a key. It writes Base Sepolia, through PayAI unless you choose Coinbase.
+a key. It writes Base Sepolia, through x402.org's facilitator (Base
+Sepolia's default, no account) unless you choose Coinbase's (a CDP API key)
+or PayAI's. Choosing a facilitator: https://withanchor.dev/docs/facilitators/
 
 start runs the proxy in front of your API until you stop it with Ctrl-C.
+With Coinbase's facilitator it first checks, with one read that pays
+nothing, that CDP_API_KEY_ID and CDP_API_KEY_SECRET are set and that
+Coinbase accepts them, and does not start if not.
 A request to a priced route is asked to pay; a paid one reaches the API.
 Paths that are not listed are answered 404. The proxy holds no key. Every
 sale is recorded in the sales ledger beside the configuration, and counted
@@ -260,8 +267,11 @@ async function init(path: string, io: SellIo): Promise<number> {
   const terms = await ask('Your refund terms, in a sentence buyers will see (for example: Refunded in full if the API fails after payment)');
   const contact = await ask('Where a buyer asks for a refund (a mailto: or https: address)');
   const days = await ask('How many days a buyer has to ask', '7');
-  const facilitator = await ask('The facilitator: payai or coinbase', 'payai');
-  if (facilitator !== 'payai' && facilitator !== 'coinbase') throw new Stop('the facilitator is payai or coinbase. Nothing was written');
+  const facilitator = await ask(
+    'The facilitator: x402org (Base Sepolia\'s default, no account), coinbase (needs a CDP API key) or payai',
+    'x402org',
+  );
+  if (facilitator !== 'x402org' && facilitator !== 'coinbase' && facilitator !== 'payai') throw new Stop('the facilitator is x402org, coinbase or payai. Nothing was written');
 
   const { DEFAULT_LIMITS, DEFAULT_UPSTREAM_LIMITS, parseSellerConfig, SellerConfigError } = await loadSeller();
   const file = {
@@ -290,7 +300,8 @@ async function init(path: string, io: SellIo): Promise<number> {
   io.out(`Written: ${path}`);
   io.out('It is for Base Sepolia, a test network. A seller with real funds writes "network" and "realFunds": true in the file by hand.');
   if (facilitator === 'coinbase') {
-    io.out('Coinbase\'s facilitator needs a CDP API key. Set CDP_API_KEY_ID and CDP_API_KEY_SECRET in the environment where the proxy runs; they are never written in this file.');
+    io.out('Coinbase\'s facilitator needs a CDP API key. Make a Secret API key at https://portal.cdp.coinbase.com/api-keys/secret, then set CDP_API_KEY_ID and CDP_API_KEY_SECRET in the terminal where you run sell start; they are never written in this file.');
+    io.out('sell start checks the key with Coinbase before it takes any request. Step by step: https://withanchor.dev/docs/facilitators/');
   }
   io.out(`Next: npx @withanchor/cli sell start${path.endsWith(`${DEFAULT_SELLER}${win32.sep}${SELLER_FILE}`) || path.endsWith(`${DEFAULT_SELLER}/${SELLER_FILE}`) ? '' : ` --config ${path}`}`);
   return 0;
@@ -317,7 +328,7 @@ async function start(path: string, io: SellIo): Promise<number> {
     if (error instanceof SellerStartRefused) throw new Stop(error.message);
     throw error;
   }
-  io.out(`Selling ${config.upstream.url} on ${config.network.name}${config.realFunds ? ' (REAL FUNDS)' : ''}, paid to ${config.payTo}, through ${config.facilitator.use}${config.facilitator.use === 'other' ? ` at ${config.facilitator.url} (not one of the two facilitators Anchor tests against)` : ''}`);
+  io.out(`Selling ${config.upstream.url} on ${config.network.name}${config.realFunds ? ' (REAL FUNDS)' : ''}, paid to ${config.payTo}, through ${config.facilitator.use}${config.facilitator.use === 'other' ? ` at ${config.facilitator.url} (not one of the three facilitators Anchor tests against)` : ''}`);
   io.out(`Listening on ${seller.url}. Delivery: ${config.delivery}. Any path not listed is answered 404.`);
   io.out(`Sales are recorded in ${ledger}, and counted as paid once the chain shows them at its finalised block.`);
   const width = Math.max(...config.routes.map((route) => `${route.method} ${route.path}`.length));

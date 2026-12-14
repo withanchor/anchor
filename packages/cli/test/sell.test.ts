@@ -10,12 +10,16 @@
  * tests. The API and the facilitator are fakes on localhost.
  */
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { parseSellerConfig } from '@withanchor/seller';
+import { FakeChain, FakeFacilitator } from '@withanchor/x402/testing';
 import { packageMissing, runCli, sellerDir, type CliIo } from '../src/index.ts';
 import { salesLedgerFor } from '../src/sell.ts';
 
@@ -62,10 +66,10 @@ const ANSWERS = [
   'Refunded in full if the API fails after payment.',
   'mailto:payments@example.com',
   '', // 7 days
-  '', // payai
+  '', // the network's facilitator: x402.org on Base Sepolia
 ];
 
-test('sell init asks plain questions and writes a file that sell start accepts, on Base Sepolia through PayAI', async () => {
+test('sell init asks plain questions and writes a file that sell start accepts, on Base Sepolia through x402.org', async () => {
   const at = place();
   const result = await run(at, ['sell', 'init'], ANSWERS);
   assert.equal(result.code, 0, result.err);
@@ -74,7 +78,7 @@ test('sell init asks plain questions and writes a file that sell start accepts, 
   const file = JSON.parse(readFileSync(path, 'utf8'));
   assert.equal(file.network, 'base-sepolia');
   assert.equal(file.realFunds, undefined, 'never real funds from init');
-  assert.deepEqual(file.facilitator, { use: 'payai' });
+  assert.deepEqual(file.facilitator, { use: 'x402org' });
   assert.equal(file.payTo, PAY_TO);
   assert.deepEqual(file.routes, [
     { method: 'GET', path: '/v1/search', price: '0.01' },
@@ -87,6 +91,20 @@ test('sell init asks plain questions and writes a file that sell start accepts, 
   assert.equal(parseSellerConfig(readFileSync(path, 'utf8'), {}).payTo, PAY_TO);
   assert.match(result.out, /sell start/);
   for (const question of result.asked) assert.doesNotMatch(question, /private key|secret|passphrase|seed/i, 'no key is ever asked for');
+  // The facilitator question names the network's default and offers Coinbase's by name, with what it needs.
+  const asked = result.asked.at(-1)!;
+  assert.match(asked, /x402org/);
+  assert.match(asked, /coinbase/);
+  assert.match(asked, /CDP API key/);
+  assert.match(asked, /\[x402org\]/);
+});
+
+test('sell init still takes payai by name, as files written before the default changed say', async () => {
+  const at = place();
+  const result = await run(at, ['sell', 'init'], [...ANSWERS.slice(0, -1), 'payai']);
+  assert.equal(result.code, 0, result.err);
+  const file = JSON.parse(readFileSync(join(sellerDir('default', at.env), 'seller.json'), 'utf8'));
+  assert.deepEqual(file.facilitator, { use: 'payai' });
 });
 
 test('sell init with no address does not make a wallet: it says how to make one with the signer, and writes nothing', async () => {
@@ -200,8 +218,44 @@ test('a seller\'s sales ledger with real funds is kept in the funds folder, name
   assert.equal(salesLedgerFor('/work/selling/one/seller.json', { ...seller, network: { name: 'base-sepolia', realFunds: false } }, {}, 'linux', '/home/a'), join('/work/selling/one', 'sales.ledger.jsonl'));
 });
 
-test('sell start with coinbase and no credential refuses, and names the variable', async () => {
-  const at = place();
+/** A made-up CDP API key: an Ed25519 key, written as Coinbase writes one. Made for the run; it opens nothing. */
+function madeUpCdpKey(): { id: string; secret: string } {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const seed = privateKey.export({ format: 'der', type: 'pkcs8' }).subarray(-32);
+  const raw = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32);
+  return { id: `made-up-key-${randomBytes(4).toString('hex')}`, secret: Buffer.concat([seed, raw]).toString('base64') };
+}
+
+/**
+ * Coinbase's facilitator, as `sell start` reaches it: every call needs a
+ * bearer token, and only tokens from the key it knows are accepted (read
+ * from the token's `kid`; the seller package's tests check the signature
+ * itself). Everything else is answered 401.
+ */
+async function fakeCoinbase(knownKeyId: string) {
+  const requests: Array<{ method: string; path: string; authorization?: string }> = [];
+  const supported = await new FakeFacilitator(new FakeChain()).getSupported();
+  const server = createServer((req, res) => {
+    const path = new URL(req.url ?? '/', 'http://coinbase.invalid').pathname;
+    const authorization = req.headers.authorization;
+    requests.push({ method: req.method ?? '', path, ...(authorization ? { authorization } : {}) });
+    let kid: unknown;
+    try {
+      kid = JSON.parse(Buffer.from(String(/^Bearer ([\w-]+)\./.exec(authorization ?? '')?.[1]), 'base64url').toString('utf8')).kid;
+    } catch {
+      kid = undefined;
+    }
+    const known = kid === knownKeyId;
+    res.writeHead(!known ? 401 : path === '/supported' ? 200 : 404, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(!known ? { errorMessage: 'unauthorised' } : path === '/supported' ? supported : { errorMessage: 'not found' }));
+  });
+  server.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, requests, close: () => server.close() };
+}
+
+/** A seller configuration on Base Sepolia, through Coinbase's facilitator, as `sell init` writes it. */
+function coinbaseSeller(at: ReturnType<typeof place>): string {
   const config = join(at.cwd, 'seller.json');
   writeFileSync(
     config,
@@ -214,12 +268,91 @@ test('sell start with coinbase and no credential refuses, and names the variable
       refunds: { terms: 'Full refund if the API fails.', contact: 'mailto:a@example.com', windowDays: 7 },
     }),
   );
-  const result = await run({ ...at, env: { ...at.env, CDP_API_KEY_ID: 'made-up-id' } }, ['sell', 'start', '--config', config], [], {
-    stopSeller: async () => assert.fail('it must not start'),
-  } as Partial<CliIo>);
-  assert.equal(result.code, 1);
-  assert.match(result.err, /CDP_API_KEY_SECRET is not set/);
-  assert.equal(result.err.includes('made-up-id'), false);
+  return config;
+}
+
+const reachOf = (url: string) => {
+  const chain = new FakeChain();
+  return { facilitatorUrl: url, chain, finalised: chain, confirmEveryMs: 0, port: 0 };
+};
+
+test('sell start with coinbase and no credential refuses before asking Coinbase anything, and names the variable', async () => {
+  const at = place();
+  const config = coinbaseSeller(at);
+  const coinbase = await fakeCoinbase('no-key-is-known');
+  try {
+    for (const env of [{ CDP_API_KEY_ID: 'made-up-id' }, { CDP_API_KEY_SECRET: 'made-up-secret' }, {}]) {
+      const result = await run({ ...at, env: { ...at.env, ...env } }, ['sell', 'start', '--config', config], [], {
+        stopSeller: async () => assert.fail('it must not start'),
+        sellerReach: reachOf(coinbase.url),
+      } as Partial<CliIo>);
+      assert.equal(result.code, 1);
+      if (!('CDP_API_KEY_SECRET' in env)) assert.match(result.err, /CDP_API_KEY_SECRET/);
+      if (!('CDP_API_KEY_ID' in env)) assert.match(result.err, /CDP_API_KEY_ID/);
+      assert.match(result.err, /is not set|are not set/);
+      assert.equal(result.err.includes('made-up-'), false);
+    }
+    assert.equal(coinbase.requests.length, 0, 'Coinbase was not asked anything, and no request was taken');
+  } finally {
+    coinbase.close();
+  }
+});
+
+test('sell start with coinbase and a key Coinbase does not accept refuses before taking any request, and says what to fix', async () => {
+  const at = place();
+  const config = coinbaseSeller(at);
+  const key = madeUpCdpKey();
+  const coinbase = await fakeCoinbase('another-key-altogether');
+  try {
+    const result = await run({ ...at, env: { ...at.env, CDP_API_KEY_ID: key.id, CDP_API_KEY_SECRET: key.secret } }, ['sell', 'start', '--config', config], [], {
+      stopSeller: async () => assert.fail('it must not start'),
+      sellerReach: reachOf(coinbase.url),
+    } as Partial<CliIo>);
+    assert.equal(result.code, 1);
+    assert.match(result.err, /Coinbase's facilitator refused the CDP API key \(HTTP 401\)/);
+    assert.match(result.err, /portal\.cdp\.coinbase\.com/);
+    assert.doesNotMatch(result.out, /Listening on/);
+    // One harmless read, never a payment.
+    assert.deepEqual(coinbase.requests.map((r) => `${r.method} ${r.path}`), ['GET /supported']);
+    for (const text of [result.out, result.err]) {
+      assert.equal(text.includes(key.id), false);
+      assert.equal(text.includes(key.secret), false);
+    }
+  } finally {
+    coinbase.close();
+  }
+});
+
+test('sell start with coinbase checks the key with Coinbase first, and the key is in no output, file or ledger', async () => {
+  const at = place();
+  const config = coinbaseSeller(at);
+  const key = madeUpCdpKey();
+  const coinbase = await fakeCoinbase(key.id);
+  try {
+    const result = await run({ ...at, env: { ...at.env, CDP_API_KEY_ID: key.id, CDP_API_KEY_SECRET: key.secret } }, ['sell', 'start', '--config', config], [], {
+      stopSeller: async () => {},
+      sellerReach: reachOf(coinbase.url),
+    } as Partial<CliIo>);
+    assert.equal(result.code, 0, result.err);
+    assert.match(result.out, /through coinbase/);
+    assert.match(result.err, /Coinbase's facilitator accepted the CDP API key/);
+    // The check came first, and carried a bearer token: the key's use, never the key.
+    assert.equal(coinbase.requests[0]!.path, '/supported');
+    assert.match(String(coinbase.requests[0]!.authorization), /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
+    // Nothing written or printed holds the key: the output, the configuration, and every file beside it, the ledger included.
+    const folder = dirname(config);
+    const written = readdirSync(folder).map((name) => readFileSync(join(folder, name), 'utf8'));
+    assert.ok(readdirSync(folder).includes('sales.ledger.jsonl'), 'the sales ledger was opened beside the configuration');
+    const secretHalf = key.secret.slice(0, 43); // the seed's base64, the part that signs
+    for (const text of [result.out, result.err, ...written]) {
+      assert.equal(text.includes(key.id), false, 'the key id was written or printed');
+      assert.equal(text.includes(key.secret), false, 'the key secret was written or printed');
+      assert.equal(text.includes(secretHalf), false, 'part of the key secret was written or printed');
+      assert.doesNotMatch(text, /eyJ[\w-]{20,}/, 'a bearer token was written or printed');
+    }
+  } finally {
+    coinbase.close();
+  }
 });
 
 test('sell start with no file says how to make one', async () => {

@@ -64,18 +64,19 @@ refuse `0xYourAddress` itself.
    Your refund terms, in a sentence buyers will see (for example: Refunded in full if the API fails after payment): Refunded in full if the API fails after payment.
    Where a buyer asks for a refund (a mailto: or https: address): mailto:you@example.com
    How many days a buyer has to ask [7]:
-   The facilitator: payai or coinbase [payai]:
+   The facilitator: x402org (Base Sepolia's default, no account), coinbase (needs a CDP API key) or payai [x402org]:
    ```
 
    That puts 0.01 USDC on `GET /v1/fact`, lets `GET /health` through free,
    and answers every other path 404. Your refund terms are shown to every
    buyer and on every receipt: put your own. `sell init` writes it all to
    `seller.json` in your own state folder, outside the clone, for Base
-   Sepolia and PayAI. It takes an address and never a key.
+   Sepolia and x402.org's facilitator. It takes an address and never a key.
 
-   PayAI is the facilitator: it checks each payment and settles it on the
-   chain. It needs no account. Its free credits are counted for each
-   receiving address, which is one more reason to use your own.
+   The facilitator checks each payment and settles it on the chain. On
+   Base Sepolia the default is x402.org's, run by Coinbase for test
+   networks; it needs no account. The others:
+   [Choosing a facilitator](/docs/facilitators/).
 
 3. **Start the proxy, in the same terminal, and leave it running.**
 
@@ -85,8 +86,9 @@ refuse `0xYourAddress` itself.
 
    It prints the address it listens on, `http://127.0.0.1:4021`, the routes
    and their prices, its limits, and the file it records sales in. Wait for
-   `the facilitator (payai) answered; priced routes are open`. While PayAI is
-   not answering, a priced route answers 503 and nothing is charged.
+   `the facilitator (x402org) answered; priced routes are open`. While the
+   facilitator is not answering, a priced route answers 503 and nothing is
+   charged.
 
 4. **In a third terminal, make a buyer.** `init` makes a test wallet and a
    key for signing rules, each sealed under a passphrase you type, and
@@ -160,10 +162,12 @@ Run `sell init` again with `--seller <name>` for another seller beside this
 one, or edit `seller.json`. Give your API's address, your own routes and
 prices; a route such as `GET /v1/reports/*` covers every path under it.
 The proxy listens on `127.0.0.1` only: put it behind the HTTPS server you
-already have. To use Coinbase's facilitator instead of PayAI, answer
-`coinbase` and set `CDP_API_KEY_ID` and `CDP_API_KEY_SECRET` where
-`sell start` runs; they are never written in the file. `sell init` never
-writes a network with real funds. The design, every setting and its
+already have. To use Coinbase's facilitator, answer `coinbase` and set
+`CDP_API_KEY_ID` and `CDP_API_KEY_SECRET` in the terminal that runs
+`sell start`; they are never written in the file, and `sell start` checks
+the key with Coinbase before it takes a request. Step by step:
+[Choosing a facilitator](/docs/facilitators/). `sell init` never writes a
+network with real funds. The design, every setting and its
 limits:
 [`docs/seller.md`](https://github.com/withanchor/anchor/blob/main/docs/seller.md).
 
@@ -174,8 +178,8 @@ reads the command lines of this page and the answers to `sell init`, and
 runs them in order in a clean temporary folder, through to one sale
 confirmed in the seller's ledger and its receipt. In that test the
 passphrases are typed by the test, the sample API and the proxy listen on
-free ports, PayAI is a fake facilitator on localhost, and the chain is a
-fake chain. `0xYourAddress` is a made-up address, `sale_YourSaleId` is the
+free ports, x402.org's facilitator is a fake one on localhost, and the
+chain is a fake chain. `0xYourAddress` is a made-up address, `sale_YourSaleId` is the
 id the proxy printed, and `npm install` is not run. The test also shows
 that each command refuses those two words when they are left in. No person
 has run these lines on Base Sepolia yet.

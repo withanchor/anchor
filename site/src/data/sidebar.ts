@@ -29,6 +29,10 @@ export const sidebar = [
         link: "/docs/sell/"
       },
       {
+        label: "Choosing a facilitator",
+        link: "/docs/facilitators/"
+      },
+      {
         label: "What init makes",
         link: "/docs/init/"
       },
