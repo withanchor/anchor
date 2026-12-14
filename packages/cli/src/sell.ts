@@ -38,6 +38,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, posix, resolve, win32 } from 'node:path';
 import { stateDir } from '@withanchor/signer';
+import type { ChainReader } from '@withanchor/x402';
 import { earningsReport, plain } from './earnings.ts';
 import type { PolicyIo } from './policy.ts';
 import { printReceipt, saleReceipt } from './receipt.ts';
@@ -50,6 +51,19 @@ export interface SellIo extends PolicyIo {
    * is asked to stop (Ctrl-C). A test gives its own.
    */
   stopSeller?: (seller: { url: string }) => Promise<void>;
+  /**
+   * For tests: where the proxy reaches the facilitator and the chain, how
+   * often it confirms, and the port it listens on, in place of the
+   * configuration's. Left out, as the command line always leaves it, the
+   * configuration and the network.
+   */
+  sellerReach?: {
+    facilitatorUrl?: string;
+    chain?: Pick<ChainReader, 'transferIn'>;
+    finalised?: Pick<ChainReader, 'transferIn' | 'authorizationUsed' | 'findAuthorizationUse' | 'latestBlockTime'>;
+    confirmEveryMs?: number;
+    port?: number;
+  };
 }
 
 /**
@@ -286,7 +300,7 @@ async function start(path: string, io: SellIo): Promise<number> {
   if (!existsSync(path)) throw new Stop(`there is no seller configuration at ${path}. Make one with "npx @withanchor/cli sell init", or name a file with --config`);
   const { loadSellerConfig, SellerConfigError, SellerStartRefused, startSeller } = await loadSeller();
   const { decimalFromUnits } = await import('@withanchor/core');
-  let config;
+  let config: ReturnType<typeof loadSellerConfig>;
   try {
     config = loadSellerConfig(path, io.env);
   } catch (error) {
@@ -297,7 +311,8 @@ async function start(path: string, io: SellIo): Promise<number> {
   mkdirSync(dirname(ledger), { recursive: true });
   let seller: Awaited<ReturnType<typeof startSeller>>;
   try {
-    seller = await startSeller(config, { env: io.env, ledger, log: (line) => io.err(line) });
+    const { port, ...reach } = io.sellerReach ?? {};
+    seller = await startSeller(port === undefined ? config : { ...config, listen: { ...config.listen, port } }, { env: io.env, ledger, log: (line) => io.err(line), ...reach });
   } catch (error) {
     if (error instanceof SellerStartRefused) throw new Stop(error.message);
     throw error;

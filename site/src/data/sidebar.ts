@@ -25,6 +25,10 @@ export const sidebar = [
         link: "/docs/own-seller/"
       },
       {
+        label: "Sell an API",
+        link: "/docs/sell/"
+      },
+      {
         label: "What init makes",
         link: "/docs/init/"
       },

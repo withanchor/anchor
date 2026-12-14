@@ -1,0 +1,181 @@
+---
+title: "Sell an API"
+description: "Put a price on an API, take one paid request on a test network, and see the earnings and a receipt."
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components';
+
+Anchor's seller is a proxy in front of an HTTP API you already run. The API
+needs no change. A request to a priced route is asked to pay; a paid one
+reaches the API, and the sale is recorded. This page puts a price on a small
+sample API, pays it once as a buyer on the same machine, and shows the
+earnings and a receipt.
+
+It runs on Base Sepolia, a test network, with test USDC. Nothing here moves
+real money. You need Node 22.18 or later and four terminals.
+
+<Aside type="note" title="From a clone, for now">
+Selling is not released yet, so `sell` runs only from a clone of the
+repository. Clone it, `git clone https://github.com/withanchor/anchor.git`,
+go into the `anchor` folder, and run every command below there.
+</Aside>
+
+<Aside type="caution" title="Where your earnings go">
+Every payment goes from the buyer straight to the address you give
+`sell init`, on the chain. Anchor never holds it, and the proxy holds no key.
+Use the address of a wallet you hold, such as MetaMask, on Base Sepolia: not
+the test wallet the buyer makes in step 4, which is the one that pays.
+Wherever this page shows `0xYourAddress`, put that address. The commands
+refuse `0xYourAddress` itself.
+</Aside>
+
+<Steps>
+
+1. **Install, and start the API.** The sample API stands in for yours: plain
+   HTTP, no payments. Leave it running.
+
+   ```bash
+   npm install
+   npm run sample-api
+   ```
+
+   It prints the address it listens on, `http://127.0.0.1:4030`. This page
+   sells one of its routes, `GET /v1/fact`, which answers a short fact about
+   a topic.
+
+2. **In a second terminal, put a price on it.**
+
+   ```bash
+   npx @withanchor/cli sell init
+   ```
+
+   It asks plain questions. Answer them as below: each line is a question
+   as it is asked, then the answer. An empty answer takes the default in
+   brackets.
+
+   ```text
+   The address of the API, as the proxy reaches it [http://127.0.0.1:8080]: http://127.0.0.1:4030
+   The address payments go to (0x...). An address only, never a key: 0xYourAddress
+   A route to put a price on, as METHOD /path (for example GET /v1/search, or GET /v1/reports/* for everything under it): GET /v1/fact
+   Its price in USDC, such as 0.01, or "free" to pass it through unpriced: 0.01
+   Another route, as METHOD /path (leave empty when done): GET /health
+   Its price in USDC, such as 0.01, or "free" to pass it through unpriced: free
+   Another route, as METHOD /path (leave empty when done):
+   Your refund terms, in a sentence buyers will see (for example: Refunded in full if the API fails after payment): Refunded in full if the API fails after payment.
+   Where a buyer asks for a refund (a mailto: or https: address): mailto:you@example.com
+   How many days a buyer has to ask [7]:
+   The facilitator: payai or coinbase [payai]:
+   ```
+
+   That puts 0.01 USDC on `GET /v1/fact`, lets `GET /health` through free,
+   and answers every other path 404. Your refund terms are shown to every
+   buyer and on every receipt: put your own. `sell init` writes it all to
+   `seller.json` in your own state folder, outside the clone, for Base
+   Sepolia and PayAI. It takes an address and never a key.
+
+   PayAI is the facilitator: it checks each payment and settles it on the
+   chain. It needs no account. Its free credits are counted for each
+   receiving address, which is one more reason to use your own.
+
+3. **Start the proxy, in the same terminal, and leave it running.**
+
+   ```bash
+   npx @withanchor/cli sell start
+   ```
+
+   It prints the address it listens on, `http://127.0.0.1:4021`, the routes
+   and their prices, its limits, and the file it records sales in. Wait for
+   `the facilitator (payai) answered; priced routes are open`. While PayAI is
+   not answering, a priced route answers 503 and nothing is charged.
+
+4. **In a third terminal, make a buyer.** `init` makes a test wallet and a
+   key for signing rules, each sealed under a passphrase you type, and
+   prints the wallet's address. Put test USDC on it at
+   https://faucet.circle.com, network Base Sepolia; it needs no ETH. Then
+   sign a rule: 0.01 USDC a payment and 0.05 in all, for one day, to your
+   address and no other. It asks for the rule passphrase.
+
+   ```bash
+   npx @withanchor/cli init
+   npx @withanchor/cli policy create --asset USDC --max-per-payment 10000 --max-total 50000 --destination 0xYourAddress --expires-in 1d
+   ```
+
+   If you have done the [Quickstart](/docs/quickstart/), you have the wallet
+   already: skip `init`.
+
+5. **In a fourth terminal, start the signer and leave it running.** It asks
+   for the wallet passphrase. It holds the wallet key; nothing else does.
+
+   ```bash
+   npx @withanchor/cli signer
+   ```
+
+6. **Back in the third terminal, pay for one fact.** The single quotes keep
+   the `?` from your shell.
+
+   ```bash
+   npx @withanchor/cli fetch 'http://127.0.0.1:4021/v1/fact?topic=usdc' --max 0.01
+   ```
+
+   It prints the fact. Standard error says it paid 0.01 USDC, to your
+   address. In the proxy's terminal: `GET /v1/fact 200 delivered`, then the
+   sale's id, which starts `sale_`.
+
+7. **Wait for the chain.** A sale counts only once the chain shows it at its
+   finalised block, which on Base Sepolia takes minutes, not seconds. In the
+   proxy's terminal, wait for the line with the sale's id and
+   `confirmed at the finalised block`. Until then the earnings list the sale
+   as waiting for the chain, and its receipt is not given yet.
+
+8. **See the earnings and the receipt.** Put the sale's id from that line in
+   place of `sale_YourSaleId`.
+
+   ```bash
+   npx @withanchor/cli sell earnings
+   npx @withanchor/cli sell receipt sale_YourSaleId
+   ```
+
+   `sell earnings` shows `total 1 sale 0.01 USDC`, by day and by route.
+   The receipt says who was paid, the buyer's address, what was bought, how
+   much, when, the transaction, whether it was delivered and refunded, and
+   your refund terms. Both only read the ledger, and run beside the proxy.
+
+</Steps>
+
+## Where the earnings are
+
+- **On the chain, at your address.** The test USDC is there now: your
+  wallet shows it, and so does https://sepolia.basescan.org with your
+  address. Nothing needs to be withdrawn.
+- **In the sales ledger.** `sell start` printed its path, beside
+  `seller.json`. `sell earnings` counts only the sales the chain confirmed,
+  and lists the others apart. `npx @withanchor/cli ledger check` with that
+  path checks the file.
+- **Moving them** to a safer wallet:
+  [`docs/earnings.md`](https://github.com/withanchor/anchor/blob/main/docs/earnings.md).
+
+## Your own API
+
+Run `sell init` again with `--seller <name>` for another seller beside this
+one, or edit `seller.json`. Give your API's address, your own routes and
+prices; a route such as `GET /v1/reports/*` covers every path under it.
+The proxy listens on `127.0.0.1` only: put it behind the HTTPS server you
+already have. To use Coinbase's facilitator instead of PayAI, answer
+`coinbase` and set `CDP_API_KEY_ID` and `CDP_API_KEY_SECRET` where
+`sell start` runs; they are never written in the file. `sell init` never
+writes a network with real funds. The design, every setting and its
+limits:
+[`docs/seller.md`](https://github.com/withanchor/anchor/blob/main/docs/seller.md).
+
+## How this page is tested
+
+[`packages/cli/test/seller-quickstart.test.ts`](https://github.com/withanchor/anchor/blob/main/packages/cli/test/seller-quickstart.test.ts)
+reads the command lines of this page and the answers to `sell init`, and
+runs them in order in a clean temporary folder, through to one sale
+confirmed in the seller's ledger and its receipt. In that test the
+passphrases are typed by the test, the sample API and the proxy listen on
+free ports, PayAI is a fake facilitator on localhost, and the chain is a
+fake chain. `0xYourAddress` is a made-up address, `sale_YourSaleId` is the
+id the proxy printed, and `npm install` is not run. The test also shows
+that each command refuses those two words when they are left in. No person
+has run these lines on Base Sepolia yet.
