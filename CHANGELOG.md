@@ -6,6 +6,20 @@ change behaviour.
 
 ## Unreleased
 
+- **A quickstart for sellers, tested line by line.** The docs page "Sell
+  an API" (`/docs/sell/`) takes an API with no price to a paid request on
+  Base Sepolia through PayAI: start the sample API, `sell init`, `sell
+  start`, a buyer's wallet, rule, signer and one `fetch`, then `sell
+  earnings` and `sell receipt`. It says where the earnings go (straight to
+  the seller's own address; the proxy holds no key) and how to see them. A
+  test reads the page's command lines and the answers it shows to `sell
+  init`, runs every one in order in a clean folder, with stand-ins for the
+  person, PayAI and the chain, and ends with one sale confirmed in the
+  seller's ledger and a receipt for it. A command it does not know, or a
+  question that no longer matches, fails it. The two words a reader puts in
+  (their address, and the sale's id) are refused if left in, with nothing
+  signed, written or paid. Selling is not released yet: `sell` runs from a
+  clone of the repository.
 - **The seller protects itself, by default.** The proxy behind `withanchor
   sell start` now has a rate limit per source (120 requests a minute, by
   the connection's address, or by `X-Forwarded-For` from a front server on
