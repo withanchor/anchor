@@ -49,7 +49,7 @@ import { checkSaleLedger, SaleLedger, type Sale } from '@withanchor/core';
 import { saleKey, type ChainReader } from '@withanchor/x402';
 import { decodePaymentRequiredHeader, decodePaymentSignatureHeader } from '@x402/core/http';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { buyer, FinalisedChain, startApi, startFacilitator, until, NETWORK, USDC, type Api, type Facilitator, type Requirements } from './world.ts';
+import { burst, buyer, FinalisedChain, startApi, startFacilitator, until, NETWORK, USDC, type Api, type Facilitator, type Requirements } from './world.ts';
 
 /** The priced route every world has, and its price in USDC's smallest unit. */
 export const PRICED = { method: 'GET', path: '/kit/item', price: '0.01', amount: '10000' } as const;
@@ -292,6 +292,21 @@ export const SELLER_KIT: KitCheck[] = [
         assert.equal(racing.filter((r) => r.status === 200).length, 1, 'one delivery');
         assert.equal(s.facilitator.count('/settle'), 1, 'settled once');
         assert.equal(s.facilitator.chain.executed.size, 1);
+      }),
+  },
+  {
+    invariant: 'S2',
+    name: 'a new payment replayed a thousand times at once is delivered once, and settled once',
+    run: (start) =>
+      scene(start, async (s) => {
+        const header = await buyer().pay(await s.required());
+        // A seller's own rate limits may turn some copies away; none may be a second delivery.
+        const racing = await burst(s.seller.url, PRICED.path, 1000, () => ({ 'payment-signature': header }));
+        assert.equal(racing.filter((r) => r.status === 200).length, 1, 'one delivery');
+        for (const copy of racing.filter((r) => r.status !== 200)) notDelivered(copy, 'a copy');
+        assert.equal(s.sold(), 1, 'the API was called once');
+        assert.equal(s.facilitator.count('/settle'), 1, 'settled once');
+        assert.equal(s.facilitator.chain.executed.size, 1, 'one transfer');
       }),
   },
   {
