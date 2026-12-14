@@ -29,6 +29,15 @@ test('every docs page is in the sidebar once, in a group, and the sidebar names 
   assert.ok(BUILT.length >= 30, `only ${BUILT.length} docs pages`);
 });
 
+test('selling is marked Beta: in the sidebar, on the page, and in its Markdown', () => {
+  const html = page('/docs/sell/');
+  const link = /<a href="\/docs\/sell\/"[^>]*>([\s\S]*?)<\/a>/.exec(html)?.[1];
+  assert.ok(link, 'the sidebar has no link to /docs/sell/');
+  assert.match(text(link), /Sell an API\s*Beta/, 'the sidebar does not mark the page Beta');
+  assert.match(text(html), /Selling is in beta, in version 0\.2\.0-beta\.0/);
+  assert.match(dist(markdownPath('docs/sell')), /npx @withanchor\/cli@beta sell init/);
+});
+
 test('every docs page has a plain Markdown copy: its title, its description, no components, and whole links', () => {
   for (const path of BUILT) {
     const html = page(path);

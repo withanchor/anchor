@@ -3,8 +3,8 @@
  * line, as it is written (PLAN-4 task 4.6.7).
  *
  * Every command line in the page's fenced `bash` blocks is read from the
- * file and run in a clean temporary folder, in order: the sample API is
- * started, `sell init` is answered as the page shows, `sell start` is left
+ * file and run in a clean temporary folder, in order: the small API the
+ * page shows is saved and started, `sell init` is answered as the page shows, `sell start` is left
  * running, a buyer pays one priced request, and `sell earnings` and `sell
  * receipt` are read. It ends with one sale confirmed in the seller's ledger
  * and a receipt for it. If the page changes a command, this test runs the
@@ -15,11 +15,13 @@
  *
  *   the person              passphrases made up for the run, and the answers
  *                           to `sell init`'s questions read from the page
- *   `npx @withanchor/cli <args>`
+ *   `npx @withanchor/cli@beta <args>`
  *                           `runCli(<args>)` in this process: the function the
- *                           command's entry point calls with the same arguments
- *   `npm run sample-api`    its script, examples/sample-api/main.ts, run as a
- *                           process of its own on a free port. The page answers
+ *                           command's entry point calls with the same arguments.
+ *                           The beta is what this repository's version is
+ *   `node fact-api.mjs`     the page's `fact-api.mjs` block, saved in an empty
+ *                           folder of its own and run there as a process of its
+ *                           own, on a free port (`PORT=0`). The page answers
  *                           `sell init` with the address it prints by default;
  *                           here, with the address it printed
  *   `sell start`            left running, as in its own terminal. The proxy is
@@ -30,7 +32,6 @@
  *   `npx @withanchor/cli signer`
  *                           the signer started in this process on a port of its own
  *   the faucet              nothing: the fake chain does not look at balances
- *   `npm install`           not run. The tests run in a tree that is installed
  *
  * Two words in the page are the reader's own, and the page says so where
  * they appear. They are the only words this test changes, and it changes
@@ -49,7 +50,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -66,11 +67,10 @@ import { makeWorld, RULE_PASSPHRASE, WALLET_PASSPHRASE, type World } from './wor
 const REPO = join(import.meta.dirname, '..', '..', '..');
 const read = (...path: string[]) => readFileSync(join(REPO, ...path), 'utf8').replace(/\r\n/g, '\n');
 const PAGE = read('site', 'src', 'content', 'docs', 'sell.mdx');
-const SAMPLE_API = read('examples', 'sample-api', 'server.ts');
-const SAMPLE_PORT = /export const DEFAULT_PORT = (\d+);/.exec(SAMPLE_API)?.[1];
 const home = process.cwd();
 
-const RUN = 'npx @withanchor/cli ';
+/** Selling is in beta: the page runs the beta's command line, which is this repository's version. */
+const RUN = 'npx @withanchor/cli@beta ';
 const YOUR_ADDRESS = '0xYourAddress';
 const YOUR_SALE = 'sale_YourSaleId';
 const NET = networkNamed('base-sepolia');
@@ -115,8 +115,7 @@ function words(line: string): string[] {
 
 /** Lines of the page that are not `npx @withanchor/cli`, and what is done for each. */
 const NOT_THE_COMMAND: Record<string, string> = {
-  'npm install': 'not run: the tests run in a tree that is installed already',
-  'npm run sample-api': 'its script is run as a process of its own, on a free port',
+  'node fact-api.mjs': 'the page\'s fact-api.mjs, saved in a folder of its own and run there as a process of its own, on a free port',
 };
 
 /** The arguments of a line that runs the command, or undefined. */
@@ -148,17 +147,24 @@ async function facilitatorAt(facilitator: FakeFacilitator): Promise<{ url: strin
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, server, asked };
 }
 
-/** `npm run sample-api`, on a free port. Resolves with the address it printed. */
+/** The page's `fact-api.mjs`, as a reader copies it. */
+const API_BLOCK = blocks(PAGE).filter((block) => block.language === 'js title="fact-api.mjs"');
+const API_FILE = `${(API_BLOCK[0]?.lines ?? []).join('\n')}\n`;
+const SAMPLE_PORT = /process\.env\.PORT \?\? (\d+)/.exec(API_FILE)?.[1];
+
+/** `node fact-api.mjs`, saved in an empty folder and run there on a free port. Resolves with the address it printed. */
 function startSampleApi(): Promise<{ process: ChildProcess; url: string }> {
-  const child = spawn(process.execPath, [join(REPO, 'examples', 'sample-api', 'main.ts')], { cwd: REPO, env: { ...process.env, SAMPLE_API_PORT: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const folder = mkdtempSync(join(tmpdir(), 'fact-api-'));
+  writeFileSync(join(folder, 'fact-api.mjs'), API_FILE);
+  const child = spawn(process.execPath, ['fact-api.mjs'], { cwd: folder, env: { ...process.env, PORT: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
   return new Promise((resolve, reject) => {
     let printed = '';
     child.stdout!.on('data', (chunk: Buffer) => {
       printed += chunk.toString('utf8');
-      const url = /Anchor sample API on (http:\/\/\S+)/.exec(printed)?.[1];
+      const url = /Fact API on (http:\/\/\S+)/.exec(printed)?.[1];
       if (url) resolve({ process: child, url });
     });
-    child.once('exit', (code) => reject(new Error(`the sample API ended (${code}) before it listened: ${printed}`)));
+    child.once('exit', (code) => reject(new Error(`fact-api.mjs ended (${code}) before it listened: ${printed}`)));
     child.once('error', reject);
   });
 }
@@ -186,7 +192,8 @@ describe('the seller quickstart', () => {
   const proxyLog: string[] = [];
 
   before(async () => {
-    assert.ok(SAMPLE_PORT, 'the sample API no longer says its default port in the form this test reads');
+    assert.equal(API_BLOCK.length, 1, 'the page shows fact-api.mjs, once');
+    assert.ok(SAMPLE_PORT, 'fact-api.mjs no longer says its default port in the form this test reads');
     w = await makeWorld([]);
     facilitator = await facilitatorAt(w.facilitator);
     process.chdir(w.project);
@@ -206,13 +213,16 @@ describe('the seller quickstart', () => {
     const order = ['sell init', 'sell start', 'init', 'policy create', 'signer', 'fetch', 'sell earnings', 'sell receipt'].map((step) => [step, at(step)] as const);
     for (const [step, index] of order) assert.ok(index >= 0, `the page has no "${RUN}${step}" line`);
     for (let i = 1; i < order.length; i++) assert.ok(order[i - 1]![1] < order[i]![1], `"${order[i - 1]![0]}" comes before "${order[i]![0]}"`);
-    assert.equal(LINES[0], 'npm install', 'the clone is installed first');
-    assert.ok(LINES.indexOf('npm run sample-api') < at('sell init'), 'the API is running before a price is put on it');
+    assert.equal(LINES[0], 'node fact-api.mjs', 'the API is started first');
+    assert.ok(LINES.indexOf('node fact-api.mjs') < at('sell init'), 'the API is running before a price is put on it');
+    // Nothing on the page needs a clone of the repository, and every command is the beta's.
+    assert.doesNotMatch(PAGE, /git clone|npm install|npm run /);
+    for (const line of LINES) assert.ok(!line.startsWith('npx ') || line.startsWith(RUN), `not the beta's command line: ${line}`);
+    assert.match(PAGE, /title="Beta"/, 'the page says selling is in beta');
+    assert.match(PAGE.replace(/\s+/g, ' '), /Selling for real funds has not been tried yet/);
     for (const line of LINES) {
       assert.ok(argsOf(line) !== undefined || line in NOT_THE_COMMAND, `the page has a command this test does not know how to run: ${line}`);
     }
-    // The script the page runs is the sample API's.
-    assert.equal(JSON.parse(read('package.json')).scripts['sample-api'], 'node examples/sample-api/main.ts');
     // The prose says where the buyer's test USDC comes from, which network and facilitator, and where earnings go.
     assert.ok(PAGE.includes(FAUCET_URL), 'the page names the faucet');
     assert.match(PAGE, /Base Sepolia/);
@@ -244,7 +254,7 @@ describe('the seller quickstart', () => {
       assert.ok(line !== undefined, `sell init asked what the page does not show: ${question}`);
       assert.ok(line === question.trimEnd() || line.startsWith(question), `the page shows\n  ${line}\nwhere sell init asks\n  ${question}`);
       const answer = line.length > question.trimEnd().length ? line.slice(question.length) : '';
-      // The API's address: the one the sample API printed, which by default is the one the page shows.
+      // The API's address: the one fact-api.mjs printed, which by default is the one the page shows.
       if (answer === `http://127.0.0.1:${SAMPLE_PORT}`) return api!.url;
       return own(answer);
     };
@@ -258,8 +268,7 @@ describe('the seller quickstart', () => {
     };
 
     for (const line of LINES) {
-      if (line === 'npm install') continue;
-      if (line === 'npm run sample-api') {
+      if (line === 'node fact-api.mjs') {
         api = await startSampleApi();
         continue;
       }
@@ -307,7 +316,7 @@ describe('the seller quickstart', () => {
       }
     }
 
-    // The file sell init wrote: Base Sepolia, x402.org's facilitator, the reader's address, the API the sample API printed.
+    // The file sell init wrote: Base Sepolia, x402.org's facilitator, the reader's address, the API fact-api.mjs printed.
     const file = JSON.parse(readFileSync(join(sellerDir('default', w.io.env), 'seller.json'), 'utf8'));
     assert.equal(file.network, 'base-sepolia');
     assert.deepEqual(file.facilitator, { use: 'x402org' });
@@ -319,7 +328,7 @@ describe('the seller quickstart', () => {
     assert.equal(facilitator.asked.filter((call) => call === 'POST /settle').length, 1);
     assert.equal(w.chain.transfers, 1);
 
-    // The buyer got the sample API's answer, and paid 0.01 USDC to the seller.
+    // The buyer got fact-api.mjs's answer, and paid 0.01 USDC to the seller.
     const paid = ran.filter((step) => step.line.startsWith(`${RUN}fetch `));
     assert.equal(paid.length, 1, 'one payment in the quickstart');
     const answer = JSON.parse(paid[0]!.out);
