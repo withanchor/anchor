@@ -20,7 +20,7 @@ import { test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { parseSellerConfig } from '@withanchor/seller';
 import { FakeChain, FakeFacilitator } from '@withanchor/x402/testing';
-import { packageMissing, runCli, sellerDir, type CliIo } from '../src/index.ts';
+import { npxCommand, packageMissing, runCli, sellerDir, type CliIo } from '../src/index.ts';
 import { salesLedgerFor } from '../src/sell.ts';
 
 const PAY_TO = privateKeyToAccount(generatePrivateKey()).address;
@@ -361,7 +361,28 @@ test('sell start with no file says how to make one', async () => {
   assert.match(result.err, /sell init/);
 });
 
-test('an installed command line without the seller says selling is not released yet; any other failure is not hidden', async () => {
+test('each sell command explains itself with --help, and does nothing else', async () => {
+  for (const command of ['init', 'start', 'earnings', 'receipt']) {
+    const at = place();
+    const result = await run(at, ['sell', command, '--help']);
+    assert.equal(result.code, 0, `sell ${command} --help: ${result.err}`);
+    assert.match(result.out, /sell init/);
+    assert.match(result.out, /sell start/);
+    assert.deepEqual(result.asked, [], 'it asked nothing');
+    assert.deepEqual(readdirSync(at.own), [], 'it wrote nothing');
+  }
+});
+
+test('while selling is in beta, what sell prints says to run the beta: plain npx installs a release without sell', async () => {
+  assert.equal(npxCommand('0.2.0-beta.0'), 'npx @withanchor/cli@beta');
+  assert.equal(npxCommand('0.2.0'), 'npx @withanchor/cli');
+  const at = place();
+  const result = await run(at, ['sell', 'start']);
+  assert.equal(result.code, 1);
+  assert.ok(result.err.includes(`Make one with "${npxCommand()} sell init"`), result.err);
+});
+
+test('an installed command line without the seller says how to get one that has it; any other failure is not hidden', async () => {
   const missing = await import('@withanchor/no-such-package' as string).then(() => undefined, (error: unknown) => error);
   assert.equal(packageMissing(missing, '@withanchor/no-such-package'), true);
   assert.equal(packageMissing(missing, '@withanchor/seller'), false, 'only the package named');
