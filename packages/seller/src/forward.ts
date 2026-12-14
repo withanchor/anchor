@@ -1,0 +1,163 @@
+/**
+ * Passing a request to the API behind the proxy, and its answer back.
+ *
+ * Bytes go through as they are: the request body the buyer sent and the
+ * answer the API gave, with its own encoding. Nothing here reads either.
+ *
+ * Headers that belong to one connection are not passed on, nor are the
+ * payment headers (a signed authorisation is never sent anywhere but the
+ * facilitator), nor an `Anchor-Sale` header a buyer made up. The API's own
+ * credential, when the configuration names one, is set here from the value
+ * read at start; it replaces any header of that name the buyer sent.
+ */
+import { request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+
+/** Headers about one connection (RFC 9110 section 7.6.1), never passed on in either direction. */
+const HOP_BY_HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade']);
+/** Headers the buyer sends that never reach the API. */
+const NOT_TO_THE_API = new Set(['host', 'content-length', 'payment-signature', 'x-payment', 'anchor-sale']);
+/** Headers from the API that never reach a buyer of a priced route: the proxy alone speaks for payment. */
+const NOT_FROM_THE_API = new Set(['payment-required', 'payment-response', 'x-payment-response', 'settlement-overrides']);
+
+/** The headers to send the API: the buyer's, cleaned, then the proxy's own. */
+export function headersForApi(incoming: IncomingHttpHeaders, own: Record<string, string>): OutgoingHttpHeaders {
+  const named = new Set(Object.keys(own).map((name) => name.toLowerCase()));
+  const connectionNamed = new Set(String(incoming.connection ?? '').split(',').map((name) => name.trim().toLowerCase()).filter(Boolean));
+  const out: OutgoingHttpHeaders = {};
+  for (const [name, value] of Object.entries(incoming)) {
+    const lower = name.toLowerCase();
+    if (value === undefined || HOP_BY_HOP.has(lower) || NOT_TO_THE_API.has(lower) || connectionNamed.has(lower) || named.has(lower)) continue;
+    out[lower] = value;
+  }
+  for (const [name, value] of Object.entries(own)) out[name] = value;
+  return out;
+}
+
+/** The API's headers, as a buyer may see them. */
+export function headersFromApi(incoming: IncomingHttpHeaders, priced: boolean): OutgoingHttpHeaders {
+  const connectionNamed = new Set(String(incoming.connection ?? '').split(',').map((name) => name.trim().toLowerCase()).filter(Boolean));
+  const out: OutgoingHttpHeaders = {};
+  for (const [name, value] of Object.entries(incoming)) {
+    const lower = name.toLowerCase();
+    if (value === undefined || HOP_BY_HOP.has(lower) || connectionNamed.has(lower)) continue;
+    if (priced && (NOT_FROM_THE_API.has(lower) || lower === 'content-length')) continue;
+    out[lower] = value;
+  }
+  return out;
+}
+
+export class BodyTooLarge extends Error {}
+
+/** Read a request body, up to `limit` bytes. Throws `BodyTooLarge` beyond it, without reading the rest. */
+export function readRequestBody(req: IncomingMessage, limit: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const declared = Number(req.headers['content-length']);
+    if (Number.isFinite(declared) && declared > limit) return reject(new BodyTooLarge());
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > limit) {
+        req.removeAllListeners('data');
+        req.pause();
+        reject(new BodyTooLarge());
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+export type Held =
+  | { ok: true; status: number; headers: IncomingHttpHeaders; body: Buffer }
+  | { ok: false; why: 'timeout' | 'too_large' | 'unreachable' };
+
+interface Call {
+  /** The API's base and the request's own path and query, joined. */
+  url: string;
+  method: string;
+  headers: OutgoingHttpHeaders;
+  body: Buffer;
+  timeoutMs: number;
+}
+
+function open(call: Call, onResponse: (response: IncomingMessage) => void, onError: (why: 'timeout' | 'unreachable') => void): void {
+  const url = new URL(call.url);
+  const send = url.protocol === 'https:' ? httpsRequest : httpRequest;
+  const headers = { ...call.headers, ...(call.body.length > 0 || !['GET', 'HEAD', 'DELETE'].includes(call.method) ? { 'content-length': String(call.body.length) } : {}) };
+  let settled = false;
+  const outgoing = send(url, { method: call.method, headers }, (response) => {
+    settled = true;
+    onResponse(response);
+  });
+  outgoing.setTimeout(call.timeoutMs, () => {
+    outgoing.destroy(new Error('timeout'));
+    if (!settled) {
+      settled = true;
+      onError('timeout');
+    }
+  });
+  outgoing.on('error', () => {
+    if (!settled) {
+      settled = true;
+      onError('unreachable');
+    }
+  });
+  outgoing.end(call.body);
+}
+
+/**
+ * Call the API and hold its whole answer, up to `maxBytes`, within the time
+ * limit. For a priced route: the answer is sent only once the payment has
+ * settled, and is never read.
+ */
+export function callAndHold(call: Call & { maxBytes: number }): Promise<Held> {
+  return new Promise((resolve) => {
+    const deadline = setTimeout(() => resolve({ ok: false, why: 'timeout' }), call.timeoutMs);
+    const done = (held: Held) => {
+      clearTimeout(deadline);
+      resolve(held);
+    };
+    open(
+      call,
+      (response) => {
+        const chunks: Buffer[] = [];
+        let size = 0;
+        response.on('data', (chunk: Buffer) => {
+          size += chunk.length;
+          if (size > call.maxBytes) {
+            response.destroy();
+            done({ ok: false, why: 'too_large' });
+            return;
+          }
+          chunks.push(chunk);
+        });
+        response.on('end', () => done({ ok: true, status: response.statusCode ?? 502, headers: response.headers, body: Buffer.concat(chunks) }));
+        response.on('error', () => done({ ok: false, why: 'unreachable' }));
+      },
+      (why) => done({ ok: false, why }),
+    );
+  });
+}
+
+/** Call the API and stream its answer straight back: for a free route. */
+export function callAndStream(call: Call, res: ServerResponse): Promise<{ status: number } | { why: 'timeout' | 'unreachable' }> {
+  return new Promise((resolve) => {
+    open(
+      call,
+      (response) => {
+        res.writeHead(response.statusCode ?? 502, headersFromApi(response.headers, false));
+        response.pipe(res);
+        response.on('end', () => resolve({ status: response.statusCode ?? 502 }));
+        response.on('error', () => {
+          res.destroy();
+          resolve({ status: response.statusCode ?? 502 });
+        });
+      },
+      (why) => resolve({ why }),
+    );
+  });
+}
