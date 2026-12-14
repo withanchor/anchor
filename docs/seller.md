@@ -323,7 +323,7 @@ and why:
 | `received` | A payment passed the proxy's own checks (§6) and is reserved. Written before `/verify`. | proxy | |
 | `refused` | The facilitator's `/verify` said invalid. Settle was never asked. | facilitator | yes |
 | `verified` | `/verify` said valid. Written before the API is called. | facilitator | |
-| `cancelled` | Settle was never asked: the API failed or timed out, the answer was too large, or the proxy stopped before settling. | proxy | yes |
+| `cancelled` | Settle was never asked: `/verify` did not answer, the API failed or timed out, the answer was too large, or the proxy stopped before settling. | proxy | yes |
 | `settling` | The proxy is about to ask `/settle`. Written before the call. | proxy | |
 | `claimed` | `/settle` answered success, with a transaction hash. A claim (S4). | facilitator | |
 | `unknown` | `/settle` timed out, threw, or answered failure. Nobody can say yet whether money moved. | proxy | |
@@ -333,7 +333,7 @@ and why:
 
 ```
 received ──> refused
-    │
+    │   └──> cancelled
     v
 verified ──> cancelled
     │
@@ -348,13 +348,18 @@ settling ──> claimed ──> confirmed
 Listed transitions, as `SALE_TRANSITIONS`:
 
 ```
-received:  verified, refused
+received:  verified, refused, cancelled
 verified:  settling, cancelled
 settling:  claimed, unknown, confirmed, failed
 claimed:   confirmed, unconfirmed
 unknown:   confirmed, failed
 refused, cancelled, confirmed, failed, unconfirmed: none
 ```
+
+`received → cancelled` was added when the ledger was built: a restart
+finds sales left `received` and cancels them (the table under "After a
+crash"), and so does a `/verify` that never answers. Settle was never
+asked in either case.
 
 `confirmed`, `failed` and `unconfirmed` are entered only from a `chain`
 line read at a finalised block. `claimed` is entered only from a

@@ -14,7 +14,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import { decodePaymentRequiredHeader } from '@x402/core/http';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { parseSellerConfig, startSeller, type RunningSeller } from '../src/index.ts';
-import { buyer, startApi, startFacilitator, NETWORK, USDC, type Api, type Facilitator, type Requirements } from './world.ts';
+import { buyer, FinalisedChain, freshLedger, startApi, startFacilitator, NETWORK, USDC, type Api, type Facilitator, type Requirements } from './world.ts';
 
 const SELLER = privateKeyToAccount(generatePrivateKey()).address;
 const ELSEWHERE = privateKeyToAccount(generatePrivateKey()).address;
@@ -41,7 +41,7 @@ before(async () => {
     }),
     {},
   );
-  seller = await startSeller(config, { env: {}, facilitatorUrl: facilitator.url, chain: facilitator.chain, log: () => {} });
+  seller = await startSeller(config, { env: {}, ledger: freshLedger(), facilitatorUrl: facilitator.url, chain: facilitator.chain, finalised: new FinalisedChain(facilitator.chain), confirmEveryMs: 0, log: () => {} });
 });
 
 after(async () => {

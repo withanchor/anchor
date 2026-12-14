@@ -13,6 +13,12 @@
  * `payments/`: `selling/<name>/seller.json`, `default` unless `--seller`
  * names another. `--config <file>` names a file directly instead.
  *
+ * The sales ledger is kept beside the configuration on a test network
+ * (`sales.ledger.jsonl`), wherever the configuration is. Where funds are
+ * real it is kept in the `funds` folder beside `selling/`, at a name made
+ * from the network and the receiving address, which is what the ledger is
+ * bound to for ever.
+ *
  * `sell init` writes Base Sepolia and PayAI unless told otherwise, and never
  * real funds: a seller on a network with real funds writes
  * `"realFunds": true` in the file by hand. Credentials are never asked for:
@@ -21,7 +27,7 @@
  */
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { posix, resolve, win32 } from 'node:path';
+import { dirname, join, posix, resolve, win32 } from 'node:path';
 import { stateDir } from '@withanchor/signer';
 import type { PolicyIo } from './policy.ts';
 import { profileProblem } from './settings.ts';
@@ -65,6 +71,28 @@ export const DEFAULT_SELLER = 'default';
 /** The configuration file, in a seller's folder. */
 export const SELLER_FILE = 'seller.json';
 
+/** The sales ledger's name, beside the configuration on a test network. */
+export const SALES_LEDGER = 'sales.ledger.jsonl';
+/** The folder of ledgers with real funds, in the person's own state folder. */
+export const FUNDS_FOLDER = 'funds';
+
+/**
+ * Where a seller's sales ledger is kept: beside its configuration file on a
+ * test network, and in the `funds` folder where funds are real, named for
+ * the network and the receiving address it is bound to.
+ */
+export function salesLedgerFor(
+  configFile: string,
+  seller: { network: { name: string; realFunds: boolean }; payTo: string },
+  env: Record<string, string | undefined>,
+  platform: string = process.platform,
+  home: string = homedir(),
+): string {
+  if (!seller.network.realFunds) return join(dirname(configFile), SALES_LEDGER);
+  const path = platform === 'win32' ? win32 : posix;
+  return path.join(path.dirname(stateDir(env, platform, home)), FUNDS_FOLDER, `sales-${seller.network.name}-${seller.payTo.toLowerCase()}.ledger.jsonl`);
+}
+
 /** A seller's folder. The name is checked by the caller. */
 export function sellerDir(name: string, env: Record<string, string | undefined>, platform: string = process.platform, home: string = homedir()): string {
   const path = platform === 'win32' ? win32 : posix;
@@ -82,7 +110,10 @@ a key. It writes Base Sepolia, through PayAI unless you choose Coinbase.
 
 start runs the proxy in front of your API until you stop it with Ctrl-C.
 A request to a priced route is asked to pay; a paid one reaches the API.
-Paths that are not listed are answered 404. The proxy holds no key.
+Paths that are not listed are answered 404. The proxy holds no key. Every
+sale is recorded in the sales ledger beside the configuration, and counted
+as paid only once the chain shows it at its finalised block. Check that
+ledger with "ledger check <file>".
 
 --seller   another seller's configuration, kept beside the default one
 --config   a configuration file of your own, named directly`;
@@ -220,15 +251,18 @@ async function start(path: string, io: SellIo): Promise<number> {
     if (error instanceof SellerConfigError) throw new Stop(error.message);
     throw error;
   }
+  const ledger = salesLedgerFor(path, config, io.env);
+  mkdirSync(dirname(ledger), { recursive: true });
   let seller: Awaited<ReturnType<typeof startSeller>>;
   try {
-    seller = await startSeller(config, { env: io.env, log: (line) => io.err(line) });
+    seller = await startSeller(config, { env: io.env, ledger, log: (line) => io.err(line) });
   } catch (error) {
     if (error instanceof SellerStartRefused) throw new Stop(error.message);
     throw error;
   }
   io.out(`Selling ${config.upstream.url} on ${config.network.name}${config.realFunds ? ' (REAL FUNDS)' : ''}, paid to ${config.payTo}, through ${config.facilitator.use}${config.facilitator.use === 'other' ? ` at ${config.facilitator.url} (not one of the two facilitators Anchor tests against)` : ''}`);
   io.out(`Listening on ${seller.url}. Delivery: ${config.delivery}. Any path not listed is answered 404.`);
+  io.out(`Sales are recorded in ${ledger}, and counted as paid once the chain shows them at its finalised block.`);
   const width = Math.max(...config.routes.map((route) => `${route.method} ${route.path}`.length));
   for (const route of config.routes) {
     const name = `${route.method} ${route.path}`.padEnd(width);

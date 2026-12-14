@@ -17,6 +17,7 @@ import { test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { parseSellerConfig } from '@withanchor/seller';
 import { packageMissing, runCli, sellerDir, type CliIo } from '../src/index.ts';
+import { salesLedgerFor } from '../src/sell.ts';
 
 const PAY_TO = privateKeyToAccount(generatePrivateKey()).address;
 
@@ -166,6 +167,11 @@ test('sell start reads the file and runs the proxy; it refuses to start beside a
   assert.equal(ok.code, 0, ok.err);
   assert.ok(started);
   assert.match(ok.out, /GET \/health\s+free/);
+  // On a test network the sales ledger is beside the file, bound to its network and receiving address.
+  const ledger = join(at.cwd, 'sales.ledger.jsonl');
+  assert.ok(ok.out.includes(`Sales are recorded in ${ledger}`), ok.out);
+  const binding = JSON.parse(readFileSync(ledger, 'utf8').split('\n')[0]!);
+  assert.deepEqual(binding.ledger, { kind: 'sales', network: 'eip155:84532', payTo: PAY_TO });
 
   for (const name of ['EVM_PRIVATE_KEY', 'EVM_PRIVATE_KEY_MAINNET']) {
     const refused = await run({ ...at, env: { ...at.env, [name]: `0x${'5'.repeat(64)}` } }, ['sell', 'start', '--config', config], [], {
@@ -175,6 +181,19 @@ test('sell start reads the file and runs the proxy; it refuses to start beside a
     assert.match(refused.err, new RegExp(name));
     assert.equal(refused.err.includes('5'.repeat(64)), false);
   }
+});
+
+test('a seller\'s sales ledger with real funds is kept in the funds folder, named for its network and address, never beside the file', () => {
+  const seller = { network: { name: 'base', realFunds: true }, payTo: '0xAbC0000000000000000000000000000000000001' };
+  assert.equal(
+    salesLedgerFor('C:\\work\\selling\\one\\seller.json', seller, { LOCALAPPDATA: 'C:\\Users\\a\\AppData\\Local' }, 'win32', 'C:\\Users\\a'),
+    'C:\\Users\\a\\AppData\\Local\\Anchor\\funds\\sales-base-0xabc0000000000000000000000000000000000001.ledger.jsonl',
+  );
+  assert.equal(
+    salesLedgerFor('/work/selling/one/seller.json', seller, {}, 'linux', '/home/a'),
+    '/home/a/.local/state/anchor/funds/sales-base-0xabc0000000000000000000000000000000000001.ledger.jsonl',
+  );
+  assert.equal(salesLedgerFor('/work/selling/one/seller.json', { ...seller, network: { name: 'base-sepolia', realFunds: false } }, {}, 'linux', '/home/a'), join('/work/selling/one', 'sales.ledger.jsonl'));
 });
 
 test('sell start with coinbase and no credential refuses, and names the variable', async () => {

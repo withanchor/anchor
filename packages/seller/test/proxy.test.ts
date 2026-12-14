@@ -20,7 +20,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { saleIdFor } from '@withanchor/core';
 import { saleKey } from '@withanchor/x402';
 import { parseSellerConfig, SellerStartRefused, startSeller, type RunningSeller, type SellerConfig } from '../src/index.ts';
-import { buyer, madeUpCdpKey, NETWORK, startApi, startFacilitator, type Api, type Facilitator, type Requirements } from './world.ts';
+import { buyer, FinalisedChain, freshLedger, madeUpCdpKey, NETWORK, startApi, startFacilitator, type Api, type Facilitator, type Requirements } from './world.ts';
 
 const SELLER = privateKeyToAccount(generatePrivateKey()).address;
 const API_CREDENTIAL = 'made-up-upstream-credential-4f1c';
@@ -65,7 +65,7 @@ for (const use of ['payai', 'coinbase'] as const) {
     const payer = buyer();
 
     const start = (config: SellerConfig, extra: Partial<Parameters<typeof startSeller>[1]> = {}) =>
-      startSeller(config, { env: envFor(use), facilitatorUrl: facilitator.url, chain: facilitator.chain, log: keep, ...extra });
+      startSeller(config, { env: envFor(use), ledger: freshLedger(), facilitatorUrl: facilitator.url, chain: facilitator.chain, finalised: new FinalisedChain(facilitator.chain), confirmEveryMs: 0, log: keep, ...extra });
 
     before(async () => {
       Object.assign(console, { log: keep, warn: keep, error: keep, info: keep, debug: keep });

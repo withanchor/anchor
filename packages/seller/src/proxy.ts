@@ -1,5 +1,5 @@
 /**
- * The seller's proxy (docs/seller.md sections 2, 5 and 6): a plain
+ * The seller's proxy (docs/seller.md sections 2, 4, 5 and 6): a plain
  * `node:http` server in front of any HTTP API.
  *
  *   a listed free route    passed to the API and back, untouched
@@ -15,32 +15,63 @@
  * decodes the payment itself and runs its checks between the packages'
  * calls, so that nothing a facilitator says is asked before them.
  *
+ * Every sale is written to the sales ledger (`SaleLedger` in core) by the
+ * proxy's own code, between the packages' calls, never from a package hook
+ * (a hook's errors can be ignored). Each line is on disk before the call it
+ * guards (S3):
+ *
+ *   received   before /verify. This is check 7's reservation: a key the
+ *              ledger holds is refused, across restarts, and a key in flight
+ *              in this process is refused too
+ *   verified   before the API is called
+ *   settling   before /settle, which is asked once and never of another
+ *              facilitator
+ *   claimed    /settle's success, or `unknown` for anything else
+ *   seen       the proxy's own read of the receipt, under `included`
+ *   delivered  before the first byte of the answer
+ *
  * Order of work for a priced route:
  *
- *   authorization (default)  checks, reserve, /verify, call the API and hold
- *                            its answer, /settle, read the transfer, send.
- *                            An API that fails is passed back uncharged:
- *                            /settle is never asked.
- *   upfront                  checks, reserve, /verify, /settle, read the
- *                            transfer, then call the API and send.
+ *   authorization (default)  checks, received, /verify, verified, call the
+ *                            API and hold its answer, settling, /settle,
+ *                            read the transfer, delivered, send. An API that
+ *                            fails is passed back uncharged: the sale is
+ *                            cancelled and /settle is never asked.
+ *   upfront                  checks, received, /verify, verified, settling,
+ *                            /settle, read the transfer, then call the API
+ *                            and send. If the API fails then, money moved
+ *                            and nothing was delivered: `delivery_failed`.
  *
  * Delivery: under `included` (the default) the answer is sent only once the
- * proxy's own read of the settling transaction's receipt shows the exact
- * transfer to the seller, in a transaction not counted for another sale.
- * Under `facilitator`, on the facilitator's word.
+ * proxy's own read of the settling transaction's receipt, at the latest
+ * block, shows the exact transfer to the seller, in a transaction not
+ * counted for another sale (S1). Under `facilitator`, on the facilitator's
+ * word.
  *
- * Kept in memory in this step: the reservation of each authorisation (one
- * authorisation is one sale, for the life of the process) and the
- * transactions counted. The sales ledger, which makes both survive a
- * restart, and the confirmation at the finalised block, are step 4.6.3.
+ * The confirmer (S4) decides what the money did, only from a read of the
+ * chain at the finalised block. A sale left `settling`, `claimed` or
+ * `unknown` becomes `confirmed` when that read shows its transfer, in a
+ * transaction not counted for another sale; `failed` when it shows no
+ * transfer to the seller can ever happen; and, for a facilitator's claim,
+ * `unconfirmed`. An unconfirmed sale is reported and stops every priced
+ * route (503) until a person starts the proxy again; free routes go on. It
+ * also closes refused and cancelled sales once they expire: `late_payment`
+ * when the authorisation paid the seller anyway, `expired_unused` when it
+ * did not.
+ *
+ * On start the ledger is read: a sale left `received` or `verified` is
+ * cancelled (settle was never asked), one left `settling`, `claimed` or
+ * `unknown` goes to the confirmer, and a confirmed sale with nothing
+ * delivered gets `delivery_failed`.
  *
  * The proxy holds no key and refuses to start beside one. It never logs a
  * header, a query, a body or a credential: only methods, paths, statuses
  * and sale ids.
  */
+import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { saleIdFor } from '@withanchor/core';
+import { SaleLedger, type DeliveryRecord, type Sale, type SaleRequest } from '@withanchor/core';
 import type { ChainReader, TransferFound } from '@withanchor/x402';
 import { decodePaymentSignatureHeader, encodePaymentRequiredHeader, PAYMENT_REQUIRED_CACHE_CONTROL } from '@x402/core/http';
 import { HTTPFacilitatorClient, x402HTTPResourceServer, x402ResourceServer, type HTTPAdapter, type HTTPRequestContext, type RouteConfig } from '@x402/core/server';
@@ -52,10 +83,25 @@ import { BUYER_VALIDITY_SECONDS, RECEIPT_SECONDS, routeFor, SETTLE_SECONDS, WALL
 import { BodyTooLarge, callAndHold, callAndStream, headersForApi, headersFromApi, readRequestBody } from './forward.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
+type Hex = `0x${string}`;
+
+/** How often the confirmer reads the chain, by default. A finalised block on Base trails by minutes, so more often buys nothing. */
+export const CONFIRM_EVERY_MS = 60_000;
+/** How far before its `received` line the confirmer looks for a sale's transfer, in chain seconds: clocks differ. */
+const SEARCH_MARGIN_SECONDS = 600;
+
+/** What the confirmer reads, at the finalised block. */
+export type FinalisedReader = Pick<ChainReader, 'transferIn' | 'authorizationUsed' | 'findAuthorizationUse' | 'latestBlockTime'>;
 
 export interface StartOptions {
   /** Where the API's credential, Coinbase's credential and any wallet key would be. Read once, at start. */
   env: Env;
+  /**
+   * The seller's sales ledger: `sales.ledger.jsonl`. `sell start` puts it
+   * beside the configuration on a test network, and in the `funds` folder
+   * where funds are real. One writer: a second proxy on it does not start.
+   */
+  ledger: string;
   /**
    * For tests: the address of the facilitator to call instead of the named
    * one's. Everything else about the named facilitator still holds,
@@ -64,6 +110,10 @@ export interface StartOptions {
   facilitatorUrl?: string;
   /** Reads a transaction's receipt for the `included` delivery. Default: the network's public endpoint, at the latest block. */
   chain?: Pick<ChainReader, 'transferIn'>;
+  /** What the confirmer reads. Default: the network's public endpoint, at the finalised block, on every network. */
+  finalised?: FinalisedReader;
+  /** How often the confirmer runs, in milliseconds; it also runs once at start. 0: only when `confirm()` is called, not even at start. Default `CONFIRM_EVERY_MS`. */
+  confirmEveryMs?: number;
   /** Where the proxy's lines go. Default: standard error. */
   log?: (line: string) => void;
   /** The time, in seconds. Default: this machine's clock. */
@@ -78,6 +128,10 @@ export interface RunningSeller {
   server: Server;
   /** Whether the facilitator has answered and priced routes are open. */
   ready(): boolean;
+  /** Why priced routes are stopped, if they are: a sale ended unconfirmed, or the ledger could not be written. Until a person starts the proxy again. */
+  stopped(): string | undefined;
+  /** Run the confirmer once, now, and wait for it. Runs after any pass already under way. */
+  confirm(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -86,6 +140,7 @@ export class SellerStartRefused extends Error {}
 
 /** Answers to a buyer that are the proxy's own. */
 const PAYMENT_UNAVAILABLE = 'payment unavailable: the facilitator is not answering. Nothing was charged and the API was not called';
+const PAYMENTS_STOPPED = 'payment unavailable: this seller has stopped taking payments until a person looks at it. Nothing was charged and the API was not called';
 
 /** Paths that could reach somewhere else once the API normalises them. Refused before any route is matched. */
 function unsafePath(path: string): boolean {
@@ -114,6 +169,14 @@ const withTimeout = <T>(promise: Promise<T>, ms: number): Promise<T> =>
       },
     );
   });
+
+/** What a buyer paid for, as the ledger records it: never the body, only a hash over the request. */
+function fingerprint(method: string, target: string, body: Buffer): string {
+  return `sha256:${createHash('sha256').update(`${method}\n${target}\n`).update(body).digest('hex')}`;
+}
+
+/** The nonce in a sale's key: network, token, payer, nonce (`saleKey` in the x402 package). */
+const nonceOf = (sale: Sale) => sale.request.key.split('|')[3] as Hex;
 
 /** Start the proxy for a checked configuration. Refuses with `SellerStartRefused`. */
 export async function startSeller(config: SellerConfig, options: StartOptions): Promise<RunningSeller> {
@@ -151,13 +214,71 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
   const resourceServer = new x402ResourceServer(facilitator).register(config.network.id as `${string}:${string}`, new ExactEvmScheme());
 
   let chain = options.chain;
-  if (!chain) {
+  let finalised = options.finalised;
+  if (!chain || !finalised) {
     const { rpcChainReader } = await import('@withanchor/x402');
+    const reader = (blockTag: 'latest' | 'finalized') => rpcChainReader(config.network.rpcUrl, { chainId: config.network.chainId, chainName: config.network.name, logRange: config.network.logRange, blockTag });
     // At the latest block: this read decides delivery, and a finalised block trails by minutes on Base.
-    chain = rpcChainReader(config.network.rpcUrl, { chainId: config.network.chainId, chainName: config.network.name, logRange: config.network.logRange, blockTag: 'latest' });
+    chain ??= reader('latest');
+    // At the finalised block, on every network: what the money did is decided only there (S4).
+    finalised ??= reader('finalized');
   }
   const transferIn = chain.transferIn?.bind(chain);
   if (config.delivery === 'included' && !transferIn) throw new SellerStartRefused('delivery "included" needs a chain reader that reads a transaction\'s receipt');
+  const final = finalised;
+  if (!final.transferIn) throw new SellerStartRefused('the confirmer needs a chain reader that reads a transaction\'s receipt at the finalised block');
+
+  // The sales ledger: one writer, one network, one receiving address, for ever (S5).
+  let ledger: SaleLedger;
+  try {
+    ledger = new SaleLedger(options.ledger, { network: { id: config.network.id, realFunds: config.network.realFunds }, payTo: config.payTo });
+  } catch (error) {
+    throw new SellerStartRefused(`the sales ledger did not open: ${(error as Error).message}`);
+  }
+
+  /** Why priced routes are stopped. Set once; only a new start clears it. */
+  let stoppedBecause: string | undefined;
+  const stop = (why: string) => {
+    if (stoppedBecause !== undefined) return;
+    stoppedBecause = why;
+    log(`anchor seller: STOPPED taking payments. ${why} Priced routes answer 503 and free routes go on. Look at the sale, then start the proxy again`);
+  };
+  /** Sales a request is working on in this process. The confirmer leaves them alone, and check 7 refuses their key. */
+  const inFlight = new Set<string>();
+  /** Transactions counted for a sale, by a `seen` read or a confirmation, so one transaction never pays for two. */
+  const counted = new Map<string, string>();
+  for (const sale of ledger.sales()) {
+    for (const event of sale.history) {
+      if ((event.kind === 'seen' || (event.kind === undefined && event.to === 'confirmed')) && event.transaction) counted.set(event.transaction.toLowerCase(), sale.id);
+    }
+  }
+  /** Sales the closing check could not settle in this run, so it does not ask again. */
+  const leftOpen = new Set<string>();
+
+  /** Every write goes through here: a ledger that cannot be written stops the taking of payments. */
+  const write = <T>(act: () => T): T => {
+    try {
+      return act();
+    } catch (error) {
+      stop(`The sales ledger could not be written (${errorName(error)}).`);
+      throw error;
+    }
+  };
+
+  // What a restart finds (docs/seller.md section 4, "After a crash").
+  let cancelled = 0;
+  for (const sale of ledger.sales()) {
+    if (sale.state === 'received' || sale.state === 'verified') {
+      write(() => ledger.move(sale.id, 'cancelled', 'proxy', { note: 'the proxy stopped before settling; settle was never asked' }));
+      cancelled += 1;
+    } else if (sale.state === 'confirmed' && !sale.delivered && !sale.facts.includes('delivery_failed')) {
+      write(() => ledger.record(sale.id, 'delivery_failed', 'proxy', { note: 'found confirmed with nothing delivered when the proxy started' }));
+      log(`anchor seller: ${sale.id} was paid and nothing was delivered: listed for redelivery or refund`);
+    }
+  }
+  if (cancelled > 0) log(`anchor seller: ${cancelled} sale${cancelled === 1 ? '' : 's'} the proxy stopped before settling ${cancelled === 1 ? 'was' : 'were'} cancelled; settle was never asked`);
+  const unconfirmedBefore = ledger.sales().filter((sale) => sale.state === 'unconfirmed');
+  for (const sale of unconfirmedBefore) log(`anchor seller: ${sale.id} ended unconfirmed: ${sale.request.facilitator} claimed a settlement${sale.transaction ? ` in ${sale.transaction}` : ''} that the chain does not show. It is not counted in earnings`);
 
   const refundText = `Refunds: ${config.refunds.terms} Ask within ${config.refunds.windowDays} days: ${config.refunds.contact}`;
   /** What the package is told about each priced route: one route, matching any path, because the proxy has already matched it. */
@@ -202,10 +323,124 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
     return trying;
   };
 
-  /** Authorisations held by this process: one authorisation is one sale, whatever became of it. */
-  const reserved = new Set<string>();
-  /** Transactions counted for a sale, so one transaction never pays for two. */
-  const counted = new Map<string, string>();
+  const token = config.network.token.address;
+
+  /**
+   * One pass of the confirmer over the ledger (S4). Every decision is from a
+   * read at the finalised block; a sale the chain cannot decide yet, or that
+   * cannot be read, stays where it is.
+   */
+  const confirmOnce = async (): Promise<void> => {
+    if (closed) return;
+    const open = (sale: Sale) => sale.state === 'settling' || sale.state === 'claimed' || sale.state === 'unknown';
+    const closable = (sale: Sale) =>
+      (sale.state === 'refused' || sale.state === 'cancelled') && !leftOpen.has(sale.id) && !sale.facts.includes('late_payment') && !sale.facts.includes('expired_unused');
+    const todo = ledger.sales().filter((sale) => !inFlight.has(sale.id) && (open(sale) || closable(sale)));
+    // Nothing to decide: the chain is not asked.
+    if (todo.length === 0) return;
+    let chainTime: number;
+    try {
+      chainTime = await final.latestBlockTime();
+    } catch (error) {
+      log(`anchor seller: the confirmer could not read the chain at the finalised block (${errorName(error)}); it tries again`);
+      return;
+    }
+    for (const sale of todo) {
+      if (closed) return;
+      if (inFlight.has(sale.id)) continue;
+      try {
+        if (open(sale)) await decide(sale, chainTime);
+        else await closeOut(sale, chainTime);
+      } catch (error) {
+        if (closed) return;
+        log(`anchor seller: the confirmer could not decide ${sale.id} (${errorName(error)}); it tries again`);
+      }
+    }
+  };
+
+  /** Where, at the finalised block, this sale's authorisation paid the seller exactly its amount. */
+  const paidIn = async (sale: Sale, transaction: Hex): Promise<TransferFound | undefined> =>
+    final.transferIn!(token, sale.request.payer as Hex, config.payTo, sale.request.authorised, nonceOf(sale), transaction);
+
+  /** The transaction that used this sale's authorisation, at the finalised block, if the chain shows one. */
+  const usedIn = async (sale: Sale): Promise<{ used: boolean; transaction?: Hex }> => {
+    const used = await final.authorizationUsed(token, sale.request.payer as Hex, nonceOf(sale));
+    if (!used) return { used };
+    const received = Math.floor(Date.parse(sale.history[0]!.at) / 1000) - SEARCH_MARGIN_SECONDS;
+    const transaction = await final.findAuthorizationUse(token, sale.request.payer as Hex, nonceOf(sale), received, sale.request.validBefore);
+    return { used, ...(transaction ? { transaction } : {}) };
+  };
+
+  const decide = async (sale: Sale, chainTime: number): Promise<void> => {
+    const claim = sale.state === 'claimed';
+    // The transaction the facilitator named first; then whatever the chain says used the authorisation.
+    let transaction = sale.transaction as Hex | undefined;
+    let found = transaction ? await paidIn(sale, transaction) : undefined;
+    let spentElsewhere = false;
+    if (!found) {
+      const use = await usedIn(sale);
+      if (use.used) {
+        if (!use.transaction) return log(`anchor seller: ${sale.id}: its authorisation is used and the chain search did not find where; it tries again`);
+        found = await paidIn(sale, use.transaction);
+        if (found) transaction = use.transaction;
+        else spentElsewhere = true;
+      } else if (chainTime <= sale.request.validBefore) {
+        return; // it can still be used: not decided yet
+      }
+    }
+    if (found && transaction) {
+      const other = counted.get(transaction.toLowerCase());
+      if (other === undefined || other === sale.id) {
+        write(() => ledger.move(sale.id, 'confirmed', 'chain', { transaction, logIndex: found!.logIndex, block: found!.block, finalised: true, settled: sale.request.authorised }));
+        counted.set(transaction.toLowerCase(), sale.id);
+        log(`anchor seller: ${sale.id} confirmed at the finalised block, in ${transaction}`);
+        if (!sale.delivered && !sale.facts.includes('delivery_failed')) {
+          write(() => ledger.record(sale.id, 'delivery_failed', 'proxy', { note: 'paid, and nothing was delivered' }));
+          log(`anchor seller: ${sale.id} was paid and nothing was delivered: listed for redelivery or refund`);
+        }
+        return;
+      }
+      if (!claim) return log(`anchor seller: ${sale.id}: the chain shows it paid in ${transaction}, which is counted for ${other}; it is left for a person`);
+      unconfirmed(sale, `the transaction ${transaction} is counted for another sale, ${other}`);
+      return;
+    }
+    // No transfer to the seller can happen now: the authorisation expired unused, or paid someone else.
+    const why = spentElsewhere ? 'its authorisation was used without paying this seller' : 'its authorisation expired unused';
+    if (claim) unconfirmed(sale, why);
+    else {
+      write(() => ledger.move(sale.id, 'failed', 'chain', { finalised: true, note: why }));
+      log(`anchor seller: ${sale.id} failed at the finalised block: ${why}. Nothing moved to this seller`);
+    }
+  };
+
+  const unconfirmed = (sale: Sale, why: string) => {
+    write(() => ledger.move(sale.id, 'unconfirmed', 'chain', { finalised: true, ...(sale.transaction ? { transaction: sale.transaction } : {}), note: why }));
+    const claimed = `${sale.request.facilitator} claimed it settled${sale.transaction ? ` in ${sale.transaction}` : ''}, and at the finalised block ${why}`;
+    log(`anchor seller: ${sale.id} ended UNCONFIRMED (settlement_unconfirmed): ${claimed}. ${sale.delivered ? 'Its answer was sent.' : 'Nothing was delivered.'} It is not counted in earnings`);
+    stop(`Sale ${sale.id} ended unconfirmed: ${claimed}.`);
+  };
+
+  /** The closing check of a refused or cancelled sale, once its authorisation has expired at the finalised block. */
+  const closeOut = async (sale: Sale, chainTime: number): Promise<void> => {
+    if (chainTime <= sale.request.validBefore) return;
+    const use = await usedIn(sale);
+    if (!use.used) {
+      write(() => ledger.record(sale.id, 'expired_unused', 'chain', { finalised: true }));
+      return;
+    }
+    const found = use.transaction ? await paidIn(sale, use.transaction) : undefined;
+    if (found && use.transaction) {
+      write(() => ledger.record(sale.id, 'late_payment', 'chain', { finalised: true, transaction: use.transaction, block: found.block, amount: sale.request.authorised }));
+      log(`anchor seller: ${sale.id} was ${sale.state}, and its authorisation paid this seller anyway, in ${use.transaction}: nothing was delivered, listed for refund`);
+      return;
+    }
+    leftOpen.add(sale.id);
+    log(`anchor seller: ${sale.id} was ${sale.state}; its authorisation was used${use.transaction ? ` in ${use.transaction}` : ''} without paying this seller`);
+  };
+
+  let closed = false;
+  let pass: Promise<void> = Promise.resolve();
+  const confirm = (): Promise<void> => (pass = pass.then(confirmOnce, confirmOnce));
 
   const server = createServer((req, res) => {
     handle(req, res).catch((error) => {
@@ -249,6 +484,10 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
       return;
     }
 
+    if (stoppedBecause !== undefined) {
+      log(`anchor seller: ${method} ${path} 503 (stopped taking payments)`);
+      return json(res, 503, { error: PAYMENTS_STOPPED });
+    }
     if (!(await initialise())) {
       log(`anchor seller: ${method} ${path} 503 (the facilitator is not answering)`);
       return json(res, 503, { error: PAYMENT_UNAVAILABLE }, { 'retry-after': '10' });
@@ -293,7 +532,7 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
       log(`anchor seller: ${method} ${path} 402 (${reason.split(':')[0]})${saleId ? ` ${saleId}` : ''}`);
     };
 
-    let payment;
+    let payment: ReturnType<typeof decodePaymentSignatureHeader>;
     try {
       payment = decodePaymentSignatureHeader(header);
     } catch {
@@ -302,131 +541,215 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
     // Checks 1 to 6.
     const checked = await checkPayment(payment, route, config, now());
     if (!checked.ok) return paymentRequired(checked.reason);
-    // Check 7, and the reservation, in one turn: nothing runs between them.
-    if (reserved.has(checked.key)) return paymentRequired('authorization_already_used: this authorisation was already offered here; a payment buys one call');
-    reserved.add(checked.key);
-    const saleId = saleIdFor(checked.key);
-
     const matched = resourceServer.findMatchingRequirements(requirements, payment);
-    if (!matched) return paymentRequired('invalid_payment: the payment does not accept this route\'s requirements', saleId);
+    if (!matched) return paymentRequired('invalid_payment: the payment does not accept this route\'s requirements');
 
-    // The facilitator's /verify, in both orders of work.
-    let verified;
+    // Check 7 and the reservation, in one turn: nothing runs between the look
+    // and the write. The ledger holds every key it was ever offered, across
+    // restarts, and the `received` line is on disk before /verify (S3).
+    const { authorization } = checked;
+    const held = ledger.byKey(checked.key);
+    if (held) return paymentRequired('authorization_already_used: this authorisation was already offered here; a payment buys one call', held?.id);
+    const request: SaleRequest = {
+      key: checked.key,
+      route: `${route.method} ${route.path}`,
+      fingerprint: fingerprint(method, target, body),
+      payer: authorization.from,
+      payTo: config.payTo,
+      asset: token,
+      authorised: authorization.value,
+      validBefore: Number(authorization.validBefore),
+      facilitator: config.facilitator.use,
+      delivery: config.delivery,
+      flow: route.flow,
+    };
+    let sale: Sale;
     try {
-      verified = await facilitator.verify(payment, matched);
-    } catch (error) {
-      if (error instanceof VerifyError) return paymentRequired(`${error.invalidReason ?? 'invalid_payment'}: the facilitator refused the payment`, saleId);
-      log(`anchor seller: ${method} ${path} 503 (the facilitator did not verify: ${errorName(error)}) ${saleId}`);
-      return json(res, 503, { error: PAYMENT_UNAVAILABLE }, { 'retry-after': '10' });
+      sale = write(() => ledger.receive(request));
+    } catch {
+      return json(res, 503, { error: PAYMENT_UNAVAILABLE });
     }
-    if (!verified.isValid) return paymentRequired(`${verified.invalidReason ?? 'invalid_payment'}: the facilitator refused the payment`, saleId);
+    const saleId = sale.id;
+    const sold = route;
+    inFlight.add(saleId);
+    try {
+      await sell(saleId);
+    } finally {
+      inFlight.delete(saleId);
+    }
 
-    const forApi = () => call({ 'Anchor-Sale': saleId });
-    const hold = () => callAndHold({ ...forApi(), maxBytes: config.upstream.maxResponseBytes });
-    const transport = { request: context };
-
-    /** Settle once. Undefined when the money is not shown to have moved to the seller: the answer must not be sent. */
-    const settle = async (phase: 'after-handler' | 'before-handler'): Promise<Record<string, string> | undefined> => {
-      let settled;
+    async function sell(saleId: string): Promise<void> {
+      // The facilitator's /verify, in both orders of work.
+      let verified;
       try {
-        // No response headers are passed: an API must not be able to change what is settled.
-        settled = await httpServer.processSettlement(payment, matched, declared.extensions, transport, undefined, undefined, phase);
+        verified = await facilitator.verify(payment, matched!);
       } catch (error) {
-        await paymentRequired(`settlement_unknown: the facilitator did not answer the settlement (${errorName(error)}). Nothing was delivered`, saleId);
-        return undefined;
+        if (error instanceof VerifyError) {
+          write(() => ledger.move(saleId, 'refused', 'facilitator', { note: error.invalidReason ?? 'invalid_payment' }));
+          return paymentRequired(`${error.invalidReason ?? 'invalid_payment'}: the facilitator refused the payment`, saleId);
+        }
+        write(() => ledger.move(saleId, 'cancelled', 'proxy', { note: `the facilitator did not answer /verify (${errorName(error)}); settle was never asked` }));
+        log(`anchor seller: ${method} ${path} 503 (the facilitator did not verify: ${errorName(error)}) ${saleId}`);
+        return json(res, 503, { error: PAYMENT_UNAVAILABLE }, { 'retry-after': '10' });
       }
-      if (!settled.success) {
-        await paymentRequired(`${settled.errorReason}: the facilitator did not settle. Nothing was delivered`, saleId);
-        return undefined;
+      if (!verified.isValid) {
+        write(() => ledger.move(saleId, 'refused', 'facilitator', { note: verified.invalidReason ?? 'invalid_payment' }));
+        return paymentRequired(`${verified.invalidReason ?? 'invalid_payment'}: the facilitator refused the payment`, saleId);
       }
-      const transaction = String(settled.transaction ?? '');
-      if (config.delivery === 'facilitator') return settled.headers;
-      if (!/^0x[0-9a-fA-F]{64}$/.test(transaction)) {
-        await paymentRequired('settlement_unconfirmed: the facilitator named no transaction. Nothing was delivered', saleId);
-        return undefined;
-      }
-      const other = counted.get(transaction.toLowerCase());
-      if (other !== undefined && other !== saleId) {
-        await paymentRequired('settlement_unconfirmed: the transaction the facilitator named already paid for another sale. Nothing was delivered', saleId);
-        return undefined;
-      }
-      let found: TransferFound | undefined;
-      try {
-        found = await withTimeout(transferIn!(config.network.token.address, checked.authorization.from, config.payTo, route.amount!, checked.authorization.nonce, transaction as `0x${string}`), receiptMs);
-      } catch {
-        await paymentRequired('settlement_unconfirmed: the transaction could not be read from the chain in time. Nothing was delivered', saleId);
-        return undefined;
-      }
-      if (!found) {
-        await paymentRequired('settlement_unconfirmed: the transaction does not show this payment reaching the seller. Nothing was delivered', saleId);
-        return undefined;
-      }
-      counted.set(transaction.toLowerCase(), saleId);
-      return settled.headers;
-    };
+      // On disk before the API is called (S3).
+      write(() => ledger.move(saleId, 'verified', 'facilitator'));
 
-    const send = (answer: { status: number; headers: import('node:http').IncomingHttpHeaders; body: Buffer }, paymentHeaders: Record<string, string>) => {
-      res.writeHead(answer.status, { ...headersFromApi(answer.headers, true), ...paymentHeaders, 'content-length': String(answer.body.length) });
-      res.end(answer.body);
-    };
-    const apiFailed = (why: 'timeout' | 'too_large' | 'unreachable') =>
-      why === 'timeout'
-        ? json(res, 504, { error: 'the API did not answer in time' })
-        : why === 'too_large'
-          ? json(res, 502, { error: `the API's answer is larger than ${config.upstream.maxResponseBytes} bytes` })
-          : json(res, 502, { error: 'the API could not be reached' });
+      const forApi = () => call({ 'Anchor-Sale': saleId });
+      const hold = () => callAndHold({ ...forApi(), maxBytes: config.upstream.maxResponseBytes });
+      const transport = { request: context };
 
-    if (route.flow === 'authorization') {
+      /** Settle once. Undefined when the money is not shown to have moved to the seller: the answer must not be sent. */
+      const settle = async (phase: 'after-handler' | 'before-handler'): Promise<Record<string, string> | undefined> => {
+        // On disk before /settle is asked, which it is once, of this facilitator only (S3).
+        write(() => ledger.move(saleId, 'settling', 'proxy'));
+        let settled;
+        try {
+          // No response headers are passed: an API must not be able to change what is settled.
+          settled = await httpServer.processSettlement(payment, matched!, declared.extensions, transport, undefined, undefined, phase);
+        } catch (error) {
+          write(() => ledger.move(saleId, 'unknown', 'proxy', { note: `the facilitator did not answer /settle (${errorName(error)})` }));
+          await paymentRequired(`settlement_unknown: the facilitator did not answer the settlement (${errorName(error)}). Nothing was delivered`, saleId);
+          return undefined;
+        }
+        if (!settled.success) {
+          // A failure is not a fact about the chain: money may have moved anyway. Only a finalised read decides (S4).
+          write(() => ledger.move(saleId, 'unknown', 'proxy', { note: `the facilitator answered ${String(settled.errorReason).slice(0, 80)}` }));
+          await paymentRequired(`${settled.errorReason}: the facilitator did not settle. Nothing was delivered`, saleId);
+          return undefined;
+        }
+        const transaction = String(settled.transaction ?? '');
+        const named = /^0x[0-9a-fA-F]{64}$/.test(transaction);
+        write(() => ledger.move(saleId, 'claimed', 'facilitator', named ? { transaction } : { note: 'the facilitator named no transaction' }));
+        if (config.delivery === 'facilitator') return settled.headers;
+        if (!named) {
+          await paymentRequired('settlement_unconfirmed: the facilitator named no transaction. Nothing was delivered', saleId);
+          return undefined;
+        }
+        const other = counted.get(transaction.toLowerCase());
+        if (other !== undefined && other !== saleId) {
+          await paymentRequired('settlement_unconfirmed: the transaction the facilitator named already paid for another sale. Nothing was delivered', saleId);
+          return undefined;
+        }
+        let found: TransferFound | undefined;
+        try {
+          found = await withTimeout(transferIn!(token, authorization.from, config.payTo, sold.amount!, authorization.nonce, transaction as Hex), receiptMs);
+        } catch {
+          await paymentRequired('settlement_unconfirmed: the transaction could not be read from the chain in time. Nothing was delivered', saleId);
+          return undefined;
+        }
+        if (!found) {
+          await paymentRequired('settlement_unconfirmed: the transaction does not show this payment reaching the seller. Nothing was delivered', saleId);
+          return undefined;
+        }
+        write(() => ledger.record(saleId, 'seen', 'chain', { transaction, block: found!.block, finalised: false }));
+        counted.set(transaction.toLowerCase(), saleId);
+        return settled.headers;
+      };
+
+      /** Written before the first byte (S1, S2): a sale is delivered once. */
+      const send = (answer: { status: number; headers: import('node:http').IncomingHttpHeaders; body: Buffer }, paymentHeaders: Record<string, string>) => {
+        const delivery: DeliveryRecord = { bytes: answer.body.length, sha256: createHash('sha256').update(answer.body).digest('hex'), complete: true };
+        write(() => ledger.record(saleId, 'delivered', 'proxy', { delivery, status: answer.status }));
+        res.writeHead(answer.status, { ...headersFromApi(answer.headers, true), ...paymentHeaders, 'content-length': String(answer.body.length) });
+        res.end(answer.body);
+      };
+      const apiFailed = (why: 'timeout' | 'too_large' | 'unreachable') =>
+        why === 'timeout'
+          ? json(res, 504, { error: 'the API did not answer in time' })
+          : why === 'too_large'
+            ? json(res, 502, { error: `the API's answer is larger than ${config.upstream.maxResponseBytes} bytes` })
+            : json(res, 502, { error: 'the API could not be reached' });
+
+      if (sold.flow === 'authorization') {
+        const answer = await hold();
+        if (!answer.ok) {
+          write(() => ledger.move(saleId, 'cancelled', 'proxy', { note: `the API failed (${answer.why}); settle was never asked` }));
+          apiFailed(answer.why);
+          log(`anchor seller: ${method} ${path} ${answer.why} from the API; not settled, nothing charged ${saleId}`);
+          return;
+        }
+        if (answer.status >= 400) {
+          // The API's own failure, passed back as it is. Settle is never asked.
+          write(() => ledger.move(saleId, 'cancelled', 'proxy', { note: `the API answered ${answer.status}; settle was never asked` }));
+          res.writeHead(answer.status, { ...headersFromApi(answer.headers, true), 'content-length': String(answer.body.length) });
+          res.end(answer.body);
+          log(`anchor seller: ${method} ${path} ${answer.status} from the API; not settled, nothing charged ${saleId}`);
+          return;
+        }
+        const paid = await settle('after-handler');
+        if (!paid) return;
+        send(answer, paid);
+        log(`anchor seller: ${method} ${path} ${answer.status} delivered ${saleId}`);
+        return;
+      }
+
+      // upfront: settle first, then call the API.
+      const paid = await settle('before-handler');
+      if (!paid) return;
       const answer = await hold();
       if (!answer.ok) {
+        write(() => ledger.record(saleId, 'delivery_failed', 'proxy', { note: `the API failed after settling (${answer.why})` }));
         apiFailed(answer.why);
-        log(`anchor seller: ${method} ${path} ${answer.why} from the API; not settled, nothing charged ${saleId}`);
+        log(`anchor seller: ${method} ${path} ${answer.why} from the API after settling: paid and not delivered ${saleId}`);
         return;
       }
       if (answer.status >= 400) {
-        // The API's own failure, passed back as it is. Settle is never asked.
-        send(answer, {});
-        log(`anchor seller: ${method} ${path} ${answer.status} from the API; not settled, nothing charged ${saleId}`);
+        write(() => ledger.record(saleId, 'delivery_failed', 'proxy', { note: `the API answered ${answer.status} after settling` }));
+        res.writeHead(answer.status, { ...headersFromApi(answer.headers, true), ...paid, 'content-length': String(answer.body.length) });
+        res.end(answer.body);
+        log(`anchor seller: ${method} ${path} ${answer.status} from the API after settling: paid and not delivered ${saleId}`);
         return;
       }
-      const paid = await settle('after-handler');
-      if (!paid) return;
       send(answer, paid);
       log(`anchor seller: ${method} ${path} ${answer.status} delivered ${saleId}`);
-      return;
     }
-
-    // upfront: settle first, then call the API.
-    const paid = await settle('before-handler');
-    if (!paid) return;
-    const answer = await hold();
-    if (!answer.ok) {
-      apiFailed(answer.why);
-      log(`anchor seller: ${method} ${path} ${answer.why} from the API after settling: paid and not delivered ${saleId}`);
-      return;
-    }
-    send(answer, paid);
-    log(`anchor seller: ${method} ${path} ${answer.status} ${answer.status >= 400 ? 'from the API after settling: paid and not delivered' : 'delivered'} ${saleId}`);
   }
 
   await initialise();
   server.listen(config.listen.port, config.listen.host);
-  await new Promise<void>((resolve, reject) => {
-    server.once('listening', resolve);
-    server.once('error', reject);
-  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once('listening', resolve);
+      server.once('error', reject);
+    });
+  } catch (error) {
+    ledger.close();
+    throw error;
+  }
   const address = server.address() as AddressInfo;
   const url = `http://${address.family === 'IPv6' ? `[${address.address}]` : address.address}:${address.port}`;
   log(`anchor seller: listening on ${url}, in front of the API, on ${config.network.name}, paid to ${config.payTo}, through ${config.facilitator.use}${options.facilitatorUrl ? ' (address replaced for a test)' : ''}`);
+
+  // The confirmer: once now, for whatever a restart left open, then on its
+  // timer. With 0 it runs only when confirm() is called, start included.
+  const every = options.confirmEveryMs ?? CONFIRM_EVERY_MS;
+  if (every > 0) void confirm();
+  const timer = every > 0 ? setInterval(() => void confirm(), every) : undefined;
+  timer?.unref();
+
   return {
     url,
     server,
     ready: () => ready,
-    close: () =>
-      new Promise<void>((resolve) => {
+    stopped: () => stoppedBecause,
+    confirm,
+    close: async () => {
+      if (closed) return;
+      closed = true;
+      if (timer) clearInterval(timer);
+      await new Promise<void>((resolve) => {
         server.closeAllConnections();
         server.close(() => resolve());
-      }),
+      });
+      await pass.catch(() => {});
+      // A request still at work writes nothing more: every write after this throws, and the work stops there.
+      ledger.close();
+    },
   };
 }
 

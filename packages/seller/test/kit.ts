@@ -7,10 +7,15 @@
  * A seller is anything that answers HTTP in front of an API and asks for an
  * x402 `exact` payment on Base Sepolia's USDC. To run the kit against your
  * own, write a `StartSeller`: given a world (the API, a facilitator, the
- * chain, the address to be paid and the routes), start your seller and say
- * where it listens. Then run each check in `SELLER_KIT` against it, as
- * kit.test.ts does for Anchor's proxy. Every check makes its own world, so
- * one can run alone.
+ * chain, the chain as read at its finalised block, the file to keep the
+ * sales ledger in, the address to be paid and the routes), start your
+ * seller and say where it listens and how to run its confirmation once.
+ * Then run each check in `SELLER_KIT` against it, as kit.test.ts does for
+ * Anchor's proxy. Every check makes its own world, so one can run alone.
+ *
+ * S3 to S5 read the seller's ledger, so a seller keeps it in Anchor's
+ * format: `SaleLedger` in `@withanchor/core`, at the path the world names.
+ * The kit only reads it.
  *
  * What the kit holds a seller to, seen only from outside:
  *
@@ -19,19 +24,32 @@
  *       settled, is not enough.
  *   S2  One authorisation buys one delivery and is settled once, however
  *       many times, or however fast, it is sent.
+ *   S3  A sale is on disk before the facilitator verifies it, `verified`
+ *       before the API is called, `settling` before the facilitator settles
+ *       it. A sale whose settle was asked is never settled again, nor by
+ *       another facilitator after a restart.
+ *   S4  A facilitator's "settled" is a claim: a sale is confirmed only from
+ *       the chain at its finalised block, showing the transfer in a
+ *       transaction not counted for another sale. A false "settled" ends
+ *       unconfirmed and stops the priced routes. A settle whose outcome is
+ *       unknown is decided by the chain alone.
+ *   S5  The ledger only grows, every line in it is one the ledger allows, it
+ *       has one writer, it belongs to one receiving address, and a damaged
+ *       line stops the seller from starting.
  *   A   A forged, underpriced, expired, misdirected or foreign payment never
  *       reaches the API and is never settled, even when the facilitator
  *       would accept it.
- *
- * S3, S4 and S5 are about the seller's ledger and its confirmation at a
- * finalised block; they join the kit with step 4.6.3.
  */
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { decodePaymentRequiredHeader } from '@x402/core/http';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { checkSaleLedger, SaleLedger, type Sale } from '@withanchor/core';
+import { saleKey, type ChainReader } from '@withanchor/x402';
+import { decodePaymentRequiredHeader, decodePaymentSignatureHeader } from '@x402/core/http';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import type { ChainReader } from '@withanchor/x402';
-import { buyer, startApi, startFacilitator, NETWORK, USDC, type Api, type Facilitator, type Requirements } from './world.ts';
+import { buyer, FinalisedChain, startApi, startFacilitator, until, NETWORK, USDC, type Api, type Facilitator, type Requirements } from './world.ts';
 
 /** The priced route every world has, and its price in USDC's smallest unit. */
 export const PRICED = { method: 'GET', path: '/kit/item', price: '0.01', amount: '10000' } as const;
@@ -43,8 +61,12 @@ export interface KitWorld {
   api: string;
   /** The facilitator's base URL: `/supported`, `/verify`, `/settle`. */
   facilitator: string;
-  /** The chain, for reading a settlement's receipt. */
+  /** The chain, for reading a settlement's receipt at the latest block. */
   chain: Required<Pick<ChainReader, 'transferIn'>>;
+  /** The chain as read at its finalised block, for confirming. It may trail the latest block, as Base's does by minutes. */
+  finalised: Required<Pick<ChainReader, 'transferIn' | 'authorizationUsed' | 'findAuthorizationUse' | 'latestBlockTime' | 'authorizationUseIn'>>;
+  /** Where the seller keeps its sales ledger, in Anchor's format (`SaleLedger`). The same file across a restart. */
+  ledger: string;
   /** Base Sepolia. */
   network: typeof NETWORK;
   /** The address the seller is paid at. */
@@ -56,14 +78,16 @@ export interface KitWorld {
 
 export interface KitSeller {
   url: string;
+  /** Run the seller's confirmation once, now, and wait for it. */
+  confirm(): Promise<void>;
   close(): Promise<void>;
 }
 
 export type StartSeller = (world: KitWorld) => Promise<KitSeller>;
 
 export interface KitCheck {
-  /** S1, S2, or A for an attack case. */
-  invariant: 'S1' | 'S2' | 'A' | 'HTTP';
+  /** S1 to S5, or A for an attack case. */
+  invariant: 'S1' | 'S2' | 'S3' | 'S4' | 'S5' | 'A' | 'HTTP';
   name: string;
   run(start: StartSeller): Promise<void>;
 }
@@ -72,7 +96,13 @@ interface Scene {
   world: KitWorld;
   api: Api;
   facilitator: Facilitator;
+  /** The finalised view of the facilitator's chain: set `behind` to have it trail. */
+  final: FinalisedChain;
   seller: KitSeller;
+  /** Close the seller, as a stop or a crash would, and start it again on the same ledger, with the world changed as asked. */
+  restart(change?: Partial<KitWorld>): Promise<KitSeller>;
+  /** The sale for a payment, as the ledger on disk says now. Undefined when the ledger holds none. */
+  saleOf(header: string): Sale | undefined;
   /** What the seller asked for, from its 402 answer to an unpaid request. */
   required(): Promise<Requirements>;
   send(header: string | undefined, path?: string): Promise<{ status: number; body: string }>;
@@ -83,10 +113,13 @@ interface Scene {
 async function scene(start: StartSeller, use: (scene: Scene) => Promise<void>): Promise<void> {
   const api = await startApi();
   const facilitator = await startFacilitator();
+  const final = new FinalisedChain(facilitator.chain);
   const world: KitWorld = {
     api: api.url,
     facilitator: facilitator.url,
     chain: facilitator.chain,
+    finalised: final,
+    ledger: join(mkdtempSync(join(tmpdir(), 'seller-kit-')), 'sales.ledger.jsonl'),
     network: NETWORK,
     payTo: privateKeyToAccount(generatePrivateKey()).address,
     priced: PRICED,
@@ -99,11 +132,21 @@ async function scene(start: StartSeller, use: (scene: Scene) => Promise<void>): 
       const response = await fetch(seller!.url + path, { headers: header === undefined ? {} : { 'payment-signature': header } });
       return { status: response.status, body: await response.text() };
     };
-    await use({
+    const current: Scene = {
       world,
       api,
       facilitator,
+      final,
       seller,
+      async restart(change = {}) {
+        const old = seller;
+        seller = undefined;
+        await old?.close();
+        seller = await start({ ...world, ...change });
+        current.seller = seller;
+        return seller;
+      },
+      saleOf: (header) => salesIn(world).find((sale) => sale.request.key === keyOf(header)),
       send,
       sold: () => api.requests.filter((r) => r.url.split('?')[0] === PRICED.path).length,
       async required() {
@@ -117,7 +160,8 @@ async function scene(start: StartSeller, use: (scene: Scene) => Promise<void>): 
         assert.ok(exact, 'it accepts exact on Base Sepolia');
         return exact;
       },
-    });
+    };
+    await use(current);
   } finally {
     await seller?.close();
     api.close();
@@ -140,6 +184,21 @@ async function neverSold(s: Scene, cases: Array<[string, string]>) {
 }
 
 const now = () => Math.floor(Date.now() / 1000);
+
+/** The sales in a world's ledger, read as Anchor reads one. None when there is no file yet. */
+function salesIn(world: KitWorld): Sale[] {
+  return SaleLedger.read(world.ledger, { network: { id: world.network.id, realFunds: false }, payTo: world.payTo });
+}
+const keyOf = (header: string): string => {
+  const auth = (decodePaymentSignatureHeader(header) as any).payload.authorization;
+  return saleKey(NETWORK.id, USDC, auth.from, auth.nonce);
+};
+/** Past every authorisation's validity, in chain time. */
+const expire = (s: Scene) => {
+  s.facilitator.chain.now += 3600;
+};
+/** The ledger is sound: every line one the ledger allows, bound to this network and address. */
+const sound = (s: Scene) => assert.deepEqual(checkSaleLedger(s.world.ledger, { network: NETWORK.id, payTo: s.world.payTo }).findings, [], 'every line of the ledger is one it allows');
 
 export const SELLER_KIT: KitCheck[] = [
   {
@@ -233,6 +292,179 @@ export const SELLER_KIT: KitCheck[] = [
         assert.equal(racing.filter((r) => r.status === 200).length, 1, 'one delivery');
         assert.equal(s.facilitator.count('/settle'), 1, 'settled once');
         assert.equal(s.facilitator.chain.executed.size, 1);
+      }),
+  },
+  {
+    invariant: 'S3',
+    name: 'a sale is on disk before /verify, verified before the API is called, and settling before /settle',
+    run: (start) =>
+      scene(start, async (s) => {
+        const header = await buyer().pay(await s.required());
+        const at: Record<string, string> = {};
+        const state = () => s.saleOf(header)?.state ?? 'not in the ledger';
+        s.facilitator.onRequest = (path) => {
+          if (path === '/verify' || path === '/settle') at[path] ??= state();
+        };
+        s.api.answer = (request) => {
+          if (request.url.split('?')[0] === PRICED.path) at.api ??= state();
+          return undefined;
+        };
+        assert.equal((await s.send(header)).status, 200, 'delivered');
+        assert.deepEqual(at, { '/verify': 'received', api: 'verified', '/settle': 'settling' });
+        sound(s);
+      }),
+  },
+  {
+    invariant: 'S3',
+    name: 'a sale whose settle was asked is never settled again, nor by another facilitator after a restart',
+    run: (start) =>
+      scene(start, async (s) => {
+        const header = await buyer().pay(await s.required());
+        s.facilitator.settleDelayMs = 400;
+        const pending = s.send(header).catch(() => undefined);
+        await until(() => s.facilitator.count('/settle') === 1);
+        const other = await startFacilitator({ chain: s.facilitator.chain });
+        try {
+          await s.restart({ facilitator: other.url });
+          await pending;
+          await until(() => s.facilitator.chain.executed.size === 1);
+          notDelivered(await s.send(header), 'the same payment, after the restart');
+          await s.seller.confirm();
+          assert.equal(other.count('/settle'), 0, 'never handed to another facilitator');
+          assert.equal(s.facilitator.count('/settle'), 1, 'settled once');
+          assert.equal(s.facilitator.chain.executed.size, 1);
+          assert.equal(s.saleOf(header)?.state, 'confirmed', 'what the chain shows, once it is final');
+          sound(s);
+        } finally {
+          other.close();
+        }
+      }),
+  },
+  {
+    invariant: 'S4',
+    name: 'a facilitator\'s false "settled" is never confirmed: it ends unconfirmed, and priced routes stop',
+    run: (start) =>
+      scene(start, async (s) => {
+        const required = await s.required();
+        s.facilitator.claimTransaction = `0x${randomBytes(32).toString('hex')}`;
+        const header = await buyer().pay(required);
+        notDelivered(await s.send(header), 'a false settled');
+        await s.seller.confirm();
+        assert.notEqual(s.saleOf(header)?.state, 'confirmed');
+        expire(s);
+        await s.seller.confirm();
+        assert.equal(s.saleOf(header)?.state, 'unconfirmed', 'unconfirmed once it can no longer settle');
+        s.facilitator.claimTransaction = undefined;
+        const calls = s.sold();
+        notDelivered(await s.send(await buyer().pay(required)), 'a new payment after it');
+        assert.equal(s.sold(), calls, 'the API is not called for it');
+        assert.equal((await s.send(undefined, FREE.path)).status, 200, 'free routes go on');
+        sound(s);
+      }),
+  },
+  {
+    invariant: 'S4',
+    name: 'a real settlement is confirmed only once the chain is final',
+    run: (start) =>
+      scene(start, async (s) => {
+        s.final.behind = 10_000;
+        const header = await buyer().pay(await s.required());
+        assert.equal((await s.send(header)).status, 200);
+        await s.seller.confirm();
+        assert.notEqual(s.saleOf(header)?.state, 'confirmed', 'not before the finalised block holds it');
+        s.final.behind = 0;
+        await s.seller.confirm();
+        const sale = s.saleOf(header)!;
+        assert.equal(sale.state, 'confirmed');
+        assert.equal(sale.amounts.settled, PRICED.amount);
+        assert.equal(sale.transaction, [...s.facilitator.chain.executed.keys()][0]);
+        sound(s);
+      }),
+  },
+  {
+    invariant: 'S4',
+    name: 'a settle whose outcome is unknown is decided by the chain alone: paid when it moved, failed when it expired unused',
+    run: (start) =>
+      scene(start, async (s) => {
+        const required = await s.required();
+        s.final.behind = 10_000;
+        s.facilitator.settleThenFail = true;
+        const moved = await buyer().pay(required);
+        notDelivered(await s.send(moved), 'a settle that failed');
+        s.facilitator.settleThenFail = false;
+        s.facilitator.settleFails = true;
+        const unmoved = await buyer().pay(required);
+        notDelivered(await s.send(unmoved), 'a settle that failed');
+        await s.seller.confirm();
+        for (const header of [moved, unmoved]) assert.ok(!['confirmed', 'failed'].includes(s.saleOf(header)?.state ?? ''), 'not decided before the chain is final');
+        s.final.behind = 0;
+        expire(s);
+        await s.seller.confirm();
+        assert.equal(s.saleOf(moved)?.state, 'confirmed');
+        assert.equal(s.saleOf(unmoved)?.state, 'failed');
+        sound(s);
+      }),
+  },
+  {
+    invariant: 'S4',
+    name: 'a transaction counted for one sale pays for no other',
+    run: (start) =>
+      scene(start, async (s) => {
+        const required = await s.required();
+        const first = await buyer().pay(required);
+        assert.equal((await s.send(first)).status, 200);
+        s.facilitator.claimTransaction = [...s.facilitator.chain.executed.keys()][0];
+        const second = await buyer().pay(required);
+        notDelivered(await s.send(second), 'paid with the first sale\'s transaction');
+        expire(s);
+        await s.seller.confirm();
+        assert.equal(s.saleOf(first)?.state, 'confirmed');
+        assert.notEqual(s.saleOf(second)?.state, 'confirmed');
+        sound(s);
+      }),
+  },
+  {
+    invariant: 'S5',
+    name: 'the ledger only grows, across sales and a restart, and every line in it is one the ledger allows',
+    run: (start) =>
+      scene(start, async (s) => {
+        const required = await s.required();
+        const snapshots: Buffer[] = [];
+        const keep = () => snapshots.push(readFileSync(s.world.ledger));
+        assert.equal((await s.send(await buyer().pay(required))).status, 200);
+        keep();
+        s.facilitator.facilitator.mode = 'refuse';
+        notDelivered(await s.send(await buyer().pay(required)), 'refused');
+        s.facilitator.facilitator.mode = 'ok';
+        keep();
+        await s.restart();
+        keep();
+        assert.equal((await s.send(await buyer().pay(required))).status, 200);
+        expire(s);
+        await s.seller.confirm();
+        keep();
+        await s.restart();
+        keep();
+        for (let i = 1; i < snapshots.length; i += 1) {
+          assert.ok(snapshots[i]!.subarray(0, snapshots[i - 1]!.length).equals(snapshots[i - 1]!), `what was written is still there, byte for byte (${i})`);
+        }
+        assert.equal(salesIn(s.world).length, 3, 'three sales, one per payment');
+        sound(s);
+      }),
+  },
+  {
+    invariant: 'S5',
+    name: 'one writer, one receiving address, and a damaged line: each stops a seller from starting',
+    run: (start) =>
+      scene(start, async (s) => {
+        assert.equal((await s.send(await buyer().pay(await s.required()))).status, 200);
+        let second: KitSeller | undefined;
+        await assert.rejects(async () => (second = await start(s.world)), 'a second seller on the same ledger does not start');
+        await second?.close();
+        await assert.rejects(() => s.restart({ payTo: privateKeyToAccount(generatePrivateKey()).address }), 'a ledger belongs to one receiving address');
+        const lines = readFileSync(s.world.ledger, 'utf8').split('\n').filter(Boolean);
+        writeFileSync(s.world.ledger, [lines[0], '{"not a line', ...lines.slice(1)].map((line) => line + '\n').join(''));
+        await assert.rejects(() => s.restart(), 'a damaged line stops it');
       }),
   },
   {

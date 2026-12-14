@@ -9,20 +9,39 @@
  *                 the method, host and path of each call. It remembers every
  *                 request, with its headers.
  *   a buyer       signs EIP-3009 authorisations, honest or tampered with.
+ *   the chain at  the fake chain as a reader at its finalised block sees it,
+ *   its finalised trailing the latest by as much as a test says.
+ *   block
  *
  * Real: the proxy, the official x402 packages inside it, EIP-712 signing,
- * HTTP. Faked: the facilitators and the chain. No network is touched.
+ * HTTP, the sales ledger on disk. Faked: the facilitators and the chain. No
+ * network is touched.
  */
 import { generateKeyPairSync, randomBytes, verify as verifySignature, type KeyObject } from 'node:crypto';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { encodePaymentSignatureHeader } from '@x402/core/http';
 import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
-import { AUTHORIZATION_TYPES, networkNamed } from '@withanchor/x402';
+import { AUTHORIZATION_TYPES, networkNamed, type ChainReader } from '@withanchor/x402';
 import { FakeChain, FakeFacilitator, type Auth } from '@withanchor/x402/testing';
 
 export const NETWORK = networkNamed('base-sepolia');
 export const USDC = NETWORK.token.address;
+
+/** A sales ledger file in a new temporary folder, for one proxy. */
+export const freshLedger = (): string => join(mkdtempSync(join(tmpdir(), 'seller-sales-')), 'sales.ledger.jsonl');
+
+/** Wait until `condition` holds, looking every few milliseconds. Throws after `timeoutMs`. */
+export async function until(condition: () => boolean, timeoutMs = 5000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error('timed out waiting for a condition');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
 
 const listen = async (server: Server): Promise<string> => {
   server.listen(0, '127.0.0.1');
@@ -61,7 +80,8 @@ export async function startApi() {
   const api = {
     requests,
     url: '',
-    answer: undefined as undefined | ((request: ApiRequest) => ApiAnswer),
+    /** How to answer a request. Returning undefined answers as by default. */
+    answer: undefined as undefined | ((request: ApiRequest) => ApiAnswer | undefined),
     close: () => shut(server),
   };
   const server = createServer(async (req, res) => {
@@ -105,9 +125,12 @@ export interface FacilitatorRequest {
  * `cdpKey`: it is Coinbase's: every call needs `Authorization: Bearer <JWT>`,
  * signed by that key and naming this call's method, host and path in its
  * `uri` claim. Without one it answers 401.
+ *
+ * `chain`: settle on this chain instead of a new one, so that two
+ * facilitators settle on the same chain.
  */
-export async function startFacilitator(options: { cdpKey?: { id: string; publicKey: KeyObject } } = {}) {
-  const chain = new FakeChain();
+export async function startFacilitator(options: { cdpKey?: { id: string; publicKey: KeyObject }; chain?: FakeChain } = {}) {
+  const chain = options.chain ?? new FakeChain();
   const facilitator = new FakeFacilitator(chain);
   const requests: FacilitatorRequest[] = [];
   const handle = {
@@ -121,8 +144,14 @@ export async function startFacilitator(options: { cdpKey?: { id: string; publicK
     claimTransaction: undefined as string | undefined,
     /** Set to answer /settle with a failure, settling nothing. */
     settleFails: false,
+    /** Set to settle on the chain and then answer /settle with a failure: money moved, and the seller is told it did not. */
+    settleThenFail: false,
     /** Set to hold /settle open for this long before answering. */
     settleDelayMs: 0,
+    /** Set to hold /verify open for this long before answering. */
+    verifyDelayMs: 0,
+    /** Called with each call's path and body as it arrives, before it is answered. */
+    onRequest: undefined as undefined | ((path: string, body: any) => void),
     authFailures: 0,
     count: (path: string) => requests.filter((r) => r.path === path).length,
     close: () => shut(server),
@@ -168,8 +197,10 @@ export async function startFacilitator(options: { cdpKey?: { id: string; publicK
       handle.authFailures += 1;
       return json(res, 401, { errorMessage: 'unauthorised' });
     }
+    handle.onRequest?.(path, body);
     if (req.method === 'GET' && path === '/supported') return json(res, 200, await facilitator.getSupported());
     if (req.method === 'POST' && path === '/verify') {
+      if (handle.verifyDelayMs) await new Promise((resolve) => setTimeout(resolve, handle.verifyDelayMs));
       if (handle.lenient) {
         facilitator.verifyCalls += 1;
         return json(res, 200, { isValid: true, payer: body.paymentPayload.payload.authorization.from });
@@ -182,6 +213,14 @@ export async function startFacilitator(options: { cdpKey?: { id: string; publicK
       const auth: Auth = body.paymentPayload.payload.authorization;
       if (handle.claimTransaction) return json(res, 200, { success: true, transaction: handle.claimTransaction, network: NETWORK.id, payer: auth.from });
       if (handle.settleFails) return json(res, 200, { success: false, errorReason: 'insufficient_funds', transaction: '', network: NETWORK.id, payer: auth.from });
+      if (handle.settleThenFail) {
+        try {
+          chain.execute(auth);
+        } catch {
+          // already used: it fails all the same
+        }
+        return json(res, 200, { success: false, errorReason: 'unexpected_settle_error', transaction: '', network: NETWORK.id, payer: auth.from });
+      }
       try {
         const transaction = chain.execute(auth);
         return json(res, 200, { success: true, transaction, network: NETWORK.id, payer: auth.from });
@@ -272,3 +311,55 @@ export function buyer(account: PrivateKeyAccount = privateKeyToAccount(generateP
   };
 }
 export type Buyer = ReturnType<typeof buyer>;
+
+/**
+ * The chain as read at its finalised block, over the fake chain. A
+ * settlement counts once it is at least `behind` seconds old in chain time:
+ * with `behind` at 0 the finalised block is the latest one. Set `fails` to
+ * have every read throw, as an endpoint that cannot be reached.
+ */
+export class FinalisedChain implements ChainReader {
+  readonly chain: FakeChain;
+  /** How far the finalised block trails the latest, in chain seconds. */
+  behind = 0;
+  fails = false;
+  reads = 0;
+  constructor(chain: FakeChain) {
+    this.chain = chain;
+  }
+  private get time() {
+    return this.chain.now - this.behind;
+  }
+  private settled(authorizer: string, nonce: string) {
+    const found = this.chain.settlements.get(`${authorizer.toLowerCase()}:${nonce.toLowerCase()}`);
+    return found && found.at <= this.time ? found : undefined;
+  }
+  private read() {
+    this.reads += 1;
+    if (this.fails) throw new Error('rpc: the endpoint cannot be reached');
+  }
+  async authorizationUsed(_token: string, authorizer: string, nonce: string) {
+    this.read();
+    return this.settled(authorizer, nonce) !== undefined;
+  }
+  async latestBlockTime() {
+    this.read();
+    return this.time;
+  }
+  async findAuthorizationUse(_token: string, authorizer: string, nonce: string, fromTime: number, toTime: number) {
+    this.read();
+    const found = this.settled(authorizer, nonce);
+    return found && found.at >= fromTime && found.at <= toTime ? (found.hash as `0x${string}`) : undefined;
+  }
+  async authorizationUseIn(_token: string, authorizer: string, nonce: string, transaction: string) {
+    this.read();
+    return this.settled(authorizer, nonce)?.hash === transaction.toLowerCase();
+  }
+  async transferIn(token: string, from: string, to: string, value: string, nonce: string, transaction: string) {
+    this.read();
+    const auth = this.chain.executed.get(transaction.toLowerCase());
+    if (!auth || this.settled(auth.from, auth.nonce)?.hash !== transaction.toLowerCase()) return undefined;
+    const found = await this.chain.transferIn(token, from, to, value, nonce, transaction);
+    return found ? { ...found, block: 2 } : undefined;
+  }
+}
