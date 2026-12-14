@@ -6,6 +6,15 @@ change behaviour.
 
 ## Unreleased
 
+- **The seller, paid on Base Sepolia.** The seller proxy, in front of the
+  sample API, was paid in test USDC by the official x402 client and by
+  Anchor's own buyer through the signer. Each sale was confirmed at the
+  finalised block and has a receipt (`docs/evidence/sales.json`). Both went
+  through x402.org's facilitator: PayAI's Base Sepolia sender did not
+  settle that day. The run found that the proxy's `anchor` extension in
+  the 402 answer lacked the `info` object x402 version 2 extensions carry,
+  and PayAI refused payments for it; it is fixed. `examples/official-client`
+  (`npm run pay:official`) pays one request with the official client.
 - **A quickstart for sellers, tested line by line.** The docs page "Sell
   an API" (`/docs/sell/`) takes an API with no price to a paid request on
   Base Sepolia through PayAI: start the sample API, `sell init`, `sell
