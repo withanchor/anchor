@@ -40,7 +40,7 @@ export function isInside(folder: string, target: string, paths: typeof nodePath.
 }
 
 /** The packages released, in the order each can be published: after everything it imports. */
-export const RELEASED = ['core', 'x402', 'signer', 'mcp', 'fetch', 'cli'] as const;
+export const RELEASED = ['core', 'x402', 'signer', 'mcp', 'fetch', 'seller', 'cli'] as const;
 
 /** Exports that stay in this repository. `@withanchor/x402/testing` is the fakes the tests use, and needs the x402 seller SDK and express, which are not dependencies. */
 const NOT_RELEASED: Record<string, string[]> = { x402: ['./testing'] };

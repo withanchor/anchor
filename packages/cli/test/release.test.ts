@@ -144,9 +144,9 @@ test('a path is inside a folder only when it is under it, on another drive inclu
 });
 const built = build(join(mkdtempSync(join(tmpdir(), 'release-')), 'release'), () => {});
 
-test('the build makes the six released packages, each a public package at the release version, pointing at JavaScript', () => {
-  assert.deepEqual(Object.keys(built), ['core', 'x402', 'signer', 'mcp', 'fetch', 'cli']);
-  assert.deepEqual([...RELEASED], ['core', 'x402', 'signer', 'mcp', 'fetch', 'cli'], 'each after everything it imports');
+test('the build makes the seven released packages, each a public package at the release version, pointing at JavaScript', () => {
+  assert.deepEqual(Object.keys(built), ['core', 'x402', 'signer', 'mcp', 'fetch', 'seller', 'cli']);
+  assert.deepEqual([...RELEASED], ['core', 'x402', 'signer', 'mcp', 'fetch', 'seller', 'cli'], 'each after everything it imports');
   for (const [name, dir] of Object.entries(built)) {
     const manifest = manifestOf(dir) as Manifest & Record<string, unknown>;
     assert.equal(manifest.name, `@withanchor/${name}`);

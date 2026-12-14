@@ -1,6 +1,6 @@
 {
   "name": "@withanchor/mcp",
-  "version": "0.1.0",
+  "version": "0.2.0-beta.0",
   "private": true,
   "type": "module",
   "description": "Anchor payment server for MCP clients (prototype): three tools, quote, pay and read, under a signed spending rule.",
@@ -10,9 +10,9 @@
   "files": ["src"],
   "exports": { ".": "./src/index.ts" },
   "dependencies": {
-    "@withanchor/core": "0.1.0",
-    "@withanchor/signer": "0.1.0",
-    "@withanchor/x402": "0.1.0",
+    "@withanchor/core": "0.2.0-beta.0",
+    "@withanchor/signer": "0.2.0-beta.0",
+    "@withanchor/x402": "0.2.0-beta.0",
     "viem": "^2.0.0"
   }
 }

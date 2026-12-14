@@ -34,6 +34,8 @@ import { toolDefinitions, type PaymentService } from '../src/index.ts';
 
 const REPO = join(import.meta.dirname, '..', '..', '..');
 const DOCS = readFileSync(join(REPO, 'docs', 'mcp-clients.md'), 'utf8');
+/** The version the docs show: this one, or, while this one is a beta, the latest release that is not, which plain `npx @withanchor/cli` installs. */
+const DOCS_VERSION = cliVersion().includes('-') ? /^## (\d+\.\d+\.\d+) /m.exec(readFileSync(join(REPO, 'CHANGELOG.md'), 'utf8'))?.[1] : cliVersion();
 const EXAMPLE = join(REPO, 'examples', 'mcp-client.ts');
 const CLI_MAIN = join(REPO, 'packages', 'cli', 'src', 'main.ts');
 
@@ -233,7 +235,7 @@ test('started from the command line in the docs, the same', async () => {
 
 test('started by the command line tool, as "mcp install" writes it, from another folder: the same, and its files land in the project', async () => {
   const shown = blocks('').map((block) => block.trim()).find((block) => block.includes(' mcp --env '));
-  assert.equal(shown, `npx -y @withanchor/cli@${cliVersion()} mcp --env /path/to/project/.env`, 'the docs show the published command, at this version');
+  assert.equal(shown, `npx -y @withanchor/cli@${DOCS_VERSION} mcp --env /path/to/project/.env`, 'the docs show the published command, at the release plain npx installs');
   // Before it is published, this repository's own copy of that command.
   const elsewhere = mkdtempSync(join(tmpdir(), 'generic-elsewhere-'));
   await listQuotePay({ command: process.execPath, args: [CLI_MAIN, 'mcp', '--env', envFile], cwd: elsewhere }, '/a-fourth-report');
