@@ -17,6 +17,7 @@
     "seller": "node --env-file=.env examples/live/seller.ts",
     "sample-api": "node examples/sample-api/main.ts",
     "pay": "node --env-file=.env examples/live/pay.ts",
+    "pay:official": "node --env-file=.env examples/official-client/main.ts",
     "chaos": "node --env-file=.env examples/live/chaos.ts",
     "bench": "node bench/run.ts",
     "bench:live": "node --env-file=.env bench/live.ts",
