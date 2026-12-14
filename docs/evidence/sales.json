@@ -1,0 +1,519 @@
+{
+  "about": "Sales taken by Anchor's seller proxy on a live network, one entry for each run. PLAN-4 task 4.6.8 (December plan step 2.7): the proxy in front of the owner's sample API (examples/sample-api), on Base Sepolia, a test network, in test USDC, paid first by the official x402 client and then by Anchor's own buyer through the separate signer. A sale counts only once the seller's confirmer has read it at a finalised block.",
+  "date": "2026-12-14",
+  "network": {
+    "name": "base-sepolia",
+    "id": "eip155:84532",
+    "realFunds": false,
+    "token": "USDC",
+    "tokenAddress": "0x036CbD53842c5426634e7929541eC2318f3dCF7e"
+  },
+  "result": "Done through x402.org's facilitator, which the owner chose for this run after PayAI's Base Sepolia sender failed to settle. Both payments were delivered, confirmed in the seller's ledger from a finalised read, and given a receipt. Not done through PayAI (its sender did not settle) or Coinbase (no CDP API key was set).",
+  "seller": {
+    "api": "examples/sample-api (npm run sample-api), http://127.0.0.1:4030, unchanged",
+    "proxy": "withanchor sell start --config <file>, http://127.0.0.1:4021, run from branch plan4/2.7-seller-live with the extension fix 268c259",
+    "configFile": "seller.json in the git-ignored .anchor/seller-live folder of the owner's clone; the sales ledger beside it",
+    "payTo": "0xA3b74f01364e8456e4a5128707AC76cc16F6393F",
+    "payToNote": "the owner's own wallet (MetaMask), chosen by the owner. The proxy holds no key",
+    "routes": [
+      {
+        "route": "GET /v1/fact",
+        "price": "0.01",
+        "priceUnits": "10000"
+      },
+      {
+        "route": "GET /health",
+        "free": true
+      }
+    ],
+    "delivery": "included (the default): the answer is sent only after the proxy's own read of the settle transaction, at the latest block, shows the exact transfer",
+    "flow": "authorization (the default): the API is called after /verify, its answer held back until settle and the read",
+    "refunds": {
+      "terms": "Refunded in full if the API fails after payment. Ask within 7 days.",
+      "contact": "https://github.com/withanchor/anchor/issues",
+      "windowDays": 7
+    },
+    "facilitators": [
+      {
+        "from": "2026-12-14T16:15:11Z",
+        "to": "2026-12-14T16:57Z",
+        "facilitator": {
+          "use": "payai"
+        }
+      },
+      {
+        "from": "2026-12-14T16:57Z",
+        "facilitator": {
+          "url": "https://x402.org/facilitator"
+        },
+        "note": "chosen by the owner in the session for this run; the proxy said at start that it is not one of the two facilitators Anchor tests against"
+      }
+    ]
+  },
+  "preflight": {
+    "at": "2026-12-14T16:00:00Z",
+    "payai": "GET /health answered {\"status\":\"ok\"}; GET /supported listed exact on eip155:84532 and 15 EVM signers. Of these, one had sent on Base Sepolia in 30 days, 0xc6699d2aadA6c36Dfea5C248DD70f9CB0235cB63, last at block 70526251 (2026-12-11T22:11:59Z), and nothing since. GET /free-credits for the payTo: available. PayAI's docs offer no status page",
+    "x402org": "GET https://x402.org/facilitator/supported listed exact on eip155:84532, one signer 0xd407e409E34E0b9afb99EcCeb609bDbcD5e7f1bf, which sent 176 transactions on Base Sepolia in the hour before",
+    "coinbase": "CDP_API_KEY_ID and CDP_API_KEY_SECRET not set in the run's environment, nor as user or machine environment variables (checked by name, never by value)",
+    "chain": "the finalised block trailed the latest by 1124 to 1325 seconds during the runs"
+  },
+  "runs": [
+    {
+      "run": "A1-payai-1",
+      "buyer": "the official x402 client (examples/official-client)",
+      "facilitator": "payai",
+      "status": "not done: refused at /verify. Nothing moved",
+      "at": "2026-12-14T16:15:47Z",
+      "payer": "0x9F94B7aED9c5AB560751083b1dD974a037d57d09",
+      "nonce": "0x8e9ad8ef8ce6f8c59788b22a9dfc6bc0c3c764d3eb50c77b2f96138328b81039",
+      "facilitatorSaid": "Extension validation failed: Extension 'anchor' missing required 'info' property",
+      "cause": "a seller bug: the proxy's `anchor` extension had no `info` object, as x402 version 2 shapes extensions, and the official client copies a 402's extensions into the payment. Fixed in 268c259",
+      "sale": "sale_0f60266c209b88910931866c4219d756",
+      "salesLedger": [
+        {
+          "seq": 2,
+          "at": "2026-12-14T16:15:48.855Z",
+          "from": null,
+          "to": "received",
+          "source": "proxy"
+        },
+        {
+          "seq": 3,
+          "at": "2026-12-14T16:15:49.428Z",
+          "from": "received",
+          "to": "refused",
+          "source": "facilitator",
+          "note": "Extension validation failed: Extension 'anchor' missing required 'info' property"
+        },
+        {
+          "seq": 4,
+          "at": "2026-12-14T16:35:23.791Z",
+          "from": "refused",
+          "to": "refused",
+          "source": "chain",
+          "kind": "expired_unused",
+          "finalised": true
+        }
+      ],
+      "chain": "authorizationState(payer, nonce) false at block 71715894 (16:17:27Z), after the authorisation's validBefore (16:16:47Z)"
+    },
+    {
+      "run": "A1-payai-2",
+      "buyer": "the official x402 client (examples/official-client)",
+      "facilitator": "payai",
+      "status": "not done: PayAI verified the payment and did not settle it. Nothing moved",
+      "at": "2026-12-14T16:35:33Z",
+      "payer": "0x9F94B7aED9c5AB560751083b1dD974a037d57d09",
+      "nonce": "0x092e421ec621fb0563592d0bd8fbb49b812a37ca565008ae1e640d709de10a45",
+      "facilitatorSaid": "batch_send_failed:stale_pending_nonce, the same as on 12 December",
+      "clientSaw": "402 {\"error\":\"batch_send_failed:stale_pending_nonce: the facilitator did not settle. Nothing was delivered\"}; the script reported `sent` (exit 3) and did not try again",
+      "sale": "sale_26093d4074e3a7cbbf5d3f1cb343f3a2",
+      "salesLedger": [
+        {
+          "seq": 5,
+          "at": "2026-12-14T16:35:33.210Z",
+          "from": null,
+          "to": "received",
+          "source": "proxy"
+        },
+        {
+          "seq": 6,
+          "at": "2026-12-14T16:35:33.782Z",
+          "from": "received",
+          "to": "verified",
+          "source": "facilitator"
+        },
+        {
+          "seq": 7,
+          "at": "2026-12-14T16:35:33.795Z",
+          "from": "verified",
+          "to": "settling",
+          "source": "proxy"
+        },
+        {
+          "seq": 8,
+          "at": "2026-12-14T16:35:36.003Z",
+          "from": "settling",
+          "to": "unknown",
+          "source": "proxy",
+          "note": "the facilitator answered batch_send_failed:stale_pending_nonce"
+        },
+        {
+          "seq": 9,
+          "at": "2026-12-14T16:54:23.806Z",
+          "from": "unknown",
+          "to": "failed",
+          "source": "chain",
+          "finalised": true,
+          "note": "its authorisation expired unused"
+        }
+      ],
+      "chain": "authorizationState(payer, nonce) false at block 71721637 (16:36:36Z), after validBefore (16:36:33Z). PayAI's sender 0xc6699d2a... still at nonce 193441, latest and pending"
+    },
+    {
+      "run": "A1",
+      "buyer": "the official x402 client: x402Client and x402HTTPClient from @x402/core 2.34.0 with registerExactEvmScheme from @x402/evm 2.34.0 (examples/official-client)",
+      "command": "node --env-file=<clone>/.env examples/official-client/main.ts 'http://127.0.0.1:4021/v1/fact?topic=usdc' --max 0.01",
+      "facilitator": "https://x402.org/facilitator",
+      "status": "done",
+      "payer": "0x9F94B7aED9c5AB560751083b1dD974a037d57d09",
+      "payerNote": "the Base Sepolia test wallet in .env (EVM_PRIVATE_KEY); no signer involved",
+      "request": "GET /v1/fact?topic=usdc",
+      "answer": "200 {\"topic\":\"usdc\",\"fact\":\"USDC has six decimal places, so 0.01 USDC is 10000 of its smallest unit.\"}",
+      "clientOutput": {
+        "result": "delivered",
+        "status": 200,
+        "settlement": {
+          "success": true,
+          "transaction": "0x31ead670b734addc068fea0815f011535b564d1ddefef23774a95acc5e00ff2e",
+          "network": "eip155:84532",
+          "payer": "0x9F94B7aED9c5AB560751083b1dD974a037d57d09"
+        },
+        "sentAt": "2026-12-14T16:58:17.799Z",
+        "answeredAt": "2026-12-14T16:58:20.182Z",
+        "exit": 0
+      },
+      "nonce": "0x8915d84cfe47cf3ff9b71c108177559641b979542d2bc6e6692a8b5fd5ba652a",
+      "transactionHash": "0x31ead670b734addc068fea0815f011535b564d1ddefef23774a95acc5e00ff2e",
+      "block": 71728160,
+      "blockTime": "2026-12-14T16:58:20Z",
+      "submittedBy": "0xd407e409E34E0b9afb99EcCeb609bDbcD5e7f1bf, x402.org's sender: the payer paid no network fee",
+      "receiptLogs": [
+        {
+          "logIndex": 2,
+          "event": "AuthorizationUsed",
+          "authorizer": "0x9F94B7aED9c5AB560751083b1dD974a037d57d09",
+          "nonce": "0x8915d84cfe47cf3ff9b71c108177559641b979542d2bc6e6692a8b5fd5ba652a"
+        },
+        {
+          "logIndex": 3,
+          "event": "Transfer",
+          "from": "0x9F94B7aED9c5AB560751083b1dD974a037d57d09",
+          "to": "0xA3b74f01364e8456e4a5128707AC76cc16F6393F",
+          "value": "10000"
+        }
+      ],
+      "finalisedRead": {
+        "at": "2026-12-14T17:20:01.275Z",
+        "result": "the seller's confirmer read the transaction at the finalised block and wrote `confirmed`, settled 10000, log 3, block 71728160"
+      },
+      "sale": "sale_9bb3ed7a7636830221ca490970bcc52a",
+      "salesLedger": [
+        {
+          "seq": 10,
+          "at": "2026-12-14T16:58:18.199Z",
+          "from": null,
+          "to": "received",
+          "source": "proxy",
+          "authorised": "10000",
+          "facilitator": "other"
+        },
+        {
+          "seq": 11,
+          "at": "2026-12-14T16:58:18.557Z",
+          "from": "received",
+          "to": "verified",
+          "source": "facilitator"
+        },
+        {
+          "seq": 12,
+          "at": "2026-12-14T16:58:18.595Z",
+          "from": "verified",
+          "to": "settling",
+          "source": "proxy"
+        },
+        {
+          "seq": 13,
+          "at": "2026-12-14T16:58:19.083Z",
+          "from": "settling",
+          "to": "claimed",
+          "source": "facilitator",
+          "transaction": "0x31ead670b734addc068fea0815f011535b564d1ddefef23774a95acc5e00ff2e"
+        },
+        {
+          "seq": 14,
+          "at": "2026-12-14T16:58:20.172Z",
+          "from": "claimed",
+          "to": "claimed",
+          "source": "chain",
+          "kind": "seen",
+          "block": 71728160,
+          "finalised": false
+        },
+        {
+          "seq": 15,
+          "at": "2026-12-14T16:58:20.175Z",
+          "from": "claimed",
+          "to": "claimed",
+          "source": "proxy",
+          "kind": "delivered",
+          "status": 200,
+          "delivery": {
+            "bytes": 98,
+            "sha256": "c8a51f6d96279087af2c9dc4557bf389dab7f93de7f8d3af0c25a4cbeba3cb03",
+            "complete": true
+          }
+        },
+        {
+          "seq": 16,
+          "at": "2026-12-14T17:20:01.275Z",
+          "from": "claimed",
+          "to": "confirmed",
+          "source": "chain",
+          "transaction": "0x31ead670b734addc068fea0815f011535b564d1ddefef23774a95acc5e00ff2e",
+          "logIndex": 3,
+          "block": 71728160,
+          "finalised": true,
+          "settled": "10000"
+        }
+      ],
+      "receipt": [
+        "seller      paid at 0xA3b74f01364e8456e4a5128707AC76cc16F6393F",
+        "buyer       0x9F94B7aED9c5AB560751083b1dD974a037d57d09",
+        "bought      GET /v1/fact",
+        "amount      0.01 USDC on base-sepolia (eip155:84532)",
+        "time        2026-12-14T16:58:18.199Z; confirmed 2026-12-14T17:20:01.275Z",
+        "transaction 0x31ead670b734addc068fea0815f011535b564d1ddefef23774a95acc5e00ff2e, block 71728160, at the finalised block",
+        "delivered   yes, 98 bytes, HTTP 200, sha256 c8a51f6d96279087af2c9dc4557bf389dab7f93de7f8d3af0c25a4cbeba3cb03",
+        "refunded    no",
+        "refunds     Refunded in full if the API fails after payment. Ask within 7 days. Ask within 7 days: https://github.com/withanchor/anchor/issues",
+        "sale        sale_9bb3ed7a7636830221ca490970bcc52a"
+      ]
+    },
+    {
+      "run": "A2",
+      "buyer": "Anchor's own buyer, `withanchor fetch`, holding no key, signing through the owner's separate signer",
+      "command": "withanchor fetch 'http://127.0.0.1:4021/v1/fact?topic=base' --max 0.01 --intent seller-live-x402org --env <clone>/.env.server",
+      "facilitator": "https://x402.org/facilitator",
+      "status": "done",
+      "signer": {
+        "checked": "2026-12-14T17:34Z",
+        "port": 4025,
+        "info": {
+          "address": "0x465732187592a200227A02e75d2220d98d496657",
+          "networks": [
+            "eip155:84532"
+          ],
+          "realFunds": false,
+          "ruleKey": "9f82d1993440c5fd57325914204d8870c6132651a4c9e7c2d8caf341066bf1e7"
+        },
+        "ruleKeyMatches": "the SHA-256 of the rule's public key (.anchor/public-key.pem, DER) is the same fingerprint",
+        "startedBy": "the owner, at their own terminal"
+      },
+      "rule": {
+        "id": "pol_seller_live",
+        "version": 1,
+        "asset": "USDC",
+        "maxPerPayment": "10000",
+        "maxTotal": "20000",
+        "allowedDestinations": [
+          "0xA3b74f01364e8456e4a5128707AC76cc16F6393F"
+        ],
+        "notBefore": "2026-12-14T17:33:12.655Z",
+        "expiresAt": "2026-12-15T05:33:12.655Z",
+        "signedBy": "the owner, at their own terminal (policy create)"
+      },
+      "payer": "0x465732187592a200227A02e75d2220d98d496657",
+      "request": "GET /v1/fact?topic=base",
+      "answer": "{\"topic\":\"base\",\"fact\":\"Base is an Ethereum layer-2 network; Base Sepolia is its test network.\"}",
+      "buyerSaid": [
+        "fetch: paid 0.01 USDC to 0xA3b74f01364e8456e4a5128707AC76cc16F6393F",
+        "payment ff26c343-a401-4c92-98f1-8e1de501b19e (completed), transaction 0x2769282365dc1e2a574ff01ab67bbe4f55ae9dde3da9d5d9db3bd95ca42e0e0f",
+        "Paid, and confirmed on the chain. Asking again with the same intent id returns this payment and pays nothing.",
+        "exit 0"
+      ],
+      "buyerLedger": [
+        {
+          "at": "2026-12-14T17:34:25.296Z",
+          "from": null,
+          "to": "created",
+          "source": "reported",
+          "amount": "10000",
+          "intentId": "seller-live-x402org"
+        },
+        {
+          "at": "2026-12-14T17:34:25.302Z",
+          "from": "created",
+          "to": "authorized",
+          "source": "reported"
+        },
+        {
+          "at": "2026-12-14T17:34:25.306Z",
+          "from": "authorized",
+          "to": "submitting",
+          "source": "reported"
+        },
+        {
+          "at": "2026-12-14T17:34:27.857Z",
+          "from": "submitting",
+          "to": "submitting",
+          "source": "reported",
+          "kind": "delivery",
+          "delivery": {
+            "bytes": 96,
+            "sha256": "90d50aeda9f77bad7c2ce8594b51f9c2a86aa4b63c06d7a01923083513c0fad5",
+            "complete": true
+          }
+        },
+        {
+          "at": "2026-12-14T17:34:27.860Z",
+          "from": "submitting",
+          "to": "submitted",
+          "source": "reported"
+        },
+        {
+          "at": "2026-12-14T17:34:28.114Z",
+          "from": "submitted",
+          "to": "completed",
+          "source": "verified"
+        },
+        {
+          "at": "2026-12-14T17:34:28.518Z",
+          "from": "completed",
+          "to": "completed",
+          "source": "verified",
+          "kind": "reference",
+          "providerRef": "0x2769282365dc1e2a574ff01ab67bbe4f55ae9dde3da9d5d9db3bd95ca42e0e0f"
+        }
+      ],
+      "buyerLedgerNote": "the buyer reads the chain at the latest block on a test network; the seller confirms at the finalised block. The times are this machine's clock, about a second behind the chain's",
+      "transactionHash": "0x2769282365dc1e2a574ff01ab67bbe4f55ae9dde3da9d5d9db3bd95ca42e0e0f",
+      "block": 71739002,
+      "blockTime": "2026-12-14T17:34:29Z",
+      "submittedBy": "0xd407e409E34E0b9afb99EcCeb609bDbcD5e7f1bf, x402.org's sender: the wallet paid no network fee",
+      "receiptLogs": [
+        {
+          "logIndex": 6,
+          "event": "AuthorizationUsed",
+          "authorizer": "0x465732187592a200227A02e75d2220d98d496657",
+          "nonce": "0x5f5f3f026007a596c6ea6e756655ccc38f62f55c9468281d860b5f57da2bdae0"
+        },
+        {
+          "logIndex": 7,
+          "event": "Transfer",
+          "from": "0x465732187592a200227A02e75d2220d98d496657",
+          "to": "0xA3b74f01364e8456e4a5128707AC76cc16F6393F",
+          "value": "10000"
+        }
+      ],
+      "finalisedRead": {
+        "at": "2026-12-14T17:59:01.572Z",
+        "result": "the seller's confirmer read the transaction at the finalised block and wrote `confirmed`, settled 10000, log 7, block 71739002"
+      },
+      "sale": "sale_e2e78b4cb333ff77249f8d8ea1ffa689",
+      "salesLedger": [
+        {
+          "seq": 17,
+          "at": "2026-12-14T17:34:26.120Z",
+          "from": null,
+          "to": "received",
+          "source": "proxy",
+          "authorised": "10000",
+          "facilitator": "other"
+        },
+        {
+          "seq": 18,
+          "at": "2026-12-14T17:34:26.930Z",
+          "from": "received",
+          "to": "verified",
+          "source": "facilitator"
+        },
+        {
+          "seq": 19,
+          "at": "2026-12-14T17:34:26.964Z",
+          "from": "verified",
+          "to": "settling",
+          "source": "proxy"
+        },
+        {
+          "seq": 20,
+          "at": "2026-12-14T17:34:27.408Z",
+          "from": "settling",
+          "to": "claimed",
+          "source": "facilitator",
+          "transaction": "0x2769282365dc1e2a574ff01ab67bbe4f55ae9dde3da9d5d9db3bd95ca42e0e0f"
+        },
+        {
+          "seq": 21,
+          "at": "2026-12-14T17:34:27.840Z",
+          "from": "claimed",
+          "to": "claimed",
+          "source": "chain",
+          "kind": "seen",
+          "transaction": "0x2769282365dc1e2a574ff01ab67bbe4f55ae9dde3da9d5d9db3bd95ca42e0e0f",
+          "block": 71739002,
+          "finalised": false
+        },
+        {
+          "seq": 22,
+          "at": "2026-12-14T17:34:27.843Z",
+          "from": "claimed",
+          "to": "claimed",
+          "source": "proxy",
+          "kind": "delivered",
+          "status": 200,
+          "delivery": {
+            "bytes": 96,
+            "sha256": "90d50aeda9f77bad7c2ce8594b51f9c2a86aa4b63c06d7a01923083513c0fad5",
+            "complete": true
+          }
+        },
+        {
+          "seq": 23,
+          "at": "2026-12-14T17:59:01.572Z",
+          "from": "claimed",
+          "to": "confirmed",
+          "source": "chain",
+          "transaction": "0x2769282365dc1e2a574ff01ab67bbe4f55ae9dde3da9d5d9db3bd95ca42e0e0f",
+          "logIndex": 7,
+          "block": 71739002,
+          "finalised": true,
+          "settled": "10000"
+        }
+      ],
+      "receipt": [
+        "seller      paid at 0xA3b74f01364e8456e4a5128707AC76cc16F6393F",
+        "buyer       0x465732187592a200227A02e75d2220d98d496657",
+        "bought      GET /v1/fact",
+        "amount      0.01 USDC on base-sepolia (eip155:84532)",
+        "time        2026-12-14T17:34:26.120Z; confirmed 2026-12-14T17:59:01.572Z",
+        "transaction 0x2769282365dc1e2a574ff01ab67bbe4f55ae9dde3da9d5d9db3bd95ca42e0e0f, block 71739002, at the finalised block",
+        "delivered   yes, 96 bytes, HTTP 200, sha256 90d50aeda9f77bad7c2ce8594b51f9c2a86aa4b63c06d7a01923083513c0fad5",
+        "refunded    no",
+        "refunds     Refunded in full if the API fails after payment. Ask within 7 days. Ask within 7 days: https://github.com/withanchor/anchor/issues",
+        "sale        sale_e2e78b4cb333ff77249f8d8ea1ffa689"
+      ],
+      "sameContent": "the seller's `delivered` line and the buyer's delivery line name the same 96 bytes and SHA-256 (90d50aed...): what the proxy sent is what Anchor's buyer recorded receiving"
+    },
+    {
+      "run": "B1, B2",
+      "buyer": "the official client, then Anchor's buyer",
+      "facilitator": "coinbase",
+      "status": "not done: no CDP API key was set where the proxy runs. Recorded as not done, as the task allows when there is no key"
+    }
+  ],
+  "earnings": {
+    "command": "withanchor sell earnings --config <file>, at 2026-12-14T17:59Z",
+    "output": [
+      "by day",
+      "  2026-12-14  2 sales  0.02 USDC",
+      "by route",
+      "  GET /v1/fact  2 sales  0.02 USDC",
+      "total         2 sales  0.02 USDC",
+      "not counted",
+      "  none"
+    ]
+  },
+  "ledgerCheck": {
+    "command": "withanchor ledger check <sales ledger>",
+    "output": [
+      "lines           23",
+      "network         eip155:84532",
+      "paid to         0xA3b74f01364e8456e4a5128707AC76cc16F6393F",
+      "sales           4: 1 refused, 1 failed, 2 confirmed",
+      "not final       none",
+      "clean"
+    ]
+  },
+  "receiptNote": "The receipts say \"Ask within 7 days\" twice: the terms written in this run's configuration already ended with that sentence, and the receipt adds the window from `windowDays`. The configuration's wording, not the code"
+}

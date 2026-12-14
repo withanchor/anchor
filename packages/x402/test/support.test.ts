@@ -40,8 +40,8 @@ test('a network marked proven has its evidence file, and the file is for that ne
 
 test('every evidence file belongs to a network marked proven, so no evidence is left unused', () => {
   if (!existsSync(EVIDENCE)) return;
-  // agents.json is about agent tools and transfers.json about `send`: neither is a network's file.
-  for (const file of readdirSync(EVIDENCE).filter((f) => f.endsWith('.json') && f !== 'agents.json' && f !== 'transfers.json')) {
+  // agents.json is about agent tools, transfers.json about `send` and sales.json about the seller: none is a network's file.
+  for (const file of readdirSync(EVIDENCE).filter((f) => f.endsWith('.json') && f !== 'agents.json' && f !== 'transfers.json' && f !== 'sales.json')) {
     const name = file.slice(0, -'.json'.length);
     assert.ok(Object.hasOwn(NETWORKS, name), `docs/evidence/${file} names no listed network`);
     assert.equal(NETWORKS[name]!.support, 'proven', `docs/evidence/${file} exists, but ${name} is not marked proven`);
