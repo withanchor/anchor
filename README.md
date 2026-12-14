@@ -94,7 +94,10 @@ tool.
 
 ## Status
 
-Version 0.1.0. Early software, not audited.
+Version 0.1.0. Early software, not audited. Selling an API is in beta, as
+0.2.0-beta.0: `npx @withanchor/cli@beta sell init`
+([Sell an API](https://withanchor.dev/docs/sell/)). It has been run on Base
+Sepolia, not yet with real funds.
 
 - **Protocol:** x402. **Network:** Base, proven with a real payment. Others are
   configured and off by default.

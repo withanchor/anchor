@@ -4,7 +4,9 @@ description: "Version 0.1.0: what has been run, on which networks, and with how 
 ---
 
 **Status: version 0.1.0.** The six packages are on npm and the code is
-public. It is early software and has not been audited.
+public. It is early software and has not been audited. Selling an API is in
+beta, as 0.2.0-beta.0 (`npx @withanchor/cli@beta`, see
+[Sell an API](/docs/sell/)): run on Base Sepolia, not yet with real funds.
 The tests run offline: the x402 adapter is tested against the official x402
 seller SDK with a fake facilitator and a fake chain. Every live experiment
 under [Live runs](/docs/live-runs/) has been run by hand through x402.org on Base Sepolia

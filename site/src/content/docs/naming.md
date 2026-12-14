@@ -14,6 +14,12 @@ The six packages are published on npm at 0.1.0, together, in this order:
 `@withanchor/core`, `x402`, `signer`, `mcp`, `fetch` and `cli`. The command
 needs `@withanchor/cli` and everything it imports.
 
+Selling is in beta. Version 0.2.0-beta.0 adds a seventh package,
+`@withanchor/seller`, and is published under npm's `beta` tag, all seven
+together, in this order: `core`, `x402`, `signer`, `mcp`, `fetch`,
+`seller` and `cli`. `npx @withanchor/cli@beta <command>` runs it;
+`npx @withanchor/cli` still installs 0.1.0, which has no `sell`.
+
 In this repository every package stays marked `private`, so nothing can be
 published from `packages/` by accident, and the packages there are
 TypeScript source, which Node does not run from inside `node_modules`. A

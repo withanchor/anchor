@@ -391,8 +391,9 @@ test('the guide to moving earnings gives only Anchor\'s own commands, and moves 
   assert.ok(commands.length >= 5);
   const allowed = ['sell earnings', 'sell init', 'policy create', 'signer', 'send'];
   for (const command of commands) {
-    assert.ok(command.startsWith('npx @withanchor/cli '), `not an Anchor command: ${command}`);
-    const rest = command.slice('npx @withanchor/cli '.length);
+    // Selling is in beta, and so is send: the guide runs the beta's command line, which has both.
+    assert.ok(command.startsWith('npx @withanchor/cli@beta '), `not an Anchor command from the beta: ${command}`);
+    const rest = command.slice('npx @withanchor/cli@beta '.length);
     assert.ok(allowed.some((name) => rest === name || rest.startsWith(`${name} `)), `not a command the guide may give: ${command}`);
     if (rest.startsWith('send ')) assert.match(rest, /--intent \S+/, 'a transfer is named, so that running it again sends nothing twice');
   }

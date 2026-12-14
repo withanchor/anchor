@@ -11,6 +11,9 @@ constants in `packages/core/src/caps.ts`, not settings.
 Only the latest release gets fixes. A fix is released as a new patch
 version; older versions are not patched.
 
+The seller is in beta, as 0.2.0-beta.0 under npm's `beta` tag. A problem
+in it is reported the same way, and its fix is released as the next beta.
+
 ## How to report
 
 **Use GitHub's private "Report a vulnerability" form** on the repository

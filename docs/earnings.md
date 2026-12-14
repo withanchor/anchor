@@ -9,10 +9,15 @@ address, and how you do it depends on whose wallet it is.
 Every command here is run by you, at your own terminal. An agent never
 moves earnings, never starts the signer and never signs a rule.
 
+Selling is in beta, and so is `send`: neither is in 0.1.0, which plain
+`npx @withanchor/cli` installs. Every command here is the beta's,
+`npx @withanchor/cli@beta`. Selling has been run on Base Sepolia, a test
+network, and not yet for real funds.
+
 ## 1. Know what is yours to move
 
 ```bash
-npx @withanchor/cli sell earnings
+npx @withanchor/cli@beta sell earnings
 ```
 
 Only `total` is money the chain has confirmed, at its finalised block, and
@@ -38,14 +43,14 @@ has already sold keeps its address. To be paid somewhere else, make a new
 seller with the new address, and keep the old one for its records:
 
 ```bash
-npx @withanchor/cli sell init --seller safe
+npx @withanchor/cli@beta sell init --seller safe
 ```
 
 `sell earnings --seller default` still reads what the old one sold.
 
 ## 3. If the receiving wallet is the signer's
 
-If you made the receiving wallet with `npx @withanchor/cli signer init`, its
+If you made the receiving wallet with `npx @withanchor/cli@beta signer init`, its
 key is sealed in the signer's keystore, and Anchor never takes it out. The
 way out is `send`, through the signer, under a rule you sign.
 
@@ -53,19 +58,19 @@ way out is `send`, through the signer, under a rule you sign.
    smallest unit (USDC has six decimal places, so `5000000` is 5 USDC):
 
    ```bash
-   npx @withanchor/cli policy create --asset USDC --max-per-payment 5000000 --max-total 5000000 --destination 0xYourSaferAddress --expires-in 1h
+   npx @withanchor/cli@beta policy create --asset USDC --max-per-payment 5000000 --max-total 5000000 --destination 0xYourSaferAddress --expires-in 1h
    ```
 
 2. Start the signer in a terminal of its own:
 
    ```bash
-   npx @withanchor/cli signer
+   npx @withanchor/cli@beta signer
    ```
 
 3. Send, with a name for the transfer:
 
    ```bash
-   npx @withanchor/cli send 0xYourSaferAddress 5 --intent move-earnings-1
+   npx @withanchor/cli@beta send 0xYourSaferAddress 5 --intent move-earnings-1
    ```
 
    If it ends with exit 3, the money moved or may have: run the same
