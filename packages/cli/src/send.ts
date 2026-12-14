@@ -24,8 +24,9 @@
  * before anything is signed; and what this run wrote is put on record
  * before it ends. There a transfer must also have a name, `--intent`.
  *
- * The facilitator is one setting, ANCHOR_FACILITATOR_URL. Left out, it is
- * PayAI. There is no second one to fall back on: a transfer that the
+ * The facilitator is one setting, ANCHOR_FACILITATOR_URL. Left out, the
+ * network decides it: x402.org's on Base Sepolia, PayAI's where funds are
+ * real. There is no second one to fall back on: a transfer that the
  * facilitator fails is recorded as it stands, and nobody else is asked.
  *
  * It is a command for a person and for a program. No tool of the payment
@@ -77,7 +78,8 @@ import {
 import {
   BlockNotReadable,
   chainReaderFor,
-  DEFAULT_FACILITATOR_URL,
+  defaultFacilitatorFor,
+  FACILITATOR_URLS,
   facilitatorUrlProblem,
   fetchOnNewConnection,
   isTransferResource,
@@ -129,7 +131,9 @@ const USAGE = `usage: withanchor send <address> <amount> [--label <text>] [--int
              With neither: ./.env if it is the payment server's settings, then your default profile, "test"
 
 The transfer is handed to one facilitator: the one ${FACILITATOR_SETTING} names in
-the settings, or PayAI (${DEFAULT_FACILITATOR_URL}). No other is tried.
+the settings, or else the network's: x402.org's (${FACILITATOR_URLS.x402org}) on
+Base Sepolia, PayAI's (${FACILITATOR_URLS.payai}) where funds are real.
+No other is tried.
 
 Exit 0: sent, and confirmed on the chain. 1: not sent, and no money moved.
 3: the money moved or may have, and the chain has not confirmed it; do not
@@ -271,7 +275,7 @@ export async function runSend(args: string[], io: SendIo): Promise<number> {
     }
   }
   // The value is never printed: an address someone pasted may hold a credential.
-  const facilitatorUrl = found.settings[FACILITATOR_SETTING] || DEFAULT_FACILITATOR_URL;
+  const facilitatorUrl = found.settings[FACILITATOR_SETTING] || FACILITATOR_URLS[defaultFacilitatorFor(network)];
   const unusable = facilitatorUrlProblem(facilitatorUrl);
   if (unusable !== undefined) {
     io.err(`send: ${FACILITATOR_SETTING} cannot be used: ${unusable}`);
