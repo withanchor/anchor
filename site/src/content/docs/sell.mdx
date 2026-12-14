@@ -30,38 +30,42 @@ Wherever this page shows `0xYourAddress`, put that address. The commands
 refuse `0xYourAddress` itself.
 </Aside>
 
+## The API
+
+Any HTTP API you run will do. To follow this page as written, use this
+small one, which stands in for yours: plain HTTP, no payments, nothing to
+install. Save it in an empty folder as `fact-api.mjs`:
+
+```js title="fact-api.mjs"
+import { createServer } from 'node:http';
+
+const facts = {
+  usdc: 'USDC has six decimal places, so 0.01 USDC is 10000 of its smallest unit.',
+  base: 'Base is an Ethereum layer-2 network; Base Sepolia is its test network.',
+  x402: 'x402 uses the HTTP status 402, "Payment Required", to ask for a payment before an answer.',
+};
+const port = Number(process.env.PORT ?? 4030);
+
+const server = createServer((req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  const send = (status, body) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+  if (req.method === 'GET' && url.pathname === '/health') return send(200, { ok: true });
+  if (req.method === 'GET' && url.pathname === '/v1/fact') {
+    const topic = (url.searchParams.get('topic') ?? '').toLowerCase();
+    if (facts[topic]) return send(200, { topic, fact: facts[topic] });
+    return send(404, { error: 'unknown topic', topics: Object.keys(facts) });
+  }
+  send(404, { error: 'not found' });
+});
+server.listen(port, '127.0.0.1', () => console.log(`Fact API on http://127.0.0.1:${server.address().port}`));
+```
+
+## Sell it
+
 <Steps>
 
-1. **Start the API.** Any HTTP API you run will do. To follow this page as
-   written, use this small one, which stands in for yours: plain HTTP, no
-   payments, nothing to install. Save it in an empty folder as
-   `fact-api.mjs`:
-
-   ```js title="fact-api.mjs"
-   import { createServer } from 'node:http';
-
-   const facts = {
-     usdc: 'USDC has six decimal places, so 0.01 USDC is 10000 of its smallest unit.',
-     base: 'Base is an Ethereum layer-2 network; Base Sepolia is its test network.',
-     x402: 'x402 uses the HTTP status 402, "Payment Required", to ask for a payment before an answer.',
-   };
-   const port = Number(process.env.PORT ?? 4030);
-
-   const server = createServer((req, res) => {
-     const url = new URL(req.url, 'http://localhost');
-     const send = (status, body) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
-     if (req.method === 'GET' && url.pathname === '/health') return send(200, { ok: true });
-     if (req.method === 'GET' && url.pathname === '/v1/fact') {
-       const topic = (url.searchParams.get('topic') ?? '').toLowerCase();
-       if (facts[topic]) return send(200, { topic, fact: facts[topic] });
-       return send(404, { error: 'unknown topic', topics: Object.keys(facts) });
-     }
-     send(404, { error: 'not found' });
-   });
-   server.listen(port, '127.0.0.1', () => console.log(`Fact API on http://127.0.0.1:${server.address().port}`));
-   ```
-
-   Start it in that folder, and leave it running:
+1. **Start the API**, in the folder where you saved `fact-api.mjs`, and
+   leave it running:
 
    ```bash
    node fact-api.mjs
@@ -202,13 +206,10 @@ limits:
 ## How this page is tested
 
 [`packages/cli/test/seller-quickstart.test.ts`](https://github.com/withanchor/anchor/blob/main/packages/cli/test/seller-quickstart.test.ts)
-reads the command lines of this page and the answers to `sell init`, and
-runs them in order in a clean temporary folder, through to one sale
-confirmed in the seller's ledger and its receipt. In that test the
-passphrases are typed by the test, `fact-api.mjs` is written from this
-page and, like the proxy, listens on a free port, x402.org's facilitator is a fake one on localhost, and the
-chain is a fake chain. `0xYourAddress` is a made-up address, `sale_YourSaleId` is the
-id the proxy printed, and `npx @withanchor/cli@beta` is this repository's
-command line, run in the test's own process. The test also shows
-that each command refuses those two words when they are left in. No person
-has run these lines on Base Sepolia yet.
+runs this page's command lines and `sell init` answers in order, in a clean
+folder, through to one confirmed sale and its receipt. There, the test
+types the passphrases, saves `fact-api.mjs` from this page, runs this
+repository's command line in its own process, and fakes x402.org's
+facilitator and the chain. `0xYourAddress` is a made-up address and
+`sale_YourSaleId` the id the proxy printed; each command refuses them left
+in. No person has run these lines on Base Sepolia yet.
