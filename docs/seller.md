@@ -127,7 +127,9 @@ authentication page before building the Coinbase switch.
   `@withanchor/core`, `@withanchor/x402`, `@x402/core`, `@x402/evm` and
   `viem`. The commands (`withanchor sell init`, `sell start`, later
   `earnings`, `receipt`, `refund`, `publish`, `check`) live in
-  `@withanchor/cli` and call it. It stays `private` until its release task.
+  `@withanchor/cli` and call it. Released as a beta in 0.2.0-beta.0, under
+  npm's `beta` tag: `npx @withanchor/cli@beta sell init`. Selling has been
+  run on Base Sepolia, not yet with real funds.
 
 ### What the proxy forwards, and what it does not
 
