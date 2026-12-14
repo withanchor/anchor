@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { Ledger, type PaymentRequest } from '@withanchor/core';
+import { Ledger, SaleLedger, type PaymentRequest, type SaleRequest } from '@withanchor/core';
 import { runLedger } from '../src/ledger.ts';
 
 const NET = { id: 'test:one', realFunds: false };
@@ -112,4 +112,61 @@ test('ledger check: as a real process, and the file is left byte for byte', () =
   const clean = spawnSync(process.execPath, [main, 'ledger', 'check', ledgerFile()], { encoding: 'utf8' });
   assert.equal(clean.status, 0, clean.stderr);
   assert.match(clean.stdout, /^clean$/m);
+});
+
+
+const SALES_BINDING = { network: { id: 'eip155:84532', realFunds: false }, payTo: '0x1111111111111111111111111111111111111111' };
+let nonces = 0;
+const saleRequest = (): SaleRequest => {
+  nonces += 1;
+  return {
+    key: `eip155:84532|0x036cbd53842c5426634e7929541ec2318f3dcf7e|0x2222222222222222222222222222222222222222|0x${nonces.toString(16).padStart(64, '0')}`,
+    route: 'GET /v1/search',
+    fingerprint: `sha256:${'ab'.repeat(32)}`,
+    payer: '0x2222222222222222222222222222222222222222',
+    payTo: SALES_BINDING.payTo,
+    asset: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
+    authorised: '10000',
+    validBefore: 1_797_674_461,
+    facilitator: 'payai',
+    delivery: 'included',
+    flow: 'authorization',
+  };
+};
+
+test('ledger check: a seller\'s sales ledger is checked by its own rules, and says so', () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'ledger-check-')), 'sales.ledger.jsonl');
+  const sales = new SaleLedger(path, SALES_BINDING);
+  const refused = sales.receive(saleRequest());
+  sales.move(refused.id, 'refused', 'facilitator');
+  sales.close();
+  const before = readFileSync(path);
+
+  const clean = run(['check', path]);
+  assert.equal(clean.code, 0, clean.err);
+  assert.match(clean.out, /^sales ledger /);
+  assert.match(clean.out, /network\s+eip155:84532/);
+  assert.match(clean.out, /paid to\s+0x1111111111111111111111111111111111111111/);
+  assert.match(clean.out, /sales\s+1: 1 refused/);
+  assert.match(clean.out, /clean$/);
+
+  // A sale the proxy has asked to settle and the chain has not decided: sound, and not final.
+  const again = new SaleLedger(path, SALES_BINDING);
+  const open = again.receive(saleRequest());
+  again.move(open.id, 'verified', 'facilitator');
+  again.move(open.id, 'settling', 'proxy');
+  again.close();
+  const notFinal = run(['check', path]);
+  assert.equal(notFinal.code, 3);
+  assert.match(notFinal.out, new RegExp(`sale ${open.id}: settling since`));
+  assert.match(notFinal.err, /NOT FINAL: 1 sale is not final/);
+
+  assert.equal(run(['check', path, '--network', 'eip155:8453']).code, 1, 'bound to another network');
+
+  // A line the sales ledger would never write: delivered before any settlement (S1).
+  appendFileSync(path, JSON.stringify({ seq: 99, at: '2026-12-14T00:00:00.000Z', saleId: open.id, from: 'settling', to: 'settling', source: 'proxy', kind: 'delivered', delivery: { bytes: 1, sha256: 'ab'.repeat(32), complete: true } }) + '\n');
+  const damaged = run(['check', path]);
+  assert.equal(damaged.code, 1);
+  assert.match(damaged.err, /line \d+: sale sale_[0-9a-f]+: nothing is delivered for a sale that is settling/);
+  assert.ok(readFileSync(path).subarray(0, before.length).equals(before), 'read only');
 });

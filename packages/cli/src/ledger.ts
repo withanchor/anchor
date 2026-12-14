@@ -11,13 +11,18 @@
  * payments are waiting for recovery. The checking is `checkLedger` in
  * `@withanchor/core`; this file is the command around it.
  *
+ * A seller's sales ledger is checked too, by its own rules
+ * (`checkSaleLedger`): the file says which kind it is in its first line,
+ * and the command reads that and checks it as what it is.
+ *
  * It only reads. The file is not opened for writing, nothing is repaired and
  * nothing is moved, so it is safe to run on a ledger whose writer is running.
  * A writer caught part-way through a line shows up as an unfinished last
  * line: run it again.
  */
 import { isAbsolute, resolve } from 'node:path';
-import { checkLedger, type LedgerCheck } from '@withanchor/core';
+import { readFileSync } from 'node:fs';
+import { checkLedger, checkSaleLedger, type LedgerCheck, type SaleLedgerCheck } from '@withanchor/core';
 import { ConfigError, loadConfig } from '@withanchor/mcp';
 import type { Io } from './policy.ts';
 import { findSettings, SettingsNotFound, SettingsRefused } from './settings.ts';
@@ -38,11 +43,17 @@ with --profile, ./.env if it is the server's settings, then your default
 profile, "test". With --network, the ledger must be bound to that network
 (for Base Sepolia: eip155:84532).
 
+A seller's sales ledger (sales.ledger.jsonl, beside the seller's
+configuration) is named as a file, and checked by its own rules: the file
+says which kind of ledger it is.
+
 Exit code: 0  clean: every line reads, every event is legal, the last line is
-              finished, and no payment is waiting for recovery
+              finished, and no payment is waiting for recovery (for a sales
+              ledger: every sale is final)
            1  something is wrong with the file; each finding is listed
            2  bad input
-           3  the file is sound, and payments in it need recovery`;
+           3  the file is sound, and payments in it need recovery (for a
+              sales ledger: sales in it are not final yet)`;
 
 /** Bad input from whoever ran the command. */
 class Usage extends Error {}
@@ -114,13 +125,61 @@ function report(check: LedgerCheck, io: Io): number {
   return 0;
 }
 
+/** Whether the file at `path` says it is a seller's sales ledger. Only reads; a file that cannot be read is left to the check to report. */
+function isSalesLedger(path: string): boolean {
+  let text: string;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch {
+    return false;
+  }
+  for (const line of text.split('\n')) {
+    if (!line.includes('"ledger"')) continue;
+    try {
+      const kind = (JSON.parse(line) as { ledger?: { kind?: unknown } }).ledger?.kind;
+      return kind === 'sales';
+    } catch {
+      continue;
+    }
+  }
+  return false;
+}
+
+function reportSales(check: SaleLedgerCheck, io: Io): number {
+  const states = Object.entries(check.states).map(([state, n]) => `${n} ${state}`);
+  const row = (label: string, value: string) => io.out(`  ${label.padEnd(15)} ${value}`);
+  io.out(`sales ledger ${check.path}`);
+  row('lines', String(check.lines));
+  row('network', check.network ?? 'none recorded');
+  row('paid to', check.payTo ?? 'none recorded');
+  row('sales', check.sales === 0 ? '0' : `${check.sales}${states.length ? `: ${states.join(', ')}` : ''}`);
+  if (check.linesNotJudged > 0) row('not judged', `${count(check.linesNotJudged, 'line', 'lines')} about a sale that already has a finding`);
+  row('not final', check.open.length === 0 ? 'none' : String(check.open.length));
+  for (const open of check.open) io.out(`  sale ${open.saleId}: ${open.state} since ${open.at || 'a time the line does not give'} (line ${open.line})`);
+
+  if (check.findings.length > 0) {
+    for (const finding of check.findings) io.err(`  ${finding.line === undefined ? '' : `line ${finding.line}: `}${finding.message}`);
+    io.err(`NOT CLEAN: ${count(check.findings.length, 'finding', 'findings')}`);
+    return 1;
+  }
+  if (check.open.length > 0) {
+    io.err(`NOT FINAL: ${count(check.open.length, 'sale is', 'sales are')} not final yet. The seller's proxy decides them from the chain when it runs; the file itself is sound`);
+    return 3;
+  }
+  io.out('clean');
+  return 0;
+}
+
 /** Run `ledger check ...`. Returns the exit code; what each one means is in the usage text. */
 export function runLedger(args: string[], io: LedgerIo): number {
   try {
     const [command, ...rest] = args;
     if (command !== 'check') throw new Usage(command ? `unknown command ${command}` : 'missing command');
     const parsed = parse(rest);
-    if (parsed.file !== undefined) return report(checkLedger(parsed.file, { network: parsed.network }), io);
+    if (parsed.file !== undefined) {
+      if (isSalesLedger(parsed.file)) return reportSales(checkSaleLedger(parsed.file, parsed.network === undefined ? {} : { network: parsed.network }), io);
+      return report(checkLedger(parsed.file, { network: parsed.network }), io);
+    }
     const settled = ledgerOf(parsed, io);
     return report(checkLedger(settled.file, { network: parsed.network ?? settled.network }), io);
   } catch (error) {
