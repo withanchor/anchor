@@ -1,0 +1,713 @@
+# The seller: design
+
+PLAN-4 task 4.6.1. Approved by the owner on 14 December 2026, with all
+eleven questions in section 9 answered as recommended. Nothing here is
+built yet; steps 4.6.2 and 4.6.3 build it.
+
+Anchor, the open-source payments engine, has so far been the buyer's side:
+a signed spending rule, a ledger written before anything moves, one
+provider call, and recovery that never pays twice. This document designs
+the other side: a developer puts a price on an API they already run, or on
+one they are allowed to wrap, and is paid over x402 version 2, with the
+same care about what is written down and what is believed.
+
+It covers, in order: the proxy's shape, the configuration file, the
+seller's ledger, invariants S1 to S5, when the seller delivers, how each
+attack in the facilitator study is stopped, every change to
+`packages/core`, and the questions for the owner.
+
+Read with it: `DECISIONS-4.md` (lines 1 to 4 and 7 decide much of this),
+`docs/plan4/evidence.md` items 3 and 4 (the attack study and the official
+packages), and `packages/core/src/state.ts`.
+
+---
+
+## 1. What was read, and when
+
+Read on 14 December 2026.
+
+| Source | What it settled |
+|---|---|
+| https://docs.x402.org/llms.txt, `getting-started/quickstart-for-sellers.md`, `core-concepts/facilitator.md`, `core-concepts/http-402.md`, `advanced-concepts/lifecycle-hooks.md`, `extensions/payment-identifier.md` | The server pieces (`x402ResourceServer`, `x402HTTPResourceServer`, `HTTPFacilitatorClient`, `ExactEvmScheme`), the hooks and which of them can stop a payment, the route shape, the payment identifier. None of the pages shows a last-updated date. |
+| https://docs.cdp.coinbase.com/x402/quickstart-for-sellers.md | Coinbase's facilitator is reached with a CDP API key held in `CDP_API_KEY_ID` and `CDP_API_KEY_SECRET`; the key "does not decide where funds land". |
+| npm registry | `@x402/core`, `@x402/express` and `@x402/hono` are at 2.34.0 (registry entry modified 12 December 2026). The repository has 2.33.0 installed. `@coinbase/cdp-sdk` is at 1.64.1 (9 December 2026). `@coinbase/x402` is at 2.1.0 and was last changed in December 2025. |
+| The installed `@x402/core` 2.33.0 and `@x402/evm` 2.33.0, read in `node_modules` | What the docs leave out: see the next table. |
+
+What the installed code says that the docs pages do not:
+
+- `x402HTTPResourceServer` takes any request through a small `HTTPAdapter`
+  interface (`getHeader`, `getMethod`, `getPath`, `getUrl`,
+  `getAcceptHeader`, `getUserAgent`). Its `processHTTPRequest` answers
+  `no-payment-required`, `payment-error` (with the 402 to send) or
+  `payment-verified`; `processSettlement` settles afterwards. Neither needs
+  Express, Hono or any other framework. **So the proxy can be a plain
+  `node:http` server that uses the official protocol code as it is.**
+- The `exact` scheme on EVM supports two orders of work for EIP-3009
+  payments: `authorization` (the default: verify, run the handler with its
+  answer held back, settle, then send) and `upfront` (settle first, then run
+  the handler). The route chooses with `extra.paymentFlow`.
+- `HTTPFacilitatorClient` takes a `url`, a `timeoutMs` (default 90 seconds)
+  and a `createAuthHeaders` function. That function is how the Coinbase
+  credential reaches the facilitator without being written anywhere else.
+- Hook errors are not all treated alike. A throw in `onBeforeVerify` or
+  `onBeforeSettle` stops the payment ("fails closed"); a throw in
+  `onAfterVerify` or `onAfterSettle` is logged and ignored. **So the proxy
+  never writes its ledger from a hook whose errors are ignored.** Every
+  ledger line is written in the proxy's own code, between the package's
+  calls.
+- The payment-identifier extension is declared and validated by the
+  package, and nothing is deduplicated: that is the seller's to build
+  (step 4.7).
+
+Not read: the docs pages on batch settlement, offer and receipt, network
+support, and the Bazaar; the papers named at the end of evidence item 3.
+The CDP page shows the key going through Coinbase's own wrapper
+(`createX402Server` from `@coinbase/cdp-sdk/x402`) and does not show the
+facilitator URL or the header format; step 4.6.2 reads CDP's
+authentication page before building the Coinbase switch.
+
+---
+
+## 2. The shape
+
+```
+ buyer (any x402 client)
+        |
+        |  HTTPS, terminated by the seller's own front server or host
+        v
+ +----------------------------- withanchor sell start -----------------+
+ |  route match ── free route ─────────────────────────────┐          |
+ |      │                                                   │          |
+ |   priced route                                           │          |
+ |      │  no payment      ─> 402 from the official package │          |
+ |      │  payment header  ─> Anchor's own checks (§6)      │          |
+ |      │                     reserve, write `received`     │          |
+ |      │                  ─> facilitator /verify           │          |
+ |      │                     write `verified`              │          |
+ |      │                  ─> call the API ─────────────────┼──> API   |
+ |      │                     (answer held back)            │   behind |
+ |      │                     write `settling`              │          |
+ |      │                  ─> facilitator /settle (once)    │          |
+ |      │                     write `claimed` or `unknown`  │          |
+ |      │                  ─> read the transaction (§5)     │          |
+ |      │                     write `delivered`, then send  │          |
+ |                                                                     |
+ |  confirmer: finalised reads ─> `confirmed`, `failed`, `unconfirmed` |
+ |  sales ledger (append-only, one writer)                             |
+ +---------------------------------------------------------------------+
+```
+
+- **A separate process in front of any HTTP API, in any language.** It
+  forwards a paid request to the API's base URL and returns the answer.
+  The API needs no change and knows nothing about x402. This is
+  `DECISIONS-4.md` line 1: a proxy first, a library second.
+- **The protocol is the official packages'.** `@x402/core`'s
+  `x402ResourceServer`, `x402HTTPResourceServer` and `HTTPFacilitatorClient`,
+  and `@x402/evm`'s `ExactEvmScheme`, used through a `node:http` adapter of
+  about forty lines. They build the 402 answer, decode the payment, call
+  `/verify` and `/settle`, and write the `PAYMENT-RESPONSE` header. Anchor
+  adds only the record, its own checks, the order of work, and the chain
+  reads. No Express: the evidence found that Express's route patterns let
+  `:param` paths past payment (x402 issue #4038), and the proxy's own
+  matcher is simpler to prove.
+- **Pinned versions.** `@x402/core` and `@x402/evm` are pinned exactly in
+  the seller package, not with `^`, because the order of work and the hook
+  rules above are behaviour the invariants rest on. An upgrade is a change
+  with its own tests. (2.33.0 is installed today; 2.34.0 is current.)
+- **No key.** The proxy holds the receiving address only. It refuses to
+  start with `EVM_PRIVATE_KEY` or `EVM_PRIVATE_KEY_MAINNET` in its
+  environment, as the payment server does. It never settles a payment
+  itself, so it pays no gas and needs no wallet. Refunds (step 4.7.3) go
+  through the signer, by a person.
+- **No TLS of its own.** It listens on a local port and expects the
+  seller's existing HTTPS front (a host's load balancer, nginx, Caddy) in
+  front of it. Wrapping a partner's API on Base Sepolia fits this: the
+  partner's API stays where it is, and the proxy runs beside it.
+- **New package**: `packages/seller`, `@withanchor/seller`, depending on
+  `@withanchor/core`, `@withanchor/x402`, `@x402/core`, `@x402/evm` and
+  `viem`. The commands (`withanchor sell init`, `sell start`, later
+  `earnings`, `receipt`, `refund`, `publish`, `check`) live in
+  `@withanchor/cli` and call it. It stays `private` until its release task.
+
+### What the proxy forwards, and what it does not
+
+- Only routes listed in the configuration reach the API. Any other path
+  is answered 404 by the proxy (question 4). A partner's admin or internal
+  routes are never exposed by accident.
+- The payment headers (`PAYMENT-SIGNATURE`, and `X-PAYMENT` from version
+  1) are removed before forwarding. The API is sent `Anchor-Sale: <sale id>`
+  so its own logs can be joined to the seller's ledger.
+- A credential the API itself needs (a partner's API key) is added by the
+  proxy from an environment variable the configuration names. Its value is
+  never in the configuration file, the ledger or a log.
+- Request bodies are limited in size (default 1 MB) and the API in time
+  (default 15 seconds). An answer held back while settling is limited to 5
+  MB by default; a larger one is not settled and the buyer pays nothing.
+- What the API returns is passed back as bytes. The proxy does not read
+  it, and it is never written to the ledger: only its size and SHA-256.
+- Nothing that carries a signed authorisation is ever logged (x402 issue
+  #3110: a logged payload lets anyone who reads the log race the nonce).
+
+---
+
+## 3. The configuration file
+
+One JSON file. JSON because the rule files already are, and because core
+has no dependencies to parse anything else. `sell init` writes it by asking
+plain questions; a person may edit it.
+
+**Where it lives.** By `DECISIONS-4.md` line 7, settings live in the
+per-user folder. A seller gets its own folder beside `payments/`:
+
+```
+<per-user folder>/
+  payments/          the buyer side, unchanged
+  funds/             real-funds ledgers, unchanged; a real-funds sales
+                     ledger goes here too, at a fixed name
+  selling/
+    default/         the default seller
+      seller.json    this file
+      sales.ledger.jsonl
+      sales.ledger.jsonl.lock
+    <another name>/
+```
+
+`--seller <name>` picks another; `--config <file>` names a file directly,
+for a seller who keeps the file with the API's own deployment. A file
+named directly still keeps its test-network ledger beside it, and a
+real-funds ledger always goes to `funds/` (the rule the buyer side follows).
+
+**An example**, for an API on Base Sepolia:
+
+```json
+{
+  "version": 1,
+  "upstream": {
+    "url": "http://127.0.0.1:8080",
+    "headersFromEnv": { "Authorization": "UPSTREAM_AUTHORIZATION" },
+    "timeoutSeconds": 15,
+    "maxRequestBytes": 1000000,
+    "maxResponseBytes": 5000000
+  },
+  "listen": { "host": "127.0.0.1", "port": 4021 },
+  "network": "base-sepolia",
+  "token": "USDC",
+  "payTo": "0x1111111111111111111111111111111111111111",
+  "facilitator": { "use": "payai" },
+  "delivery": "included",
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/v1/posts/search",
+      "price": "0.01",
+      "description": "Search recent public posts by keyword",
+      "mimeType": "application/json",
+      "inputSchema": "schemas/search-in.json",
+      "outputSchema": "schemas/search-out.json"
+    },
+    { "method": "GET", "path": "/v1/reports/*", "price": "0.05", "description": "One daily report" },
+    { "method": "GET", "path": "/health", "free": true }
+  ],
+  "refunds": {
+    "terms": "Refunded in full if the API fails after payment. Ask within 7 days.",
+    "contact": "mailto:payments@example.com",
+    "windowDays": 7
+  },
+  "listing": {
+    "name": "Example data API",
+    "description": "Public posts, searchable, paid per call.",
+    "domain": "api.example.com",
+    "type": 1,
+    "category": "data",
+    "tags": ["search", "social"]
+  }
+}
+```
+
+**Each field.**
+
+| Field | What it is | Rules |
+|---|---|---|
+| `upstream.url` | The API behind the proxy | http or https. Paths are joined to it exactly as matched. |
+| `upstream.headersFromEnv` | Headers the API needs, each naming the environment variable that holds its value | The value is read at start and never written anywhere. A missing variable stops the start, naming the variable and not a value. |
+| `upstream` limits | Time and size limits | The defaults above. The time limit must leave room in the payment's validity (§5). |
+| `listen` | Where the proxy listens | `127.0.0.1` by default. |
+| `network`, `token` | Anchor's network name and the token's label, from `packages/x402/src/networks.ts` | Only networks listed there. Base Sepolia by default. A network with real funds also needs `"realFunds": true` written in the file, and only a `proven` network is accepted. |
+| `payTo` | The receiving address | An address only, checked for form and checksum. `sell init` takes one the person gives, or tells them how to make a wallet with the signer; it never makes or stores a key. |
+| `facilitator.use` | `payai` or `coinbase` | The two named choices. `payai` is the default (`DECISIONS-4.md` line 2). |
+| `facilitator.url` | Only for a facilitator other than the two | Allowed, marked in the start output as not one of the two Anchor tests against. |
+| `delivery` | When the answer is sent: `facilitator`, `included` or `finalised` | §5. `included` by default. |
+| `routes[].method`, `.path` | What is priced | Exact paths, and `*` for one whole trailing segment or more. No patterns beyond that. Two routes that could match one request are refused at start. |
+| `routes[].price` | The price in the token's units, as decimal text | Converted once to an integer string in the smallest unit (`unitsFromDecimal`). Never a float. Zero is refused: a free route says `"free": true`. |
+| `routes[].flow` | `authorization` (default) or `upfront` | §5. |
+| `routes[].description`, `mimeType`, `inputSchema`, `outputSchema` | What the 402 answer describes, and what step 4.8 lists | Plain text. Never treated as an instruction by Anchor (PLAN-4 rule 8). |
+| `refunds` | The seller's refund terms | Required: `sell init` asks and there is no default text. They appear in every 402 answer (in the route's description, and in an `anchor` extension an Anchor buyer reads) and in every receipt. Anchor records refunds and never decides disputes (`DECISIONS-4.md` line 4). |
+| `listing` | Name, description, domain, type, category and tags, for step 4.8 | Unused until 4.8. The type and category lists are fixed there; an excluded category is refused from the first version of this file (PLAN-4 rule 10). |
+
+**The facilitator setting.**
+
+```json
+"facilitator": { "use": "payai" }
+"facilitator": { "use": "coinbase" }
+```
+
+- `payai`: `https://facilitator.payai.network`, no account for the first
+  1,000 credits per receiving address (evidence, top section). `sell start`
+  asks PayAI's `GET /free-credits?payTo=` and prints `available`, `low` or
+  `exhausted`, so a seller learns before payments start failing with 403.
+- `coinbase`: `https://api.cdp.coinbase.com/platform/v2/x402`. **The
+  credential is never in this file.** It comes from the environment,
+  `CDP_API_KEY_ID` and `CDP_API_KEY_SECRET`, the names Coinbase's own
+  quickstart uses. The proxy turns them into the facilitator's
+  authorisation header on each call through `HTTPFacilitatorClient`'s
+  `createAuthHeaders`, and holds them nowhere else. With `coinbase` chosen
+  and either variable missing, `sell start` refuses and names the missing
+  variable. A configuration file with any field named like a credential
+  (`key`, `secret`, `token` other than the token label, `password`) is
+  refused at start. No credential appears in a log, an error or the ledger;
+  2.2's tests check this with a made-up credential.
+- **One facilitator at a time, never an automatic second.** When the
+  facilitator is down, a priced route answers 503 "payment unavailable",
+  nothing reaches the API, and no money moves. A person switches by editing
+  one line (`DECISIONS-4.md` line 2). A sale that a facilitator was asked to
+  settle is never handed to another facilitator (S3).
+
+---
+
+## 4. The seller's ledger
+
+### What it is
+
+- **Its own file**, one per seller and network: `sales.ledger.jsonl`. It is
+  never a buyer's ledger, and neither kind of ledger opens the other: the
+  binding line names the kind, the network and the receiving address
+  (`{"ledger":{"kind":"sales","network":"eip155:84532","payTo":"0x…"}}`).
+- **The same file rules as the buyer's ledger**, from the same code: one
+  JSON object per line, every append flushed before it returns, an
+  unfinished last line moved aside to `.torn` by the writer, any other bad
+  line refusing the open, one writer by a lock file, a lock never taken over
+  where funds are real. Nothing is written twice, edited or removed.
+- **Written before acting.** Each step in §2 writes its line before the
+  call it guards.
+- **What is never in it**: the request body, the answer, the buyer's IP
+  address, any header, any credential, any person's name or postal address
+  (block G keeps that rule for orders). The buyer's wallet address is in
+  it: it is on the chain already.
+
+### One sale per authorisation
+
+A sale is one signed authorisation offered for one priced request. Its key
+is `network | token | payer | nonce`: an EIP-3009 nonce can be used once
+per payer on the token contract, so the key names one possible transfer for
+ever. The sale's id is derived from the key (`sale_` and the first 32 hex
+digits of its SHA-256), so the same authorisation always lands on the same
+sale, across restarts. This is I6 on the seller's side.
+
+### States (about the money)
+
+The plan's starting point was `offered → paid → delivered`. Two changes,
+and why:
+
+- **No `offered` line.** An unpaid request costs the seller nothing and
+  is answered by the official package; writing a line for every 402 would
+  let anyone fill the seller's disk for free. A sale starts when a payment
+  arrives.
+- **Delivery is a fact, not a state**, as on the buyer's side
+  (`Payment.delivered`). The money and the goods are tracked apart: a sale
+  can be confirmed and not delivered, or delivered and later found
+  unconfirmed. Mixing them in one chain of states would hide exactly the
+  cases that matter.
+
+| State | Meaning | Written by | Final |
+|---|---|---|---|
+| `received` | A payment passed the proxy's own checks (§6) and is reserved. Written before `/verify`. | proxy | |
+| `refused` | The facilitator's `/verify` said invalid. Settle was never asked. | facilitator | yes |
+| `verified` | `/verify` said valid. Written before the API is called. | facilitator | |
+| `cancelled` | Settle was never asked: the API failed or timed out, the answer was too large, or the proxy stopped before settling. | proxy | yes |
+| `settling` | The proxy is about to ask `/settle`. Written before the call. | proxy | |
+| `claimed` | `/settle` answered success, with a transaction hash. A claim (S4). | facilitator | |
+| `unknown` | `/settle` timed out, threw, or answered failure. Nobody can say yet whether money moved. | proxy | |
+| `confirmed` | A finalised read shows the transfer. The only state counted in earnings. | chain | yes |
+| `failed` | A finalised read shows no transfer can ever happen: the authorisation expired unused. Settle had not been claimed. | chain | yes |
+| `unconfirmed` | The facilitator claimed a settlement and a finalised read shows none: no such transaction, a failed one, or one without this exact transfer. The plan's `settlement_unconfirmed`. | chain | yes |
+
+```
+received ──> refused
+    │
+    v
+verified ──> cancelled
+    │
+    v
+settling ──> claimed ──> confirmed
+    │   │       └──────> unconfirmed
+    │   └──> unknown ──> confirmed
+    │               └──> failed
+    └──────────────────> confirmed | failed     (on restart, by the chain)
+```
+
+Listed transitions, as `SALE_TRANSITIONS`:
+
+```
+received:  verified, refused
+verified:  settling, cancelled
+settling:  claimed, unknown, confirmed, failed
+claimed:   confirmed, unconfirmed
+unknown:   confirmed, failed
+refused, cancelled, confirmed, failed, unconfirmed: none
+```
+
+`confirmed`, `failed` and `unconfirmed` are entered only from a `chain`
+line read at a finalised block. `claimed` is entered only from a
+`facilitator` line.
+
+### Sources
+
+The buyer's ledger has two (`reported`, `verified`). A seller needs three,
+because PLAN-4 rule 7 makes the facilitator's word a claim that is not the
+chain's:
+
+- `proxy`: what the proxy did or saw itself;
+- `facilitator`: what the facilitator answered;
+- `chain`: what a read of the chain showed, with the block number and
+  whether it was the finalised block.
+
+### Facts (do not move the state)
+
+| Fact | When | Source |
+|---|---|---|
+| `seen` | The proxy read the transaction's receipt at the latest block and it shows the exact transfer (§5). Not a confirmation. | chain (latest) |
+| `delivered` | The answer is about to be sent. Written before the first byte, with status, size and SHA-256 (`DeliveryRecord`, reused from core). | proxy |
+| `delivery_failed` | The answer could not be sent, or money moved and there was no answer to send (the API failed after an `upfront` settle, or a restart found a confirmed sale with no `delivered`). Listed for redelivery or refund. | proxy |
+| `redelivered` | Step 4.7: the same content sent again for the same sale, with its SHA-256, which must match the `delivered` one. | proxy |
+| `refund_sent`, `refunded` | Step 4.7.3: a person sent a refund through the signer (with its transaction), then a finalised read confirmed it. | proxy, then chain |
+| `late_payment` | A `refused` or `cancelled` sale whose authorisation was used on the chain anyway (a facilitator settled what it was not asked to). Money arrived and nothing was delivered: listed for refund. | chain |
+| `expired_unused` | The closing check of a `refused` or `cancelled` sale: after its expiry the authorisation is unused at a finalised block. | chain |
+
+### Amounts: authorised, settled, refunded
+
+Block G and the orders template (4.12) need a ledger that says three
+amounts apart. Every sale carries them, all integer strings in the token's
+smallest unit:
+
+- `authorised`: the value in the signed authorisation, on the `received`
+  line. For `exact` it equals the route's price.
+- `settled`: the value of the `Transfer` log found by the finalised read,
+  on the `confirmed` line. For `exact` it must equal `authorised`, or the
+  sale is `unconfirmed`. A later scheme that settles less than it
+  authorises (x402's `upto`) fits without a format change.
+- `refunded`: the sum of `refunded` facts. PLAN-4 allows one full refund
+  per payment for now; the fact carries its own amount so that a partial
+  refund, a later decision, needs no new format.
+
+The ledger refuses a line that would make `settled` exceed `authorised`, or
+`refunded` exceed `settled`.
+
+### What a line looks like
+
+```json
+{"seq":2,"at":"2026-12-19T10:00:01.120Z","saleId":"sale_3f…","from":null,"to":"received","source":"proxy","request":{"key":"eip155:84532|0x036c…|0xbuyer…|0x9a…","route":"GET /v1/posts/search","fingerprint":"sha256:…","payer":"0xbuyer…","payTo":"0x1111…","asset":"0x036C…","authorised":"10000","validBefore":1797674461,"facilitator":"payai","delivery":"included","flow":"authorization"}}
+{"seq":3,"at":"…","saleId":"sale_3f…","from":"received","to":"verified","source":"facilitator"}
+{"seq":4,"at":"…","saleId":"sale_3f…","from":"verified","to":"settling","source":"proxy"}
+{"seq":5,"at":"…","saleId":"sale_3f…","from":"settling","to":"claimed","source":"facilitator","transaction":"0xabc…"}
+{"seq":6,"at":"…","saleId":"sale_3f…","from":"claimed","to":"claimed","source":"chain","kind":"seen","transaction":"0xabc…","block":12345678,"finalised":false}
+{"seq":7,"at":"…","saleId":"sale_3f…","from":"claimed","to":"claimed","source":"proxy","kind":"delivered","delivery":{"bytes":2048,"sha256":"…","complete":true},"status":200}
+{"seq":8,"at":"…","saleId":"sale_3f…","from":"claimed","to":"confirmed","source":"chain","transaction":"0xabc…","logIndex":4,"block":12345678,"finalised":true,"settled":"10000"}
+```
+
+The request fingerprint (method, path, query and the SHA-256 of the body)
+is recorded now so step 4.7 can refuse a different request under the same
+payment identifier. When the buyer sends a payment identifier, it is
+recorded on the `received` line; nothing is deduplicated by it until 4.7.
+
+### After a crash
+
+The proxy never sends anything twice. On start it reads the ledger:
+
+| Found | What the proxy does |
+|---|---|
+| `received` or `verified` | Writes `cancelled`. Settle was never asked, so the proxy moved nothing. The closing check later records `expired_unused` or `late_payment`. |
+| `settling`, `claimed` or `unknown` | Hands the sale to the confirmer, which reads the chain. Settle is never asked again. |
+| `confirmed` with no `delivered` | Writes `delivery_failed`: money arrived and the buyer got nothing. Listed by `sell earnings` and for step 4.7. |
+
+The confirmer finds a sale's transfer the way the buyer's recovery does:
+by the transaction the facilitator named when there is one (one receipt),
+and otherwise by searching for `AuthorizationUsed(payer, nonce)` between
+the sale's `received` time and its expiry. It decides only at a finalised
+block. Until then, or while the chain cannot be read, the sale stays where
+it is.
+
+---
+
+## 5. When the seller delivers
+
+### The trade
+
+Delivering on the facilitator's word is fast and trusts the facilitator.
+Delivering only after a finalised read is safe and slow: on Base the
+finalised block trails by 13 to 20 minutes (handover 1.7), far longer than
+any buyer's HTTP request waits. There is a middle point: the proxy reads
+the transaction's receipt itself at the latest block. That costs one
+request to the chain, well under a second on Base, and catches a
+facilitator that says "settled" when nothing moved, which is the attack
+the study validated end to end.
+
+### Three settings, one default
+
+| `delivery` | The answer is sent when | Trusts | Available |
+|---|---|---|---|
+| `facilitator` | `/settle` answers success | the facilitator | 4.6.2 |
+| **`included`** (default) | `/settle` answers success **and** the proxy's own read of that transaction's receipt, at the latest block, shows it succeeded, with `AuthorizationUsed(payer, nonce)` and `Transfer(payer, payTo, exact amount)` from the configured token contract, and the transaction is not already counted for another sale | that the block is not reorganised away | 4.6.2 |
+| `finalised` | a finalised read shows the transfer. The buyer's request is answered 202 with the sale id, and the answer is collected later under the payment identifier | nothing | 4.7, because it needs the kept answers redelivery builds |
+
+**Recommended default: `included`.** It closes the false-"settled" case at
+the moment of delivery for the cost of one read. A facilitator that
+claims a settlement with no transfer gets no delivery, which is what step
+2.3's test asks. The remaining risk, a block reorganised out of Base after
+the read, is small and is caught by the finalised read.
+
+If the receipt cannot be read within its time limit (10 seconds by
+default), the answer is not sent. The buyer gets 402 with
+`settlement_unconfirmed`, and the sale waits for the confirmer. Money may
+have moved, so this is the one place a buyer can pay and get nothing
+before step 4.7; the confirmer then writes `delivery_failed`, and the sale
+is listed for refund.
+
+### When the chain later disagrees
+
+A sale that was delivered and whose finalised read shows no transfer ends
+`unconfirmed`. Then:
+
+1. It is never counted in earnings. `sell earnings` lists it apart, with the
+   facilitator that claimed it and the transaction it named.
+2. Nothing is taken back: the answer was sent. Under `included` this needs
+   a reorganisation after a successful receipt read; under `facilitator` it
+   needs only a facilitator that lies or errs.
+3. **The proxy stops taking payments** (priced routes answer 503 "payment
+   unavailable", free routes keep working) and prints why, naming the sale.
+   A person looks, and starts it again. A facilitator that has claimed one
+   settlement that did not happen is not trusted with the next one by a
+   machine. The proxy does not switch facilitator by itself
+   (`DECISIONS-4.md` line 2).
+
+A sale that was not delivered and ends `unconfirmed` stops the proxy the
+same way: it shows the facilitator's claims cannot be taken as they are.
+
+### The order of work: the API before settle, or after
+
+This is a separate question from delivery, and each route chooses.
+
+- **`authorization`** (default, and the official packages' default): verify,
+  call the API with its answer held back, settle, read, send. The buyer is
+  never charged for an API that failed: a 4xx or 5xx, a timeout or an
+  answer too large means settle is never asked and the sale is `cancelled`.
+  The cost: the API does work for a verified payment that may then fail to
+  settle (an empty wallet, a facilitator down). The reservation (§6) bounds
+  this to one call per authorisation.
+- **`upfront`**: verify, settle, read, then call the API and send. For a
+  route whose call cannot be undone: an order, a booking, anything with an
+  effect outside the answer (Server-SR2 in the study). The API is never
+  called for a payment that did not settle. The cost: if the API then
+  fails, money moved and nothing was delivered: `delivery_failed`, refunded
+  under the seller's terms. The orders template (4.12) uses this.
+
+What the API returns on a failed call is passed back with its status and
+body, uncharged, as the official middleware does (question 9).
+
+### Time
+
+An authorisation is valid only until its `validBefore`. Anchor's buyer signs
+for 60 seconds at most, counted from when it recorded its intent. Before
+anything is written, the proxy refuses a payment whose remaining validity is
+less than the time it may need: the API's limit (15 s), settle's limit (20
+s), the receipt read (10 s) and a margin (5 s), so 50 seconds by default.
+The 402 answer states `maxTimeoutSeconds: 60`. A seller who raises the API's
+limit raises the minimum with it, and `sell start` refuses a configuration
+that no buyer signing for 60 seconds could pay.
+
+---
+
+## 6. The attacks in the facilitator study, and what stops each
+
+The proxy runs its own checks before any facilitator sees the payment,
+because 14 of 15 facilitators in the study accepted something they should
+not have (evidence item 3). In this order, each refusing with a 402 and
+writing nothing:
+
+1. The payment is x402 version 2, scheme `exact`, on the configured network.
+2. The asset is the configured token's contract.
+3. `payTo` and the authorisation's `to` are both the configured address.
+4. The authorisation's `value` equals the route's price exactly, for the
+   route this request matched, not another.
+5. `validAfter` has passed, and the remaining validity covers §5's minimum.
+6. The signature is 65 bytes and recovers to the authorisation's `from` over
+   the token's EIP-712 domain, checked locally with `viem`. Contract-wallet
+   signatures (ERC-1271) and ERC-6492 wrapped signatures are refused
+   (question 6).
+7. The authorisation is not held: not in flight in this process, and its key
+   is not in the ledger. Then it is reserved in memory and written as
+   `received`.
+
+| Attack (evidence item 3) | What stops it |
+|---|---|
+| **Forged** payment: a signature that is not the payer's | Check 6, before the facilitator. Then `/verify`. Then the receipt read: no `AuthorizationUsed` from the token contract, no delivery (S1). |
+| **Underpriced**, or paid for a cheaper route | Check 4, against the matched route's own price. The finalised read checks the `Transfer` amount again: `settled` must equal `authorised`. |
+| **Expired**, or the time-window attack (passes verify, expires before settle) | Check 5, with the full time budget, not a few seconds. An authorisation that expires anyway cannot execute on the chain after `validBefore`: the confirmer records `failed` at a finalised block once chain time passes it. |
+| **Misdirected**: paid to another address | Check 3. The receipt read and the finalised read require `Transfer` to the configured address. |
+| **Replayed**: a proof that already settled, or one proof sent in many requests at once | Check 7. The key is the authorisation itself, so a replay across restarts is refused by the ledger, and parallel copies by the in-memory reservation, taken before the first `/verify`. A settled nonce cannot execute again on the token contract. The transaction a facilitator names must not already be counted for another sale. |
+| **False "settled"**: a facilitator says settled and nothing moved | Under `included`, the receipt read before delivery: no delivery. In every mode, S4: only a finalised read confirms, and the sale ends `unconfirmed`, is never counted, and stops the proxy. |
+| **Same nonce, different authorisation**: the buyer signs a second authorisation with the same nonce to another address and gets it executed first | `AuthorizationUsed(payer, nonce)` alone would look paid. The proxy requires the `Transfer(payer, payTo, amount)` log in the same transaction as the `AuthorizationUsed` log. (Not in the study's list; found while writing this.) |
+| **A facilitator that answers "verified" to all of these** | Checks 1 to 7 run before it is asked, and the receipt read and the finalised read after. Nothing the facilitator says is enough to deliver under the default (S1). |
+| **Release after verify** in the official seller SDKs | The proxy never sends the answer before settle and the receipt read. Under `authorization` the API is called after verify; routes with effects that cannot be undone use `upfront`. |
+| **Contract-wallet tricks** (ERC-1271 checks that pass off the chain and fail on it) | Check 6 refuses them. |
+| **Asset theft, gas abuse** (ERC-6492 deployment data, costly settlement) | The proxy never settles itself and holds no key: nothing of the seller's can be spent. ERC-6492 signatures are refused at check 6. |
+| **Service denial**: cheap proofs that are costly to check | Checks 1 to 6 are local and cheap, and run before any facilitator call. Zero prices are refused. Rate limits per buyer address and per source, and a block list, come in step 4.6.5. |
+| **`/settle` "failure" after a transaction was sent** | A settle failure is `unknown`, never `failed`: only the chain resolves it, as I5 does for the buyer. |
+
+---
+
+## 7. Invariants S1 to S5
+
+To stand beside I1 to I7 in `packages/core/src/state.ts`, each enforced in code and covered
+by a test.
+
+- **S1** Nothing is delivered for a sale that has not settled by its
+  route's delivery rule. A facilitator's `/verify` is never enough. Under
+  the default, `included`, the proxy's own read of the transaction must
+  show the exact transfer to the seller before the first byte is sent.
+- **S2** One authorisation is one sale, and one sale buys one delivery.
+  The sale is named by the network, token, payer and nonce, so the same
+  authorisation is never a second sale. Any later sending is a recorded
+  `redelivered` fact of the same content.
+- **S3** A sale is on disk before the facilitator is asked to verify it,
+  its `verified` line before the API is called, and its `settling` line
+  before the facilitator is asked to settle. A sale is settled at most
+  once, by one facilitator, and never handed to another.
+- **S4** A facilitator's "settled" is a claim. A sale is `confirmed`, and
+  counted in earnings, only from a read at a finalised block showing, in
+  one successful transaction not counted for another sale, the use of its
+  authorisation and a transfer of exactly its amount, of the configured
+  token, from the payer to the configured address. A sale whose settle
+  outcome is unknown is resolved only by such a read.
+- **S5** The sales ledger is append-only and moves a sale only along a
+  listed transition. A line that cannot be read stops the proxy from
+  opening it. It has one writer, and it belongs to one network and one
+  receiving address for ever.
+
+Each maps to tests in 4.6.2 and 4.6.3, and into the seller kit the
+December plan asks for with step 2.2.
+
+---
+
+## 8. Changes to `packages/core`, listed and not made
+
+PLAN-4 rule 6: proposed here, not made. Question 1 asks where the sale
+types should live; this list assumes the recommended answer, in core.
+
+### New exports
+
+| Export | File | What it is |
+|---|---|---|
+| `SaleState` | `sale.ts` | The ten states of §4. |
+| `SALE_TRANSITIONS` | `sale.ts` | The listed transitions. |
+| `SALE_TERMINAL` | `sale.ts` | `refused`, `cancelled`, `confirmed`, `failed`, `unconfirmed`. |
+| `SaleSource` | `sale.ts` | `'proxy' \| 'facilitator' \| 'chain'`. |
+| `SaleFactKind` | `sale.ts` | `seen`, `delivered`, `delivery_failed`, `redelivered`, `refund_sent`, `refunded`, `late_payment`, `expired_unused`. |
+| `InvalidSaleTransition` | `sale.ts` | Thrown for an unlisted move, a move out of a final state, a chain-only state from another source, or amounts out of order. |
+| `assertSaleTransition(saleId, from, to, source, finalised)` | `sale.ts` | Enforces S5's listed moves and S4's source rule. |
+| `saleIdFor(key)` | `sale.ts` | `sale_` and 32 hex digits of SHA-256 of the key. The key is built by the protocol package; core does not look inside it. |
+| `SaleRequest` | `saleledger.ts` | The first line's fields: key, route, fingerprint, payer, payTo, asset, authorised, validBefore, facilitator, delivery, flow, optional payment identifier. |
+| `SaleEvent` | `saleledger.ts` | One line about a sale. |
+| `SaleAmounts` | `saleledger.ts` | `{ authorised, settled?, refunded }`. |
+| `Sale` | `saleledger.ts` | A sale as replayed: state, amounts, transaction, delivery facts, history. |
+| `SaleLedger` | `saleledger.ts` | Open (write or read), `receive`, `move`, `record` (a fact), `sale`, `byKey`, `sales`, `close`. Same file rules as `Ledger`. |
+| `checkSaleLedger(path, options)` | `check.ts` | What `checkLedger` is for the buyer: reads the whole file, reports every problem with line numbers, and lists open sales. |
+| `LedgerKindMismatch` | `network.ts` | Thrown when a buyer ledger is opened on a sales file, or the reverse. |
+
+`Network`, `DeliveryRecord`, `LedgerLocked`, `TORN_SUFFIX`, `LOCK_SUFFIX`,
+`unitsFromDecimal` and `decimalFromUnits` are reused unchanged.
+
+### Changes to what exists
+
+| Change | Why | Risk |
+|---|---|---|
+| `LedgerBinding.ledger` gains optional `kind` (`'sales'`) and `payTo` | A sales file says what it is | Additive. A buyer binding is written exactly as today. |
+| `Ledger`'s constructor refuses a file bound with `kind: 'sales'` (`LedgerKindMismatch`) | A buyer ledger must never open, or bind itself onto, a sales file | New refusal only. Published 0.1.0 refuses a sales file that holds a sale, whose lines are not buyer events, but would open one that holds only its binding line. Nothing points a buyer at `selling/`, so this is named, not fixed. |
+| `checkLedger` reports a sales file as `network`-kind finding "this is a sales ledger; use checkSaleLedger" | So `ledger check` on the wrong kind says so | Message only. The CLI's `ledger check` then calls the right function by the binding. |
+| The file layer inside `ledger.ts` (append with flush, torn line, lock, binding) moves to an internal module both ledgers use | The crash-safety code exists once | No export changes. Guarded by the buyer ledger's existing tests, all unchanged. |
+
+### Outside core (no rule-6 stop, listed for completeness)
+
+- `packages/x402`: a read of one receipt for the transfer check, as a new
+  optional method on `ChainReader` (`transferIn(token, from, to, value,
+  nonce, transaction)`) so existing fakes keep compiling, and a
+  `saleKey(network, token, payer, nonce)` helper.
+- `packages/seller` (new): `SellerConfig`, `loadSellerConfig`,
+  `startSeller`, the `node:http` adapter, the checks of §6, the confirmer.
+- `packages/cli`: `withanchor sell init` and `sell start`, then the later
+  commands.
+- The project rules: S1 to S5 beside I1 to I7, and the seller's secrets rules
+  (no wallet key; the Coinbase and upstream credentials from the
+  environment only). Changed with the code, not now.
+
+---
+
+## 9. Questions, each with a recommendation
+
+All eleven answered as recommended by the owner on 14 December 2026.
+
+1. **Where do the sale types live?** (a) In core, as listed in §8, beside
+   I1 to I7, so `ledger check`, block G's bridge and a later Solana seller
+   read one format. (b) In `packages/seller`, with only the file layer
+   exported from core. **Recommended: (a).** The states know nothing about
+   x402; the key is built outside core.
+2. **The default delivery point.** **Recommended: `included`.**
+   `facilitator` stays a setting; `finalised` arrives with step 4.7.
+3. **The default order of work.** **Recommended: `authorization`** (API
+   before settle, answer held back, never charged for a failed call), with
+   `upfront` per route for calls that cannot be undone.
+4. **Paths not in the configuration.** **Recommended: answered 404 by the
+   proxy**, never passed through. A seller who wants a pass-through lists a
+   free route.
+5. **One unconfirmed settlement stops the proxy.** **Recommended: yes, on
+   every network,** until a person starts it again. On a test network this
+   may stop a seller for a facilitator's glitch; it is also how the case
+   gets seen.
+6. **Contract-wallet signatures** (ERC-1271, ERC-6492). **Recommended:
+   refused.** Anchor's own buyer signs from a plain address; supporting
+   them is a later, separate decision.
+7. **The Coinbase credential.** **Recommended: the environment only**
+   (`CDP_API_KEY_ID`, `CDP_API_KEY_SECRET`), and the header made with
+   `@coinbase/cdp-sdk`'s own authentication helper, loaded only when
+   `coinbase` is chosen, rather than signing Coinbase's tokens in Anchor's
+   code. It adds a dependency to the seller package only.
+8. **Confirmation at the finalised block on test networks too.** Base
+   Sepolia is read at `latest` on the buyer's side today.
+   **Recommended: the seller confirms at `finalized` everywhere**, so test
+   runs prove the same rule real funds use; it means a Base Sepolia sale
+   takes some minutes to count in earnings. Step 2.3 checks the public
+   endpoint answers the `finalized` tag.
+9. **What an API's failed answer looks like to the buyer.**
+   **Recommended: passed through with its status and body, uncharged**, as
+   the official middleware does. The alternative, a plain 502, hides the
+   API's own errors from paying clients.
+10. **Recording before `/verify`.** **Recommended: yes**, as §4 has it. It
+    makes the reservation survive a restart, at the cost of a line for each
+    locally valid payment that the facilitator then refuses; the rate
+    limits of 4.6.5 bound that.
+11. **Pinning the x402 packages exactly.** **Recommended: yes**, starting
+    at 2.34.0 in step 4.6.2 after its tests pass on it.
+
+---
+
+## 10. Not in this design
+
+- Redelivery and kept answers: step 4.7.1 designs them; §4 records the
+  fingerprint and payment identifier they need.
+- Refunds: step 4.7.3; §4 has their facts and amounts.
+- Listings, verification files and the readiness check: step 4.8; §3 holds
+  the fields.
+- Onboarding many sellers through a platform: step 4.6.6, only if
+  `DECISIONS-4.md` line 6 calls for it, and a library on top of this shape.
+- Schemes other than `exact`, networks other than those in
+  `networks.ts`, Solana (step 4.14), version 1 of x402.
+- Prices that change per request.
