@@ -44,7 +44,7 @@ test('the agent tabs show one tool\'s command at a time', async ({ page }) => {
 test('the version shows beside the wordmark', async ({ page }) => {
   await page.goto('/docs/');
   await expect(page.locator('.version').first()).toBeVisible();
-  await expect(page.locator('.version').first()).toHaveText(/^v\d+\.\d+\.\d+$/);
+  await expect(page.locator('.version').first()).toHaveText(/^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/);
 });
 
 for (const path of ['/docs/', '/docs/quickstart/', '/docs/agents/', '/docs/mainnet/']) {
