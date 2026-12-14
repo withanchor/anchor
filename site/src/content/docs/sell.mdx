@@ -14,10 +14,11 @@ earnings and a receipt.
 It runs on Base Sepolia, a test network, with test USDC. Nothing here moves
 real money. You need Node 22.18 or later and four terminals.
 
-<Aside type="note" title="From a clone, for now">
-Selling is not released yet, so `sell` runs only from a clone of the
-repository. Clone it, `git clone https://github.com/withanchor/anchor.git`,
-go into the `anchor` folder, and run every command below there.
+<Aside type="caution" title="Beta">
+Selling is in beta, in version 0.2.0-beta.0. Every command on this page is
+`npx @withanchor/cli@beta`: plain `npx @withanchor/cli` installs 0.1.0,
+which has no `sell`. Selling has been run on Base Sepolia, a test network.
+Selling for real funds has not been tried yet.
 </Aside>
 
 <Aside type="caution" title="Where your earnings go">
@@ -31,12 +32,39 @@ refuse `0xYourAddress` itself.
 
 <Steps>
 
-1. **Install, and start the API.** The sample API stands in for yours: plain
-   HTTP, no payments. Leave it running.
+1. **Start the API.** Any HTTP API you run will do. To follow this page as
+   written, use this small one, which stands in for yours: plain HTTP, no
+   payments, nothing to install. Save it in an empty folder as
+   `fact-api.mjs`:
+
+   ```js title="fact-api.mjs"
+   import { createServer } from 'node:http';
+
+   const facts = {
+     usdc: 'USDC has six decimal places, so 0.01 USDC is 10000 of its smallest unit.',
+     base: 'Base is an Ethereum layer-2 network; Base Sepolia is its test network.',
+     x402: 'x402 uses the HTTP status 402, "Payment Required", to ask for a payment before an answer.',
+   };
+   const port = Number(process.env.PORT ?? 4030);
+
+   const server = createServer((req, res) => {
+     const url = new URL(req.url, 'http://localhost');
+     const send = (status, body) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+     if (req.method === 'GET' && url.pathname === '/health') return send(200, { ok: true });
+     if (req.method === 'GET' && url.pathname === '/v1/fact') {
+       const topic = (url.searchParams.get('topic') ?? '').toLowerCase();
+       if (facts[topic]) return send(200, { topic, fact: facts[topic] });
+       return send(404, { error: 'unknown topic', topics: Object.keys(facts) });
+     }
+     send(404, { error: 'not found' });
+   });
+   server.listen(port, '127.0.0.1', () => console.log(`Fact API on http://127.0.0.1:${server.address().port}`));
+   ```
+
+   Start it in that folder, and leave it running:
 
    ```bash
-   npm install
-   npm run sample-api
+   node fact-api.mjs
    ```
 
    It prints the address it listens on, `http://127.0.0.1:4030`. This page
@@ -46,7 +74,7 @@ refuse `0xYourAddress` itself.
 2. **In a second terminal, put a price on it.**
 
    ```bash
-   npx @withanchor/cli sell init
+   npx @withanchor/cli@beta sell init
    ```
 
    It asks plain questions. Answer them as below: each line is a question
@@ -70,7 +98,7 @@ refuse `0xYourAddress` itself.
    That puts 0.01 USDC on `GET /v1/fact`, lets `GET /health` through free,
    and answers every other path 404. Your refund terms are shown to every
    buyer and on every receipt: put your own. `sell init` writes it all to
-   `seller.json` in your own state folder, outside the clone, for Base
+   `seller.json` in your own state folder, not in the folder you run it in, for Base
    Sepolia and x402.org's facilitator. It takes an address and never a key.
 
    The facilitator checks each payment and settles it on the chain. On
@@ -81,7 +109,7 @@ refuse `0xYourAddress` itself.
 3. **Start the proxy, in the same terminal, and leave it running.**
 
    ```bash
-   npx @withanchor/cli sell start
+   npx @withanchor/cli@beta sell start
    ```
 
    It prints the address it listens on, `http://127.0.0.1:4021`, the routes
@@ -98,25 +126,25 @@ refuse `0xYourAddress` itself.
    address and no other. It asks for the rule passphrase.
 
    ```bash
-   npx @withanchor/cli init
-   npx @withanchor/cli policy create --asset USDC --max-per-payment 10000 --max-total 50000 --destination 0xYourAddress --expires-in 1d
+   npx @withanchor/cli@beta init
+   npx @withanchor/cli@beta policy create --asset USDC --max-per-payment 10000 --max-total 50000 --destination 0xYourAddress --expires-in 1d
    ```
 
-   If you have done the [Quickstart](/docs/quickstart/), you have the wallet
-   already: skip `init`.
+   If you have made a wallet already with `npx @withanchor/cli@beta init`,
+   skip `init`.
 
 5. **In a fourth terminal, start the signer and leave it running.** It asks
    for the wallet passphrase. It holds the wallet key; nothing else does.
 
    ```bash
-   npx @withanchor/cli signer
+   npx @withanchor/cli@beta signer
    ```
 
 6. **Back in the third terminal, pay for one fact.** The single quotes keep
    the `?` from your shell.
 
    ```bash
-   npx @withanchor/cli fetch 'http://127.0.0.1:4021/v1/fact?topic=usdc' --max 0.01
+   npx @withanchor/cli@beta fetch 'http://127.0.0.1:4021/v1/fact?topic=usdc' --max 0.01
    ```
 
    It prints the fact. Standard error says it paid 0.01 USDC, to your
@@ -133,8 +161,8 @@ refuse `0xYourAddress` itself.
    place of `sale_YourSaleId`.
 
    ```bash
-   npx @withanchor/cli sell earnings
-   npx @withanchor/cli sell receipt sale_YourSaleId
+   npx @withanchor/cli@beta sell earnings
+   npx @withanchor/cli@beta sell receipt sale_YourSaleId
    ```
 
    `sell earnings` shows `total 1 sale 0.01 USDC`, by day and by route.
@@ -151,7 +179,7 @@ refuse `0xYourAddress` itself.
   address. Nothing needs to be withdrawn.
 - **In the sales ledger.** `sell start` printed its path, beside
   `seller.json`. `sell earnings` counts only the sales the chain confirmed,
-  and lists the others apart. `npx @withanchor/cli ledger check` with that
+  and lists the others apart. `npx @withanchor/cli@beta ledger check` with that
   path checks the file.
 - **Moving them** to a safer wallet:
   [`docs/earnings.md`](https://github.com/withanchor/anchor/blob/main/docs/earnings.md).
@@ -177,9 +205,10 @@ limits:
 reads the command lines of this page and the answers to `sell init`, and
 runs them in order in a clean temporary folder, through to one sale
 confirmed in the seller's ledger and its receipt. In that test the
-passphrases are typed by the test, the sample API and the proxy listen on
-free ports, x402.org's facilitator is a fake one on localhost, and the
+passphrases are typed by the test, `fact-api.mjs` is written from this
+page and, like the proxy, listens on a free port, x402.org's facilitator is a fake one on localhost, and the
 chain is a fake chain. `0xYourAddress` is a made-up address, `sale_YourSaleId` is the
-id the proxy printed, and `npm install` is not run. The test also shows
+id the proxy printed, and `npx @withanchor/cli@beta` is this repository's
+command line, run in the test's own process. The test also shows
 that each command refuses those two words when they are left in. No person
 has run these lines on Base Sepolia yet.
