@@ -37,4 +37,19 @@ export const claims = {
     price: '0.01',
     network: 'base-sepolia',
   },
+  /**
+   * Selling, as the seller section states it. The beta is the version in
+   * packages/cli/package.json and docs/releases, under npm's `beta` tag, and
+   * the commands are those of the seller quickstart. The live sales are
+   * those docs/evidence/sales.json records, on a test network only.
+   */
+  selling: {
+    version: '0.2.0-beta.0',
+    tag: 'beta',
+    commands: ['sell init', 'sell start', 'sell earnings'],
+    network: 'Base Sepolia',
+    liveSales: 2,
+    facilitators: { x402org: 'x402.org', payai: 'PayAI', coinbase: 'Coinbase' },
+    defaultFacilitator: 'x402org',
+  },
 } as const;

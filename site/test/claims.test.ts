@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPO, SITE, page, text, claimed } from './html.ts';
 import { claims } from '../src/data/claims.ts';
@@ -18,6 +18,8 @@ import type { Policy } from '../../packages/core/src/policy.ts';
 import { CLI_USAGE } from '../../packages/cli/src/cli.ts';
 import { AGENT_TOOLS } from '../../packages/cli/src/mcp.ts';
 import { toolDefinitions } from '../../packages/mcp/src/tools.ts';
+import { DEFAULT_LIMITS, DEFAULT_UPSTREAM_LIMITS, FACILITATORS, parseSellerConfig, SellerConfigError, WALLET_VARIABLES } from '../../packages/seller/src/config.ts';
+import { defaultFacilitatorFor } from '../../packages/x402/src/transfer.ts';
 
 const html = page('/');
 const json = (path: string) => JSON.parse(readFileSync(join(REPO, path), 'utf8'));
@@ -164,4 +166,91 @@ test('the policy.json example is a rule as policy create writes it, and its note
   // The page shows the example.
   const shownOnPage = text(html.match(/aria-label="An example rule, policy\.json"[\s\S]*?<pre[^>]*>([\s\S]*?)<\/pre>/)![1]!);
   for (const line of policyExample.lines) assert.ok(shownOnPage.includes(`"${line.key}":`), `the page does not show ${line.key}`);
+});
+
+/** The seller section, by its heading's section. */
+const sellSection = html.match(/<section id="sell"[\s\S]*?<\/section>/)?.[0] ?? '';
+
+test("the seller section's commands are the beta's, as the seller quickstart and the release notes give them, and the CLI has each", () => {
+  const { version, tag, commands } = claims.selling;
+  assert.ok(sellSection, 'the page has no section with id="sell"');
+  // The beta is the version the packages are at, and the release notes put it under that tag.
+  const cli = json('packages/cli/package.json') as { version: string };
+  assert.equal(cli.version, version);
+  const release = readFileSync(join(REPO, 'docs', 'releases', `${version}.md`), 'utf8');
+  assert.ok(release.includes(`published under npm's \`${tag}\` tag`), `the release notes do not put ${version} under the ${tag} tag`);
+
+  const terminal = text(sellSection.match(/<pre[^>]*>([\s\S]*?)<\/pre>/)![1]!.replace(/\n/g, '\u0000')).split('\u0000');
+  const shown = terminal.filter((line) => line.startsWith('$ ')).map((line) => line.slice(2).replace(/\s+#.*$/, '').trim());
+  assert.deepEqual(shown, commands.map((command) => `npx @withanchor/cli@${tag} ${command}`));
+  const quickstart = readFileSync(join(SITE, 'src', 'content', 'docs', 'sell.mdx'), 'utf8');
+  for (const [i, command] of commands.entries()) {
+    assert.match(CLI_USAGE, new RegExp(`^  ${command}( |$)`, 'm'), `the CLI has no "${command}"`);
+    assert.ok(quickstart.includes(shown[i]!), `the seller quickstart does not give "${shown[i]}"`);
+  }
+  // The section is labelled a beta, with its version.
+  assert.deepEqual(claimed(html, 'selling-beta'), [`Beta · ${version}`]);
+});
+
+test('selling has run on Base Sepolia only, in the sales docs/evidence records, and not yet for real funds', () => {
+  const evidence = json('docs/evidence/sales.json') as { network: { name: string; realFunds: boolean }; runs: { status: string; buyer: string }[] };
+  assert.equal(evidence.network.name, 'base-sepolia');
+  assert.equal(evidence.network.realFunds, false);
+  assert.equal(claims.selling.network, 'Base Sepolia');
+  const done = evidence.runs.filter((run) => run.status === 'done');
+  assert.equal(done.length, claims.selling.liveSales);
+  assert.match(done[0]!.buyer, /^the official x402 client/);
+  assert.match(done[1]!.buyer, /^Anchor's own buyer/);
+  // No record of a sale anywhere else: sales.json is the only sales evidence.
+  const others = readdirSync(join(REPO, 'docs', 'evidence')).filter((name) => /sale|sell/i.test(name));
+  assert.deepEqual(others, ['sales.json']);
+  const release = readFileSync(join(REPO, 'docs', 'releases', `${claims.selling.version}.md`), 'utf8');
+  assert.ok(release.includes('Selling for real funds\nhas not been tried yet.') || text(release).includes('Selling for real funds has not been tried yet.'));
+
+  assert.deepEqual(claimed(html, 'selling-network'), [claims.selling.network]);
+  assert.deepEqual(claimed(html, 'selling-sales'), [String(claims.selling.liveSales)]);
+  const section = text(sellSection);
+  assert.ok(section.includes('Selling for real funds has not been tried yet.'), 'the section does not say real funds are untried');
+  assert.ok(section.includes(`Runs on ${claims.selling.network}, a test network, today`));
+  assert.ok(section.includes('paid by the official x402 client and by Anchor\'s own buyer'));
+});
+
+test("what the seller section says a seller gets is what the seller's code does", () => {
+  const section = text(sellSection);
+  const seller = { version: 1, upstream: { url: 'http://127.0.0.1:8080' }, payTo: '0x1111111111111111111111111111111111111111', routes: [{ method: 'GET', path: '/v1/fact', price: '0.01' }], refunds: { terms: 'Refunded in full.', contact: 'mailto:you@example.com', windowDays: 7 } };
+  const config = parseSellerConfig(JSON.stringify(seller), {});
+
+  // Paid to your address, and the proxy holds no key: the file takes an address and refuses a key,
+  // and the proxy does not start beside a wallet key.
+  assert.equal(config.payTo, seller.payTo);
+  assert.throws(() => parseSellerConfig(JSON.stringify({ ...seller, privateKey: 'x' }), {}), SellerConfigError);
+  assert.ok(WALLET_VARIABLES.includes('EVM_PRIVATE_KEY'));
+  assert.match(readFileSync(join(REPO, 'packages', 'seller', 'src', 'proxy.ts'), 'utf8'), /for \(const name of WALLET_VARIABLES\) \{\s+if \(env\[name\] !== undefined\) \{\s+throw new SellerStartRefused/);
+  assert.ok(section.includes('The proxy holds no key.'));
+
+  // A ledger the chain checks, earnings and receipts.
+  assert.match(CLI_USAGE, /^ {2}sell earnings +what the sales the chain confirmed earned, by day and by route$/m);
+  assert.match(CLI_USAGE, /^ {2}sell receipt /m);
+  assert.ok(section.includes('counts once the chain shows it at its finalised block'));
+  assert.ok(section.includes('By day and by route, and a receipt for each sale.'));
+
+  // Limits on by default: a file that names none gets rate limits and time and size limits.
+  assert.deepEqual(config.limits, DEFAULT_LIMITS);
+  assert.notEqual(config.limits.perSource, false);
+  assert.notEqual(config.limits.perBuyer, false);
+  assert.equal(config.upstream.timeoutSeconds, DEFAULT_UPSTREAM_LIMITS.timeoutSeconds);
+  assert.equal(config.upstream.maxRequestBytes, DEFAULT_UPSTREAM_LIMITS.maxRequestBytes);
+  assert.ok(section.includes('Rate limits per source and per buyer, and time and size limits, from the start.'));
+
+  // The facilitators: the three the seller knows, x402.org's the default on Base Sepolia.
+  const { facilitators, defaultFacilitator } = claims.selling;
+  assert.deepEqual(Object.keys(facilitators).sort(), Object.keys(FACILITATORS).sort());
+  assert.equal(config.network.name, 'base-sepolia');
+  assert.equal(config.facilitator.use, defaultFacilitator);
+  assert.equal(defaultFacilitatorFor({ realFunds: false }), defaultFacilitator);
+  assert.deepEqual(claimed(html, 'facilitator'), [facilitators.x402org, facilitators.payai, facilitators.coinbase]);
+  assert.ok(section.includes(`${facilitators[defaultFacilitator]} by default on ${claims.selling.network}, needing no account`));
+
+  // "What's coming" no longer has selling as only next.
+  assert.match(html, /class="coming__when[^"]*"[^>]*>now, in beta<\/p>\s*<h3 class="coming__title[^"]*"[^>]*>Sell with Anchor<\/h3>/, "What's coming does not show selling as in beta");
 });

@@ -18,6 +18,7 @@ const SECTIONS = [
   'How a payment happens',
   'It never pays twice.',
   'Works with the agent you already use',
+  'Put a price on your API',
   'Open source, on your machine',
   'Where it stands today',
   "What's coming",

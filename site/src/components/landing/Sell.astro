@@ -1,0 +1,172 @@
+---
+import { claims } from '../../data/claims.ts';
+
+/**
+ * The section for sellers. Selling is a beta: its commands are the beta's
+ * (`npx @withanchor/cli@beta`), and it has run on a test network only. The
+ * site's tests check each fact here against the code, the release notes and
+ * docs/evidence/sales.json (src/data/claims.ts).
+ */
+const { selling } = claims;
+const cli = `npx @withanchor/cli@${selling.tag}`;
+const notes: Record<string, string> = {
+  'sell init': 'a few questions: your API, your address, prices',
+  'sell start': 'the proxy: a priced route asks each request to pay',
+  'sell earnings': 'what the sales the chain confirmed earned',
+};
+const terminal = [
+  ...selling.commands.flatMap((command, i) => [
+    ...(i > 0 ? [''] : []),
+    `<span class="t-comment"># ${notes[command]}</span>`,
+    `<span class="t-key">$</span> ${cli} ${command}`,
+  ]),
+].join('\n');
+
+const { x402org, payai, coinbase } = selling.facilitators;
+const gets = [
+  { title: 'Paid to your address', text: 'Straight from the buyer to your wallet, on the chain. The proxy holds no key.' },
+  { title: 'A ledger the chain checks', text: 'Every sale is written down, and counts once the chain shows it at its finalised block.' },
+  { title: 'Earnings and receipts', text: 'By day and by route, and a receipt for each sale.' },
+  { title: 'Limits on by default', text: 'Rate limits per source and per buyer, and time and size limits, from the start.' },
+];
+---
+<section id="sell" class="wrap sell" aria-labelledby="sell-title">
+  <div class="sell__top">
+    <div class="sell__text">
+      <p class="sell__tag mono" data-claim="selling-beta">Beta · {selling.version}</p>
+      <h2 id="sell-title" class="h2">Put a price on your API</h2>
+      <p class="lead">Anchor's seller is a proxy in front of an API you already run. Buyers pay per request over x402, from their own code or from their agent. The API needs no change.</p>
+    </div>
+    <div class="code-card sell__card">
+      <div class="code-card__bar">terminal</div>
+      <div class="code-card__body" tabindex="0" role="region" aria-label="The commands to sell an API">
+        <pre class="code" set:html={terminal} />
+      </div>
+    </div>
+  </div>
+
+  <ul class="card sell__gets">
+    {gets.map((item) => (
+      <li class="sell__get">
+        <h3 class="sell__name">{item.title}</h3>
+        <p class="sell__about">{item.text}</p>
+      </li>
+    ))}
+    <li class="sell__get">
+      <h3 class="sell__name">Your choice of facilitator</h3>
+      <p class="sell__about">
+        <span data-claim="facilitator">{x402org}</span> by default on {selling.network}, needing no account; <span data-claim="facilitator">{payai}</span> or <span data-claim="facilitator">{coinbase}</span> if you choose.
+      </p>
+    </li>
+  </ul>
+
+  <div class="card sell__beta">
+    <p class="sell__beta-text">
+      <span class="sell__beta-title">Beta</span>
+      <span class="sell__beta-what">
+        Runs on <span data-claim="selling-network">{selling.network}</span>, a test network, today: <span data-claim="selling-sales">{selling.liveSales}</span> test sales, paid by the official x402 client and by Anchor's own buyer. Selling for real funds has not been tried yet.
+      </span>
+    </p>
+    <p class="sell__links">
+      <a class="text-link" href="/docs/sell/" data-link="sell">Sell an API, step by step →</a>
+      <a class="text-link" href="/docs/facilitators/" data-link="facilitators">Choosing a facilitator →</a>
+    </p>
+  </div>
+</section>
+
+<style>
+  .sell {
+    padding-block: 72px;
+    display: flex;
+    flex-direction: column;
+    gap: 32px;
+  }
+  .sell__top {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 56px;
+    align-items: center;
+  }
+  .sell__text {
+    flex: 1 1 380px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 16px;
+  }
+  .sell__tag {
+    margin: 0;
+    font-size: 14px;
+    border: 1px solid var(--ink);
+    border-radius: 999px;
+    padding: 6px 14px;
+  }
+  .sell__card {
+    flex: 1 1 460px;
+  }
+  .sell__card .code-card__body:focus-visible {
+    outline-color: var(--green);
+    outline-offset: -3px;
+  }
+  .sell__gets {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-wrap: wrap;
+    overflow: hidden;
+  }
+  .sell__get {
+    flex: 1 1 170px;
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    /* A rule on the left of every item, as in "What's coming": the list's
+       own border hides the first one, and on a new row it moves to the top. */
+    box-shadow: -1px 0 0 var(--line), 0 -1px 0 var(--line);
+  }
+  .sell__name {
+    margin: 0;
+    font-size: 19px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  .sell__about {
+    margin: 0;
+    font-size: 16px;
+    line-height: 1.45;
+    color: var(--text-2);
+  }
+  .sell__beta {
+    padding: 16px 24px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 24px;
+  }
+  .sell__beta-text {
+    margin: 0;
+    flex: 1 1 420px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px 14px;
+    font-size: 17px;
+    line-height: 1.45;
+  }
+  .sell__beta-title {
+    font-weight: 600;
+  }
+  .sell__beta-what {
+    flex: 1 1 300px;
+    color: var(--text-2);
+  }
+  .sell__links {
+    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 24px;
+  }
+</style>

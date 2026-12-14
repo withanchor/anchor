@@ -46,5 +46,7 @@ test('the landing page sends its readers to the docs pages', () => {
   assert.equal(linked('method'), '/docs/benchmark/');
   assert.equal(linked('quickstart'), '/docs/quickstart/');
   assert.equal(linked('record'), '/docs/mainnet/#networks');
+  assert.equal(linked('sell'), '/docs/sell/');
+  assert.equal(linked('facilitators'), '/docs/facilitators/');
   assert.match(html, /href="\/docs\/"[^>]*>Read the docs/);
 });
