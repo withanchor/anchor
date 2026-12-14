@@ -37,6 +37,19 @@ function table(path: string): Row[] {
 
 const rows = table(join(AGENTS, 'README.md'));
 
+/**
+ * The version the pages are written for: this one, or, while this one is a
+ * beta, the latest release that is not (the newest in the changelog). Plain
+ * `npx @withanchor/cli` installs that one, so an agent tool set up from the
+ * pages runs it, not the beta.
+ */
+function pagesVersion(): string {
+  if (!cliVersion().includes('-')) return cliVersion();
+  const released = /^## (\d+\.\d+\.\d+) /m.exec(read(join(REPO, 'CHANGELOG.md')));
+  assert.ok(released, 'the changelog names a release that is not a beta');
+  return released[1]!;
+}
+
 test('the docs page on agents and docs/agents show the same support table', () => {
   assert.deepEqual(table(join(REPO, 'site', 'src', 'content', 'docs', 'agents.mdx')), rows);
 });
@@ -54,9 +67,11 @@ test('every page is in the table, and every row has its page', () => {
   }
 });
 
-test('the entry on each page is the one mcp install writes, at this version', () => {
-  const command = serverCommand('/path/to/project/.env', false);
-  assert.equal(command.args[1], `@withanchor/cli@${cliVersion()}`);
+test('the entry on each page is the one mcp install writes, at the version the pages are for', () => {
+  const written = serverCommand('/path/to/project/.env', false);
+  assert.equal(written.args[1], `@withanchor/cli@${cliVersion()}`);
+  // Installed from the beta, mcp install writes the beta; the pages show the release plain npx installs.
+  const command = { ...written, args: written.args.map((arg) => (arg === `@withanchor/cli@${cliVersion()}` ? `@withanchor/cli@${pagesVersion()}` : arg)) };
   for (const tool of AGENT_TOOLS) {
     const page = read(join(AGENTS, `${tool.id}.md`));
     const fence = tool.format === 'codex-toml' ? 'toml' : 'json';
@@ -64,9 +79,9 @@ test('the entry on each page is the one mcp install writes, at this version', ()
     assert.ok(page.includes(expected), `${tool.id}.md does not show the entry mcp install writes:\n${expected}`);
     assert.ok(page.includes(`npx @withanchor/cli mcp install ${tool.id} --print`), `${tool.id}.md does not show the command`);
   }
-  // Every command shown anywhere in the pages is this version's.
+  // Every command shown anywhere in the pages is that version's.
   for (const file of readdirSync(AGENTS)) {
-    for (const match of read(join(AGENTS, file)).matchAll(/@withanchor\/cli@([0-9.]+)/g)) assert.equal(match[1], cliVersion(), file);
+    for (const match of read(join(AGENTS, file)).matchAll(/@withanchor\/cli@([0-9A-Za-z.-]+)/g)) assert.equal(match[1], pagesVersion(), file);
   }
 });
 

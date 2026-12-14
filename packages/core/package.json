@@ -1,6 +1,6 @@
 {
   "name": "@withanchor/core",
-  "version": "0.1.0",
+  "version": "0.2.0-beta.0",
   "private": true,
   "type": "module",
   "description": "Anchor core: transaction state machine, operational ledger, signed spending policies and the payment engine.",
