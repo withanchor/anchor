@@ -44,6 +44,11 @@ export async function until(condition: () => boolean, timeoutMs = 5000): Promise
 }
 
 const listen = async (server: Server): Promise<string> => {
+  // The fakes share the proxy's process. Under a burst its event loop runs
+  // late, and a fake's idle timer (5 s by default) can close a kept-alive
+  // connection just as the proxy sends on it: a reset no separate server
+  // would cause at that moment. A long idle time keeps that out of the tests.
+  server.keepAliveTimeout = 60_000;
   server.listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -96,6 +101,51 @@ export async function startApi() {
   return api;
 }
 export type Api = Awaited<ReturnType<typeof startApi>>;
+
+/**
+ * Send `count` requests at once: every connection is opened first, a few at
+ * a time with a pause between (a burst of connections is refused by the
+ * listening socket's queue on Windows before any server code runs), and all
+ * the requests are written in one turn of the event loop. `headersOf(i)`
+ * gives each request's headers. Each answer is its status and the raw text
+ * after its headers.
+ */
+export async function burst(url: string, path: string, count: number, headersOf: (i: number) => Record<string, string>): Promise<Array<{ status: number; body: string }>> {
+  const { connect } = await import('node:net');
+  const { hostname, port } = new URL(url);
+  const sockets: import('node:net').Socket[] = [];
+  for (let opened = 0; opened < count; opened += 50) {
+    const batch = Array.from({ length: Math.min(50, count - opened) }, () => {
+      const socket = connect(Number(port), hostname);
+      sockets.push(socket);
+      return new Promise<void>((resolve, reject) => {
+        socket.once('connect', resolve);
+        socket.once('error', reject);
+      });
+    });
+    await Promise.all(batch);
+    // Time for the server to accept them: Windows refuses past about 600 waiting in its queue.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  const answers = sockets.map(
+    (socket) =>
+      new Promise<{ status: number; body: string }>((resolve, reject) => {
+        const chunks: Buffer[] = [];
+        socket.on('data', (chunk: Buffer) => chunks.push(chunk));
+        socket.on('error', reject);
+        socket.on('close', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          const split = text.indexOf('\r\n\r\n');
+          resolve({ status: Number(/^HTTP\/1\.1 (\d{3})/.exec(text)?.[1] ?? 0), body: split < 0 ? '' : text.slice(split + 4) });
+        });
+      }),
+  );
+  sockets.forEach((socket, i) => {
+    const headers = { host: `${hostname}:${port}`, connection: 'close', ...headersOf(i) };
+    socket.write(`GET ${path} HTTP/1.1\r\n${Object.entries(headers).map(([name, value]) => `${name}: ${value}`).join('\r\n')}\r\n\r\n`);
+  });
+  return Promise.all(answers);
+}
 
 /** A made-up CDP API key: an Ed25519 key, written as Coinbase writes one (base64 of the seed and the public key). Opens nothing. */
 export function madeUpCdpKey(): { id: string; secret: string; publicKey: KeyObject } {
