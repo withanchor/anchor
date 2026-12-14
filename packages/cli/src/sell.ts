@@ -45,6 +45,7 @@ import { earningsReport, plain } from './earnings.ts';
 import type { PolicyIo } from './policy.ts';
 import { printReceipt, saleReceipt } from './receipt.ts';
 import { profileProblem } from './settings.ts';
+import { cliVersion } from './version.ts';
 
 export interface SellIo extends PolicyIo {
   cwd: string;
@@ -77,16 +78,24 @@ export function packageMissing(error: unknown, name: string): boolean {
 }
 
 /**
- * The seller, loaded only when a sell command runs. It stays private until
- * its release task (docs/seller.md), so the released command line does not
- * depend on it: in a clone of the repository it is there, and an installed
- * command line says it is not released yet.
+ * How a person runs this command again, in what it prints: while selling is
+ * in beta, `npx @withanchor/cli@beta`. Plain `npx @withanchor/cli` installs
+ * the latest release that is not a beta, which may have no `sell` at all.
+ */
+export function npxCommand(version: string = cliVersion()): string {
+  return version.includes('-beta.') ? 'npx @withanchor/cli@beta' : 'npx @withanchor/cli';
+}
+
+/**
+ * The seller, loaded only when a sell command runs. The command line depends
+ * on it, so it is installed beside it; an install that lacks it says how to
+ * get one that has it, and any other failure to load it is not hidden.
  */
 async function loadSeller() {
   try {
     return await import('@withanchor/seller');
   } catch (error) {
-    if (packageMissing(error, '@withanchor/seller')) throw new Stop('selling is not released yet: "sell" runs from a clone of the repository (https://github.com/withanchor/anchor) until it is');
+    if (packageMissing(error, '@withanchor/seller')) throw new Stop('the seller, @withanchor/seller, is not installed beside this command line. Selling is in beta: run "npx @withanchor/cli@beta sell ..."');
     throw error;
   }
 }
@@ -200,6 +209,11 @@ function parse(args: string[], io: SellIo, takes?: string): { path: string; argu
 export async function runSell(args: string[], io: SellIo): Promise<number> {
   const [command, ...rest] = args;
   try {
+    // `sell init --help` and the like explain every sell command, and do nothing else.
+    if (command !== undefined && ['init', 'start', 'earnings', 'receipt'].includes(command) && rest.some((arg) => arg === '--help' || arg === '-h')) {
+      io.out(USAGE);
+      return 0;
+    }
     if (command === 'init') return await init(parse(rest, io).path, io);
     if (command === 'start') return await start(parse(rest, io).path, io);
     if (command === 'earnings') return await earnings(parse(rest, io).path, io);
@@ -243,8 +257,8 @@ async function init(path: string, io: SellIo): Promise<number> {
   if (payTo === '') {
     throw new Stop(
       'no address was given, so nothing was written. This command never makes or keeps a key. ' +
-        'If you have no wallet yet, make one with the signer, at your own terminal: "npx @withanchor/cli signer init" seals a new wallet under a passphrase you type and prints its address. ' +
-        'Then run "npx @withanchor/cli sell init" again with that address',
+        `If you have no wallet yet, make one with the signer, at your own terminal: "${npxCommand()} signer init" seals a new wallet under a passphrase you type and prints its address. ` +
+        `Then run "${npxCommand()} sell init" again with that address`,
     );
   }
   if (LOOKS_LIKE_KEY.test(payTo)) {
@@ -303,12 +317,12 @@ async function init(path: string, io: SellIo): Promise<number> {
     io.out('Coinbase\'s facilitator needs a CDP API key. Make a Secret API key at https://portal.cdp.coinbase.com/api-keys/secret, then set CDP_API_KEY_ID and CDP_API_KEY_SECRET in the terminal where you run sell start; they are never written in this file.');
     io.out('sell start checks the key with Coinbase before it takes any request. Step by step: https://withanchor.dev/docs/facilitators/');
   }
-  io.out(`Next: npx @withanchor/cli sell start${path.endsWith(`${DEFAULT_SELLER}${win32.sep}${SELLER_FILE}`) || path.endsWith(`${DEFAULT_SELLER}/${SELLER_FILE}`) ? '' : ` --config ${path}`}`);
+  io.out(`Next: ${npxCommand()} sell start${path.endsWith(`${DEFAULT_SELLER}${win32.sep}${SELLER_FILE}`) || path.endsWith(`${DEFAULT_SELLER}/${SELLER_FILE}`) ? '' : ` --config ${path}`}`);
   return 0;
 }
 
 async function start(path: string, io: SellIo): Promise<number> {
-  if (!existsSync(path)) throw new Stop(`there is no seller configuration at ${path}. Make one with "npx @withanchor/cli sell init", or name a file with --config`);
+  if (!existsSync(path)) throw new Stop(`there is no seller configuration at ${path}. Make one with "${npxCommand()} sell init", or name a file with --config`);
   const { loadSellerConfig, SellerConfigError, SellerStartRefused, startSeller } = await loadSeller();
   const { decimalFromUnits } = await import('@withanchor/core');
   let config: ReturnType<typeof loadSellerConfig>;
@@ -382,7 +396,7 @@ async function salesOf(path: string, io: SellIo) {
   try {
     return { config, ledger, sales: SaleLedger.read(ledger, { network: config.network, payTo: config.payTo }) };
   } catch (error) {
-    throw new Stop(`the sales ledger ${ledger} cannot be read (${plain((error as Error).message)}). Check it with: npx @withanchor/cli ledger check ${ledger}`);
+    throw new Stop(`the sales ledger ${ledger} cannot be read (${plain((error as Error).message)}). Check it with: ${npxCommand()} ledger check ${ledger}`);
   }
 }
 
