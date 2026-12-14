@@ -4,8 +4,24 @@ Every release of Anchor, the open-source payments engine. Versions follow
 [Semantic Versioning](https://semver.org/); before 1.0.0, a minor version may
 change behaviour.
 
-## Unreleased
+## 0.2.0-beta.0 (2026-12-14), beta
 
+A beta, published under npm's `beta` tag: `npx @withanchor/cli@beta` runs
+it, and `npx @withanchor/cli` still installs 0.1.0. It adds selling, in a
+seventh package, `@withanchor/seller`. Selling has been run on Base Sepolia
+and not yet with real funds. Release notes: `docs/releases/0.2.0-beta.0.md`.
+
+- **Selling is released, as a beta.** `@withanchor/seller` is published
+  with the others, after `fetch` and before `cli`, and the command line
+  depends on it, so `npx @withanchor/cli@beta sell init` works from any
+  folder. The seller quickstart ("Sell an API") no longer needs a clone of
+  the repository: it shows a small API, `fact-api.mjs`, to save and run, and
+  every command on it is `npx @withanchor/cli@beta`. It is marked Beta on
+  the site. `sell <command> --help` explains the sell commands (it used to
+  answer "unknown option"), and what `sell` prints for a person to run next
+  names the beta while the command is one. The install check installs all
+  seven packages from their tarballs and runs `sell init`, `sell init
+  --help` and `sell start --help` from what it installed.
 - **The facilitator's default is the network's, and Coinbase's is easy to
   set up.** With no facilitator named, a seller and `withanchor send` use
   x402.org's facilitator on Base Sepolia (no account; PayAI's Base Sepolia
@@ -44,8 +60,7 @@ change behaviour.
   seller's ledger and a receipt for it. A command it does not know, or a
   question that no longer matches, fails it. The two words a reader puts in
   (their address, and the sale's id) are refused if left in, with nothing
-  signed, written or paid. Selling is not released yet: `sell` runs from a
-  clone of the repository.
+  signed, written or paid.
 - **The seller protects itself, by default.** The proxy behind `withanchor
   sell start` now has a rate limit per source (120 requests a minute, by
   the connection's address, or by `X-Forwarded-For` from a front server on
@@ -62,8 +77,7 @@ change behaviour.
   delivery and one settlement. The API's time limit now covers the whole
   answer, and closes the connection at the limit. `docs/seller.md` section
   6, "Limits", says what each limit is, why it has its default, and what
-  happens to a payment when the API is too slow. Selling is not released
-  yet: `sell` runs from a clone of the repository.
+  happens to a payment when the API is too slow.
 - **Earnings and receipts, for sellers and buyers.** `withanchor sell
   earnings` totals what a seller earned by day (UTC) and by route, from the
   sales the chain confirmed at its finalised block and at the amount it
@@ -78,8 +92,7 @@ change behaviour.
   ledger. No receipt is made for a payment the ledger does not hold, or for
   one that was never paid; one not confirmed yet exits 3. These commands
   only read, and need none of the proxy's credentials.
-  `docs/earnings.md` says how to move earnings to a safer wallet. Selling
-  itself is not released yet: `sell` runs from a clone of the repository.
+  `docs/earnings.md` says how to move earnings to a safer wallet.
 - **`send` where funds are real.** `withanchor send` now sends on a network
   with real funds, with the guards the payment server has there and taken
   from the same code: the ledger is the network's own, in the folder for
