@@ -115,7 +115,9 @@ for (const use of ['payai', 'coinbase'] as const) {
       assert.deepEqual(offer!.extra, { name: 'USDC', version: '2' }, 'the token\'s own signing domain, and no payment flow named: authorization is the default');
       assert.match(String(required.resource?.description), /Search recent public posts/);
       assert.match(String(required.resource?.description), new RegExp(TERMS));
-      assert.deepEqual((required.extensions as any)?.anchor?.refunds, { terms: TERMS, contact: 'mailto:payments@example.com', windowDays: 7 });
+      // An x402 version 2 extension: its data under `info`, described by `schema`.
+      assert.deepEqual((required.extensions as any)?.anchor?.info, { refunds: { terms: TERMS, contact: 'mailto:payments@example.com', windowDays: 7 }, delivery: 'included', flow: 'authorization' });
+      assert.equal((required.extensions as any)?.anchor?.schema?.type, 'object');
       assert.equal(api.requests.length, before, 'the API is not called for an unpaid request');
 
       const upfront = decodePaymentRequiredHeader((await fetch(`${seller.url}/v1/orders`, { method: 'POST' })).headers.get('payment-required')!).accepts[0]!;

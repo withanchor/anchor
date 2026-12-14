@@ -324,6 +324,12 @@ export class FakeFacilitator {
     this.verifyCalls += 1;
     this.lastPayload = payload;
     if (this.mode === 'refuse') return { isValid: false, invalidReason: this.refuseReason, payer: payload.payload.authorization.from };
+    // PayAI refuses a payment that carries an extension without its `info` object, as x402 version 2
+    // shapes extensions; it did so on Base Sepolia on 14 December 2026, in these words.
+    for (const [key, extension] of Object.entries((payload?.extensions ?? {}) as Record<string, unknown>)) {
+      const info = (extension as { info?: unknown } | null)?.info;
+      if (typeof info !== 'object' || info === null) return { isValid: false, invalidReason: `Extension validation failed: Extension '${key}' missing required 'info' property`, payer: payload.payload.authorization.from };
+    }
     return this.check(payload, requirements);
   }
   /** Whether the signature is the payer's own, over this token's domain, for this recipient and amount. Counts nothing. */
