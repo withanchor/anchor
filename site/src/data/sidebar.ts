@@ -31,6 +31,10 @@ export const sidebar = [
         badge: { text: "Beta", variant: "caution" }
       },
       {
+        label: "Example: a paid social-data API",
+        link: "/docs/example-social/"
+      },
+      {
         label: "Choosing a facilitator",
         link: "/docs/facilitators/"
       },

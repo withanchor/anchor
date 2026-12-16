@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { REPO, SITE, page, text, claimed } from './html.ts';
+import { REPO, SITE, page, text, claimed, hrefs } from './html.ts';
 import { claims } from '../src/data/claims.ts';
 import { policyExample } from '../src/data/examples.ts';
 import { HARD_CAPS } from '../../packages/core/src/caps.ts';
@@ -192,7 +192,7 @@ test("the seller section's commands are the beta's, as the seller quickstart and
   assert.deepEqual(claimed(html, 'selling-beta'), [`Beta · ${version}`]);
 });
 
-test('selling has run on Base Sepolia only, in the sales docs/evidence records, and not yet for real funds', () => {
+test('selling has run on Base Sepolia in the sales docs/evidence records, and for real funds only in the worked example', () => {
   const evidence = json('docs/evidence/sales.json') as { network: { name: string; realFunds: boolean }; runs: { status: string; buyer: string }[] };
   assert.equal(evidence.network.name, 'base-sepolia');
   assert.equal(evidence.network.realFunds, false);
@@ -201,18 +201,20 @@ test('selling has run on Base Sepolia only, in the sales docs/evidence records, 
   assert.equal(done.length, claims.selling.liveSales);
   assert.match(done[0]!.buyer, /^the official x402 client/);
   assert.match(done[1]!.buyer, /^Anchor's own buyer/);
-  // No record of a sale anywhere else: sales.json is the only sales evidence.
+  // No record of a sale anywhere else: sales.json, and the worked example's social-sales.json.
   const others = readdirSync(join(REPO, 'docs', 'evidence')).filter((name) => /sale|sell/i.test(name));
-  assert.deepEqual(others, ['sales.json']);
+  assert.deepEqual(others.sort(), ['sales.json', 'social-sales.json']);
+  // The beta's release notes were written before the example sold for real funds, and say so.
   const release = readFileSync(join(REPO, 'docs', 'releases', `${claims.selling.version}.md`), 'utf8');
   assert.ok(release.includes('Selling for real funds\nhas not been tried yet.') || text(release).includes('Selling for real funds has not been tried yet.'));
 
   assert.deepEqual(claimed(html, 'selling-network'), [claims.selling.network]);
   assert.deepEqual(claimed(html, 'selling-sales'), [String(claims.selling.liveSales)]);
   const section = text(sellSection);
-  assert.ok(section.includes('Selling for real funds has not been tried yet.'), 'the section does not say real funds are untried');
   assert.ok(section.includes(`Runs on ${claims.selling.network}, a test network, today`));
   assert.ok(section.includes('paid by the official x402 client and by Anchor\'s own buyer'));
+  assert.doesNotMatch(section, /has not been tried/);
+  assert.ok(section.includes('Selling for real funds has been tried in a worked example, a paid social-data API'));
 });
 
 test("what the seller section says a seller gets is what the seller's code does", () => {
@@ -253,4 +255,112 @@ test("what the seller section says a seller gets is what the seller's code does"
 
   // "What's coming" no longer has selling as only next.
   assert.match(html, /class="coming__when[^"]*"[^>]*>now, in beta<\/p>\s*<h3 class="coming__title[^"]*"[^>]*>Sell with Anchor<\/h3>/, "What's coming does not show selling as in beta");
+});
+
+/** The worked example's sales, as docs/evidence records them. */
+interface SocialSale {
+  network: { name: string; realFunds: boolean; tokenAddress: string };
+  status: string;
+  delivered: boolean;
+  transaction: string;
+  block: number;
+  to: string;
+  amount: string;
+  amountUnits: string;
+}
+const social = json('docs/evidence/social-sales.json') as {
+  seller: { url: string; liveNetwork: string; payTo: string; facilitator: { use: string }; routes: { route: string; price?: string; free?: boolean }[] };
+  sales: SocialSale[];
+};
+const example = claims.socialExample;
+const examplePage = page(example.page);
+/** The page's text with the "Copy page" button and the sidebar left out: the article itself. */
+const exampleArticle = text(examplePage.match(/<main[\s\S]*?<\/main>/)![0]);
+
+test("the worked example's sales are those docs/evidence records: to its address, at its price, on its networks", () => {
+  const done = social.sales.filter((sale) => sale.status === 'done' && sale.delivered);
+  assert.equal(done.length, social.sales.length);
+  assert.equal(done.filter((sale) => !sale.network.realFunds).length, example.testSales);
+  assert.equal(done.filter((sale) => sale.network.realFunds).length, example.realFundsSales);
+  for (const sale of done) {
+    assert.equal(sale.to, social.seller.payTo);
+    assert.equal(sale.amount, example.price);
+    assert.equal(decimalFromUnits(sale.amountUnits, HARD_CAPS.USDC!.decimals), example.price);
+    assert.match(sale.transaction, /^0x[0-9a-f]{64}$/);
+    assert.ok(['base-mainnet', 'base-sepolia'].includes(sale.network.name), sale.network.name);
+    assert.equal(sale.network.realFunds, sale.network.name === 'base-mainnet');
+  }
+  assert.equal(example.realFundsNetwork, 'Base');
+  assert.equal(social.seller.url, example.url);
+  assert.equal(social.seller.liveNetwork, example.network);
+  // Each paid route at the example's price.
+  const paid = social.seller.routes.filter((route) => !route.free);
+  assert.equal(paid.length, example.paidRoutes);
+  for (const route of paid) assert.equal(route.price, example.price, route.route);
+});
+
+test("the example page's seller.json is a file the seller takes, and says what the evidence says", () => {
+  const block = examplePage.match(/<figure[^>]*>(?:(?!<\/figure>)[\s\S])*?seller\.json(?:(?!<\/figure>)[\s\S])*?<pre[^>]*>([\s\S]*?)<\/pre>/);
+  assert.ok(block, 'the page shows no seller.json');
+  const source = block![1]!.split(/<div class="ec-line[^"]*"[^>]*>/).slice(1).map(text).join('\n');
+  const config = parseSellerConfig(source, {});
+  assert.equal(config.network.name, example.network);
+  assert.equal(config.payTo, social.seller.payTo);
+  assert.equal(config.facilitator.use, social.seller.facilitator.use);
+  assert.deepEqual(config.limits, DEFAULT_LIMITS, 'the page says the limits are the defaults');
+  const routes = JSON.parse(source).routes as { method: string; path: string; price?: string; free?: boolean }[];
+  assert.deepEqual(routes.map((route) => `${route.method} ${route.path}`), social.seller.routes.map((route) => route.route));
+  for (const route of routes.filter((route) => !route.free)) assert.equal(route.price, example.price);
+  // The table of routes gives the same price for each paid route.
+  assert.ok(exampleArticle.split(`${example.price} USDC`).length - 1 >= example.paidRoutes, 'the table does not give the price for each paid route');
+  for (const route of routes) assert.ok(exampleArticle.includes(`${route.method} ${route.path}`), `the page does not list ${route.path}`);
+  assert.ok(exampleArticle.includes('It runs on Base Sepolia, a test network, with test USDC.'));
+});
+
+test('the example page links the live site, gives a buy command that runs as written, and links the code only once it is public', () => {
+  assert.ok(hrefs(examplePage).includes(example.url), 'the page does not link the live site');
+  const fetch = exampleArticle.match(/npx @withanchor\/cli@beta fetch '([^']+)' --max (\S+)/);
+  assert.ok(fetch, 'the page has no fetch command');
+  assert.ok(fetch![1]!.startsWith(`${example.url}/v1/`), fetch![1]);
+  assert.equal(fetch![2], example.price);
+  assert.match(CLI_USAGE, /fetch <url> --max <amount>/);
+  const curl = exampleArticle.match(/curl -i '([^']+)'/);
+  assert.ok(curl && curl[1]!.startsWith(`${example.url}/v1/`), 'the page has no unpaid request to try');
+  // The repository: one sentence until it is public, then a link.
+  const repoLinks = hrefs(examplePage).filter((href) => /anchor-social/.test(href));
+  if (example.repo === null) {
+    assert.deepEqual(repoLinks, [], 'the page links a repository that is not public yet');
+    assert.ok(exampleArticle.includes('The code, in the anchor-social repository, is not public yet; it will be linked here.'));
+  } else {
+    assert.deepEqual(repoLinks, [example.repo]);
+    assert.doesNotMatch(exampleArticle, /not public yet/);
+    assert.ok(readFileSync(join(REPO, 'README.md'), 'utf8').includes(`](${example.repo})`), 'the README does not link the code');
+  }
+});
+
+test('the example page shows each sale docs/evidence records, with its block and a link to it on the chain', () => {
+  for (const sale of social.sales) {
+    const explorer = sale.network.realFunds ? 'https://basescan.org/tx/' : 'https://sepolia.basescan.org/tx/';
+    const row = examplePage.match(new RegExp(`<tr>(?:(?!</tr>)[\\s\\S])*?${explorer.replace(/[./]/g, '\\$&')}${sale.transaction}(?:(?!</tr>)[\\s\\S])*?</tr>`))?.[0];
+    assert.ok(row, `the page does not link ${sale.transaction}`);
+    assert.ok(text(row!).includes(String(sale.block)), `the row for ${sale.transaction} does not give block ${sale.block}`);
+    assert.ok(text(row!).startsWith(sale.network.realFunds ? `Base, ${example.price} USDC` : `Base Sepolia, ${example.price} test USDC`), text(row!));
+  }
+  assert.equal([...examplePage.matchAll(/basescan\.org\/tx\//g)].length, social.sales.length, 'the page links a transaction the evidence does not have');
+  assert.ok(exampleArticle.includes('one with real funds on Base, and two with test USDC on Base Sepolia'));
+  assert.equal(example.realFundsSales, 1);
+  assert.equal(example.testSales, 2);
+});
+
+test('the seller section, the quickstart and the README point at the example', () => {
+  assert.deepEqual(claimed(html, 'example-real-sales'), [String(example.realFundsSales)]);
+  assert.deepEqual(claimed(html, 'example-real-network'), [example.realFundsNetwork]);
+  assert.ok(hrefs(sellSection).includes(example.page), 'the seller section does not link the example');
+  assert.ok(hrefs(page('/docs/sell/')).includes(example.page), 'the seller quickstart does not link the example');
+  const readme = readFileSync(join(REPO, 'README.md'), 'utf8');
+  const examples = readme.match(/## Examples\n([\s\S]*?)\n## /)?.[1];
+  assert.ok(examples, 'the README has no Examples section');
+  assert.ok(examples!.includes(`](${example.url})`), 'the README does not link the live example');
+  assert.ok(examples!.includes(`](https://withanchor.dev${example.page})`), 'the README does not link the example page');
+  assert.ok(examples!.includes(`${example.price} USDC a request`));
 });
