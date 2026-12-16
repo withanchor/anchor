@@ -97,7 +97,7 @@ tool.
 Version 0.1.0. Early software, not audited. Selling an API is in beta, as
 0.2.0-beta.0: `npx @withanchor/cli@beta sell init`
 ([Sell an API](https://withanchor.dev/docs/sell/)). It has been run on Base
-Sepolia, not yet with real funds.
+Sepolia, and with real funds in the example below.
 
 - **Protocol:** x402. **Network:** Base, proven with a real payment. Others are
   configured and off by default.
@@ -105,6 +105,15 @@ Sepolia, not yet with real funds.
 
 Payments on a blockchain are final. Read the
 [risks and limits](https://withanchor.dev/docs/limits/) before using real funds.
+
+## Examples
+
+- **A paid social-data API**, live at
+  [social.withanchor.dev](https://social.withanchor.dev): TikTok data
+  sold at 0.01 USDC a request, with Anchor's seller in front of an
+  existing API, and its receipts on the chain.
+  [How it is built](https://withanchor.dev/docs/example-social/) ·
+  [the code](https://github.com/withanchor/anchor-social).
 
 ## Documentation
 

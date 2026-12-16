@@ -219,7 +219,7 @@ describe('the seller quickstart', () => {
     assert.doesNotMatch(PAGE, /git clone|npm install|npm run /);
     for (const line of LINES) assert.ok(!line.startsWith('npx ') || line.startsWith(RUN), `not the beta's command line: ${line}`);
     assert.match(PAGE, /title="Beta"/, 'the page says selling is in beta');
-    assert.match(PAGE.replace(/\s+/g, ' '), /Selling for real funds has not been tried yet/);
+    assert.match(PAGE.replace(/\s+/g, ' '), /Selling for real funds has been tried: \[an example\]\(\/docs\/example-social\/\)/);
     for (const line of LINES) {
       assert.ok(argsOf(line) !== undefined || line in NOT_THE_COMMAND, `the page has a command this test does not know how to run: ${line}`);
     }
