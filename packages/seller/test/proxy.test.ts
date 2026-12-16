@@ -288,6 +288,53 @@ for (const use of ['payai', 'coinbase'] as const) {
       }
     });
 
+    /** Pay `/v1/search` through a proxy started with `chain` as its latest-block reader, and time the answer. */
+    const payThrough = async (chain: { transferIn: (...args: Parameters<typeof facilitator.chain.transferIn>) => Promise<Awaited<ReturnType<typeof facilitator.chain.transferIn>> | 'no_receipt'> }, receiptMs: number) => {
+      const other = await start(configFor(api.url, use), { limits: { receiptMs }, chain });
+      try {
+        const requirements = decodePaymentRequiredHeader((await fetch(`${other.url}/v1/search`)).headers.get('payment-required')!).accepts[0] as unknown as Requirements;
+        const header = await payer.pay(requirements);
+        const began = Date.now();
+        const response = await fetch(`${other.url}/v1/search`, { headers: { 'payment-signature': header } });
+        return { response, body: await response.text(), ms: Date.now() - began };
+      } finally {
+        await other.close();
+      }
+    };
+
+    test('included: a transaction the facilitator names before it is mined is waited for, and the answer is sent once its receipt shows the transfer', async () => {
+      // As on Base on 16 December 2026: /settle answered with the hash half a second before its block.
+      let reads = 0;
+      const late = { transferIn: async (...args: Parameters<typeof facilitator.chain.transferIn>) => (++reads <= 2 ? ('no_receipt' as const) : facilitator.chain.transferIn(...args)) };
+      const { response, body } = await payThrough(late, 2000);
+      assert.equal(response.status, 200);
+      assert.deepEqual(JSON.parse(body), { answer: 42, path: '/v1/search' });
+      assert.equal(reads, 3, 'asked again while the chain had no receipt, and not after it showed the transfer');
+      assert.equal(decodePaymentResponseHeader(response.headers.get('payment-response')!).success, true);
+    });
+
+    test('included: a receipt the chain never shows within the time limit means no delivery', async () => {
+      let reads = 0;
+      const never = { transferIn: async () => (reads++, 'no_receipt' as const) };
+      const { response, body, ms } = await payThrough(never, 400);
+      assert.equal(response.status, 402);
+      assert.match(JSON.parse(body).error, /^settlement_unconfirmed: the chain showed no receipt/);
+      assert.equal(body.includes('answer'), false, 'the API\'s answer was held back and not sent');
+      assert.ok(reads > 1, `asked more than once (${reads})`);
+      assert.ok(ms < 2000, `gave up at the limit (${ms} ms)`);
+    });
+
+    test('included: a receipt that does not show the transfer means no delivery at once, with no second read', async () => {
+      let reads = 0;
+      const without = { transferIn: async () => (reads++, undefined) };
+      const { response, body, ms } = await payThrough(without, 5000);
+      assert.equal(response.status, 402);
+      assert.match(JSON.parse(body).error, /^settlement_unconfirmed: the transaction does not show this payment reaching the seller/);
+      assert.equal(body.includes('answer'), false, 'the API\'s answer was held back and not sent');
+      assert.equal(reads, 1);
+      assert.ok(ms < 2500, `answered without waiting out the limit (${ms} ms)`);
+    });
+
     test('delivery "facilitator": the facilitator\'s word is enough, as that setting says', async () => {
       const trusting = await start(configFor(api.url, use, (f) => (f.delivery = 'facilitator')));
       try {

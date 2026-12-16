@@ -75,7 +75,7 @@ export interface RpcChainReaderOptions {
 }
 
 export interface RpcChainReader extends ChainReader {
-  transferIn(token: `0x${string}`, from: `0x${string}`, to: `0x${string}`, value: string, nonce: `0x${string}`, transaction: `0x${string}`): Promise<TransferFound | undefined>;
+  transferIn(token: `0x${string}`, from: `0x${string}`, to: `0x${string}`, value: string, nonce: `0x${string}`, transaction: `0x${string}`): Promise<TransferFound | 'no_receipt' | undefined>;
   /**
    * Ask the endpoint the two things every later read depends on: that it is
    * the right chain, and that it can give the block this reader reads at.
@@ -228,11 +228,13 @@ export function rpcChainReader(rpcUrl: string, options: RpcChainReaderOptions = 
       try {
         receipt = await client.getTransactionReceipt({ hash: transaction });
       } catch (error) {
-        if (error instanceof TransactionReceiptNotFoundError) return undefined;
+        // Not mined yet, as far as this endpoint knows: it may be in a moment.
+        if (error instanceof TransactionReceiptNotFoundError) return 'no_receipt';
         throw error;
       }
+      // Mined, and newer than the block this reader reads at: not yet there for it.
+      if (head !== undefined && receipt.blockNumber > head) return 'no_receipt';
       if (receipt.status !== 'success') return undefined;
-      if (head !== undefined && receipt.blockNumber > head) return undefined;
       const block = await client.getBlock({ blockNumber: receipt.blockNumber });
       if (block.hash?.toLowerCase() !== receipt.blockHash.toLowerCase()) return undefined;
       const fromToken = receipt.logs.filter((log) => log.address.toLowerCase() === token.toLowerCase());
