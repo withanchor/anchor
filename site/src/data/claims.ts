@@ -52,4 +52,22 @@ export const claims = {
     facilitators: { x402org: 'x402.org', payai: 'PayAI', coinbase: 'Coinbase' },
     defaultFacilitator: 'x402org',
   },
+  /**
+   * The worked example for sellers: a paid social-data API, as the docs page
+   * /docs/example-social/ and the seller section state it. Its sales are
+   * those docs/evidence/social-sales.json records. `repo` is the address of
+   * its code once that repository is public, and null until then: setting it
+   * makes the tests ask the page to link it (one sentence on the page).
+   */
+  socialExample: {
+    url: 'https://social.withanchor.dev',
+    repo: 'https://github.com/withanchor/anchor-social' as string | null,
+    page: '/docs/example-social/',
+    price: '0.01',
+    paidRoutes: 4,
+    network: 'base-sepolia',
+    testSales: 2,
+    realFundsSales: 1,
+    realFundsNetwork: 'Base',
+  },
 } as const;

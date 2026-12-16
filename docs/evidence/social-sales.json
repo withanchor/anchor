@@ -1,0 +1,81 @@
+{
+  "about": "Sales taken by the worked example for sellers: a paid social-data API at https://social.withanchor.dev, which wraps Monid's TikTok endpoints (provider Litescrape) and puts Anchor's seller in front of them. The example's code is https://github.com/withanchor/anchor-social. These are the three sales its landing page shows, all on 16 December 2026, each delivered and confirmed by the seller at the finalised block. The full record of that day, failed tries included, is in anchor-social's docs/live-test.md.",
+  "date": "2026-12-16",
+  "checked": "2026-12-17: each transaction's receipt read from https://mainnet.base.org or https://sepolia.base.org: status success, at or below the finalised block, and one USDC Transfer of 10000 to payTo.",
+  "seller": {
+    "url": "https://social.withanchor.dev",
+    "liveNetwork": "base-sepolia",
+    "payTo": "0xA3b74f01364e8456e4a5128707AC76cc16F6393F",
+    "payToNote": "the owner's own wallet. The proxy holds no key",
+    "facilitator": { "use": "payai" },
+    "facilitatorNote": "PayAI, named in the seller's file: on 16 December x402.org's only Base Sepolia sender was out of gas",
+    "flow": "authorization: the API is called after /verify, and the payment is settled only if it answers 2xx",
+    "routes": [
+      { "route": "GET /v1/tiktok/profile", "price": "0.01", "priceUnits": "10000" },
+      { "route": "GET /v1/tiktok/video", "price": "0.01", "priceUnits": "10000" },
+      { "route": "GET /v1/tiktok/transcript", "price": "0.01", "priceUnits": "10000" },
+      { "route": "GET /v1/tiktok/trending", "price": "0.01", "priceUnits": "10000" },
+      { "route": "GET /v1", "free": true },
+      { "route": "GET /health", "free": true }
+    ],
+    "upstreamCost": "Monid charges $0.00015 a run; unpaid requests never reach the API"
+  },
+  "sales": [
+    {
+      "network": { "name": "base-mainnet", "id": "eip155:8453", "realFunds": true, "token": "USDC", "tokenAddress": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" },
+      "status": "done",
+      "route": "GET /v1/tiktok/profile?handle=mrbeast",
+      "buyer": "Anchor's payment server through the signer, from the owner's own wallet, with the owner's go-ahead for this one payment",
+      "anchorCommit": "14783f8",
+      "sale": "sale_c8d171913158e1ddbe17d9f9b59b375c",
+      "delivered": true,
+      "transaction": "0xf64990ca7ec2b7db103c56f7b8a398567230d0c7866cb4aaf4070e7e6757d484",
+      "block": 71313255,
+      "from": "0x125DeF1DEA3D1341c72aCD520A28Ff7dfeCF1084",
+      "to": "0xA3b74f01364e8456e4a5128707AC76cc16F6393F",
+      "amount": "0.01",
+      "amountUnits": "10000",
+      "note": "the seller was switched to Base for this test and back to Base Sepolia once both sides had confirmed"
+    },
+    {
+      "network": { "name": "base-sepolia", "id": "eip155:84532", "realFunds": false, "token": "USDC", "tokenAddress": "0x036CbD53842c5426634e7929541eC2318f3dCF7e" },
+      "status": "done",
+      "route": "GET /v1/tiktok/profile?handle=tiktok",
+      "buyer": "the official x402 client (@x402/core with @x402/evm exact), from a test wallet",
+      "anchorCommit": "ad84f25",
+      "sale": "sale_6f52787ca3c398b45ebc57f7f2403b76",
+      "delivered": true,
+      "transaction": "0x964cc3ae394b41abd3fef15b09df26c6c11cd113e8d1bf8d45dc792fc448ec13",
+      "block": 72574004,
+      "from": "0x9F94B7aED9c5AB560751083b1dD974a037d57d09",
+      "to": "0xA3b74f01364e8456e4a5128707AC76cc16F6393F",
+      "amount": "0.01",
+      "amountUnits": "10000"
+    },
+    {
+      "network": { "name": "base-sepolia", "id": "eip155:84532", "realFunds": false, "token": "USDC", "tokenAddress": "0x036CbD53842c5426634e7929541eC2318f3dCF7e" },
+      "status": "done",
+      "route": "GET /v1/tiktok/profile?handle=tiktok",
+      "buyer": "Anchor's own buyer (fetch) through the owner's signer, under a spending rule for this address only",
+      "anchorCommit": "ad84f25",
+      "sale": "sale_1d3d1fca00d1daed1852c1507f87aa39",
+      "delivered": true,
+      "transaction": "0xc5831bebd6f0d7100a044dddf6376edb1f440235f4ae9099accdaf9779b878fc",
+      "block": 72574537,
+      "from": "0x465732187592a200227a02E75D2220d98d496657",
+      "to": "0xA3b74f01364e8456e4a5128707AC76cc16F6393F",
+      "amount": "0.01",
+      "amountUnits": "10000"
+    }
+  ],
+  "alsoThatDay": [
+    {
+      "network": "base-mainnet",
+      "sale": "sale_34f3077888dddecad17a7091c6f11b79",
+      "transaction": "0x32c9990c865bcfdfe59aca31643be2092858021c65b71ca0d9e84aa7316a2ce8",
+      "block": 71291605,
+      "what": "paid 0.01 USDC and not delivered: the seller read the settlement receipt once, before the block was made, and answered 402. A seller bug, fixed in 14783f8. The buyer and the seller were the same person, so no refund was owed. The seller's earnings list it as paid with nothing delivered"
+    }
+  ],
+  "openQuestion": "Monid publishes no terms that say whether its data may be resold. The owner has not yet asked Monid (support@monid.ai); until then the example sells on Base Sepolia only."
+}
