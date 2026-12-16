@@ -98,7 +98,7 @@ import { checkCoinbaseKey, coinbaseAuthHeaders, CoinbaseCredentialError } from '
 import { checkPayment } from './checks.ts';
 import { BUYER_VALIDITY_SECONDS, HEADERS_SECONDS, RECEIPT_SECONDS, REQUEST_SECONDS, routeFor, SETTLE_SECONDS, WALLET_VARIABLES, type SellerConfig, type SellerRoute } from './config.ts';
 import { BodyTooLarge, callAndHold, callAndStream, headersForApi, headersFromApi, readRequestBody } from './forward.ts';
-import { RateLimit, sourceOf } from './limits.ts';
+import { RateLimit, schemeOf, sourceOf } from './limits.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 type Hex = `0x${string}`;
@@ -599,6 +599,8 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
     }
     const httpServer = httpServers.get(route)!;
     const header = typeof req.headers['payment-signature'] === 'string' ? req.headers['payment-signature'] : undefined;
+    const proto = req.headers['x-forwarded-proto'];
+    const scheme = schemeOf(req.socket.remoteAddress ?? '', Array.isArray(proto) ? proto.join(', ') : proto, limits.forwardedFrom);
     const adapter: HTTPAdapter = {
       // The package never sees a payment header: the proxy decodes and checks it itself.
       getHeader: (name) => {
@@ -609,7 +611,7 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
       },
       getMethod: () => method,
       getPath: () => path,
-      getUrl: () => `http://${req.headers.host ?? `${config.listen.host}:${config.listen.port}`}${path}`,
+      getUrl: () => `${scheme}://${req.headers.host ?? `${config.listen.host}:${config.listen.port}`}${path}`,
       getAcceptHeader: () => String(req.headers.accept ?? ''),
       getUserAgent: () => String(req.headers['user-agent'] ?? ''),
     };

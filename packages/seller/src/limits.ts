@@ -135,6 +135,22 @@ function sourceKey(canonical: string): string {
 }
 
 /**
+ * The scheme a buyer used, for the resource URL a 402 gives. Behind a front
+ * that ends HTTPS (Caddy, nginx, Traefik), every connection to the proxy is
+ * plain HTTP, and the buyer's scheme is in X-Forwarded-Proto. That header is
+ * believed only when the peer is one of `fronts`, as X-Forwarded-For is, and
+ * only as `http` or `https`; of a list, the first value counts, the scheme
+ * the front nearest the buyer saw. Anything else is `http`, what the proxy
+ * itself serves.
+ */
+export function schemeOf(peer: string, forwardedProto: string | undefined, fronts: readonly string[]): 'http' | 'https' {
+  if (forwardedProto === undefined) return 'http';
+  const from = canonicalAddress(peer);
+  if (from === undefined || !fronts.some((front) => canonicalAddress(front) === from)) return 'http';
+  return forwardedProto.split(',')[0]!.trim().toLowerCase() === 'https' ? 'https' : 'http';
+}
+
+/**
  * Who a request comes from. `peer` is the connection's address; `forwarded`
  * its X-Forwarded-For, believed only when the peer is one of `fronts`. Then
  * the source is the last address in it that is not itself a front: the one
