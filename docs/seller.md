@@ -504,8 +504,16 @@ claims a settlement with no transfer gets no delivery, which is what step
 2.3's test asks. The remaining risk, a block reorganised out of Base after
 the read, is small and is caught by the finalised read.
 
+A facilitator can answer `/settle` with the transaction's hash a moment
+before the transaction is in a block (on Base mainnet on 16 December 2026,
+PayAI answered half a second early). While the chain has no receipt for
+it, the proxy asks again, every half second, within the same time limit.
+A receipt that does not show the transfer is an answer: the proxy does not
+ask again, and nothing is delivered.
+
 If the receipt cannot be read within its time limit (10 seconds by
-default), the answer is not sent. The buyer gets 402 with
+default), or the chain still has none for the transaction, the answer is
+not sent. The buyer gets 402 with
 `settlement_unconfirmed`, and the sale waits for the confirmer. Money may
 have moved, so this is the one place a buyer can pay and get nothing
 before step 4.7; the confirmer then writes `delivery_failed`, and the sale

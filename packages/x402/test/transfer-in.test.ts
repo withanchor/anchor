@@ -58,7 +58,7 @@ test('AuthorizationUsed with no Transfer, or a Transfer that differs in any way,
   }
 });
 
-test('a failed transaction, an unknown one, and one whose block is not the chain\'s are not the sale', async () => {
+test('a failed transaction, and one whose block is not the chain\'s, are not the sale; one the chain does not have yet has no receipt', async () => {
   const { rpc, reader } = await endpoint();
   try {
     const nonce = nonceFor('sale-reverted');
@@ -66,7 +66,8 @@ test('a failed transaction, an unknown one, and one whose block is not the chain
     rpc.reverted.add(reverted);
     assert.equal(await reader.transferIn!(USDC, payer, seller, PRICE, nonce, reverted as `0x${string}`), undefined, 'reverted');
 
-    assert.equal(await reader.transferIn!(USDC, payer, seller, PRICE, nonce, `0x${'e'.repeat(64)}`), undefined, 'not on the chain');
+    // Not "not the sale": it may be mined in a moment, so the seller may ask again.
+    assert.equal(await reader.transferIn!(USDC, payer, seller, PRICE, nonce, `0x${'e'.repeat(64)}`), 'no_receipt', 'not on the chain');
 
     const other = nonceFor('sale-off-chain');
     const offChain = rpc.use(payer, other, 991, { to: seller, value: PRICE });
@@ -77,7 +78,7 @@ test('a failed transaction, an unknown one, and one whose block is not the chain
   }
 });
 
-test('a reader at the finalised block does not count a transfer in a newer block', async () => {
+test('a reader at the finalised block does not count a transfer in a newer block: it has no receipt there yet', async () => {
   const rpc = await new FakeRpc().start();
   rpc.chainId = 8453;
   rpc.token = MAINNET.token.address;
@@ -85,7 +86,7 @@ test('a reader at the finalised block does not count a transfer in a newer block
     const reader = chainReaderFor(MAINNET, rpc.url);
     const nonce = nonceFor('sale-final');
     const hash = rpc.use(payer, nonce, 950, { to: seller, value: PRICE }) as `0x${string}`;
-    assert.equal(await reader.transferIn!(MAINNET.token.address, payer, seller, PRICE, nonce, hash), undefined, 'block 950 is past the finalised block, 900');
+    assert.equal(await reader.transferIn!(MAINNET.token.address, payer, seller, PRICE, nonce, hash), 'no_receipt', 'block 950 is past the finalised block, 900');
     rpc.finalized = 960;
     assert.deepEqual(await reader.transferIn!(MAINNET.token.address, payer, seller, PRICE, nonce, hash), { block: 950, logIndex: 1 });
   } finally {

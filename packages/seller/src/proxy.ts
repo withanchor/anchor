@@ -87,6 +87,7 @@
 import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { SaleLedger, type DeliveryRecord, type Sale, type SaleRequest } from '@withanchor/core';
 import { saleKey, type ChainReader, type TransferFound } from '@withanchor/x402';
 import { decodePaymentSignatureHeader, encodePaymentRequiredHeader, PAYMENT_REQUIRED_CACHE_CONTROL } from '@x402/core/http';
@@ -124,6 +125,12 @@ const ANCHOR_EXTENSION_SCHEMA = {
 } as const;
 /** How far before its `received` line the confirmer looks for a sale's transfer, in chain seconds: clocks differ. */
 const SEARCH_MARGIN_SECONDS = 600;
+/**
+ * How long the `included` read waits before asking again for a receipt the
+ * chain does not have yet, in milliseconds: a tenth of the receipt's time
+ * limit when that is shorter. Base makes a block every 2 seconds.
+ */
+const RECEIPT_RETRY_MS = 500;
 
 /** What the confirmer reads, at the finalised block. */
 export type FinalisedReader = Pick<ChainReader, 'transferIn' | 'authorizationUsed' | 'findAuthorizationUse' | 'latestBlockTime'>;
@@ -190,9 +197,12 @@ function json(res: ServerResponse, status: number, body: unknown, headers: Recor
   res.end(text);
 }
 
+/** `withTimeout`'s refusal: the time ran out before the answer came. */
+class TimedOut extends Error {}
+
 const withTimeout = <T>(promise: Promise<T>, ms: number): Promise<T> =>
   new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('timed out')), ms);
+    const timer = setTimeout(() => reject(new TimedOut('timed out')), ms);
     promise.then(
       (value) => {
         clearTimeout(timer);
@@ -368,6 +378,32 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
   const token = config.network.token.address;
 
   /**
+   * The `included` read: `transaction`'s receipt at the latest block, asked
+   * again while the chain has none, for at most `receiptMs` in all. A
+   * facilitator can answer /settle with the hash a moment before the
+   * transaction is in a block (on Base on 16 December 2026, by half a
+   * second), so one read is not enough. A receipt that does not show the
+   * transfer is an answer, and the first one is final. Throws when the chain
+   * could not be read, or when its first answer did not come in time.
+   */
+  const receiptIn = async (from: Hex, value: string, nonce: Hex, transaction: Hex): Promise<TransferFound | 'no_receipt' | undefined> => {
+    const until = Date.now() + receiptMs;
+    const pause = Math.min(RECEIPT_RETRY_MS, receiptMs / 10);
+    let answer: TransferFound | 'no_receipt' | undefined;
+    do {
+      if (answer === 'no_receipt') await sleep(Math.max(0, Math.min(pause, until - Date.now())));
+      try {
+        answer = await withTimeout(transferIn!(token, from, config.payTo, value, nonce, transaction), Math.max(0, until - Date.now()));
+      } catch (error) {
+        // Cut short by the limit after the chain had said it has no receipt: that is still its answer.
+        if (error instanceof TimedOut && answer === 'no_receipt') return answer;
+        throw error;
+      }
+    } while (answer === 'no_receipt' && !closed && Date.now() < until);
+    return answer;
+  };
+
+  /**
    * One pass of the confirmer over the ledger (S4). Every decision is from a
    * read at the finalised block; a sale the chain cannot decide yet, or that
    * cannot be read, stays where it is.
@@ -400,9 +436,15 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
     }
   };
 
-  /** Where, at the finalised block, this sale's authorisation paid the seller exactly its amount. */
-  const paidIn = async (sale: Sale, transaction: Hex): Promise<TransferFound | undefined> =>
-    final.transferIn!(token, sale.request.payer as Hex, config.payTo, sale.request.authorised, nonceOf(sale), transaction);
+  /**
+   * Where, at the finalised block, this sale's authorisation paid the seller
+   * exactly its amount. A transaction with no receipt at the finalised block
+   * yet has not paid there, and the confirmer looks again on a later pass.
+   */
+  const paidIn = async (sale: Sale, transaction: Hex): Promise<TransferFound | undefined> => {
+    const found = await final.transferIn!(token, sale.request.payer as Hex, config.payTo, sale.request.authorised, nonceOf(sale), transaction);
+    return found === 'no_receipt' ? undefined : found;
+  };
 
   /** The transaction that used this sale's authorisation, at the finalised block, if the chain shows one. */
   const usedIn = async (sale: Sale): Promise<{ used: boolean; transaction?: Hex }> => {
@@ -728,11 +770,15 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
           await paymentRequired('settlement_unconfirmed: the transaction the facilitator named already paid for another sale. Nothing was delivered', saleId);
           return undefined;
         }
-        let found: TransferFound | undefined;
+        let found: TransferFound | 'no_receipt' | undefined;
         try {
-          found = await withTimeout(transferIn!(token, authorization.from, config.payTo, sold.amount!, authorization.nonce, transaction as Hex), receiptMs);
+          found = await receiptIn(authorization.from, sold.amount!, authorization.nonce, transaction as Hex);
         } catch {
           await paymentRequired('settlement_unconfirmed: the transaction could not be read from the chain in time. Nothing was delivered', saleId);
+          return undefined;
+        }
+        if (found === 'no_receipt') {
+          await paymentRequired('settlement_unconfirmed: the chain showed no receipt for the transaction in time. Nothing was delivered', saleId);
           return undefined;
         }
         if (!found) {

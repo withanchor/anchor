@@ -90,15 +90,21 @@ export interface ChainReader {
    * `(from, nonce)`: the transaction succeeded, it is in a block this reader
    * reads, its block is the chain's block at that height, and its receipt
    * holds both `AuthorizationUsed(from, nonce)` and `Transfer(from, to,
-   * value)` logged by `token`. Undefined when the receipt does not show
-   * that, or the chain does not have the transaction. Throws when the chain
-   * could not be read: that is not an answer.
+   * value)` logged by `token`.
+   *
+   * `'no_receipt'` when the chain has no receipt for the transaction at a
+   * block this reader reads: it is not mined yet, or (at the finalised
+   * block) not yet that old. It may still be, so this says nothing about
+   * the payment either way; asking again later may find it. Undefined when
+   * there is a receipt and it does not show the transfer: the transaction
+   * failed, its block is not the chain's, or its logs are not the sale's.
+   * Throws when the chain could not be read: that is not an answer.
    *
    * `AuthorizationUsed` alone is not enough for a seller. A payer can sign a
    * second authorisation with the same nonce, to another address, and have it
    * executed first: the nonce is then used, and the seller is not paid.
    */
-  transferIn?(token: Hex, from: Hex, to: Hex, value: string, nonce: Hex, transaction: Hex): Promise<TransferFound | undefined>;
+  transferIn?(token: Hex, from: Hex, to: Hex, value: string, nonce: Hex, transaction: Hex): Promise<TransferFound | 'no_receipt' | undefined>;
 }
 
 /** Where a transfer was found: the block of its transaction and the index of its `Transfer` log. */
