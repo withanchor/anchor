@@ -29,7 +29,7 @@ import { saleKey } from '@withanchor/x402';
 import { decodePaymentRequiredHeader, decodePaymentSignatureHeader, encodePaymentSignatureHeader } from '@x402/core/http';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { DEFAULT_LIMITS, parseSellerConfig, SellerConfigError, startSeller, type RunningSeller, type SellerConfig, type StartOptions } from '../src/index.ts';
-import { RateLimit, sourceOf } from '../src/limits.ts';
+import { RateLimit, schemeOf, sourceOf } from '../src/limits.ts';
 import { burst, buyer, FinalisedChain, NETWORK, startApi, startFacilitator, USDC, type Api, type Facilitator, type Requirements } from './world.ts';
 
 const SELLER = privateKeyToAccount(generatePrivateKey()).address;
@@ -213,6 +213,35 @@ test('a source is the connection\'s address, or the front server\'s word for it,
   assert.equal(sourceOf('2001:db8:1:2:aaaa::1', undefined, trusted), '2001:db8:1:2::/64');
   assert.equal(sourceOf('2001:0db8:0001:0002:ffff:0:0:9', undefined, trusted), '2001:db8:1:2::/64', 'one network, however it is written');
   assert.equal(sourceOf('127.0.0.1', '[2001:db8:1:3::5]', trusted), '2001:db8:1:3::/64');
+});
+
+test("the scheme in a 402's resource is the front server's word for it, believed only from a listed address", () => {
+  const trusted = ['127.0.0.1', '::1'];
+  assert.equal(schemeOf('127.0.0.1', undefined, trusted), 'http', 'no header: what the proxy serves');
+  assert.equal(schemeOf('127.0.0.1', 'https', trusted), 'https');
+  assert.equal(schemeOf('::ffff:127.0.0.1', 'HTTPS', trusted), 'https');
+  assert.equal(schemeOf('::1', 'https, http', trusted), 'https', 'the front nearest the buyer');
+  assert.equal(schemeOf('203.0.113.9', 'https', trusted), 'http', 'a header from a peer that is not a listed front is not believed');
+  assert.equal(schemeOf('127.0.0.1', 'https', []), 'http', 'no fronts listed, no header believed');
+  assert.equal(schemeOf('127.0.0.1', 'javascript', trusted), 'http', 'only http or https');
+  assert.equal(schemeOf('127.0.0.1', '', trusted), 'http');
+});
+
+test("behind a listed front that ends HTTPS, a 402's resource is the https address the buyer asked for", async () => {
+  const resourceOf = async (w: World, headers: Record<string, string>) => {
+    const response = await fetch(w.seller.url + '/v1/search', { headers });
+    await response.arrayBuffer();
+    assert.equal(response.status, 402);
+    return decodePaymentRequiredHeader(response.headers.get('payment-required')!).resource?.url;
+  };
+  // fetch sets the Host header itself: the seller's own address here, the buyer's host name behind a real front.
+  const front = { 'x-forwarded-proto': 'https' };
+  const w = await world();
+  const at = new URL(w.seller.url).host;
+  assert.equal(await resourceOf(w, front), `https://${at}/v1/search`, 'the test connects from 127.0.0.1, a listed front by default');
+  assert.equal(await resourceOf(w, {}), `http://${at}/v1/search`);
+  const unlisted = await world((f) => (f.limits = { forwardedFrom: [] }));
+  assert.equal(await resourceOf(unlisted, front), `http://${new URL(unlisted.seller.url).host}/v1/search`, 'from an address not listed, the header is not believed');
 });
 
 // --- Per source --------------------------------------------------------------
