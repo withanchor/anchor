@@ -25,6 +25,30 @@ of their content, are kept by browsers for a year.
 
 Then, under the project's Domains, add `withanchor.dev`.
 
+## On a server, in a container
+
+The same site runs from one image, for a server of your own.
+`site/deploy/Dockerfile` builds the site with Node and serves `dist/` with
+Caddy on port 8080; `site/deploy/Caddyfile` sends the three headers
+`vercel.json` does, compresses responses, and answers a missing page with
+the site's own 404 page.
+
+`site/deploy/compose.yml` and `site/deploy/traefik-anchor-site.yml` are for
+a server whose Traefik already holds ports 80 and 443 (Dokploy's): the
+container publishes no port, and the route file sends `withanchor.dev` to
+it, redirects `www` and plain HTTP, and asks Let's Encrypt for the
+certificate.
+
+1. Upload a clean export: `git archive HEAD site packages/cli/package.json |
+   ssh <server> 'tar -x -C /opt/anchor-site'`.
+2. In `/opt/anchor-site/site/deploy`: `docker compose up -d --build`.
+3. Point DNS for `withanchor.dev` and `www` at the server.
+4. Only then copy `traefik-anchor-site.yml` to Traefik's dynamic folder:
+   Traefik asks for the certificate as soon as it reads the file, and a
+   request made before DNS points at the server fails.
+
+To update the site, repeat steps 1 and 2.
+
 ## Build report
 
 Built on 8 December 2026 from commit `8a18b3f` (the site is as it was at
