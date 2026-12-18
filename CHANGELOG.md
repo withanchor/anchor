@@ -4,7 +4,7 @@ Every release of Anchor, the open-source payments engine. Versions follow
 [Semantic Versioning](https://semver.org/); before 1.0.0, a minor version may
 change behaviour.
 
-## 0.2.0-beta.0 (2026-12-14), beta
+## 0.2.0-beta.0 (2026-12-18), beta
 
 A beta, published under npm's `beta` tag: `npx @withanchor/cli@beta` runs
 it, and `npx @withanchor/cli` still installs 0.1.0. It adds selling, in a
