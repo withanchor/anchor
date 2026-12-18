@@ -7,8 +7,8 @@ description: "Version 0.1.0: what has been run, on which networks, and with how 
 public. It is early software and has not been audited. Selling an API is in
 beta, as 0.2.0-beta.0 (`npx @withanchor/cli@beta`, see
 [Sell an API](/docs/sell/)): run on Base Sepolia, and with real funds in
-[a worked example](/docs/example-social/). It is not on npm yet: it is
-due around 18 December 2026.
+[a worked example](/docs/example-social/). It has been on npm since
+18 December 2026, under the `beta` tag.
 The tests run offline: the x402 adapter is tested against the official x402
 seller SDK with a fake facilitator and a fake chain. Every live experiment
 under [Live runs](/docs/live-runs/) has been run by hand through x402.org on Base Sepolia

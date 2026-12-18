@@ -16,7 +16,7 @@ internet instead of your own machine.
 The code is public: [withanchor/anchor-social](https://github.com/withanchor/anchor-social), under the Apache License 2.0, as Anchor is.
 
 :::caution[Beta]
-Selling is in beta, in version 0.2.0-beta.0, due on npm around 18 December
+Selling is in beta, in version 0.2.0-beta.0, on npm since 18 December
 2026. Plain `npx @withanchor/cli` installs 0.1.0, which has no `sell`.
 :::
 
