@@ -129,7 +129,8 @@ authentication page before building the Coinbase switch.
   `earnings`, `receipt`, `refund`, `publish`, `check`) live in
   `@withanchor/cli` and call it. Released as a beta in 0.2.0-beta.0, under
   npm's `beta` tag: `npx @withanchor/cli@beta sell init`. Selling has been
-  run on Base Sepolia, not yet with real funds.
+  run on Base Sepolia, and with real funds once, in a worked example
+  (`docs/evidence/social-sales.json`).
 
 ### What the proxy forwards, and what it does not
 

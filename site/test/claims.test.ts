@@ -204,9 +204,11 @@ test('selling has run on Base Sepolia in the sales docs/evidence records, and fo
   // No record of a sale anywhere else: sales.json, and the worked example's social-sales.json.
   const others = readdirSync(join(REPO, 'docs', 'evidence')).filter((name) => /sale|sell/i.test(name));
   assert.deepEqual(others.sort(), ['sales.json', 'social-sales.json']);
-  // The beta's release notes were written before the example sold for real funds, and say so.
-  const release = readFileSync(join(REPO, 'docs', 'releases', `${claims.selling.version}.md`), 'utf8');
-  assert.ok(release.includes('Selling for real funds\nhas not been tried yet.') || text(release).includes('Selling for real funds has not been tried yet.'));
+  // The beta's release notes are dated after the example sold for real funds, and say it did, once.
+  const release = readFileSync(join(REPO, 'docs', 'releases', `${claims.selling.version}.md`), 'utf8').replace(/\s+/g, ' ');
+  assert.doesNotMatch(release, /has not been tried/);
+  assert.ok(release.includes('Selling for real funds has been tried in a worked example, a paid social-data API: one sale of 0.01 USDC on Base on 16 December 2026'));
+  assert.ok(release.includes('docs/evidence/social-sales.json'));
 
   assert.deepEqual(claimed(html, 'selling-network'), [claims.selling.network]);
   assert.deepEqual(claimed(html, 'selling-sales'), [String(claims.selling.liveSales)]);

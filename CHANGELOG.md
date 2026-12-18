@@ -8,8 +8,10 @@ change behaviour.
 
 A beta, published under npm's `beta` tag: `npx @withanchor/cli@beta` runs
 it, and `npx @withanchor/cli` still installs 0.1.0. It adds selling, in a
-seventh package, `@withanchor/seller`. Selling has been run on Base Sepolia
-and not yet with real funds. Release notes: `docs/releases/0.2.0-beta.0.md`.
+seventh package, `@withanchor/seller`. Selling has been run on Base Sepolia,
+and with real funds once, in a worked example
+(`docs/evidence/social-sales.json`). Release notes:
+`docs/releases/0.2.0-beta.0.md`.
 
 - **Selling is released, as a beta.** `@withanchor/seller` is published
   with the others, after `fetch` and before `cli`, and the command line
