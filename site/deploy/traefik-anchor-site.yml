@@ -1,0 +1,33 @@
+# Copy to /etc/dokploy/traefik/dynamic/anchor-site.yml on the server, once
+# DNS for both names points at it: Traefik asks Let's Encrypt for the
+# certificate as soon as it reads this file. Traefik watches that folder;
+# this file touches no other site's routes.
+http:
+  routers:
+    anchor-site:
+      rule: Host(`withanchor.dev`)
+      entryPoints: [websecure]
+      service: anchor-site
+      tls: { certResolver: letsencrypt }
+    anchor-site-www:
+      rule: Host(`www.withanchor.dev`)
+      entryPoints: [websecure]
+      middlewares: [anchor-site-apex]
+      service: anchor-site
+      tls: { certResolver: letsencrypt }
+    anchor-site-http:
+      rule: Host(`withanchor.dev`) || Host(`www.withanchor.dev`)
+      entryPoints: [web]
+      middlewares: [anchor-site-https]
+      service: anchor-site
+  middlewares:
+    anchor-site-https:
+      redirectScheme: { scheme: https, permanent: true }
+    anchor-site-apex:
+      redirectRegex:
+        regex: ^https?://www\.withanchor\.dev/(.*)
+        replacement: https://withanchor.dev/${1}
+        permanent: true
+  services:
+    anchor-site:
+      loadBalancer: { servers: [{ url: "http://anchor-site:8080" }] }

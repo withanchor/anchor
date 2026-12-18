@@ -1,0 +1,16 @@
+# withanchor.dev on a server whose Traefik already holds ports 80 and 443
+# (Dokploy's) and routes the site here through traefik-anchor-site.yml.
+# Nothing here publishes a port on the host.
+#
+# Run from this folder:  docker compose up -d --build
+name: anchor-site
+
+services:
+  site:
+    build: { context: ../.., dockerfile: site/deploy/Dockerfile }
+    container_name: anchor-site
+    restart: unless-stopped
+    networks: [dokploy-network]
+
+networks:
+  dokploy-network: { external: true }
