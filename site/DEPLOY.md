@@ -2,8 +2,9 @@
 
 The site is static: the landing page at `/`, the docs under `/docs/`, and
 `SKILL.md`, `llms.txt`, `llms-full.txt`, `robots.txt` and `sitemap.xml` at
-the root. It is deployed on Vercel, at https://withanchor.dev. Nothing here deploys
-it: the owner does.
+the root. Since 19 December 2026 https://withanchor.dev is served from a container on
+a server (the last section); before that it was on Vercel, whose settings
+are kept below. Nothing here deploys it: the owner does.
 
 ## Vercel settings
 
