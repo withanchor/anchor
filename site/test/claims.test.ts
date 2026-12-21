@@ -190,6 +190,15 @@ test("the seller section's commands are the beta's, as the seller quickstart and
   }
   // The section is labelled a beta, with its version.
   assert.deepEqual(claimed(html, 'selling-beta'), [`Beta · ${version}`]);
+  // It has been on npm since the day the changelog dates it, as the docs say too.
+  const dated = readFileSync(join(REPO, 'CHANGELOG.md'), 'utf8').match(new RegExp(`^## ${version.replaceAll('.', '\\.')} \\((\\d{4}-\\d{2}-\\d{2})\\), beta\\r?$`, 'm'));
+  assert.ok(dated, `CHANGELOG.md does not date ${version}`);
+  const { since } = claims.selling;
+  assert.equal(new Date(`${dated[1]}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }), since);
+  assert.deepEqual(claimed(html, 'selling-since'), [since]);
+  assert.ok(text(sellSection).includes(`On npm since ${since}, under the ${tag} tag.`));
+  assert.doesNotMatch(text(sellSection), /On npm around/);
+  assert.ok(quickstart.replace(/\s+/g, ' ').includes(`on npm since ${since}`), 'the seller quickstart gives another day');
 });
 
 test('selling has run on Base Sepolia in the sales docs/evidence records, and for real funds only in the worked example', () => {

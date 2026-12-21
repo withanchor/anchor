@@ -31,9 +31,11 @@ Follow these steps in order. Tell the person what you are doing at each step.
    sealed files), a settings file in a project (`.env`, or any `.env.*`),
    anything under `.anchor/`, or any ledger (`*.ledger.jsonl`). The
    commands below tell you what you need to know about them.
-5. **Use a test network** unless the person has set up real funds
-   themselves and tells you so. With real funds, show the person the price
-   and the recipient and wait for their go-ahead before every payment.
+5. **Use a test network** unless the person asks for real funds. Then
+   follow "If the person asks for real funds" in Step 3: the wallet, the
+   rule and the settings for real funds are the person's to make. With real
+   funds, show the person the price and the recipient and wait for their
+   go-ahead before every payment. A go-ahead covers one payment.
 6. **If a step fails, stop and report it** in the words the command used.
 
 ## Step 1: check the machine
@@ -94,6 +96,77 @@ Starts the signer, which holds the wallet and signs only what the rule
 allows. It asks for the wallet's passphrase, and must stay running in its
 own terminal while you pay. It can be started in any folder.
 
+### If the person asks for real funds
+
+Everything above makes a test wallet, which pays with test money on Base
+Sepolia and nowhere else. A seller that charges real USDC is not paid by
+it. Follow this part instead of the three commands above, and only when the
+person says they want to pay with real funds.
+
+Tell the person first that a payment with real funds is final, and that
+Anchor is early software nobody outside the project has audited. Point
+them to https://withanchor.dev/docs/mainnet/ and to the guide it links,
+https://github.com/withanchor/anchor/blob/main/docs/mainnet.md, which has
+each step below and what it should print. Whatever a rule says, the payment
+server never pays more than 0.10 USDC a payment or 2.00 USDC in total.
+
+This part is for Base (`base-mainnet`), the one network with real funds on
+which a payment through the signer is recorded. For another network, the
+person follows the guide themselves.
+
+1. Read the seller's price. Run `withanchor quote` on the seller's URL, with
+   `--network base-mainnet` after it. It pays nothing. Give the person the
+   lines `price`, `pay to` and `token`. The token must be USDC on Base,
+   `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`.
+
+2. The person makes a wallet for real funds only, in a folder of its own.
+   Do not run it:
+
+   ```
+   withanchor signer init --real-funds --dir ~/anchor-real-funds
+   ```
+
+   It asks for two new passphrases, one for the rule key and one for the
+   wallet, and prints the wallet's address. The person sends that address a
+   little real USDC on Base, by hand. It must be a new wallet, never one
+   that holds their own money, and more than 2.00 USDC is of no use to it.
+
+3. The person signs a rule for that seller, in the folder you are working
+   in. Do not run it. It is the `withanchor policy create` command above,
+   with the seller's `pay to` address after `--destination`, the limits the
+   person chooses, and these three options added at the end:
+
+   ```
+   --signing-key ~/anchor-real-funds/rule-key.sealed.json --public-key .anchor/public-key.pem --out .anchor/policy.json
+   ```
+
+   They name the rule key made in step 2 and where the rule and its public
+   key are written. Write the whole command out for the person, with the
+   address in it.
+
+4. The person starts the signer for that wallet, in a terminal of its own.
+   Do not run it. A test signer that is running must be stopped first: both
+   listen on port 4025.
+
+   ```
+   withanchor signer start --dir ~/anchor-real-funds
+   ```
+
+5. The person saves the payment server's settings as `.env.base-mainnet`,
+   in the folder you are working in. Give them these four lines, with the
+   whole path of that folder in place of `/whole/path/to/project`. The file
+   holds paths and no key, and it is the person's to write:
+
+   ```
+   ANCHOR_NETWORK=base-mainnet
+   POLICY_FILE=/whole/path/to/project/.anchor/policy.json
+   POLICY_PUBLIC_KEY_FILE=/whole/path/to/project/.anchor/public-key.pem
+   ANCHOR_SIGNER_URL=http://127.0.0.1:4025
+   ```
+
+Wait until the person says all of it is done. Then go on to Step 4 and
+Step 5; each says what changes with real funds.
+
 ## Step 4: add Anchor to yourself
 
 Find your own tool's id in this list:
@@ -120,6 +193,20 @@ entry, named `anchor`, that starts the payment server with those settings.
 It holds a command and the settings file's path, and no key. Then tell the
 person to restart or reload you if your tool needs that to see new tools.
 
+With real funds, name the settings file the person wrote, so that the entry
+uses it and not the test profile:
+
+```
+withanchor mcp install claude-code --env .env.base-mainnet --print
+```
+
+It prints a line that starts `REAL FUNDS`, and writes nothing. Do not run
+it without `--print` yourself: an entry that lets you pay real funds is
+written only by a person at a terminal, who types the network's name,
+`base-mainnet`, when asked, and `replace` if an `anchor` entry for the test
+profile is already there. Show the person the command without `--print`,
+to run in the folder you are working in, and wait until they have.
+
 ## Step 5: check that it works
 
 You should now have three tools: `quote`, `pay` and `read`.
@@ -137,6 +224,12 @@ You should now have three tools: `quote`, `pay` and `read`.
    them.
 4. Call `pay` only if the person asks you to. For the test seller that is
    `url` `https://x402.org/protected` and `max_amount` `"0.01"`.
+
+With real funds, the signer's answer in 1 must have `"realFunds": true` and
+list `eip155:8453`; if it does not, the test signer is the one running.
+Call `quote` with the URL the person named, never the test seller's. Tell
+the person the price, the recipient, and that it is real money. Call `pay`
+only after they say yes to that payment, and ask again before the next one.
 
 ## How to pay, once set up
 
