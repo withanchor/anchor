@@ -61,7 +61,7 @@ went through. We ran 200 payments through injected crashes and lost answers:
 On a test network, with test money. Two terminals, a few minutes.
 
 ```bash
-npm install -g @withanchor/cli
+npm install -g @withanchor/cli@beta
 
 withanchor init     # a test wallet, a rule key and settings, in your own state folder
 # a rule: 0.01 USDC a payment, 0.05 in all, for one day, to the test seller below
@@ -75,6 +75,10 @@ withanchor fetch https://x402.org/protected --max 0.01   # pay for it, inside th
 Before you pay, put test USDC on the address `init` prints, at
 https://faucet.circle.com (network Base Sepolia). Each of `init`,
 `policy create` and `signer` asks for a passphrase you choose.
+
+`@beta` installs 0.2.0-beta.0, the version this quickstart is written for.
+Without it npm installs 0.1.0, which keeps its settings in the folder you
+run it in.
 
 Every step, what you should see, and a seller of your own:
 [the full quickstart](https://withanchor.dev/docs/quickstart/).

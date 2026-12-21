@@ -28,8 +28,9 @@
  *                          read from the seller's own source, stands in, with
  *                          a fake facilitator and a fake chain behind it
  *   `npm install` and
- *   `npm install -g @withanchor/cli`   not run. The tests run in a tree that is installed,
- *                                      and its command is the one published
+ *   the line that installs it   not run. The tests run in a tree that is installed,
+ *                               and its command is the one that line installs: see
+ *                               `INSTALL` below
  *
  * So this shows that the commands, with the files and defaults each of them
  * leaves for the next, add up to one payment. It does not show the real
@@ -44,7 +45,7 @@ import { parseEnv } from 'node:util';
 import { decimalFromUnits, Ledger } from '@withanchor/core';
 import { KEYSTORE_FILE, stateDir } from '@withanchor/signer';
 import { networkNamed } from '@withanchor/x402';
-import { FAUCET_URL, INIT_LEDGER, profileDir, runCli } from '../src/index.ts';
+import { cliVersion, FAUCET_URL, INIT_LEDGER, profileDir, runCli } from '../src/index.ts';
 import { makeWorld, RULE_PASSPHRASE, WALLET_PASSPHRASE, type World } from './world.ts';
 
 const REPO = join(import.meta.dirname, '..', '..', '..');
@@ -87,10 +88,18 @@ function commands(text: string): string[] {
   return found;
 }
 
+/**
+ * The line that installs this tree's version. While it is a beta that is
+ * npm's `beta` tag: a plain install gives the latest release that is not a
+ * beta, and the quickstart would then describe a command the reader does not
+ * have.
+ */
+const INSTALL = `npm install -g @withanchor/cli${cliVersion().includes('-beta.') ? '@beta' : ''}`;
+
 /** Lines of the quickstarts that are not run here, and why. Anything else that is not the command fails the test. */
 const NOT_RUN: Record<string, string> = {
   'npm install': 'the tests run in a tree that is installed already',
-  'npm install -g @withanchor/cli': 'the tests run this tree\'s command, which is the one published',
+  [INSTALL]: 'the tests run this tree\'s command, which is the one that line installs',
   'npm run seller': 'it settles through a real facilitator; a local seller with the same route stands in',
 };
 
@@ -188,7 +197,7 @@ describe("the README's quickstart, which pays the x402 test seller", () => {
 
   test('it names every step, in an order that can work, and begins the docs quickstart', () => {
     checkLines(LINES, QUICKSTART, 'withanchor');
-    assert.equal(LINES[0], 'npm install -g @withanchor/cli', 'the command is installed first');
+    assert.equal(LINES[0], INSTALL, 'the command is installed first, at the version this quickstart is for');
     assert.equal(url, 'https://x402.org/protected');
     // The rule allows the seller's price a payment, and quote asks about the URL fetch pays.
     assert.equal(decimalFromUnits(/--max-per-payment (\d+)/.exec(ruleLine!)![1]!, 6), price);

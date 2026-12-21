@@ -3,6 +3,11 @@
  * release that is not, and the docs must not send a reader there for a
  * command it does not have. A command added since 0.1.0 is written
  * `npx @withanchor/cli@beta <command>`.
+ *
+ * A global install is the same: `npm install -g @withanchor/cli` gives that
+ * older release, and the pages that install the command go on to describe
+ * this one. So the install line names the `beta` tag, and so does the `npx`
+ * a page offers in place of the installed command.
  */
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -45,4 +50,23 @@ test('while this is a beta, the docs give plain npx only for a command 0.1.0 has
     }
   }
   assert.deepEqual(wrong, [], 'plain npx installs 0.1.0, which has no such command: write npx @withanchor/cli@beta');
+});
+
+test('while this is a beta, a page that installs the command installs the beta, and offers npx at the beta in its place', { skip: !cliVersion().includes('-') && 'not a beta' }, () => {
+  const pages = ROOTS.flatMap(files);
+  const installing: string[] = [];
+  const wrong: string[] = [];
+  for (const page of pages) {
+    const text = readFileSync(join(REPO, page), 'utf8');
+    const installs = [...text.matchAll(/npm (?:install|i) (?:-g|--global) @withanchor\/cli(@[0-9A-Za-z.-]+)?/g)];
+    if (installs.length === 0) continue;
+    installing.push(page.replaceAll('\\', '/'));
+    for (const match of installs) if (match[1] !== '@beta') wrong.push(`${page}: ${match[0]}`);
+    // On such a page, npx without a tag would run the release the page is not written for.
+    for (const match of text.matchAll(/npx (?:-y )?@withanchor\/cli(?![@\w/-])[^\n]{0,24}/g)) wrong.push(`${page}: ${match[0]}`);
+    // And the page says which version the tag installs, or that it is the beta.
+    assert.ok(text.includes(cliVersion()) || /\bthe beta\b/.test(text), `${page} does not say what @beta installs`);
+  }
+  assert.deepEqual(installing.sort(), ['README.md', 'site/public/SKILL.md', 'site/src/content/docs/quickstart.mdx'], 'the pages that install the command');
+  assert.deepEqual(wrong, [], 'a plain install gives 0.1.0, which is not the version these pages describe: write @withanchor/cli@beta');
 });

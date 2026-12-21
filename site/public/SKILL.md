@@ -46,12 +46,16 @@ missing, tell the person and stop.
 ## Step 2: install the command
 
 ```
-npm install -g @withanchor/cli
+npm install -g @withanchor/cli@beta
 withanchor --version
 ```
 
-If a global install is not allowed here, use `npx @withanchor/cli` in place
-of `withanchor` in every command below.
+Keep `@beta`: these steps are written for the beta, and without the tag npm
+installs an older version, which keeps its settings in the folder it is run
+in and has no `status`.
+
+If a global install is not allowed here, use `npx @withanchor/cli@beta` in
+place of `withanchor` in every command below.
 
 ## Step 3: hand over to the person
 

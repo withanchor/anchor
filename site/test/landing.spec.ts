@@ -81,7 +81,10 @@ test.describe('the copy buttons', () => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     await open(page);
     await page.getByRole('button', { name: 'Copy the install command' }).click();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('npm i -g @withanchor/cli');
+    // The line the page shows; landing.test.ts checks it against the version in the tree.
+    const shown = await page.locator('#install-command').textContent();
+    expect(shown).toMatch(/^npm i -g @withanchor\/cli(@beta)?$/);
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(shown);
   });
 
   test('without a clipboard, the command is selected instead', async ({ page }) => {

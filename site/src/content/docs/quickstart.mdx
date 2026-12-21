@@ -14,8 +14,8 @@ empty one of your own is fine.
 
 <Aside type="tip" title="withanchor, not anchor">
 The command is `withanchor`, not `anchor`: that name on npm belongs to an
-unrelated package. If you would rather not install it, `npx @withanchor/cli`
-in place of `withanchor` runs the same command.
+unrelated package. If you would rather not install it,
+`npx @withanchor/cli@beta` in place of `withanchor` runs the same command.
 </Aside>
 
 <Steps>
@@ -23,9 +23,13 @@ in place of `withanchor` runs the same command.
 1. **Install, and make a test wallet.**
 
    ```bash
-   npm install -g @withanchor/cli
+   npm install -g @withanchor/cli@beta
    withanchor init
    ```
+
+   `@beta` installs 0.2.0-beta.0, the version this page is written for.
+   Without it npm installs 0.1.0, which keeps its settings in the folder you
+   run it in.
 
    `init` makes a test wallet and a key for signing rules, each sealed under a
    passphrase you type, and keeps them in your own state folder, outside this

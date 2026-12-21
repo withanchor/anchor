@@ -94,7 +94,10 @@ test('no analytics, tracker or cookie', () => {
 
 test('the copy buttons copy the commands the page shows', () => {
   const commands = Object.fromEntries([...html.matchAll(/<span id="([a-z-]+-command)"[^>]*>([^<]*)<\/span>/g)].map((m) => [m[1], m[2]]));
-  assert.deepEqual(commands, { 'skill-command': 'set up https://withanchor.dev/SKILL.md', 'install-command': 'npm i -g @withanchor/cli' });
+  // While the version in the tree is a beta, the install line names npm's beta tag: a plain install gives the older release, which the quickstart it leads to does not describe.
+  const { version } = JSON.parse(readFileSync(join(SITE, '..', 'packages', 'cli', 'package.json'), 'utf8')) as { version: string };
+  const install = `npm i -g @withanchor/cli${version.includes('-beta.') ? '@beta' : ''}`;
+  assert.deepEqual(commands, { 'skill-command': 'set up https://withanchor.dev/SKILL.md', 'install-command': install });
   const targets = [...html.matchAll(/data-copy-target="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(targets, ['skill-command', 'install-command']);
 });
