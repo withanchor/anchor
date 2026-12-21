@@ -20,9 +20,17 @@
  * own, the official MCP client. Stand-ins: the seller is local, with a fake
  * facilitator and a fake chain; the person's state folder is a made-up one;
  * `npm install -g` and `node --version` are not run.
+ *
+ * The page also has a part for real funds, which replaces the three
+ * commands of the hand-over when the person asks for it. It is not followed
+ * here: nothing in a test makes a wallet for real funds. What is held of it
+ * is who runs what: every command in it is the person's, the one line it
+ * gives the agent only prints, and the agent cannot write the entry that
+ * would let it pay real funds. Its commands and facts are checked against
+ * the guide and the code in site/test/skill.test.ts.
  */
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -40,13 +48,16 @@ const SKILL = readFileSync(join(REPO, 'site', 'public', 'SKILL.md'), 'utf8').rep
 /** The commands only a person runs: each asks for a passphrase. */
 const THE_PERSONS = [/^withanchor init\b/, /^withanchor signer\b/, /^withanchor policy create\b/, /^withanchor approve\b/, /^withanchor resume\b/];
 
+/** The part of the hand-over that is for real funds: a section of its own here, up to the next `## `. */
+const REAL_FUNDS_PART = '### If the person asks for real funds';
+
 /** The page's sections, by `## ` heading, each with the command lines in its fenced blocks. */
 function sections(): Map<string, { text: string; commands: string[] }> {
   const found = new Map<string, { text: string; commands: string[] }>();
   let title = '';
   let open = false;
   for (const line of SKILL.split('\n')) {
-    if (!open && line.startsWith('## ')) title = line.slice(3).trim();
+    if (!open && (line.startsWith('## ') || line === REAL_FUNDS_PART)) title = line.replace(/^#+ /, '').trim();
     const at = found.get(title) ?? { text: '', commands: [] };
     found.set(title, at);
     at.text += `${line}\n`;
@@ -64,13 +75,19 @@ const titled = (start: string) => {
   return PAGE.get(title)!;
 };
 const HAND_OVER = titled('Step 3');
-/** Every command line outside the hand-over: the agent's. */
-const AGENTS_LINES = [...PAGE.entries()].filter(([, section]) => section !== HAND_OVER).flatMap(([, section]) => section.commands);
+const REAL_FUNDS = titled(REAL_FUNDS_PART.slice(4));
+/** Every command line outside the hand-over and its part for real funds: the agent's. */
+const ALL_AGENTS_LINES = [...PAGE.entries()].filter(([, section]) => section !== HAND_OVER && section !== REAL_FUNDS).flatMap(([, section]) => section.commands);
+/** The settings file the part for real funds has the person write. An agent's line that names it is for real funds, and is not on the path followed here. */
+const REAL_FUNDS_SETTINGS = '.env.base-mainnet';
+const AGENTS_LINES = ALL_AGENTS_LINES.filter((line) => !line.includes(REAL_FUNDS_SETTINGS));
+const AGENTS_REAL_FUNDS_LINES = ALL_AGENTS_LINES.filter((line) => line.includes(REAL_FUNDS_SETTINGS));
 
 /** Agent lines that are not run here, and why. Any other line that is not the command fails the test. */
 const NOT_RUN: { line: RegExp; why: string }[] = [
   { line: /^node --version$/, why: 'the tests are running on it' },
-  { line: /^npm install -g @withanchor\/cli$/, why: 'the tests run this tree\'s command' },
+  // While this version is a beta the page installs npm's beta tag: a plain install gives the older release, which the page does not describe.
+  { line: new RegExp(`^npm install -g @withanchor/cli${cliVersion().includes('-beta.') ? '@beta' : ''}$`), why: 'the tests run this tree\'s command, which is the one that line installs' },
   { line: /^node -e "fetch\('http:\/\/127\.0\.0\.1:4025\/v1\/info'\)/, why: 'the default port may belong to a real signer: the same address on the test signer is asked instead' },
 ];
 
@@ -114,6 +131,50 @@ test('the page keeps the commands that ask for a passphrase for the person, and 
   for (const command of ['withanchor init', 'withanchor signer init', 'withanchor signer', 'withanchor policy create', 'withanchor approve', 'withanchor resume']) {
     assert.ok(rules.replace(/\s+/g, ' ').includes(`\`${command.replace(/\s+/g, ' ')}\``), `the rules do not name ${command}`);
   }
+});
+
+test('the part for real funds gives the agent nothing that signs, writes or pays: its commands are the person\'s, and the agent\'s one line only prints', async () => {
+  // In the part itself: the person's commands, the options of the person's `policy create`, and the lines of the settings file the person writes.
+  const persons = REAL_FUNDS.commands.filter((line) => THE_PERSONS.some((command) => command.test(line)));
+  assert.deepEqual(persons.map((line) => line.split(' ').slice(0, 3).join(' ')), ['withanchor signer init', 'withanchor signer start'], 'the person makes the wallet for real funds and starts its signer');
+  for (const line of REAL_FUNDS.commands) {
+    assert.ok(persons.includes(line) || /^--signing-key \S+ --public-key \S+ --out \S+$/.test(line) || /^[A-Z_]+=\S+$/.test(line), `the part for real funds has a line this test does not know: ${line}`);
+  }
+  const settings = REAL_FUNDS.commands.filter((line) => /^[A-Z_]+=/.test(line));
+  assert.ok(settings.includes('ANCHOR_NETWORK=base-mainnet'));
+  assert.ok(REAL_FUNDS.text.includes(`\`${REAL_FUNDS_SETTINGS}\``), 'the part names the settings file');
+
+  // Outside it, the agent has one line for real funds: the entry, shown and not written.
+  assert.deepEqual(AGENTS_REAL_FUNDS_LINES, [`withanchor mcp install claude-code --env ${REAL_FUNDS_SETTINGS} --print`]);
+  const args = AGENTS_REAL_FUNDS_LINES[0]!.split(/\s+/).slice(1);
+
+  // The agent, in a folder where the person has written those settings as the page gives them. No terminal, and a question fails.
+  const folder = mkdtempSync(join(tmpdir(), 'cli-agent-real-'));
+  writeFileSync(join(folder, REAL_FUNDS_SETTINGS), `${settings.join('\n').replaceAll('/whole/path/to/project', folder.replaceAll('\\', '/'))}\n`);
+  const questions: string[] = [];
+  const refuse = async (question: string) => {
+    questions.push(question);
+    throw new Error(`the agent was asked: ${question}`);
+  };
+  const out: string[] = [];
+  const err: string[] = [];
+  const io: CliIo = { ...w.io, cwd: folder, terminal: false, secret: refuse, line: refuse, out: (text) => out.push(text), err: (text) => err.push(text), signer: async () => assert.fail('the agent started a signer') };
+
+  // The line as written prints the entry and the warning the page quotes, and writes nothing.
+  assert.equal(await runCli(args, io), 0, [...out, ...err].join('\n'));
+  assert.ok(out.some((line) => line.trim().startsWith('REAL FUNDS')), `--print says the settings are for real funds:\n${out.join('\n')}`);
+  assert.deepEqual(filesUnder(folder), [REAL_FUNDS_SETTINGS], '--print changed nothing');
+
+  // The same line without --print, which the page keeps for the person: for the agent it writes nothing, and says why.
+  out.length = 0;
+  assert.notEqual(await runCli(args.filter((arg) => arg !== '--print'), io), 0, 'an agent wrote the entry for real funds');
+  assert.match([...out, ...err].join('\n'), /Nothing was written\. Run this at a terminal/);
+  assert.deepEqual(filesUnder(folder), [REAL_FUNDS_SETTINGS], 'no entry was written');
+  assert.deepEqual(questions, [], 'and the agent was not asked to type the network\'s name');
+  // The page says so, in the words the command asks a person with.
+  const step4 = titled('Step 4').text.replace(/\s+/g, ' ');
+  assert.match(step4, /Do not run it without `--print` yourself/);
+  assert.match(step4, /types the network's name, `base-mainnet`, when asked/);
 });
 
 test('the page says where things are now: the person\'s own state folder, found from any folder', () => {
