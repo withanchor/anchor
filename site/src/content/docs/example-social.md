@@ -6,8 +6,9 @@ description: "A real seller: a TikTok data API sold per request at social.withan
 [social.withanchor.dev](https://social.withanchor.dev) is a real API sold
 with Anchor's seller. It wraps an existing data API, Monid's TikTok
 endpoints, and charges 0.01 USDC for each lookup, paid over x402 by any
-buyer with a wallet: no account, no API key, no subscription. It runs on
-Base Sepolia, a test network, with test USDC.
+buyer with a wallet: no account, no API key, no subscription. Since
+21 December 2026 it runs on Base, for real USDC: a paid request costs real
+money. Before that it ran on Base Sepolia, a test network.
 
 It is the [seller quickstart](/docs/sell/) with a real API behind it:
 the same `sell start`, a different `seller.json`, and a server on the
@@ -37,14 +38,21 @@ the network and the address in a standard x402 `PAYMENT-REQUIRED` header:
 curl -i 'https://social.withanchor.dev/v1/tiktok/profile?handle=tiktok'
 ```
 
-To pay with Anchor, once you have a test wallet, a rule and the signer
-from the [quickstart](/docs/quickstart/):
+To read the price with Anchor, paying nothing:
 
 ```bash
-npx @withanchor/cli@beta fetch 'https://social.withanchor.dev/v1/tiktok/profile?handle=tiktok' --max 0.01
+npx @withanchor/cli@beta quote 'https://social.withanchor.dev/v1/tiktok/profile?handle=tiktok' --network base-mainnet
 ```
 
-Any x402 client that speaks version 2 can pay it too.
+Paying it takes Anchor's setup for [real funds](/docs/mainnet/): a wallet
+made for real funds, a rule you signed that names the seller's address,
+the signer, and the payment server, which an agent pays through. A test
+wallet does not pay it, and `fetch` pays on test networks only. The
+payment server never pays more than 0.10 USDC a payment or 2.00 USDC in
+total.
+
+Any x402 client that speaks version 2 and holds USDC on Base can pay it
+too.
 
 ## How it is built
 
@@ -62,13 +70,16 @@ Two processes, and neither holds a wallet key.
   shows it at its finalised block.
 
 The seller's file, as the live site runs it (the limits are the defaults,
-so they are left out here):
+so they are left out here). In the example's repository the file names
+`base-sepolia`; the server sets the network and `realFunds` when it starts
+the seller:
 
 ```json title="seller.json"
 {
   "version": 1,
   "upstream": { "url": "http://127.0.0.1:4030", "timeoutSeconds": 18 },
-  "network": "base-sepolia",
+  "network": "base-mainnet",
+  "realFunds": true,
   "payTo": "0xA3b74f01364e8456e4a5128707AC76cc16F6393F",
   "facilitator": { "use": "payai" },
   "routes": [
@@ -83,8 +94,10 @@ so they are left out here):
 }
 ```
 
-It names PayAI as its facilitator because on 16 December 2026 the default
-on Base Sepolia, x402.org's, had a sender out of gas and settled nothing.
+It names PayAI as its facilitator, which is also Anchor's default where
+funds are real. The file named it while the site ran on Base Sepolia,
+because on 16 December 2026 the default there, x402.org's, had a sender
+out of gas and settled nothing.
 See [Choosing a facilitator](/docs/facilitators/).
 
 ## Who pays when something fails
@@ -124,8 +137,9 @@ test USDC on Base Sepolia.
 | Base Sepolia, 0.01 test USDC | the official x402 client | 72574004 | [`0x964cc3ae…ec13`](https://sepolia.basescan.org/tx/0x964cc3ae394b41abd3fef15b09df26c6c11cd113e8d1bf8d45dc792fc448ec13) |
 | Base Sepolia, 0.01 test USDC | Anchor's fetch, through the signer | 72574537 | [`0xc5831beb…78fc`](https://sepolia.basescan.org/tx/0xc5831bebd6f0d7100a044dddf6376edb1f440235f4ae9099accdaf9779b878fc) |
 
-The Base sale was the owner paying their own address, to test the
-real-funds path; the seller was switched to Base for it and back. An
+The site ran on Base Sepolia that day. The Base sale was the owner paying
+their own address, to test the real-funds path; the seller was switched
+to Base for it and back. An
 earlier try that day was paid and not delivered: the seller read the
 settlement receipt before the block was made. That bug is fixed, and the
 seller's earnings list that sale as paid with nothing delivered.
@@ -135,6 +149,7 @@ The record, read back from the chain:
 
 ## Before real money
 
-Monid publishes no terms that say whether its data may be resold, so the
-live site sells on Base Sepolia only until Monid says it may. If you
-wrap someone else's API, read its terms before you charge for it.
+Monid publishes no terms that say whether its data may be resold. For
+that reason the live site sold on Base Sepolia only, until 21 December
+2026; since then it sells for real USDC on Base. If you wrap someone
+else's API, read its terms before you charge for it.

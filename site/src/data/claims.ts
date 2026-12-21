@@ -55,7 +55,9 @@ export const claims = {
   /**
    * The worked example for sellers: a paid social-data API, as the docs page
    * /docs/example-social/ and the seller section state it. Its sales are
-   * those docs/evidence/social-sales.json records. `repo` is the address of
+   * those docs/evidence/social-sales.json records. `network` is the one the
+   * live site sells on, for real USDC since `liveSince`, as its 402 said
+   * that day (the same file). `repo` is the address of
    * its code once that repository is public, and null until then: setting it
    * makes the tests ask the page to link it (one sentence on the page).
    */
@@ -65,7 +67,8 @@ export const claims = {
     page: '/docs/example-social/',
     price: '0.01',
     paidRoutes: 4,
-    network: 'base-sepolia',
+    network: 'base-mainnet',
+    liveSince: '21 December 2026',
     testSales: 2,
     realFundsSales: 1,
     realFundsNetwork: 'Base',

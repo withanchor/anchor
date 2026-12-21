@@ -4,7 +4,9 @@
   "checked": "2026-12-17: each transaction's receipt read from https://mainnet.base.org or https://sepolia.base.org: status success, at or below the finalised block, and one USDC Transfer of 10000 to payTo.",
   "seller": {
     "url": "https://social.withanchor.dev",
-    "liveNetwork": "base-sepolia",
+    "liveNetwork": "base-mainnet",
+    "liveNetworkSince": "2026-12-21",
+    "liveNetworkNote": "on 2026-12-16, the day of the sales below, the live network was base-sepolia. On 2026-12-21 the unpaid answer's PAYMENT-REQUIRED header was read: x402 version 2, scheme exact, network eip155:8453, amount 10000, asset 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913, payTo as below, valid for 60 seconds",
     "payTo": "0xA3b74f01364e8456e4a5128707AC76cc16F6393F",
     "payToNote": "the owner's own wallet. The proxy holds no key",
     "facilitator": { "use": "payai" },
@@ -77,5 +79,5 @@
       "what": "paid 0.01 USDC and not delivered: the seller read the settlement receipt once, before the block was made, and answered 402. A seller bug, fixed in 14783f8. The buyer and the seller were the same person, so no refund was owed. The seller's earnings list it as paid with nothing delivered"
     }
   ],
-  "openQuestion": "Monid publishes no terms that say whether its data may be resold. The owner has not yet asked Monid (support@monid.ai); until then the example sells on Base Sepolia only."
+  "openQuestion": "Monid publishes no terms that say whether its data may be resold. On 2026-12-17 this record said: the owner has not yet asked Monid (support@monid.ai); until then the example sells on Base Sepolia only. Since 2026-12-21 the example sells for real USDC on Base."
 }

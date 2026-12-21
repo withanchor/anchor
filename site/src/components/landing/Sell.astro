@@ -3,7 +3,8 @@ import { claims } from '../../data/claims.ts';
 
 /**
  * The section for sellers. Selling is a beta: its commands are the beta's
- * (`npx @withanchor/cli@beta`), and it has run on a test network only. The
+ * (`npx @withanchor/cli@beta`), and Anchor's own runs of it are on a test
+ * network; the worked example sells for real funds. The
  * site's tests check each fact here against the code, the release notes and
  * docs/evidence/sales.json (src/data/claims.ts).
  */
@@ -64,7 +65,7 @@ const gets = [
     <p class="sell__beta-text">
       <span class="sell__beta-title">Beta</span>
       <span class="sell__beta-what">
-        Runs on <span data-claim="selling-network">{selling.network}</span>, a test network, today: <span data-claim="selling-sales">{selling.liveSales}</span> test sales, paid by the official x402 client and by Anchor's own buyer. Selling for real funds has been tried in a worked example, a paid social-data API: <span data-claim="example-real-sales">{example.realFundsSales}</span> sale delivered on <span data-claim="example-real-network">{example.realFundsNetwork}</span>. On npm around 18 December 2026.
+        Runs on <span data-claim="selling-network">{selling.network}</span>, a test network, today: <span data-claim="selling-sales">{selling.liveSales}</span> test sales, paid by the official x402 client and by Anchor's own buyer. Selling for real funds has been tried in a worked example, a paid social-data API: <span data-claim="example-real-sales">{example.realFundsSales}</span> sale delivered on <span data-claim="example-real-network">{example.realFundsNetwork}</span>. Since <span data-claim="example-live-since">{example.liveSince}</span> that example sells for real USDC on {example.realFundsNetwork}. On npm around 18 December 2026.
       </span>
     </p>
     <p class="sell__links">

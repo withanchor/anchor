@@ -217,6 +217,9 @@ test('selling has run on Base Sepolia in the sales docs/evidence records, and fo
   assert.ok(section.includes('paid by the official x402 client and by Anchor\'s own buyer'));
   assert.doesNotMatch(section, /has not been tried/);
   assert.ok(section.includes('Selling for real funds has been tried in a worked example, a paid social-data API'));
+  // The example has sold for real funds since the day its evidence gives.
+  assert.deepEqual(claimed(html, 'example-live-since'), [claims.socialExample.liveSince]);
+  assert.ok(section.includes(`Since ${claims.socialExample.liveSince} that example sells for real USDC on ${claims.socialExample.realFundsNetwork}.`));
 });
 
 test("what the seller section says a seller gets is what the seller's code does", () => {
@@ -271,7 +274,7 @@ interface SocialSale {
   amountUnits: string;
 }
 const social = json('docs/evidence/social-sales.json') as {
-  seller: { url: string; liveNetwork: string; payTo: string; facilitator: { use: string }; routes: { route: string; price?: string; free?: boolean }[] };
+  seller: { url: string; liveNetwork: string; liveNetworkSince: string; liveNetworkNote: string; payTo: string; facilitator: { use: string }; routes: { route: string; price?: string; free?: boolean }[] };
   sales: SocialSale[];
 };
 const example = claims.socialExample;
@@ -295,6 +298,12 @@ test("the worked example's sales are those docs/evidence records: to its address
   assert.equal(example.realFundsNetwork, 'Base');
   assert.equal(social.seller.url, example.url);
   assert.equal(social.seller.liveNetwork, example.network);
+  // Live for real funds since the day the evidence gives, on the network and token of its real-funds sale.
+  assert.equal(new Date(`${social.seller.liveNetworkSince}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }), example.liveSince);
+  const realSale = done.find((sale) => sale.network.realFunds)!;
+  assert.equal(realSale.network.name, social.seller.liveNetwork);
+  assert.ok(social.seller.liveNetworkNote.includes(`asset ${realSale.network.tokenAddress}`));
+  assert.ok(social.seller.liveNetworkNote.includes(`amount ${realSale.amountUnits}`));
   // Each paid route at the example's price.
   const paid = social.seller.routes.filter((route) => !route.free);
   assert.equal(paid.length, example.paidRoutes);
@@ -307,8 +316,13 @@ test("the example page's seller.json is a file the seller takes, and says what t
   const source = block![1]!.split(/<div class="ec-line[^"]*"[^>]*>/).slice(1).map(text).join('\n');
   const config = parseSellerConfig(source, {});
   assert.equal(config.network.name, example.network);
+  assert.equal(config.network.realFunds, true);
+  assert.equal(config.realFunds, true);
   assert.equal(config.payTo, social.seller.payTo);
   assert.equal(config.facilitator.use, social.seller.facilitator.use);
+  // PayAI, the file's facilitator, is also the default where funds are real.
+  assert.equal(defaultFacilitatorFor({ realFunds: true }), social.seller.facilitator.use);
+  assert.match(exampleArticle, /It names PayAI as its facilitator, which is also Anchor.s default where funds are real\./);
   assert.deepEqual(config.limits, DEFAULT_LIMITS, 'the page says the limits are the defaults');
   const routes = JSON.parse(source).routes as { method: string; path: string; price?: string; free?: boolean }[];
   assert.deepEqual(routes.map((route) => `${route.method} ${route.path}`), social.seller.routes.map((route) => route.route));
@@ -316,16 +330,25 @@ test("the example page's seller.json is a file the seller takes, and says what t
   // The table of routes gives the same price for each paid route.
   assert.ok(exampleArticle.split(`${example.price} USDC`).length - 1 >= example.paidRoutes, 'the table does not give the price for each paid route');
   for (const route of routes) assert.ok(exampleArticle.includes(`${route.method} ${route.path}`), `the page does not list ${route.path}`);
-  assert.ok(exampleArticle.includes('It runs on Base Sepolia, a test network, with test USDC.'));
+  assert.ok(exampleArticle.includes(`Since ${example.liveSince} it runs on Base, for real USDC: a paid request costs real money. Before that it ran on Base Sepolia, a test network.`));
+  assert.ok(exampleArticle.includes('For that reason the live site sold on Base Sepolia only, until 21 December 2026; since then it sells for real USDC on Base.'));
 });
 
-test('the example page links the live site, gives a buy command that runs as written, and links the code only once it is public', () => {
+test('the example page links the live site, gives a price command that runs as written, says what paying takes, and links the code only once it is public', () => {
   assert.ok(hrefs(examplePage).includes(example.url), 'the page does not link the live site');
-  const fetch = exampleArticle.match(/npx @withanchor\/cli@beta fetch '([^']+)' --max (\S+)/);
-  assert.ok(fetch, 'the page has no fetch command');
-  assert.ok(fetch![1]!.startsWith(`${example.url}/v1/`), fetch![1]);
-  assert.equal(fetch![2], example.price);
-  assert.match(CLI_USAGE, /fetch <url> --max <amount>/);
+  const quote = exampleArticle.match(/npx @withanchor\/cli@beta quote '([^']+)' --network (\S+)/);
+  assert.ok(quote, 'the page has no quote command');
+  assert.ok(quote![1]!.startsWith(`${example.url}/v1/`), quote![1]);
+  assert.equal(quote![2], example.network);
+  assert.match(CLI_USAGE, /quote <url> \[--network <name>\]/);
+  // Where funds are real the fetch wrapper refuses, so the page gives no fetch command for the live site,
+  // and the caps it states are the code's.
+  assert.doesNotMatch(exampleArticle, /cli@beta fetch/);
+  assert.match(readFileSync(join(REPO, 'packages', 'fetch', 'src', 'index.ts'), 'utf8'), /if \(network\.realFunds\) \{\s+throw new ConfigError\(`on \$\{network\.name\} funds are real, and real funds are paid by the payment server only/);
+  assert.ok(exampleArticle.includes('fetch pays on test networks only'));
+  const usdc = HARD_CAPS.USDC!;
+  assert.ok(exampleArticle.includes(`never pays more than ${Number(decimalFromUnits(usdc.maxPerPayment, usdc.decimals)).toFixed(2)} USDC a payment or ${Number(decimalFromUnits(usdc.maxTotal, usdc.decimals)).toFixed(2)} USDC in total`));
+  assert.ok(hrefs(examplePage).includes('/docs/mainnet/'), 'the page does not link the real-funds guide');
   const curl = exampleArticle.match(/curl -i '([^']+)'/);
   assert.ok(curl && curl[1]!.startsWith(`${example.url}/v1/`), 'the page has no unpaid request to try');
   // The repository: one sentence until it is public, then a link.
