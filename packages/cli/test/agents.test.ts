@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { AGENT_TOOLS, changeFor, cliVersion, serverCommand } from '@withanchor/cli';
+import { AGENT_TOOLS, changeFor, cliVersion, npxCommand, serverCommand } from '@withanchor/cli';
 
 const REPO = join(import.meta.dirname, '..', '..', '..');
 const AGENTS = join(REPO, 'docs', 'agents');
@@ -38,20 +38,21 @@ function table(path: string): Row[] {
 const rows = table(join(AGENTS, 'README.md'));
 
 /**
- * The version the pages are written for: this one, or, while this one is a
- * beta, the latest release that is not (the newest in the changelog). Plain
- * `npx @withanchor/cli` installs that one, so an agent tool set up from the
- * pages runs it, not the beta.
+ * The pages are written for this version, the one the quickstart installs.
+ * While it is a beta, every command in them is `npx @withanchor/cli@beta`:
+ * plain `npx @withanchor/cli` runs the latest release that is not a beta,
+ * whose `mcp install` writes an entry for that release and does not look in
+ * the state folder, which is where these pages say the settings are.
  */
-function pagesVersion(): string {
-  if (!cliVersion().includes('-')) return cliVersion();
-  const released = /^## (\d+\.\d+\.\d+) /m.exec(read(join(REPO, 'CHANGELOG.md')));
-  assert.ok(released, 'the changelog names a release that is not a beta');
-  return released[1]!;
-}
+const NPX = npxCommand();
+/** The npm tag in `NPX`, if it has one. */
+const TAG = NPX.split('@')[2];
+/** The pages that show the command: the tool pages, and the two that lead to them. */
+const SITE_PAGE = join(REPO, 'site', 'src', 'content', 'docs', 'agents.mdx');
+const CLIENTS_PAGE = join(REPO, 'docs', 'mcp-clients.md');
 
 test('the docs page on agents and docs/agents show the same support table', () => {
-  assert.deepEqual(table(join(REPO, 'site', 'src', 'content', 'docs', 'agents.mdx')), rows);
+  assert.deepEqual(table(SITE_PAGE), rows);
 });
 
 test('every page is in the table, and every row has its page', () => {
@@ -67,22 +68,36 @@ test('every page is in the table, and every row has its page', () => {
   }
 });
 
-test('the entry on each page is the one mcp install writes, at the version the pages are for', () => {
-  const written = serverCommand('/path/to/project/.env', false);
-  assert.equal(written.args[1], `@withanchor/cli@${cliVersion()}`);
-  // Installed from the beta, mcp install writes the beta; the pages show the release plain npx installs.
-  const command = { ...written, args: written.args.map((arg) => (arg === `@withanchor/cli@${cliVersion()}` ? `@withanchor/cli@${pagesVersion()}` : arg)) };
+test('the entry on each page is the one mcp install writes, at this version, and the command is the one that runs this version', () => {
+  const command = serverCommand('/path/to/settings.env', false);
+  assert.equal(command.args[1], `@withanchor/cli@${cliVersion()}`);
   for (const tool of AGENT_TOOLS) {
     const page = read(join(AGENTS, `${tool.id}.md`));
     const fence = tool.format === 'codex-toml' ? 'toml' : 'json';
     const expected = `\`\`\`${fence}\n${changeFor(tool, undefined, command).shown}\`\`\``;
     assert.ok(page.includes(expected), `${tool.id}.md does not show the entry mcp install writes:\n${expected}`);
-    assert.ok(page.includes(`npx @withanchor/cli mcp install ${tool.id} --print`), `${tool.id}.md does not show the command`);
+    assert.ok(page.includes(`${NPX} mcp install ${tool.id} --print`), `${tool.id}.md does not show the command`);
   }
-  // Every command shown anywhere in the pages is that version's.
-  for (const file of readdirSync(AGENTS)) {
-    for (const match of read(join(AGENTS, file)).matchAll(/@withanchor\/cli@([0-9A-Za-z.-]+)/g)) assert.equal(match[1], pagesVersion(), file);
+  // Every command shown anywhere in the pages, and in the two pages that lead to them, is this version's.
+  const pages = [...readdirSync(AGENTS).map((file) => join(AGENTS, file)), SITE_PAGE, CLIENTS_PAGE];
+  for (const path of pages) {
+    const page = read(path);
+    // A version or a tag after the package's name: this version, or the tag that installs it.
+    for (const match of page.matchAll(/@withanchor\/cli@([0-9A-Za-z.-]+)/g)) assert.ok(match[1] === cliVersion() || match[1] === TAG, `${path}: @withanchor/cli@${match[1]}`);
+    // And no command without one while this is a beta: that would run the older release.
+    for (const match of page.matchAll(/npx (?:-y )?@withanchor\/cli (-{0,2}[a-z][a-z-]*)/g)) assert.equal(TAG, undefined, `${path}: ${match[0]} runs the release that is not a beta`);
   }
+  // The site's page shows the same command for each tool it has a tab for, and says what the entry runs.
+  const site = read(SITE_PAGE);
+  const tabs = [...site.matchAll(/ mcp install ([a-z-]+) --print/g)].map((match) => match[1]!);
+  assert.ok(tabs.length > 0);
+  for (const id of tabs) {
+    assert.ok(AGENT_TOOLS.some((tool) => tool.id === id), `the site shows mcp install ${id}, which does not exist`);
+    assert.ok(site.includes(`${NPX} mcp install ${id} --print`), `the site's command for ${id}`);
+  }
+  assert.ok(site.includes(`\`npx -y @withanchor/cli@${cliVersion()} mcp --env\``), 'the site says what the entry runs');
+  // While this is a beta, the pages say what plain npx would run instead.
+  if (TAG !== undefined) for (const path of [join(AGENTS, 'README.md'), SITE_PAGE, CLIENTS_PAGE]) assert.match(read(path).replace(/\s+/g, ' '), /[Pp]lain `npx @withanchor\/cli` runs \d+\.\d+\.\d+/, path);
 });
 
 test('no page puts a setting, a key or a passphrase into a tool\'s configuration', () => {

@@ -7,14 +7,14 @@ as OpenAI Codex CLI, `~/.codex/config.toml` (`%USERPROFILE%\.codex\config.toml`
 on Windows). So the entry is added the same way:
 
 ```bash
-npx @withanchor/cli mcp install codex --print   # shows the change, makes none
-npx @withanchor/cli mcp install codex           # makes it
+npx @withanchor/cli@beta mcp install codex --print   # shows the change, makes none
+npx @withanchor/cli@beta mcp install codex           # makes it
 ```
 
 [codex.md](codex.md) shows the entry and where the file is. The app can also
 add it from its settings: MCP servers, Add server, STDIO, with the command
-`npx` and the arguments `-y @withanchor/cli@0.1.0 mcp --env
-/path/to/project/.env`, the whole path of your settings file in place of the
+`npx` and the arguments `-y @withanchor/cli@0.2.0-beta.0 mcp --env
+/path/to/settings.env`, the whole path of your settings file in place of the
 last one. Then restart it.
 
 The ChatGPT website does not start local servers: this is for the desktop

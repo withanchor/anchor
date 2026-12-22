@@ -12,9 +12,10 @@ What a client has to be told is one command:
 node --env-file=/path/to/project/.env /path/to/anchor/packages/mcp/src/main.ts
 ```
 
-- `/path/to/project/.env` is the settings file `npx @withanchor/cli init`
-  made. It holds whole paths, so the server finds its rule and its ledger
-  whatever folder the client starts it in.
+- `/path/to/project/.env` is your settings file. `npx @withanchor/cli@beta init`
+  keeps it in your own state folder (`mcp install --print` names it), or in
+  the project with `init --env .env`. It holds whole paths, so the server
+  finds its rule and its ledger whatever folder the client starts it in.
 - `/path/to/anchor` is where this repository is.
 
 Use whole paths for both. A client starts the server in a folder of its own
@@ -24,18 +25,20 @@ The same server is started by the command line tool, which needs no copy of
 this repository:
 
 ```
-npx -y @withanchor/cli@0.1.0 mcp --env /path/to/project/.env
+npx -y @withanchor/cli@0.2.0-beta.0 mcp --env /path/to/project/.env
 ```
 
 It works in the folder the settings file is in, whatever folder the client
-starts it in, so the ledger and the paid responses stay in the project.
-`npx @withanchor/cli mcp install <tool>` writes this entry into one agent
-tool's configuration, and `--print` shows it without writing it:
+starts it in, so the ledger and the paid responses stay beside the settings.
+That version is the beta, under npm's `beta` tag; plain `npx @withanchor/cli`
+runs 0.1.0. `npx @withanchor/cli@beta mcp install <tool>` writes this entry
+into one agent tool's configuration, and `--print` shows it without writing it:
 [docs/agents/](agents/README.md) has one page for each tool.
 
 Before the server can pay, three things are done by a person at a terminal,
-and none of them by the client: `npx @withanchor/cli init`,
-`npx @withanchor/cli policy create ...`, and `npx @withanchor/cli signer`,
+and none of them by the client: `npx @withanchor/cli@beta init`,
+`npx @withanchor/cli@beta policy create ...`, and
+`npx @withanchor/cli@beta signer`,
 which is left running. Without a signer the server still starts and `quote`
 still works; `pay` answers `not_paid` and says why.
 
