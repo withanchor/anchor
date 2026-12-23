@@ -23,6 +23,11 @@
  *                             least claimed (S1), a sale is delivered once and
  *                             sent again only as the same content (S2), and
  *                             no more is refunded than was settled
+ *   a refund                  is of money that reached the seller: of a
+ *                             confirmed sale, up to what was settled, or of a
+ *                             refused or cancelled sale that has a
+ *                             late_payment, up to what that paid. The sale
+ *                             stays what it was
  */
 import type { DeliveryRecord } from './ledger.ts';
 import { assertSaleTransition, SALE_TRANSITIONS, saleIdFor, type SaleFactKind, type SaleSource, type SaleState } from './sale.ts';
@@ -33,8 +38,8 @@ const FACTS: Readonly<Record<SaleFactKind, { source: SaleSource; states: readonl
   delivered: { source: 'proxy', states: ['claimed', 'confirmed'] },
   delivery_failed: { source: 'proxy', states: ['claimed', 'confirmed'] },
   redelivered: { source: 'proxy', states: ['claimed', 'confirmed'] },
-  refund_sent: { source: 'proxy', states: ['confirmed'] },
-  refunded: { source: 'chain', states: ['confirmed'], finalised: true },
+  refund_sent: { source: 'proxy', states: ['confirmed', 'refused', 'cancelled'] },
+  refunded: { source: 'chain', states: ['confirmed', 'refused', 'cancelled'], finalised: true },
   late_payment: { source: 'chain', states: ['refused', 'cancelled'], finalised: true },
   expired_unused: { source: 'chain', states: ['refused', 'cancelled'], finalised: true },
 };
@@ -66,6 +71,20 @@ function whyNotARequest(request: unknown): string | undefined {
   if (!whole(r.validBefore)) return 'the request\'s validBefore is a whole number of seconds';
   if (r.paymentIdentifier !== undefined && !text(r.paymentIdentifier)) return 'a payment identifier, when there is one, is text';
   return undefined;
+}
+
+/**
+ * What reached the seller for this sale, and so the most that can be given
+ * back. A confirmed sale: what was settled. A refused or cancelled sale that
+ * was paid late: what its `late_payment` line says, and the amount authorised
+ * when the line says none, since the read that found the payment looked for
+ * exactly that transfer. Any other sale: nothing.
+ */
+function paidIn(sale: Sale): bigint {
+  if (sale.state === 'confirmed') return BigInt(sale.amounts.settled ?? '0');
+  const late = sale.history.find((event) => event.kind === 'late_payment');
+  if (late === undefined) return 0n;
+  return BigInt(late.amount !== undefined && POSITIVE.test(late.amount) ? late.amount : sale.amounts.authorised);
 }
 
 /** What a sale is, followed line by line. */
@@ -167,10 +186,12 @@ export class SaleBook {
         return undefined;
       case 'refund_sent':
       case 'refunded': {
+        const late = sale.state !== 'confirmed';
+        if (late && !sale.facts.includes('late_payment')) return `${kind} is not a fact about a sale that is ${sale.state} and has no late_payment: no money reached the seller for it`;
         if (typeof event.transaction !== 'string') return `${kind} names the refund's transaction`;
         if (typeof event.amount !== 'string' || !POSITIVE.test(event.amount)) return `${kind} says how much, a whole number above zero`;
-        if (kind === 'refunded' && BigInt(sale.amounts.refunded) + BigInt(event.amount) > BigInt(sale.amounts.settled ?? '0')) {
-          return `refunded ${BigInt(sale.amounts.refunded) + BigInt(event.amount)} in all would be more than the ${sale.amounts.settled ?? '0'} settled`;
+        if (kind === 'refunded' && BigInt(sale.amounts.refunded) + BigInt(event.amount) > paidIn(sale)) {
+          return `refunded ${BigInt(sale.amounts.refunded) + BigInt(event.amount)} in all would be more than the ${paidIn(sale)} ${late ? 'paid late' : 'settled'}`;
         }
         return undefined;
       }

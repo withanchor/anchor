@@ -92,7 +92,9 @@ export type SaleSource = 'proxy' | 'facilitator' | 'chain';
  *   delivery_failed  money moved, or was claimed to, and nothing was sent
  *   redelivered      the same content sent again for the same sale
  *   refund_sent      a person sent a refund through the signer
- *   refunded         a finalised read confirmed that refund
+ *   refunded         a finalised read confirmed that refund. Both are about
+ *                    money that reached the seller: a confirmed sale, or a
+ *                    refused or cancelled one that has a late_payment
  *   late_payment     a refused or cancelled sale's authorisation was used to
  *                    pay the seller anyway
  *   expired_unused   a refused or cancelled sale's authorisation expired unused

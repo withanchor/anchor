@@ -73,6 +73,9 @@ function everything(path: string) {
   start('refused');
   ledger.move(ids.refused!, 'refused', 'facilitator', { note: 'invalid_signature' });
   ledger.record(ids.refused!, 'late_payment', 'chain', { ...finalised, transaction: tx(90), amount: '10000' });
+  // What it paid is owed back, and the ledger records that it was returned (docs/refunds.md section 5).
+  ledger.record(ids.refused!, 'refund_sent', 'proxy', { transaction: tx(92), amount: '10000' });
+  ledger.record(ids.refused!, 'refunded', 'chain', { ...finalised, transaction: tx(92), amount: '10000' });
 
   start('cancelled');
   ledger.move(ids.cancelled!, 'verified', 'facilitator');
@@ -204,7 +207,8 @@ test('every state and every fact is written, and the ledger reopens and says the
     assert.deepEqual(paid.delivery, delivery);
     assert.deepEqual(paid.facts, ['seen', 'delivered', 'redelivered', 'refund_sent', 'refunded']);
     assert.equal(paid.id, saleIdFor(paid.request.key));
-    assert.deepEqual(byId.get(ids.refused!)!.facts, ['late_payment']);
+    assert.deepEqual(byId.get(ids.refused!)!.facts, ['late_payment', 'refund_sent', 'refunded']);
+    assert.deepEqual(byId.get(ids.refused!)!.amounts, { authorised: '10000', refunded: '10000' }, 'refused, paid late, and paid back: nothing was ever settled as a sale');
     assert.deepEqual(byId.get(ids.cancelled!)!.facts, ['expired_unused']);
     assert.deepEqual(byId.get(ids.unknownPaid!)!.facts, ['delivery_failed']);
     assert.equal(byId.get(ids.falsely!)!.amounts.settled, undefined, 'an unconfirmed sale settled nothing');
@@ -319,6 +323,122 @@ test('S5: every move the ledger refuses is refused before anything is written', 
   refused('an amount that is not a whole number', () => ledger.receive(request({ authorised: '0.01' })), /authorised/);
   ledger.close();
   assert.deepEqual(checkSaleLedger(path).findings, []);
+});
+
+/** A sale that was verified and then cancelled, with nothing else said of it. */
+function cancelledSale(ledger: SaleLedger, edit: Partial<SaleRequest> = {}): string {
+  const id = ledger.receive(request(edit)).id;
+  ledger.move(id, 'verified', 'facilitator');
+  ledger.move(id, 'cancelled', 'proxy', { note: 'the API failed' });
+  return id;
+}
+
+test('a refused or cancelled sale that was paid late can be refunded, up to what it paid, and stays what it was', () => {
+  const path = fresh();
+  const ledger = new SaleLedger(path, BINDING);
+  const size = () => readFileSync(path).length;
+  const refused = (what: string, act: () => unknown, pattern: RegExp) => {
+    const before = size();
+    assert.throws(act, pattern, what);
+    assert.equal(size(), before, `${what}: nothing written`);
+  };
+  const refund = (id: string, amount: string, n: number) => {
+    ledger.record(id, 'refund_sent', 'proxy', { transaction: tx(n), amount });
+    return ledger.record(id, 'refunded', 'chain', { ...finalised, transaction: tx(n), amount });
+  };
+
+  // Cancelled, and its authorisation paid the seller anyway.
+  const late = cancelledSale(ledger);
+  refused('before the late payment is on record', () => ledger.record(late, 'refund_sent', 'proxy', { transaction: tx(50), amount: '10000' }), /late_payment|no money/);
+  refused('before the late payment is on record', () => ledger.record(late, 'refunded', 'chain', { ...finalised, transaction: tx(50), amount: '10000' }), /late_payment|no money/);
+  ledger.record(late, 'late_payment', 'chain', { ...finalised, transaction: tx(40), amount: '10000' });
+  refused('more than was paid', () => ledger.record(late, 'refunded', 'chain', { ...finalised, transaction: tx(50), amount: '10001' }), /more than/);
+  refused('from a read that was not final', () => ledger.record(late, 'refunded', 'chain', { finalised: false, block: 1, transaction: tx(50), amount: '10000' }), /finalised/);
+  refused('refunded by the proxy\'s word', () => ledger.record(late, 'refunded', 'proxy', { transaction: tx(50), amount: '10000' }), /chain/);
+  refused('with no transaction', () => ledger.record(late, 'refunded', 'chain', { ...finalised, amount: '10000' }), /transaction/);
+  refused('with no amount', () => ledger.record(late, 'refunded', 'chain', { ...finalised, transaction: tx(50) }), /how much/);
+  const after = refund(late, '10000', 50);
+  assert.equal(after.state, 'cancelled', 'a refund moves nothing (S5)');
+  assert.deepEqual(after.amounts, { authorised: '10000', refunded: '10000' });
+  assert.deepEqual(after.facts, ['late_payment', 'refund_sent', 'refunded']);
+  refused('a second refund of what was already paid back', () => ledger.record(late, 'refunded', 'chain', { ...finalised, transaction: tx(51), amount: '1' }), /more than/);
+
+  // A late payment whose line says no amount paid what was authorised: `paidIn` finds exactly that.
+  const unnamed = cancelledSale(ledger, { authorised: '7000' });
+  ledger.record(unnamed, 'late_payment', 'chain', { ...finalised, transaction: tx(41) });
+  refused('more than was authorised', () => ledger.record(unnamed, 'refunded', 'chain', { ...finalised, transaction: tx(52), amount: '7001' }), /more than/);
+  assert.equal(refund(unnamed, '7000', 52).amounts.refunded, '7000');
+
+  // Refused or cancelled and never paid: there is nothing to give back.
+  const unpaid = cancelledSale(ledger);
+  refused('a cancelled sale nobody paid', () => ledger.record(unpaid, 'refunded', 'chain', { ...finalised, transaction: tx(53), amount: '10000' }), /late_payment|no money/);
+  ledger.record(unpaid, 'expired_unused', 'chain', finalised);
+  refused('a cancelled sale that expired unused', () => ledger.record(unpaid, 'refund_sent', 'proxy', { transaction: tx(53), amount: '10000' }), /late_payment|no money/);
+  refused('a cancelled sale that expired unused', () => ledger.record(unpaid, 'refunded', 'chain', { ...finalised, transaction: tx(53), amount: '10000' }), /late_payment|no money/);
+
+  // The states money never reached are as before: no refund.
+  const failed = ledger.receive(request()).id;
+  ledger.move(failed, 'verified', 'facilitator');
+  ledger.move(failed, 'settling', 'proxy');
+  refused('a sale still settling', () => ledger.record(failed, 'refunded', 'chain', { ...finalised, transaction: tx(54), amount: '10000' }), /not a fact about/);
+  ledger.move(failed, 'failed', 'chain', finalised);
+  refused('a failed sale', () => ledger.record(failed, 'refunded', 'chain', { ...finalised, transaction: tx(54), amount: '10000' }), /not a fact about/);
+  ledger.close();
+  assert.deepEqual(checkSaleLedger(path, { network: NET.id, payTo: PAY_TO }).findings, []);
+});
+
+test('a ledger that holds a late sale\'s refund replays to the same sales every time it is read', () => {
+  const path = fresh();
+  everything(path);
+  const text = readFileSync(path, 'utf8');
+  assert.match(text, /"refused","to":"refused","source":"chain","kind":"refunded"/, 'the new line is in the file');
+  const first = SaleLedger.read(path, BINDING);
+  for (let round = 0; round < 3; round += 1) {
+    // Once as a reader, once as the writer, which appends nothing to a sound file.
+    assert.deepEqual(SaleLedger.read(path, BINDING), first);
+    const writer = new SaleLedger(path, BINDING);
+    assert.deepEqual(writer.sales(), first);
+    writer.close();
+  }
+  assert.equal(readFileSync(path, 'utf8'), text, 'reading it and opening it wrote nothing');
+});
+
+test('a sales ledger written before a late payment could be refunded opens and reads as it did', () => {
+  // As 0.2.0-beta.0 wrote it: a cancelled sale paid late, and a confirmed sale refunded.
+  const key = (n: number) => `eip155:84532|0x036cbd53842c5426634e7929541ec2318f3dcf7e|0x2222222222222222222222222222222222222222|0x${n.toString(16).padStart(64, 'e')}`;
+  const made = (n: number) => ({ ...request(), key: key(n) });
+  const [late, paid] = [saleIdFor(key(1)), saleIdFor(key(2))];
+  const at = '2026-12-18T10:00:00.000Z';
+  const lines = [
+    { seq: 1, at, ledger: { kind: 'sales', network: NET.id, payTo: PAY_TO } },
+    { seq: 2, at, saleId: late, from: null, to: 'received', source: 'proxy', request: made(1) },
+    { seq: 3, at, saleId: late, from: 'received', to: 'verified', source: 'facilitator' },
+    { seq: 4, at, saleId: late, from: 'verified', to: 'cancelled', source: 'proxy', note: 'the API failed (timeout); settle was never asked' },
+    { seq: 5, at, saleId: late, from: 'cancelled', to: 'cancelled', source: 'chain', kind: 'late_payment', finalised: true, transaction: tx(60), block: 7, amount: '10000' },
+    { seq: 6, at, saleId: paid, from: null, to: 'received', source: 'proxy', request: made(2) },
+    { seq: 7, at, saleId: paid, from: 'received', to: 'verified', source: 'facilitator' },
+    { seq: 8, at, saleId: paid, from: 'verified', to: 'settling', source: 'proxy' },
+    { seq: 9, at, saleId: paid, from: 'settling', to: 'claimed', source: 'facilitator', transaction: tx(61) },
+    { seq: 10, at, saleId: paid, from: 'claimed', to: 'confirmed', source: 'chain', transaction: tx(61), logIndex: 0, block: 8, finalised: true, settled: '10000' },
+    { seq: 11, at, saleId: paid, from: 'confirmed', to: 'confirmed', source: 'proxy', kind: 'refund_sent', transaction: tx(62), amount: '10000' },
+    { seq: 12, at, saleId: paid, from: 'confirmed', to: 'confirmed', source: 'chain', kind: 'refunded', finalised: true, block: 9, transaction: tx(62), amount: '10000' },
+  ];
+  const path = fresh();
+  writeFileSync(path, lines.map((line) => JSON.stringify(line) + '\n').join(''));
+  const before = readFileSync(path, 'utf8');
+  const sales = new Map(SaleLedger.read(path, BINDING).map((sale) => [sale.id, sale]));
+  assert.equal(sales.get(late)!.state, 'cancelled');
+  assert.deepEqual(sales.get(late)!.facts, ['late_payment']);
+  assert.deepEqual(sales.get(late)!.amounts, { authorised: '10000', refunded: '0' });
+  assert.deepEqual(sales.get(paid)!.amounts, { authorised: '10000', settled: '10000', refunded: '10000' });
+  assert.deepEqual(checkSaleLedger(path, { network: NET.id, payTo: PAY_TO }).findings, []);
+  // And it is written on from there: the late payment is paid back.
+  const ledger = new SaleLedger(path, BINDING);
+  ledger.record(late, 'refund_sent', 'proxy', { transaction: tx(63), amount: '10000' });
+  ledger.record(late, 'refunded', 'chain', { ...finalised, transaction: tx(63), amount: '10000' });
+  ledger.close();
+  assert.ok(readFileSync(path, 'utf8').startsWith(before), 'nothing that was there was changed');
+  assert.equal(SaleLedger.read(path, BINDING).find((sale) => sale.id === late)!.amounts.refunded, '10000');
 });
 
 test('a reader takes no lock and writes nothing; a second writer is refused', () => {
