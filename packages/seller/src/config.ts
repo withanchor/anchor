@@ -17,6 +17,7 @@ import { isIP } from 'node:net';
 import { unitsFromDecimal } from '@withanchor/core';
 import { defaultFacilitatorFor, FACILITATOR_URLS, networkNamed, type X402Network } from '@withanchor/x402';
 import { getAddress, isAddress } from 'viem';
+import { DEFAULT_REDELIVERY } from './answers.ts';
 import type { RateRule } from './limits.ts';
 
 /** The file is wrong, or something it needs is missing. The message is safe to print. */
@@ -122,6 +123,14 @@ export interface SellerConfig {
   /** The least validity a payment must have left when it arrives: the API's limit and the three below. */
   minimumValiditySeconds: number;
   limits: SellerLimits;
+  /**
+   * The paid answers the proxy keeps on its own disk, to send again, free, to
+   * a buyer that lost one (docs/redelivery.md). `keepHours`: how long, from
+   * the sale; 0 keeps none. `maxTotalBytes`: how much disk they may take
+   * together. `stated`: whether the file says any of it, or these are the
+   * defaults.
+   */
+  redelivery: { keepHours: number; maxTotalBytes: number; stated: boolean };
 }
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -434,6 +443,26 @@ function readRefunds(value: unknown): SellerConfig['refunds'] {
   return { terms, contact, windowDays };
 }
 
+function readRedelivery(value: unknown, upstream: SellerConfig['upstream']): SellerConfig['redelivery'] {
+  if (value === undefined) return { ...DEFAULT_REDELIVERY, stated: false };
+  if (!isObject(value)) {
+    return fail(
+      `redelivery must be an object, such as { "keepHours": ${DEFAULT_REDELIVERY.keepHours}, "maxTotalBytes": ${DEFAULT_REDELIVERY.maxTotalBytes} }: how long paid answers are kept to send again to a buyer that lost one, ` +
+        'and how much disk they may take together. { "keepHours": 0 } keeps none',
+    );
+  }
+  onlyFields(value, ['keepHours', 'maxTotalBytes'], 'redelivery');
+  const keepHours = whole(value.keepHours, 'redelivery.keepHours', DEFAULT_REDELIVERY.keepHours, 0, 168);
+  const maxTotalBytes = whole(value.maxTotalBytes, 'redelivery.maxTotalBytes', DEFAULT_REDELIVERY.maxTotalBytes, 1, 1_000_000_000_000);
+  if (keepHours > 0 && maxTotalBytes < upstream.maxResponseBytes) {
+    return fail(
+      `redelivery.maxTotalBytes is ${maxTotalBytes}, less than one answer may be (upstream.maxResponseBytes, ${upstream.maxResponseBytes}): no answer could be promised to be kept. ` +
+        `Make it ${upstream.maxResponseBytes} or more, or set redelivery.keepHours to 0 to keep none`,
+    );
+  }
+  return { keepHours, maxTotalBytes, stated: true };
+}
+
 /** Check a configuration file's text against `env`. Throws `SellerConfigError`. */
 export function parseSellerConfig(source: string, env: Env): SellerConfig {
   let value: unknown;
@@ -444,7 +473,7 @@ export function parseSellerConfig(source: string, env: Env): SellerConfig {
   }
   if (!isObject(value)) return fail('the file must hold one JSON object');
   refuseCredentials(value, '');
-  onlyFields(value, ['version', 'upstream', 'listen', 'network', 'realFunds', 'token', 'payTo', 'facilitator', 'delivery', 'routes', 'refunds', 'listing', 'limits'], '');
+  onlyFields(value, ['version', 'upstream', 'listen', 'network', 'realFunds', 'token', 'payTo', 'facilitator', 'delivery', 'routes', 'refunds', 'listing', 'limits', 'redelivery'], '');
   if (value.version !== 1) return fail('version must be 1');
 
   if (value.network !== undefined && typeof value.network !== 'string') return fail('network must be a name, such as "base-sepolia"');
@@ -482,7 +511,7 @@ export function parseSellerConfig(source: string, env: Env): SellerConfig {
 
   let delivery: Delivery = 'included';
   if (value.delivery !== undefined) {
-    if (value.delivery === 'finalised') return fail('delivery "finalised" arrives with step 4.7, which keeps answers to collect later. Use "included" (the default) or "facilitator"');
+    if (value.delivery === 'finalised') return fail('delivery "finalised" (answer now, collect later) is not built yet: it is left for a later step. Use "included" (the default) or "facilitator"');
     if (value.delivery !== 'included' && value.delivery !== 'facilitator') return fail('delivery must be "included" (the default) or "facilitator"');
     delivery = value.delivery;
   }
@@ -498,6 +527,7 @@ export function parseSellerConfig(source: string, env: Env): SellerConfig {
   const refunds = readRefunds(value.refunds);
   const listing = readListing(value.listing);
   const limits = readLimits(value.limits);
+  const redelivery = readRedelivery(value.redelivery, upstream);
   return {
     upstream,
     listen,
@@ -512,6 +542,7 @@ export function parseSellerConfig(source: string, env: Env): SellerConfig {
     ...(listing ? { listing } : {}),
     minimumValiditySeconds: upstream.timeoutSeconds + SETTLE_SECONDS + RECEIPT_SECONDS + MARGIN_SECONDS,
     limits,
+    redelivery,
   };
 }
 

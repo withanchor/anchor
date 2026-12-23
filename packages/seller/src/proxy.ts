@@ -68,6 +68,30 @@
  * because the connection has closed, is recorded as `delivery_failed` and
  * never as `delivered`.
  *
+ * Redelivery (docs/redelivery.md sections 1 to 3). A 402 declares x402's
+ * `payment-identifier` extension while there is room to keep an answer. A
+ * buyer may then send an identifier with its payment. The proxy checks its
+ * form, records only its SHA-256 with the sale, and takes it out of the
+ * payment before any facilitator sees it. The sale's answer is written to
+ * the proxy's own disk before /settle is asked (under `upfront`, as soon as
+ * the API has answered), and kept for `redelivery.keepHours`.
+ *
+ * A request whose identifier belongs to a sale is a re-ask. It is looked up
+ * before any payment check, and is never verified or settled, whatever
+ * signature it carries. It is answered from the sale alone:
+ *
+ *   the kept answer   the same request, a sale settled by its route's
+ *                     delivery rule (S1), within the keep time. Recorded as
+ *                     `delivered` when nothing was sent before, and as
+ *                     `redelivered` after that, at most MAX_REDELIVERIES
+ *                     times in all (S2)
+ *   409               another method, path, query or body
+ *   503, Retry-After  the sale is still being settled or confirmed
+ *   410               the keep time is over; a refund was started or made;
+ *                     the seller has no answer to send; or it has been sent
+ *                     again as often as it will be
+ *   402               no money moved for the sale
+ *
  * Delivery: under `included` (the default) the answer is sent only once the
  * proxy's own read of the settling transaction's receipt, at the latest
  * block, shows the exact transfer to the seller, in a transaction not
@@ -95,6 +119,7 @@
  * and sale ids.
  */
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -104,6 +129,7 @@ import { decodePaymentSignatureHeader, encodePaymentRequiredHeader, PAYMENT_REQU
 import { HTTPFacilitatorClient, x402HTTPResourceServer, x402ResourceServer, type HTTPAdapter, type HTTPRequestContext, type RouteConfig } from '@x402/core/server';
 import { VerifyError } from '@x402/core/types';
 import { ExactEvmScheme } from '@x402/evm/exact/server';
+import { AnswerStore, answersFolderFor, MAX_REDELIVERIES } from './answers.ts';
 import { checkCoinbaseKey, coinbaseAuthHeaders, CoinbaseCredentialError } from './cdp.ts';
 import { checkPayment } from './checks.ts';
 import { BUYER_VALIDITY_SECONDS, HEADERS_SECONDS, RECEIPT_SECONDS, REQUEST_SECONDS, routeFor, SETTLE_SECONDS, SETTLE_VALIDITY_SECONDS, WALLET_VARIABLES, type SellerConfig, type SellerRoute } from './config.ts';
@@ -130,9 +156,59 @@ const ANCHOR_EXTENSION_SCHEMA = {
     },
     delivery: { type: 'string', enum: ['facilitator', 'included', 'finalised'] },
     flow: { type: 'string', enum: ['authorization', 'upfront'] },
+    // Present while answers are kept: for how many hours from the sale, and how often one is sent again.
+    redelivery: {
+      type: 'object',
+      properties: { keptHours: { type: 'integer', minimum: 1 }, limit: { type: 'integer', minimum: 0 } },
+      required: ['keptHours', 'limit'],
+    },
   },
   required: ['refunds', 'delivery', 'flow'],
 } as const;
+
+/** x402's own extension for a buyer's identifier of a payment, and the form it gives one. */
+const PAYMENT_IDENTIFIER = 'payment-identifier';
+const IDENTIFIER_FORM = /^[a-zA-Z0-9_-]{16,128}$/;
+/** The extension as a seller declares it: not required, with the extension's standard schema. */
+const PAYMENT_IDENTIFIER_DECLARATION = {
+  info: { required: false },
+  schema: {
+    $schema: 'https://json-schema.org/draft/2020-12/schema',
+    type: 'object',
+    properties: { required: { type: 'boolean' }, id: { type: 'string', minLength: 16, maxLength: 128, pattern: '^[a-zA-Z0-9_-]+$' } },
+    required: ['required'],
+  },
+} as const;
+
+/**
+ * The identifier a payment carries, if it carries one. `bad`: it carries
+ * something under that name that is not in the extension's form.
+ */
+function identifierIn(payment: unknown): { kind: 'none' } | { kind: 'bad' } | { kind: 'id'; id: string } {
+  const info = (payment as any)?.extensions?.[PAYMENT_IDENTIFIER]?.info;
+  if (typeof info !== 'object' || info === null || info.id === undefined) return { kind: 'none' };
+  return typeof info.id === 'string' && IDENTIFIER_FORM.test(info.id) ? { kind: 'id', id: info.id } : { kind: 'bad' };
+}
+
+/**
+ * The payment as a facilitator may see it: without the identifier. Whoever
+ * holds the identifier can fetch that one answer, so it goes no further than
+ * this proxy. What is left under the extension's name is its declaration,
+ * as a buyer that knows nothing of identifiers echoes it.
+ */
+function withoutIdentifier<T>(payment: T): T {
+  const extensions = (payment as any)?.extensions;
+  const extension = extensions?.[PAYMENT_IDENTIFIER];
+  if (typeof extension !== 'object' || extension === null || typeof extension.info !== 'object' || extension.info === null || !('id' in extension.info)) return payment;
+  const { id: _id, ...info } = extension.info;
+  return { ...(payment as any), extensions: { ...extensions, [PAYMENT_IDENTIFIER]: { ...extension, info } } };
+}
+
+/** What the ledger records of an identifier: its SHA-256, never the identifier. */
+const identifierRecord = (id: string) => `sha256:${createHash('sha256').update(id, 'utf8').digest('hex')}`;
+
+/** How long a buyer is asked to wait before it asks again for a sale a request is still working on, in seconds. */
+const IN_FLIGHT_RETRY_SECONDS = 5;
 /** How far before its `received` line the confirmer looks for a sale's transfer, in chain seconds: clocks differ. */
 const SEARCH_MARGIN_SECONDS = 600;
 /**
@@ -154,6 +230,11 @@ export interface StartOptions {
    * where funds are real. One writer: a second proxy on it does not start.
    */
   ledger: string;
+  /**
+   * The folder of kept answers (docs/redelivery.md section 2). Default: beside
+   * the sales ledger and named for it (`answersFolderFor`).
+   */
+  answers?: string;
   /**
    * For tests: the address of the facilitator to call instead of the named
    * one's. Everything else about the named facilitator still holds,
@@ -296,6 +377,63 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
     throw new SellerStartRefused(`the sales ledger did not open: ${(error as Error).message}`);
   }
 
+  // The kept answers (docs/redelivery.md section 2): a folder beside the ledger, one file for each sale.
+  const keepHours = config.redelivery.keepHours;
+  const keeping = keepHours > 0;
+  const answersFolder = options.answers ?? answersFolderFor(options.ledger);
+  let answers: AnswerStore | undefined;
+  // Turned off, a folder that is there is still opened, once, so that what was kept before is removed.
+  if (keeping || existsSync(answersFolder)) {
+    try {
+      answers = new AnswerStore(answersFolder, config.redelivery.maxTotalBytes);
+    } catch (error) {
+      ledger.close();
+      throw new SellerStartRefused(`the folder of kept answers, ${answersFolder}, could not be opened (${errorName(error)}). Set "redelivery": { "keepHours": 0 } to keep none`);
+    }
+  }
+  /** What the ledger records of an identifier -> the sale it belongs to. The first sale under an identifier is the sale. */
+  const byIdentifier = new Map<string, string>();
+  for (const sale of ledger.sales()) {
+    const recorded = sale.request.paymentIdentifier;
+    if (recorded !== undefined && !byIdentifier.has(recorded)) byIdentifier.set(recorded, sale.id);
+  }
+  /** Whether a 402 may promise to keep an answer: keeping is on, and one more answer of the largest size is sure to fit. */
+  const promising = () => keeping && answers !== undefined && answers.hasRoomFor(config.upstream.maxResponseBytes);
+  const receivedAt = (sale: Sale) => Math.floor(Date.parse(sale.history[0]!.at) / 1000);
+  /** How long a buyer is asked to wait for a sale only the confirmer can decide: one pass of it. */
+  const confirmerSeconds = Math.max(IN_FLIGHT_RETRY_SECONDS, Math.ceil((options.confirmEveryMs || CONFIRM_EVERY_MS) / 1000));
+  const noMoneyMoved = (sale: Sale) => sale.state === 'refused' || sale.state === 'cancelled' || sale.state === 'failed' || sale.state === 'unconfirmed';
+  /**
+   * Remove the kept answers that are no longer owed to anyone (the table in
+   * docs/redelivery.md section 2): the keep time is over, the sale was
+   * refunded, or it ended without settling and its authorisation can no
+   * longer be used. Run at start and after each pass of the confirmer.
+   */
+  const sweepAnswers = () => {
+    if (!answers) return;
+    for (const saleId of answers.saleIds()) {
+      const sale = ledger.sale(saleId);
+      const remove =
+        !keeping ||
+        !sale ||
+        now() > receivedAt(sale) + keepHours * 3600 ||
+        sale.facts.includes('refunded') ||
+        (noMoneyMoved(sale) && now() > sale.request.validBefore + SEARCH_MARGIN_SECONDS);
+      if (remove) answers.remove(saleId);
+    }
+  };
+  sweepAnswers();
+  if (keeping) {
+    log(
+      `anchor seller: paid answers are kept for ${keepHours} hour${keepHours === 1 ? '' : 's'} in ${answersFolder}, up to ${config.redelivery.maxTotalBytes} bytes together, not encrypted, ` +
+        `for buyers that send a payment identifier: a buyer that lost its answer is sent it again, free, at most ${MAX_REDELIVERIES} times. ` +
+        (config.redelivery.stated ? '' : 'Your configuration does not mention this, so it is on by default. ') +
+        'To keep none, set "redelivery": { "keepHours": 0 }',
+    );
+  } else {
+    log('anchor seller: paid answers are not kept ("redelivery": { "keepHours": 0 }): a buyer that loses an answer cannot be sent it again');
+  }
+
   /** Why priced routes are stopped. Set once; only a new start clears it. */
   let stoppedBecause: string | undefined;
   const stop = (why: string) => {
@@ -342,7 +480,7 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
 
   const refundText = `Refunds: ${config.refunds.terms} Ask within ${config.refunds.windowDays} days: ${config.refunds.contact}`;
   /** What the package is told about each priced route: one route, matching any path, because the proxy has already matched it. */
-  const routeConfig = (route: SellerRoute): RouteConfig => ({
+  const routeConfig = (route: SellerRoute, promise: boolean): RouteConfig => ({
     accepts: {
       scheme: 'exact',
       network: config.network.id as `${string}:${string}`,
@@ -355,10 +493,18 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
     ...(route.mimeType ? { mimeType: route.mimeType } : {}),
     // An x402 version 2 extension keeps its data under `info`, described by `schema`. The official
     // client copies it into the payment, and PayAI refuses a payment whose extension has no `info`.
-    extensions: { anchor: { info: { refunds: config.refunds, delivery: config.delivery, flow: route.flow }, schema: ANCHOR_EXTENSION_SCHEMA } },
+    extensions: {
+      anchor: {
+        info: { refunds: config.refunds, delivery: config.delivery, flow: route.flow, ...(promise ? { redelivery: { keptHours: keepHours, limit: MAX_REDELIVERIES } } : {}) },
+        schema: ANCHOR_EXTENSION_SCHEMA,
+      },
+      // Declared only while an answer can be promised to be kept: a buyer sends an identifier to a seller that declares this, and to no other.
+      ...(promise ? { [PAYMENT_IDENTIFIER]: PAYMENT_IDENTIFIER_DECLARATION } : {}),
+    },
   });
   const priced = config.routes.filter((route) => !route.free);
-  const httpServers = new Map(priced.map((route) => [route, new x402HTTPResourceServer(resourceServer, routeConfig(route))]));
+  /** Each priced route twice: promising to keep the answer, and not. A request is answered by the one that is true when it arrives. */
+  const httpServers = new Map(priced.map((route) => [route, { promising: new x402HTTPResourceServer(resourceServer, routeConfig(route, true)), plain: new x402HTTPResourceServer(resourceServer, routeConfig(route, false)) }]));
 
   // The facilitator's list of what it supports is needed to build any 402.
   // Asked at start; while it does not answer, priced routes answer 503 and
@@ -373,7 +519,10 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
     lastTry = Date.now();
     trying = (async () => {
       try {
-        for (const server of httpServers.values()) await server.initialize();
+        for (const servers of httpServers.values()) {
+          await servers.promising.initialize();
+          await servers.plain.initialize();
+        }
         ready = true;
         log(`anchor seller: the facilitator (${config.facilitator.use}) answered; priced routes are open`);
       } catch (error) {
@@ -534,7 +683,15 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
 
   let closed = false;
   let pass: Promise<void> = Promise.resolve();
-  const confirm = (): Promise<void> => (pass = pass.then(confirmOnce, confirmOnce));
+  /** One pass: the confirmer, then the kept answers that what it decided, or the time, has made removable. */
+  const onePass = async (): Promise<void> => {
+    try {
+      await confirmOnce();
+    } finally {
+      if (!closed) sweepAnswers();
+    }
+  };
+  const confirm = (): Promise<void> => (pass = pass.then(onePass, onePass));
 
   // The limits, in memory, for this process. A restart starts them afresh.
   const { limits } = config;
@@ -607,7 +764,9 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
       log(`anchor seller: ${method} ${path} 503 (the facilitator is not answering)`);
       return json(res, 503, { error: PAYMENT_UNAVAILABLE }, { 'retry-after': '10' });
     }
-    const httpServer = httpServers.get(route)!;
+    // What this request is told about kept answers, decided once, as it arrives.
+    const declared = routeConfig(route, promising());
+    const httpServer = httpServers.get(route)![PAYMENT_IDENTIFIER in declared.extensions! ? 'promising' : 'plain'];
     const header = typeof req.headers['payment-signature'] === 'string' ? req.headers['payment-signature'] : undefined;
     const proto = req.headers['x-forwarded-proto'];
     const scheme = schemeOf(req.socket.remoteAddress ?? '', Array.isArray(proto) ? proto.join(', ') : proto, limits.forwardedFrom);
@@ -646,12 +805,12 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
     }
 
     // The requirements and the resource, as the package builds them, for any 402 below.
-    const options = { scheme: 'exact', ...(routeConfig(route).accepts as object) } as never;
+    const options = { scheme: 'exact', ...(declared.accepts as object) } as never;
     const requirements = await resourceServer.buildPaymentRequirementsFromOptions([options], context);
-    const declared = routeConfig(route);
     const resource = { url: adapter.getUrl(), description: declared.description ?? '', mimeType: declared.mimeType ?? '' };
     const paymentRequired = async (reason: string, saleId?: string) => {
-      const answer = await resourceServer.createPaymentRequiredResponse(requirements, resource, reason, declared.extensions);
+      // The promise as it stands now: it may have ended while this request was at work.
+      const answer = await resourceServer.createPaymentRequiredResponse(requirements, resource, reason, routeConfig(route, promising()).extensions);
       json(res, 402, { error: reason }, { 'payment-required': encodePaymentRequiredHeader(answer), 'cache-control': PAYMENT_REQUIRED_CACHE_CONTROL });
       log(`anchor seller: ${method} ${path} 402 (${reason.split(':')[0]})${saleId ? ` ${saleId}` : ''}`);
     };
@@ -662,6 +821,85 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
     } catch {
       return paymentRequired('invalid_payment: the PAYMENT-SIGNATURE header does not hold a payment');
     }
+
+    // The buyer's identifier, before any payment check. One the ledger knows
+    // makes this a re-ask, answered from that sale alone: it is never verified
+    // or settled, whatever signature came with it.
+    const named = keeping ? identifierIn(payment) : ({ kind: 'none' } as const);
+    if (named.kind === 'bad') {
+      log(`anchor seller: ${method} ${path} 400 (a payment identifier that is not in the extension's form)`);
+      return json(res, 400, { error: 'invalid_payment_identifier: a payment identifier is 16 to 128 letters, digits, hyphens and underscores. Nothing was charged, and the payment sent with it was not used' });
+    }
+    const identifier = named.kind === 'id' ? identifierRecord(named.id) : undefined;
+    /** The sale this request's identifier belongs to, if the ledger has one. */
+    const known = () => (identifier === undefined ? undefined : byIdentifier.get(identifier));
+    {
+      const saleId = known();
+      if (saleId !== undefined) return reask(saleId);
+    }
+    // No facilitator sees the identifier.
+    const forFacilitator = withoutIdentifier(payment);
+
+    /**
+     * Answer a re-ask (docs/redelivery.md section 3). Everything from the
+     * look at the sale to the line in the ledger happens in one turn, so a
+     * thousand of these at once write one `delivered` line and at most
+     * MAX_REDELIVERIES `redelivered` ones.
+     */
+    async function reask(saleId: string): Promise<void> {
+      const sale = ledger.sale(saleId)!;
+      const gone = (reason: string, why: string, more: Record<string, unknown> = {}) => {
+        log(`anchor seller: ${method} ${path} 410 (${why}) ${saleId}`);
+        return json(res, 410, { error: reason, ...more });
+      };
+      // Another request under the same identifier: nothing is sent, and nothing is said about the sale.
+      if (fingerprint(method, target, body) !== sale.request.fingerprint) {
+        log(`anchor seller: ${method} ${path} 409 (a payment identifier used for a different request) ${saleId}`);
+        return json(res, 409, { error: 'payment_identifier_conflict: this payment identifier was used for a different request: another method, path, query or body. Nothing is sent for it, and nothing was charged' });
+      }
+      // A refund, started or made. The refund file check of docs/refunds.md goes here too:
+      // a refund that has been started and has no line in the ledger yet is found in that file.
+      const refund = [...sale.history].reverse().find((event) => event.kind === 'refunded' || event.kind === 'refund_sent');
+      if (refund) {
+        return gone(
+          `refunded: this sale ${refund.kind === 'refunded' ? 'was refunded' : 'is being refunded'}, so its answer is not sent again. Asking again will not help`,
+          refund.kind === 'refunded' ? 'refunded' : 'a refund was started',
+          { refund: { ...(refund.transaction ? { transaction: refund.transaction } : {}), ...(refund.amount ? { amount: refund.amount } : {}), confirmed: refund.kind === 'refunded' }, refunds: config.refunds },
+        );
+      }
+      const unavailable = (why: string) =>
+        gone(`answer_unavailable: this sale was paid and the seller has no answer to send for it. Asking again will not help. ${refundText}`, why, { refunds: config.refunds });
+      if (noMoneyMoved(sale)) {
+        // Its authorisation paid the seller anyway, after the sale was refused or cancelled: money moved, and there is no answer.
+        if (sale.facts.includes('late_payment')) return unavailable('paid late, and nothing to send');
+        return paymentRequired('payment_identifier_not_paid: this payment identifier belongs to a sale for which no money moved, so there is no answer to send. A new payment carries a new identifier', saleId);
+      }
+      // Not settled by the route's own delivery rule yet: the same bar as the first time (S1).
+      const settled = sale.state === 'confirmed' || (sale.state === 'claimed' && (sale.request.delivery === 'facilitator' || sale.facts.includes('seen')));
+      if (inFlight.has(saleId) || !settled) {
+        const seconds = inFlight.has(saleId) ? IN_FLIGHT_RETRY_SECONDS : confirmerSeconds;
+        log(`anchor seller: ${method} ${path} 503 (the sale is still being settled or confirmed) ${saleId}`);
+        return json(res, 503, { error: `sale_in_progress: this payment is still being settled or confirmed. Nothing more was charged. Ask again in ${seconds} seconds, with the same identifier` }, { 'retry-after': String(seconds) });
+      }
+      if (now() > receivedAt(sale) + keepHours * 3600) {
+        return gone(`answer_expired: the answer was kept for ${keepHours} hour${keepHours === 1 ? '' : 's'} after the sale, and that time is over. It is gone, and asking again will not help. ${refundText}`, 'the keep time is over');
+      }
+      const sentAgain = sale.facts.filter((fact) => fact === 'redelivered').length;
+      if (sentAgain >= MAX_REDELIVERIES) {
+        return gone(`redelivery_limit: this sale's answer has been sent again ${MAX_REDELIVERIES} times, the most it is sent again. Asking again will not help`, 'sent again as often as it is');
+      }
+      const kept = answers?.read(saleId);
+      // Nothing kept, or what is on disk is not what was kept, or not what was delivered (S2): there is nothing to send.
+      if (!kept || (sale.delivery !== undefined && sale.delivery.sha256 !== kept.sha256)) return unavailable('paid, and no answer is kept');
+      if (buyerGone()) return;
+      const delivery: DeliveryRecord = { bytes: kept.body.length, sha256: kept.sha256, complete: true };
+      const first = !sale.delivered;
+      write(() => ledger.record(saleId, first ? 'delivered' : 'redelivered', 'proxy', { delivery, status: kept.status }));
+      res.writeHead(kept.status, { ...kept.headers, 'content-length': String(kept.body.length) });
+      res.end(kept.body);
+      log(`anchor seller: ${method} ${path} ${kept.status} ${first ? 'delivered' : 'sent again'} from the kept answer ${saleId}`);
+    }
+
     // The block list, by the address the payment names. Naming a blocked
     // address is refused whoever signed it: that hurts nobody but the sender.
     const claimed = (payment as any)?.payload?.authorization;
@@ -716,13 +954,22 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
       facilitator: config.facilitator.use,
       delivery: config.delivery,
       flow: route.flow,
+      ...(identifier === undefined ? {} : { paymentIdentifier: identifier }),
     };
+    // The identifier again, in the same turn as the write: of two payments that
+    // arrive together under one identifier the first is the sale, and the
+    // second is answered from it.
+    {
+      const saleId = known();
+      if (saleId !== undefined) return reask(saleId);
+    }
     let sale: Sale;
     try {
       sale = write(() => ledger.receive(request));
     } catch {
       return json(res, 503, { error: PAYMENT_UNAVAILABLE });
     }
+    if (identifier !== undefined) byIdentifier.set(identifier, sale.id);
     const saleId = sale.id;
     const sold = route;
     inFlight.add(saleId);
@@ -736,7 +983,7 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
       // The facilitator's /verify, in both orders of work.
       let verified;
       try {
-        verified = await facilitator.verify(payment, matched!);
+        verified = await facilitator.verify(forFacilitator, matched!);
       } catch (error) {
         if (error instanceof VerifyError) {
           write(() => ledger.move(saleId, 'refused', 'facilitator', { note: error.invalidReason ?? 'invalid_payment' }));
@@ -758,7 +1005,11 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
       const transport = { request: context };
 
       /** Settle once. Undefined when the money is not shown to have moved to the seller: the answer must not be sent. */
-      const settle = async (phase: 'after-handler' | 'before-handler'): Promise<Record<string, string> | undefined> => {
+      /** Keep the answer for a buyer that sent an identifier. False when it does not fit or could not be written. */
+      const keepAnswer = (answer: { status: number; headers: import('node:http').IncomingHttpHeaders; body: Buffer }): boolean =>
+        answers !== undefined && answers.keep(saleId, { status: answer.status, headers: headersFromApi(answer.headers, true) as Record<string, string | string[]>, body: answer.body });
+
+      const settle = async (phase: 'after-handler' | 'before-handler', toKeep?: { status: number; headers: import('node:http').IncomingHttpHeaders; body: Buffer }): Promise<Record<string, string> | undefined> => {
         // A buyer that has already gone is not charged: there is nobody to send the answer to.
         if (buyerGone()) {
           write(() => ledger.move(saleId, 'cancelled', 'proxy', { note: 'the buyer\'s connection had closed before settling; settle was never asked' }));
@@ -777,12 +1028,23 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
           );
           return undefined;
         }
+        // The answer a buyer's identifier asks to be kept is on disk before /settle is asked, so that a
+        // crash after the money moves cannot lose it. With no room for it the promise cannot be kept,
+        // and the sale is not made.
+        if (toKeep && identifier !== undefined && !keepAnswer(toKeep)) {
+          write(() => ledger.move(saleId, 'cancelled', 'proxy', { note: 'there was no room to keep the answer the buyer was promised; settle was never asked' }));
+          await paymentRequired(
+            'answer_cannot_be_kept: this seller has no room left to keep the answer your payment identifier asked it to keep, so the sale was not made. Nothing was charged. Pay again: the 402 says whether answers are kept now',
+            saleId,
+          );
+          return undefined;
+        }
         // On disk before /settle is asked, which it is once, of this facilitator only (S3).
         write(() => ledger.move(saleId, 'settling', 'proxy'));
         let settled;
         try {
           // No response headers are passed: an API must not be able to change what is settled.
-          settled = await httpServer.processSettlement(payment, matched!, declared.extensions, transport, undefined, undefined, phase);
+          settled = await httpServer.processSettlement(forFacilitator, matched!, declared.extensions, transport, undefined, undefined, phase);
         } catch (error) {
           write(() => ledger.move(saleId, 'unknown', 'proxy', { note: `the facilitator did not answer /settle (${errorName(error)})` }));
           await paymentRequired(`settlement_unknown: the facilitator did not answer the settlement (${errorName(error)}). Nothing was delivered`, saleId);
@@ -867,7 +1129,7 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
           log(`anchor seller: ${method} ${path} ${answer.status} from the API; not settled, nothing charged ${saleId}`);
           return;
         }
-        const paid = await settle('after-handler');
+        const paid = await settle('after-handler', answer);
         if (!paid) return;
         send(answer, paid);
         return;
@@ -890,6 +1152,8 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
         log(`anchor seller: ${method} ${path} ${answer.status} from the API after settling: paid and not delivered ${saleId}`);
         return;
       }
+      // Kept as soon as the API has answered. The money has moved, so with no room the answer is sent all the same, and not kept.
+      if (identifier !== undefined && !keepAnswer(answer)) log(`anchor seller: ${method} ${path} there was no room to keep the answer; it is sent and cannot be sent again ${saleId}`);
       send(answer, paid);
     }
   }

@@ -311,6 +311,8 @@ export interface Tamper {
   x402Version?: number;
   /** The EIP-712 domain to sign over, instead of the token's. */
   domain?: Partial<{ name: string; version: string; chainId: number; verifyingContract: `0x${string}` }>;
+  /** The payment's `extensions`, as a client that echoes the 402's would send them. Left out, the payment has none. */
+  extensions?: Record<string, unknown>;
 }
 
 /** A buyer that signs payments by hand, so a test can tamper with any part of one. */
@@ -356,6 +358,7 @@ export function buyer(account: PrivateKeyAccount = privateKeyToAccount(generateP
         x402Version: tamper.x402Version ?? 2,
         accepted: { ...requirements, ...tamper.accepted },
         payload: { signature, authorization: { ...auth, ...tamper.afterSigning } },
+        ...(tamper.extensions ? { extensions: tamper.extensions } : {}),
       } as any);
     },
   };

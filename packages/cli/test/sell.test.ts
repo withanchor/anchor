@@ -341,7 +341,11 @@ test('sell start with coinbase checks the key with Coinbase first, and the key i
     assert.match(String(coinbase.requests[0]!.authorization), /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
     // Nothing written or printed holds the key: the output, the configuration, and every file beside it, the ledger included.
     const folder = dirname(config);
-    const written = readdirSync(folder).map((name) => readFileSync(join(folder, name), 'utf8'));
+    // Every file, the ones in the folder of kept answers too.
+    const written = readdirSync(folder, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => readFileSync(join(entry.parentPath, entry.name), 'utf8'));
+    assert.ok(readdirSync(folder).includes('sales.answers'), 'the folder of kept answers was opened beside the ledger');
     assert.ok(readdirSync(folder).includes('sales.ledger.jsonl'), 'the sales ledger was opened beside the configuration');
     const secretHalf = key.secret.slice(0, 43); // the seed's base64, the part that signs
     for (const text of [result.out, result.err, ...written]) {

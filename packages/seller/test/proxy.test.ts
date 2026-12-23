@@ -124,7 +124,13 @@ for (const use of ['payai', 'coinbase'] as const) {
       assert.match(String(required.resource?.description), /Search recent public posts/);
       assert.match(String(required.resource?.description), new RegExp(TERMS));
       // An x402 version 2 extension: its data under `info`, described by `schema`.
-      assert.deepEqual((required.extensions as any)?.anchor?.info, { refunds: { terms: TERMS, contact: 'mailto:payments@example.com', windowDays: 7 }, delivery: 'included', flow: 'authorization' });
+      assert.deepEqual((required.extensions as any)?.anchor?.info, {
+        refunds: { terms: TERMS, contact: 'mailto:payments@example.com', windowDays: 7 },
+        delivery: 'included',
+        flow: 'authorization',
+        // Answers are kept by default, for a buyer that sends a payment identifier (redelivery.test.ts).
+        redelivery: { keptHours: 24, limit: 5 },
+      });
       assert.equal((required.extensions as any)?.anchor?.schema?.type, 'object');
       assert.equal(api.requests.length, before, 'the API is not called for an unpaid request');
 

@@ -56,8 +56,8 @@ What the installed code says that the docs pages do not:
   ledger line is written in the proxy's own code, between the package's
   calls.
 - The payment-identifier extension is declared and validated by the
-  package, and nothing is deduplicated: that is the seller's to build
-  (step 4.7).
+  package, and nothing is deduplicated: that is the seller's to build.
+  The proxy does (§5, "A lost answer, sent again").
 
 Not read: the docs pages on batch settlement, offer and receipt, network
 support, and the Bazaar; the papers named at the end of evidence item 3.
@@ -247,13 +247,14 @@ real-funds ledger always goes to `funds/` (the rule the buyer side follows).
 | `payTo` | The receiving address | An address only, checked for form and checksum. `sell init` takes one the person gives, or tells them how to make a wallet with the signer; it never makes or stores a key. |
 | `facilitator.use` | `x402org`, `payai` or `coinbase` | The three named choices. Left out, the network's default: `x402org` on Base Sepolia, `payai` where funds are real (`DECISIONS-4.md` line 2, as changed on 14 December 2026). `x402org` is refused on a network with real funds. |
 | `facilitator.url` | Only for a facilitator other than the three | Allowed, marked in the start output as not one of the three Anchor tests against. |
-| `delivery` | When the answer is sent: `facilitator`, `included` or `finalised` | §5. `included` by default. |
+| `delivery` | When the answer is sent: `facilitator` or `included` | §5. `included` by default. `finalised` is refused: it is not built yet. |
 | `routes[].method`, `.path` | What is priced | Exact paths, and `*` for one whole trailing segment or more. No patterns beyond that. Two routes that could match one request are refused at start. |
 | `routes[].price` | The price in the token's units, as decimal text | Converted once to an integer string in the smallest unit (`unitsFromDecimal`). Never a float. Zero is refused: a free route says `"free": true`. |
 | `routes[].flow` | `authorization` (default) or `upfront` | §5. |
 | `routes[].description`, `mimeType`, `inputSchema`, `outputSchema` | What the 402 answer describes, and what step 4.8 lists | Plain text. Never treated as an instruction by Anchor (PLAN-4 rule 8). |
 | `refunds` | The seller's refund terms | Required: `sell init` asks and there is no default text. They appear in every 402 answer (in the route's description, and in an `anchor` extension an Anchor buyer reads, shaped as x402 version 2 extensions are: the terms, the delivery setting and the order of work under `info`, with a JSON Schema beside it in `schema`; PayAI refuses a payment whose extension has no `info`, found in step 4.6.8) and in every receipt. Anchor records refunds and never decides disputes (`DECISIONS-4.md` line 4). |
 | `limits` | Rate limits per source and per buyer address, the block list, and the front servers whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed | On by default, at the values above; `sell init` writes them out. A rate limit is turned off only by writing `false`. Blocked addresses are checked like `payTo`. §6, "Limits". |
+| `redelivery` | The paid answers the proxy keeps, to send again to a buyer that lost one: `keepHours` and `maxTotalBytes` | On by default: 24 hours and 1 GB (1000000000 bytes). `keepHours` is 1 to 168, or 0 to keep none. `maxTotalBytes` is never less than `upstream.maxResponseBytes`. The answers are on the proxy's disk, not encrypted. §5, "A lost answer, sent again". |
 | `listing` | Name, description, domain, type, category and tags, for step 4.8 | Unused until 4.8. The type and category lists are fixed there; an excluded category is refused from the first version of this file (PLAN-4 rule 10). |
 
 **The facilitator setting.** Choosing one, for a seller, step by step:
@@ -455,9 +456,11 @@ The ledger refuses a line that would make `settled` exceed `authorised`, or
 ```
 
 The request fingerprint (method, path, query and the SHA-256 of the body)
-is recorded now so step 4.7 can refuse a different request under the same
-payment identifier. When the buyer sends a payment identifier, it is
-recorded on the `received` line; nothing is deduplicated by it until 4.7.
+is recorded so that a different request under the same payment identifier
+can be refused. When the buyer sends a payment identifier, its SHA-256 is
+recorded on the `received` line as `paymentIdentifier`, and never the
+identifier itself: whoever holds the identifier can fetch that sale's
+answer (§5, "A lost answer, sent again").
 
 ### After a crash
 
@@ -467,7 +470,7 @@ The proxy never sends anything twice. On start it reads the ledger:
 |---|---|
 | `received` or `verified` | Writes `cancelled`. Settle was never asked, so the proxy moved nothing. The closing check later records `expired_unused` or `late_payment`. |
 | `settling`, `claimed` or `unknown` | Hands the sale to the confirmer, which reads the chain. Settle is never asked again. |
-| `confirmed` with no `delivered` | Writes `delivery_failed`: money arrived and the buyer got nothing. Listed by `sell earnings` and for step 4.7. |
+| `confirmed` with no `delivered` | Writes `delivery_failed`: money arrived and the buyer got nothing. Listed by `sell earnings`. A buyer that sent a payment identifier can still fetch the answer, if one was kept. |
 
 The confirmer finds a sale's transfer the way the buyer's recovery does:
 by the transaction the facilitator named when there is one (one receipt),
@@ -497,7 +500,7 @@ the study validated end to end.
 |---|---|---|---|
 | `facilitator` | `/settle` answers success | the facilitator | 4.6.2 |
 | **`included`** (default) | `/settle` answers success **and** the proxy's own read of that transaction's receipt, at the latest block, shows it succeeded, with `AuthorizationUsed(payer, nonce)` and `Transfer(payer, payTo, exact amount)` from the configured token contract, and the transaction is not already counted for another sale | that the block is not reorganised away | 4.6.2 |
-| `finalised` | a finalised read shows the transfer. The buyer's request is answered 202 with the sale id, and the answer is collected later under the payment identifier | nothing | 4.7, because it needs the kept answers redelivery builds |
+| `finalised` | a finalised read shows the transfer. The buyer's request is answered 202 with the sale id, and the answer is collected later under the payment identifier | nothing | not built: left for a later step. The file refuses it |
 
 **Recommended default: `included`.** It closes the false-"settled" case at
 the moment of delivery for the cost of one read. A facilitator that
@@ -516,9 +519,10 @@ If the receipt cannot be read within its time limit (10 seconds by
 default), or the chain still has none for the transaction, the answer is
 not sent. The buyer gets 402 with
 `settlement_unconfirmed`, and the sale waits for the confirmer. Money may
-have moved, so this is the one place a buyer can pay and get nothing
-before step 4.7; the confirmer then writes `delivery_failed`, and the sale
-is listed for refund.
+have moved, so this is one place a buyer can pay and get nothing at
+first; the confirmer then writes `delivery_failed`. A buyer that sent a
+payment identifier asks again and is sent the kept answer once the chain
+confirms the sale; any other is listed for refund.
 
 ### When the chain later disagrees
 
@@ -605,6 +609,94 @@ authorisation expires or does not charge, and the buyer is still there,
 up to 5 seconds of difference between their clocks. A buyer released before
 that waited 30 seconds, and other buyers wait as long as they choose; parts
 1 and 3 are for them.
+
+### A lost answer, sent again
+
+A buyer can pay and lose the answer: its connection drops, it stops
+waiting while the payment settles, or the proxy is restarted between
+settling and sending. The design is `docs/redelivery.md`. What the proxy
+does:
+
+**The identifier.** While there is room to keep an answer, every 402
+declares x402's own `payment-identifier` extension, and the `anchor`
+extension says how long answers are kept and how often one is sent again
+(`redelivery: { keptHours, limit }`). A buyer may then send an identifier
+with its payment: 16 to 128 letters, digits, hyphens and underscores.
+Anything else under that name is refused with 400. The proxy records only
+the identifier's SHA-256 in the sales ledger, logs nothing of it, and
+takes it out of the payment before a facilitator sees it. **Whoever holds
+the identifier can fetch that one answer**, and it can never be used to
+pay.
+
+**What is kept.** For a sale whose buyer sent an identifier: the answer's
+status, the headers the proxy passes on, and the body. Never the request.
+It is written to a folder beside the sales ledger (`sales.answers` beside
+`sales.ledger.jsonl`), one file for each sale, **before** the facilitator
+is asked to settle, so a crash after the money moves cannot lose it; on an
+`upfront` route, as soon as the API has answered. A file is written under
+a temporary name, flushed and then renamed, so it is whole or not there,
+and its SHA-256 is checked before it is sent.
+
+**The kept answers are not encrypted, and they may hold your buyers'
+data.** The folder holds a `.gitignore`, so it is never committed. On
+Linux and macOS only the user that runs the proxy can read it; on Windows
+it has the permissions of the folder it is in. Keep it off shared disks
+and out of backups you would not put the data itself in.
+
+| Setting | Default | |
+|---|---|---|
+| `redelivery.keepHours` | 24 | From the sale. 1 to 168, or 0 to keep none and declare nothing. |
+| `redelivery.maxTotalBytes` | 1000000000 | All kept answers together. One answer is at most `upstream.maxResponseBytes`. |
+
+An answer is removed when its time is up, when the sale is refunded, or
+when the sale ended without settling and its authorisation can no longer
+be used. That is checked at start and after each pass of the confirmer.
+**Upgrading turns this on** for a file that does not mention it, and the
+proxy says so in its first lines.
+
+**When the folder is full**, the 402 stops declaring the extension, and
+sales go on without it. A buyer that was promised earlier and pays when
+there is no room: on an `authorization` route the sale is cancelled before
+settling and nothing is charged (402, `answer_cannot_be_kept`); on an
+`upfront` route the money has moved, so the answer is sent and not kept.
+
+**Asking again.** A request whose identifier belongs to a sale is a
+re-ask. It is looked up before any payment check, and is **never verified
+or settled**, whatever signature it carries. Anchor's buyer sends it with
+an empty payment: no authorisation and no signature.
+
+| The re-ask | Answer |
+|---|---|
+| The same request, the sale settled by its delivery rule, the answer kept | The kept answer. Free |
+| Another method, path, query or body | 409, `payment_identifier_conflict`. Nothing is sent |
+| The sale is still being settled or confirmed | 503, `sale_in_progress`, with `Retry-After` |
+| The keep time is over | 410, `answer_expired` |
+| A refund was started or made | 410, `refunded`, with the refund's transaction once there is one |
+| The seller has no answer: its API failed after settling, there was no room to keep it, or the file is not what was written | 410, `answer_unavailable`, with the refund terms |
+| It has been sent again 5 times | 410, `redelivery_limit` |
+| No money moved for the sale | 402, `payment_identifier_not_paid` |
+| The identifier is unknown | As any request: 402 without a good payment, and a sale with one |
+
+- An answer is sent again only when the sale has settled by its own
+  delivery rule: the same bar as the first time (S1).
+- If nothing was sent the first time, the ledger records `delivered`.
+  After that every sending records `redelivered`, with the same SHA-256
+  (S2). **One sale is sent again at most 5 times in all**, so one payment
+  does not buy unlimited downloads. The count is in the ledger and a
+  restart does not reset it.
+- Of two payments that arrive together under one identifier, the first is
+  the sale. The second is answered from the table and never settled.
+- An identifier whose sale moved no money stays known: a new payment
+  needs a new identifier. Anchor's buyer makes one for every payment.
+- While the proxy has stopped taking payments (§5, "When the chain later
+  disagrees"), priced routes answer 503, re-asks included.
+
+`sell earnings` and `sell receipt` show a sale that was marked
+`delivery_failed` and delivered later as delivered.
+
+Not proven until a live run: that x402.org's and PayAI's facilitators
+accept a payment from which the proxy has removed the identifier, and one
+that carries a buyer's identifier at all (`docs/redelivery.md` section 9).
 
 ---
 
@@ -699,9 +791,9 @@ Step 10 is the reservation of check 7, taken in the same turn as the
   charged. The API may have done the work, unpaid: one call per
   authorisation, as §5 says.
 - The same on an `upfront` route: settle came first, so the money has moved.
-  The sale records `delivery_failed` and is listed for redelivery or refund
-  (step 4.7), as §5 says of any failure of the API after an upfront
-  settle. This is the one place a limit leaves a buyer charged without a
+  The sale records `delivery_failed` and is listed for refund, as §5 says
+  of any failure of the API after an upfront settle: there is no answer to
+  send again. This is the one place a limit leaves a buyer charged without a
   delivery, and it is the cost of `upfront`, which is for calls that cannot
   be undone. A seller whose upfront API is slow raises `timeoutSeconds`.
 
@@ -816,7 +908,7 @@ All eleven answered as recommended by the owner on 14 December 2026.
    exported from core. **Recommended: (a).** The states know nothing about
    x402; the key is built outside core.
 2. **The default delivery point.** **Recommended: `included`.**
-   `facilitator` stays a setting; `finalised` arrives with step 4.7.
+   `facilitator` stays a setting; `finalised` is left for a later step.
 3. **The default order of work.** **Recommended: `authorization`** (API
    before settle, answer held back, never charged for a failed call), with
    `upfront` per route for calls that cannot be undone.
@@ -856,8 +948,10 @@ All eleven answered as recommended by the owner on 14 December 2026.
 
 ## 10. Not in this design
 
-- Redelivery and kept answers: step 4.7.1 designs them; §4 records the
-  fingerprint and payment identifier they need.
+- `"delivery": "finalised"` (answer 202 now, collect later): kept answers
+  make it possible, and it is left for a later step.
+- Encrypting kept answers, and a store shared by several proxies
+  (`docs/redelivery.md` section 10).
 - Refunds: step 4.7.3; §4 has their facts and amounts.
 - Listings, verification files and the readiness check: step 4.8; §3 holds
   the fields.

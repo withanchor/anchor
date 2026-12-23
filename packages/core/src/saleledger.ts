@@ -49,7 +49,12 @@ export interface SaleRequest {
   facilitator: string;
   delivery: string;
   flow: string;
-  /** The buyer's payment identifier, when it sent one. Recorded; nothing is deduplicated by it yet. */
+  /**
+   * The SHA-256 of the buyer's payment identifier, when it sent one, as
+   * `sha256:` and the hex: never the identifier itself, which is enough to
+   * fetch the sale's answer again. The seller's proxy finds the sale of a
+   * re-ask by it. The ledger does not enforce one sale for one identifier.
+   */
   paymentIdentifier?: string;
 }
 

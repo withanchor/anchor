@@ -114,9 +114,10 @@ test('the order of work is per route: authorization by default, upfront when ask
   refused(change((f) => (f.routes[2].flow = 'upfront')), /routes\[2\]\.flow.*free/);
 });
 
-test('delivery: included by default, facilitator by choice; finalised waits for step 4.7', () => {
+test('delivery: included by default, facilitator by choice; finalised is not built yet', () => {
   assert.equal(parse(change((f) => (f.delivery = 'facilitator'))).delivery, 'facilitator');
-  refused(change((f) => (f.delivery = 'finalised')), /delivery.*finalised.*4\.7/);
+  refused(change((f) => (f.delivery = 'finalised')), /delivery "finalised".*not built yet.*later step/);
+  assert.throws(() => parse(change((f) => (f.delivery = 'finalised'))), (error: Error) => !/4\.7/.test(error.message), 'it no longer names a step it does not arrive with');
   refused(change((f) => (f.delivery = 'never')), /delivery/);
 });
 
@@ -259,6 +260,27 @@ test('refund terms are required; the excluded categories are refused from the fi
   }
   refused(change((f) => (f.listing = { name: 'x', category: 'data', tags: ['Gambling'] })), /listing.*not listed/);
   assert.equal(parse(change((f) => (f.listing = { name: 'Example', category: 'data', tags: ['search'] }))).listing?.name, 'Example');
+});
+
+test('kept answers: on by default for 24 hours and 1 GB; 1 to 168 hours, or 0 for none; never less room than one answer', () => {
+  // A file that does not mention it gets the defaults, and is known not to have said so.
+  assert.deepEqual(parse(file()).redelivery, { keepHours: 24, maxTotalBytes: 1_000_000_000, stated: false });
+  assert.deepEqual(parse(change((f) => (f.redelivery = {}))).redelivery, { keepHours: 24, maxTotalBytes: 1_000_000_000, stated: true });
+  assert.deepEqual(parse(change((f) => (f.redelivery = { keepHours: 1, maxTotalBytes: 5_000_000 }))).redelivery, { keepHours: 1, maxTotalBytes: 5_000_000, stated: true });
+  assert.equal(parse(change((f) => (f.redelivery = { keepHours: 168 }))).redelivery.keepHours, 168);
+  assert.equal(parse(change((f) => (f.redelivery = { keepHours: 0 }))).redelivery.keepHours, 0, '0 keeps none');
+  refused(change((f) => (f.redelivery = { keepHours: 169 })), /redelivery\.keepHours must be a whole number from 0 to 168/);
+  refused(change((f) => (f.redelivery = { keepHours: -1 })), /redelivery\.keepHours/);
+  refused(change((f) => (f.redelivery = { keepHours: 1.5 })), /redelivery\.keepHours/);
+  refused(change((f) => (f.redelivery = { keepHours: '24' })), /redelivery\.keepHours/);
+  refused(change((f) => (f.redelivery = { maxTotalBytes: 0 })), /redelivery\.maxTotalBytes/);
+  refused(change((f) => (f.redelivery = { hours: 24 })), /unknown field "redelivery\.hours"/);
+  refused(change((f) => (f.redelivery = true)), /redelivery must be an object.*"keepHours": 0/);
+  // Less room than one answer may take: no answer could ever be promised.
+  refused(change((f) => (f.redelivery = { maxTotalBytes: 4_999_999 })), /redelivery\.maxTotalBytes is 4999999, less than one answer may be \(upstream\.maxResponseBytes, 5000000\)/);
+  assert.equal(parse(change((f) => (f.redelivery = { maxTotalBytes: 5_000_000 }))).redelivery.maxTotalBytes, 5_000_000);
+  // With keeping off, the room does not matter.
+  assert.equal(parse(change((f) => (f.redelivery = { keepHours: 0, maxTotalBytes: 1 }))).redelivery.keepHours, 0);
 });
 
 test('loadSellerConfig reads a file and says which file it could not read', () => {
