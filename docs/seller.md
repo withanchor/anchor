@@ -598,6 +598,14 @@ the ledger say so. Behind a front server the proxy sees the front's
 connection, not the buyer's: it sees a buyer leave only if the front closes
 its own connection to the proxy when the buyer does.
 
+Anchor's own buyer waits for a paid answer until the authorisation it sent
+has expired, unless its caller gave it a shorter limit. With part 2 the two
+sides agree: the seller sends its answer at least 5 seconds before the
+authorisation expires or does not charge, and the buyer is still there,
+up to 5 seconds of difference between their clocks. A buyer released before
+that waited 30 seconds, and other buyers wait as long as they choose; parts
+1 and 3 are for them.
+
 ---
 
 ## 6. The attacks in the facilitator study, and what stops each

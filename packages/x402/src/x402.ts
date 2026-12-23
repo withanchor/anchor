@@ -248,7 +248,13 @@ export interface Eip3009Options {
 export interface X402Options extends Eip3009Options {
   /** How the seller is reached. Default: `fetchOnNewConnection`, a new connection for every request. */
   fetch?: typeof fetch;
-  /** Abort an HTTP call after this long. */
+  /**
+   * Abort an HTTP call after this long. When it is not given, reading the
+   * price is given 30 seconds, and the paid request is waited for until the
+   * authorisation it carries has expired: a seller may settle at any moment
+   * before that, and a buyer that has stopped waiting is charged for an
+   * answer it is not there to receive. Give this only to wait less than that.
+   */
   httpTimeoutMs?: number;
   /**
    * Called with the paid resource's response when the seller delivers it. If
@@ -287,6 +293,12 @@ const PAYMENT_IDENTIFIER = 'payment-identifier';
 /** How long an adapter of this package waits for an HTTP answer unless told otherwise. */
 export const DEFAULT_HTTP_TIMEOUT_MS = 30_000;
 const DEFAULT_BALANCE_TIMEOUT_MS = 3000;
+/**
+ * The least a paid request is waited for when its authorisation has all but
+ * expired by this machine's clock. It is sent all the same, since the two
+ * clocks may differ, and this is time for the seller to refuse it.
+ */
+const LAST_WAIT_MS = 1000;
 
 /** The promise's answer, or a rejection once `ms` have passed. The timer never outlives the answer. */
 function within<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -667,12 +679,15 @@ export class X402Adapter extends Eip3009Adapter {
   readonly name = 'x402';
   private readonly fetch: typeof fetch;
   private readonly httpTimeoutMs: number;
+  /** The caller's own limit for the paid request, when it gave one. */
+  private readonly paidTimeoutMs: number | undefined;
   private readonly onDelivered?: X402Options['onDelivered'];
 
   constructor(options: X402Options) {
     super(options);
     this.fetch = options.fetch ?? fetchOnNewConnection;
     this.httpTimeoutMs = options.httpTimeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS;
+    this.paidTimeoutMs = options.httpTimeoutMs;
     this.onDelivered = options.onDelivered;
   }
 
@@ -739,9 +754,16 @@ export class X402Adapter extends Eip3009Adapter {
 
     // ---- Phase 3: send. From here on, anything short of a transaction hash is
     // ---- "we do not know", and is thrown so the engine records `unknown`.
+    //
+    // How long to wait for the answer: as long as what was just signed can be
+    // used. Until `validBefore` the seller may still settle, so leaving sooner
+    // risks paying for an answer nobody is there to receive; after it nothing
+    // can settle, so there is nothing left to wait for. The limit covers the
+    // whole answer, body included. A caller's own limit, if it gave one, stands.
+    const untilExpiryMs = Number(signed.authorization.validBefore) * 1000 - Date.now();
     const response = await this.fetch(request.resource, {
       headers: { 'PAYMENT-SIGNATURE': b64encode(paymentPayload) },
-      signal: AbortSignal.timeout(this.httpTimeoutMs),
+      signal: AbortSignal.timeout(this.paidTimeoutMs ?? Math.max(LAST_WAIT_MS, untilExpiryMs)),
     });
     const settleHeader = response.headers.get('PAYMENT-RESPONSE');
     const settle = settleHeader

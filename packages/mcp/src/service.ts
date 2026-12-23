@@ -31,6 +31,16 @@ import { withoutQuery, type Alerts } from './alerts.ts';
 import { DEFAULT_CEILING_BYTES, DEFAULT_INLINE_BYTES, isText, keepResponse, keptFileFor, mediaTypeOfKept, previewOf, readKept, type KeptResponse } from './responses.ts';
 import type { NotReady } from './signer.ts';
 
+/**
+ * How long the engine gives one payment's whole call, unless told otherwise:
+ * reading the price, the look at the balance, the signature and the paid
+ * request together. The adapter waits for a paid answer until the
+ * authorisation has expired, which is at most 60 seconds after the intent is
+ * written. This is past that, with room for the answer to be saved, so that
+ * the adapter's wait is the one that ends a call and not this limit.
+ */
+export const SUBMIT_TIMEOUT_MS = 75_000;
+
 export interface PaymentServiceOptions {
   /** What signs the payment authorisations. In the payment server: the link to the separate signer. */
   signer: TypedDataSigner;
@@ -57,7 +67,13 @@ export interface PaymentServiceOptions {
   /** Decimal places of the token: 6 for USDC. */
   decimals: number;
   fetch?: typeof fetch;
+  /**
+   * Give up on the seller after this long. Left out, reading a price is
+   * given 30 seconds and a paid request is waited for until its
+   * authorisation has expired.
+   */
   httpTimeoutMs?: number;
+  /** The engine's limit for one payment's whole call. Default `SUBMIT_TIMEOUT_MS`. */
   submitTimeoutMs?: number;
   /** How often to ask the chain about open payments. 0 turns the timer off. Default 15 seconds. */
   recoverEveryMs?: number;
@@ -333,7 +349,7 @@ export class PaymentService {
     this.signerReady = options.signerReady;
     this.approvals = options.approvals;
     this.alerts = options.alerts;
-    const submitTimeoutMs = options.submitTimeoutMs ?? 60_000;
+    const submitTimeoutMs = options.submitTimeoutMs ?? SUBMIT_TIMEOUT_MS;
     this.adapter = new X402Adapter({
       signer: options.signer,
       chain: options.chain,

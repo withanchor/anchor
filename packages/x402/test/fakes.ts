@@ -385,6 +385,8 @@ export interface PaidRoute {
   network?: string;
   /** Protocol extensions the seller declares for this route. */
   extensions?: Record<string, unknown>;
+  /** The longest validity the seller states for a payment, in seconds. Default: the seller SDK's own. */
+  maxTimeoutSeconds?: number;
 }
 
 export interface Seller {
@@ -403,7 +405,15 @@ export async function startSeller(facilitator: FakeFacilitator, routes: PaidRout
   const config: Record<string, unknown> = {};
   for (const route of routes) {
     config[`GET ${route.path}`] = {
-      accepts: [{ scheme: 'exact', price: route.price, network: route.network ?? NETWORK, payTo: route.payTo }],
+      accepts: [
+        {
+          scheme: 'exact',
+          price: route.price,
+          network: route.network ?? NETWORK,
+          payTo: route.payTo,
+          ...(route.maxTimeoutSeconds === undefined ? {} : { maxTimeoutSeconds: route.maxTimeoutSeconds }),
+        },
+      ],
       description: 'A paid report',
       ...(route.extensions ? { extensions: route.extensions } : {}),
     };

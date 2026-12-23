@@ -49,7 +49,10 @@ const wallet = privateKeyToAccount(generatePrivateKey());
 const developer = generateKeyPairSync('ed25519');
 const PRICE = '10000'; // 0.01 USDC
 
-/** The buyer's wait and the API's time, scaled down. In production: 30 seconds, and an API within its limit. */
+/**
+ * The buyer's wait and the API's time, scaled down. This buyer is given a limit of its own, as a caller may, and so
+ * leaves while its authorisation can still be used. Left to itself, Anchor's buyer waits until the authorisation expires.
+ */
 const BUYER_WAITS_MS = 400;
 const API_TAKES_MS = 1200;
 
@@ -63,10 +66,10 @@ const file = (timeoutSeconds?: number) => ({
   refunds: { terms: 'Refunded in full if nothing was delivered.', contact: 'mailto:payments@example.com', windowDays: 7 },
 });
 
-test('the gap, in the limits: a configuration the seller accepts can take longer than the buyer waits', () => {
-  const buyerWaits = DEFAULT_HTTP_TIMEOUT_MS / 1000;
-  assert.equal(buyerWaits, 30);
+test('the limits, paired: the seller sends its answer before the authorisation expires or does not charge, and the buyer waits until it expires', () => {
   assert.equal(BUYER_VALIDITY_SECONDS, DEFAULT_MAX_VALIDITY_SECONDS, 'the seller is held to the validity the buyer signs for');
+  const validity = DEFAULT_MAX_VALIDITY_SECONDS;
+  assert.equal(validity, 60);
 
   // The most the file may give the API: whatever fits the authorisation's validity.
   const longest = BUYER_VALIDITY_SECONDS - SETTLE_SECONDS - RECEIPT_SECONDS - MARGIN_SECONDS - 1;
@@ -74,18 +77,30 @@ test('the gap, in the limits: a configuration the seller accepts can take longer
   assert.equal(parseSellerConfig(JSON.stringify(file(longest)), {}).upstream.timeoutSeconds, longest);
   assert.throws(() => parseSellerConfig(JSON.stringify(file(longest + 1)), {}), /no buyer that signs for 60 seconds could pay/);
 
-  // The gap: the answer may be sent this long after the paid request arrived, and that is past the buyer's wait.
-  // The facilitator's /verify (up to SETTLE_SECONDS more) comes before the API and is in neither sum.
-  const settleAskedBy = (upstream: number) => upstream;
+  // The seller's side. Settle is asked only while this much validity is left,
+  // whatever came before it (the API, and a /verify that is in no sum):
+  assert.equal(SETTLE_VALIDITY_SECONDS, SETTLE_SECONDS + RECEIPT_SECONDS + MARGIN_SECONDS);
+  // so the answer is sent at least the margin before the authorisation expires.
+  const sentBeforeExpiry = SETTLE_VALIDITY_SECONDS - SETTLE_SECONDS - RECEIPT_SECONDS;
+  assert.equal(sentBeforeExpiry, MARGIN_SECONDS);
+  assert.ok(sentBeforeExpiry > 0, 'an answer the seller charges for is sent before the authorisation expires');
+
+  // The buyer's side. Anchor's buyer waits for a paid answer until the
+  // authorisation expires (packages/x402/test/wait.test.ts holds it to that),
+  // so the two agree, up to the margin's worth of difference between clocks.
   const answerSentBy = (upstream: number) => upstream + SETTLE_SECONDS + RECEIPT_SECONDS;
-  assert.ok(settleAskedBy(longest) < buyerWaits, 'settle can be asked while the buyer still waits');
   assert.equal(answerSentBy(longest), 54);
-  assert.ok(answerSentBy(longest) > buyerWaits, 'the gap: at the longest limit, the answer can be sent after the buyer has gone');
-  // Not only at the longest: the default leaves the same gap.
+  assert.ok(answerSentBy(longest) < validity, 'at the longest limit, the answer is sent while the buyer still waits');
   assert.equal(answerSentBy(DEFAULT_UPSTREAM_LIMITS.timeoutSeconds), 45);
-  assert.ok(answerSentBy(DEFAULT_UPSTREAM_LIMITS.timeoutSeconds) > buyerWaits, 'the gap: with the default limit too');
-  // The longest limit under which the seller's own limits fit the buyer's wait leaves the API no time at all.
-  assert.ok(buyerWaits - SETTLE_SECONDS - RECEIPT_SECONDS <= 0);
+
+  // What is left: a buyer that waits less than the validity. Anchor's buyers
+  // before this change waited 30 seconds, which is what reading a price is
+  // still given. Such a buyer is not charged if it has gone before settle is
+  // asked; if it leaves while settle is in flight it is charged, and the sale
+  // records `delivery_failed` (the last test of this file).
+  const olderBuyerWaits = DEFAULT_HTTP_TIMEOUT_MS / 1000;
+  assert.equal(olderBuyerWaits, 30);
+  assert.ok(answerSentBy(DEFAULT_UPSTREAM_LIMITS.timeoutSeconds) > olderBuyerWaits, 'an older buyer can still have gone when the answer is ready');
 });
 
 interface World {

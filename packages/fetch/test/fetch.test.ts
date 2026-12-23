@@ -50,6 +50,7 @@ before(async () => {
     { path: '/pays-a-stranger', price: '$0.01', payTo: stranger, body: {} },
     { path: '/big', price: '$0.01', payTo: seller, body: { filler: BIG } },
     { path: '/text', price: '$0.01', payTo: seller, body: null, respond: (res) => res.type('text/plain').send('plain words, paid for') },
+    { path: '/three-seconds', price: '$0.01', payTo: seller, body: { report: 'late' }, maxTimeoutSeconds: 3 },
   ]);
   shop.server.on('request', () => (sellerRequests += 1));
 
@@ -457,6 +458,25 @@ test('a payment whose outcome is not known says so, is never made again, and is 
   });
   assert.equal(chain.transfers, 1);
   assert.equal(signatures, 1);
+});
+
+test('with no limit given, a paid answer is waited for until the authorisation expires: not for 30 seconds, and not until the engine gives up', async () => {
+  // The seller states a validity of 3 seconds, so the payment is signed for 3.
+  // Its facilitator never answers. The wrapper is given no HTTP limit, and an
+  // engine limit of 12 seconds. The wait has to end when the 3 seconds do.
+  const w = await world({ options: { httpTimeoutMs: undefined, submitTimeoutMs: 12_000 } });
+  facilitator.mode = 'hang_before_execute';
+  const started = Date.now();
+  await rejects(w.anchor.fetch(`${shop.origin}/three-seconds`, { maxAmount: '0.05', intentId: 'never-answered' }), (error) => {
+    assert.equal(error.state, 'unknown');
+    assert.equal(error.askAgain, 'check-status');
+  });
+  const took = Date.now() - started;
+  facilitator.mode = 'ok';
+  assert.ok(took >= 1500, `the wrapper stopped waiting after ${took} ms, while the authorisation could still be used`);
+  assert.ok(took < 8000, `the wrapper waited ${took} ms for an authorisation that expired after 3000`);
+  assert.equal(signatures, 1);
+  assert.equal(chain.transfers, 0);
 });
 
 test('a response cut short is not handed back as the purchase, and what arrived is kept', async () => {

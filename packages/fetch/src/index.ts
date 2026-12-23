@@ -68,9 +68,14 @@ export interface AnchorOptions {
   chain?: ChainReader;
   /** Where log lines go. Default: nowhere. Never a key. */
   log?: (line: string) => void;
-  /** Give up on the seller after this long. Default 30 seconds. */
+  /**
+   * Give up on the seller after this long. When it is not given, an unpaid
+   * request and reading the price are given 30 seconds, and a paid request is
+   * waited for until the authorisation it carries has expired (60 seconds, or
+   * less when the seller states less): a seller may settle until then.
+   */
   httpTimeoutMs?: number;
-  /** Give up waiting for a payment's outcome after this long, and record it as unknown. Default 60 seconds. */
+  /** Give up waiting for a payment's outcome after this long, and record it as unknown. Default 75 seconds: past the longest a paid request is waited for. */
   submitTimeoutMs?: number;
 }
 
@@ -229,6 +234,7 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
   }
   const log = options.log ?? (() => {});
   const doFetch = options.fetch ?? fetchOnNewConnection;
+  // For this wrapper's own unpaid request. The paid one is the payment service's, which has its own wait unless one was given here.
   const httpTimeoutMs = options.httpTimeoutMs ?? 30_000;
   // Beside the ledger, wherever this process was started.
   const responsesDir = join(dirname(resolve(config.ledgerPath)), RESPONSES_FOLDER);
@@ -264,7 +270,7 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
       approvals: () => readApprovals(approvalsDir(config.policyFile)),
       ...(alerts ? { alerts } : {}),
       fetch: doFetch,
-      httpTimeoutMs,
+      ...(options.httpTimeoutMs ? { httpTimeoutMs: options.httpTimeoutMs } : {}),
       ...(options.submitTimeoutMs ? { submitTimeoutMs: options.submitTimeoutMs } : {}),
       log,
     });
