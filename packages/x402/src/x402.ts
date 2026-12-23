@@ -112,12 +112,41 @@ export interface ChainReader {
    * executed first: the nonce is then used, and the seller is not paid.
    */
   transferIn?(token: Hex, from: Hex, to: Hex, value: string, nonce: Hex, transaction: Hex): Promise<TransferFound | 'no_receipt' | undefined>;
+  /**
+   * Optional; a refund is checked with it, by the seller that made it and by
+   * the buyer it was made to (docs/refunds.md). Whether `transaction` shows
+   * exactly `value` of `token` reaching `to`, and from whom: the transaction
+   * succeeded, its block is the chain's block at that height, and its
+   * receipt holds a `Transfer(from, to, value)` logged by `token`. It names
+   * no authorisation, because a refund can be a plain transfer from any
+   * wallet. When several logs fit, the first is the one given.
+   *
+   * Always read at the finalised block, on every network and whatever block
+   * this reader reads everything else at: a ledger says a refund was made
+   * only once that can no longer be undone.
+   *
+   * `'no_receipt'` when the chain has no receipt for the transaction at the
+   * finalised block: it is not mined, or not yet that old. Asking again
+   * later may find it. Undefined when there is a receipt and it does not
+   * show such a transfer. Throws when the chain could not be read, or has
+   * no finalised block to read at: that is not an answer.
+   *
+   * It proves the transfer and nothing about why it was made: the sender is
+   * given so that the caller can say who it came from.
+   */
+  transferTo?(token: Hex, to: Hex, value: string, transaction: Hex): Promise<TransferReceived | 'no_receipt' | undefined>;
 }
 
 /** Where a transfer was found: the block of its transaction and the index of its `Transfer` log. */
 export interface TransferFound {
   block: number;
   logIndex: number;
+}
+
+/** A transfer that reached an address: where it is, who sent it (lower case), and its block's time in seconds. */
+export interface TransferReceived extends TransferFound {
+  from: Hex;
+  time: number;
 }
 
 /**

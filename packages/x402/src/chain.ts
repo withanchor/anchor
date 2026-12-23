@@ -15,6 +15,10 @@
  * It also reads a wallet's token balance (`balanceOf(address)`), which is
  * asked before a payment is signed and decides nothing afterwards.
  *
+ * And it reads whether one transaction moved an amount to an address, and
+ * from whom (`transferTo`): the check of a refund, for the seller that made
+ * it and the buyer it was made to. That one is always at the finalised block.
+ *
  * Which block it reads is the network's setting. On a test network it is
  * the `latest` block. On a network with real funds it is the `finalized`
  * block and nothing newer: a recent block can still be reorganised, and a
@@ -22,7 +26,7 @@
  */
 import { createPublicClient, encodeEventTopics, http, parseAbiItem, TransactionReceiptNotFoundError } from 'viem';
 import type { X402Network } from './networks.ts';
-import type { ChainReader, TransferFound } from './x402.ts';
+import type { ChainReader, TransferFound, TransferReceived } from './x402.ts';
 
 const EIP3009_ABI = [
   {
@@ -76,6 +80,7 @@ export interface RpcChainReaderOptions {
 
 export interface RpcChainReader extends ChainReader {
   transferIn(token: `0x${string}`, from: `0x${string}`, to: `0x${string}`, value: string, nonce: `0x${string}`, transaction: `0x${string}`): Promise<TransferFound | 'no_receipt' | undefined>;
+  transferTo(token: `0x${string}`, to: `0x${string}`, value: string, transaction: `0x${string}`): Promise<TransferReceived | 'no_receipt' | undefined>;
   /**
    * Ask the endpoint the two things every later read depends on: that it is
    * the right chain, and that it can give the block this reader reads at.
@@ -246,6 +251,42 @@ export function rpcChainReader(rpcUrl: string, options: RpcChainReaderOptions = 
       const transfer = fromToken.find((log) => topicsAre(log.topics, moved) && log.data !== '0x' && BigInt(log.data) === wanted);
       if (!transfer) return undefined;
       return { block: Number(receipt.blockNumber), logIndex: Number(transfer.logIndex) };
+    },
+    transferTo: async (token, to, value, transaction) => {
+      if (typeof value !== 'string' || !/^[1-9][0-9]{0,77}$/.test(value)) throw new Error('transferTo: the amount is a whole number above zero, in the token\'s smallest unit');
+      // Compared as written, in any case: an address out of a ledger is not always in its checksum form.
+      if (!/^0x[0-9a-fA-F]{40}$/.test(token) || !/^0x[0-9a-fA-F]{40}$/.test(to)) throw new Error('transferTo: the token and the receiver are addresses, 20 bytes in hex');
+      await rightChain();
+      // The finalised block, whatever this reader reads the rest at, and fixed before the receipt is fetched.
+      const head = (await finalisedBlock()).number;
+      let receipt;
+      try {
+        receipt = await client.getTransactionReceipt({ hash: transaction });
+      } catch (error) {
+        if (error instanceof TransactionReceiptNotFoundError) return 'no_receipt';
+        throw error;
+      }
+      // Mined, and not yet final: it can still be undone, so it is not there yet.
+      if (receipt.blockNumber > head) return 'no_receipt';
+      if (receipt.status !== 'success') return undefined;
+      const block = await client.getBlock({ blockNumber: receipt.blockNumber });
+      if (block.hash?.toLowerCase() !== receipt.blockHash.toLowerCase()) return undefined;
+      // Transfer(from, to, value): any sender, this receiver, and all of the amount in one log.
+      const event = String(encodeEventTopics({ abi: [TRANSFER] })[0]).toLowerCase();
+      const receiver = `0x${to.slice(2).toLowerCase().padStart(64, '0')}`;
+      const wanted = BigInt(value);
+      const transfer = receipt.logs.find(
+        (log) =>
+          log.address.toLowerCase() === token.toLowerCase() &&
+          log.topics.length === 3 &&
+          log.topics[0].toLowerCase() === event &&
+          log.topics[2].toLowerCase() === receiver &&
+          /^0x[0-9a-fA-F]+$/.test(log.data) &&
+          BigInt(log.data) === wanted,
+      );
+      if (!transfer) return undefined;
+      const from = `0x${transfer.topics[1]!.slice(-40).toLowerCase()}` as `0x${string}`;
+      return { block: Number(receipt.blockNumber), logIndex: Number(transfer.logIndex), from, time: Number(block.timestamp) };
     },
     authorizationUseIn: async (token, authorizer, nonce, transaction) => {
       await rightChain();

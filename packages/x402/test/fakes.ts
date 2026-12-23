@@ -18,7 +18,7 @@ import { ExactEvmScheme } from '@x402/evm/exact/server';
 import { paymentMiddleware } from '@x402/express';
 import express, { type Response as SellerResponse } from 'express';
 import { toEventSelector, verifyTypedData } from 'viem';
-import { AUTHORIZATION_TYPES, type ChainReader } from '../src/index.ts';
+import { AUTHORIZATION_TYPES, type ChainReader, type TransferReceived } from '../src/index.ts';
 
 export const NETWORK = 'eip155:84532';
 export const USDC = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
@@ -47,6 +47,17 @@ export class FakeChain implements ChainReader {
   /** How often a receipt was read for a transfer (`transferIn`), and whether that read fails. */
   transferLookups = 0;
   transferLookupFails = false;
+  /**
+   * transaction -> the transfer it made, as `transferTo` finds it: one made
+   * with an authorisation (`execute`) and a plain one (`transfer`) alike.
+   * A transfer that names no token is of the fake's one token, whichever is asked for.
+   */
+  readonly received = new Map<string, { from: string; to: string; value: string; token?: string; at: number; block: number; logIndex: number }>();
+  /** Transactions that are mined and not yet final: `transferTo` has no receipt for them. */
+  readonly notFinal = new Set<string>();
+  /** How often a refund's transfer was looked for (`transferTo`), and whether that read fails. */
+  transferToLookups = 0;
+  transferToFails = false;
   transfers = 0;
   logLookups = 0;
   logLookupFails = false;
@@ -75,7 +86,27 @@ export class FakeChain implements ChainReader {
     const hash = `0x${this.transfers.toString(16).padStart(64, 'c')}`;
     this.settlements.set(this.key(auth.from, auth.nonce), { hash, at: this.now });
     this.executed.set(hash, { ...auth });
+    // As USDC logs it: AuthorizationUsed first, then the Transfer.
+    this.received.set(hash, { from: auth.from, to: auth.to, value: auth.value, at: this.now, block: this.transfers, logIndex: 1 });
     return hash;
+  }
+  /** A plain transfer, as any wallet makes one: no authorisation, one `Transfer` log. Returns the transaction. */
+  transfer(moved: { from: string; to: string; value: string; token?: string }): string {
+    this.transfers += 1;
+    const hash = `0x${this.transfers.toString(16).padStart(64, 'c')}`;
+    this.received.set(hash, { ...moved, at: this.now, block: this.transfers, logIndex: 0 });
+    return hash;
+  }
+  /** Whether `transaction` moved exactly `value` of `token` to `to`, and from whom. Final at once, unless the test says it is not yet. */
+  async transferTo(token: string, to: string, value: string, transaction: string): Promise<TransferReceived | 'no_receipt' | undefined> {
+    this.transferToLookups += 1;
+    if (this.transferToFails) throw new Error('rpc: eth_getTransactionReceipt unavailable');
+    const hash = transaction.toLowerCase();
+    const moved = this.received.get(hash);
+    if (!moved || this.notFinal.has(hash)) return 'no_receipt';
+    const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+    if ((moved.token !== undefined && !same(moved.token, token)) || !same(moved.to, to) || BigInt(moved.value) !== BigInt(value)) return undefined;
+    return { block: moved.block, logIndex: moved.logIndex, from: moved.from.toLowerCase() as `0x${string}`, time: moved.at };
   }
   async findAuthorizationUse(_token: string, authorizer: string, nonce: string, fromTime: number, toTime: number) {
     this.logLookups += 1;
@@ -118,7 +149,8 @@ const hex = (value: number) => `0x${value.toString(16)}`;
  * and which block it asks about. It answers `eth_chainId`, `eth_blockNumber`,
  * `eth_getBlockByNumber`, `eth_call` for `authorizationState`,
  * `eth_getLogs` for `AuthorizationUsed` and `eth_getTransactionReceipt` for
- * a transaction that used a nonce, and remembers every request.
+ * a transaction that used a nonce or made a plain transfer, and remembers
+ * every request.
  *
  * Block `n` is stamped `genesis + n` seconds. The chain has a `latest` block
  * and a `finalized` one behind it; a nonce used in a block counts as used
@@ -141,6 +173,8 @@ export class FakeRpc {
   readonly offChain = new Set<string>();
   readonly requests: Array<{ method: string; params: unknown[] }> = [];
   private readonly uses = new Map<string, { block: number; hash: string; transfer?: { from: string; to: string; value: string; token?: string } }>();
+  /** Transactions that made plain transfers and used no authorisation: hash -> its block and its `Transfer` logs, in order. */
+  private readonly plain = new Map<string, { block: number; transfers: Array<{ from: string; to: string; value: string; token?: string }> }>();
   /** What a wallet holds, by its address in lower case. A wallet not named holds nothing. */
   readonly balances = new Map<string, bigint>();
   private server?: Server;
@@ -160,6 +194,18 @@ export class FakeRpc {
   use(authorizer: string, nonce: string, block: number, transfer?: { from?: string; to: string; value: string; token?: string }): string {
     const hash = `0x${(this.uses.size + 1).toString(16).padStart(64, 'd')}`;
     this.uses.set(this.key(authorizer, nonce), { block, hash, ...(transfer ? { transfer: { from: transfer.from ?? authorizer, to: transfer.to, value: transfer.value, ...(transfer.token ? { token: transfer.token } : {}) } } : {}) });
+    return hash;
+  }
+
+  /**
+   * Record a transaction in `block` that made these transfers and used no
+   * authorisation, as a wallet sending tokens does. Its receipt holds one
+   * `Transfer` log for each, in order, logged by this endpoint's token unless
+   * the transfer names another. Returns the transaction hash.
+   */
+  transfer(block: number, ...transfers: Array<{ from: string; to: string; value: string; token?: string }>): string {
+    const hash = `0x${(this.plain.size + 1).toString(16).padStart(64, 'b')}`;
+    this.plain.set(hash, { block, transfers });
     return hash;
   }
 
@@ -209,12 +255,33 @@ export class FakeRpc {
       }
       case 'eth_getTransactionReceipt': {
         const hash = String(params[0]).toLowerCase();
+        const word = (address: string) => `0x${address.slice(2).toLowerCase().padStart(64, '0')}`;
+        const sent = this.plain.get(hash);
+        if (sent) {
+          if (sent.block > this.latest) return null;
+          const blockHash = this.offChain.has(hash) ? `0x${'f'.repeat(64)}` : `0x${sent.block.toString(16).padStart(64, '0')}`;
+          const place = { blockNumber: hex(sent.block), blockHash, transactionHash: hash, transactionIndex: '0x0' };
+          return {
+            ...place,
+            from: `0x${'0'.repeat(39)}1`,
+            to: this.token,
+            contractAddress: null,
+            cumulativeGasUsed: '0x0',
+            gasUsed: '0x0',
+            effectiveGasPrice: '0x0',
+            logsBloom: `0x${'0'.repeat(512)}`,
+            status: this.reverted.has(hash) ? '0x0' : '0x1',
+            type: '0x2',
+            logs: this.reverted.has(hash)
+              ? []
+              : sent.transfers.map((moved, index) => ({ ...place, address: moved.token ?? this.token, topics: [TRANSFER_TOPIC, word(moved.from), word(moved.to)], data: `0x${BigInt(moved.value).toString(16).padStart(64, '0')}`, logIndex: hex(index), removed: false })),
+          };
+        }
         const found = [...this.uses].find(([, used]) => used.hash === hash);
         if (!found || found[1].block > this.latest) return null;
         const [authorizer, nonce] = found[0].split(':');
         const block = found[1].block;
         const transfer = found[1].transfer;
-        const word = (address: string) => `0x${address.slice(2).toLowerCase().padStart(64, '0')}`;
         const blockHash = this.offChain.has(hash) ? `0x${'f'.repeat(64)}` : `0x${block.toString(16).padStart(64, '0')}`;
         const place = { blockNumber: hex(block), blockHash, transactionHash: hash, transactionIndex: '0x0' };
         return {
