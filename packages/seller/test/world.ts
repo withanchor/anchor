@@ -412,7 +412,13 @@ export class FinalisedChain implements ChainReader {
     this.read();
     const auth = this.chain.executed.get(transaction.toLowerCase());
     if (!auth || this.settled(auth.from, auth.nonce)?.hash !== transaction.toLowerCase()) return undefined;
-    const found = await this.chain.transferIn(token, from, to, value, nonce, transaction);
-    return found ? { ...found, block: 2 } : undefined;
+    return this.chain.transferIn(token, from, to, value, nonce, transaction);
+  }
+  /** A refund's transfer, once the finalised block has reached it. Before that there is no receipt for it. */
+  async transferTo(token: string, to: string, value: string, transaction: string) {
+    this.read();
+    const moved = this.chain.received.get(transaction.toLowerCase());
+    if (!moved || moved.at > this.time) return 'no_receipt' as const;
+    return this.chain.transferTo(token, to, value, transaction);
   }
 }

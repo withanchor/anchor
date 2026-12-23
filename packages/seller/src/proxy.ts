@@ -135,6 +135,7 @@ import { checkPayment } from './checks.ts';
 import { BUYER_VALIDITY_SECONDS, HEADERS_SECONDS, RECEIPT_SECONDS, REQUEST_SECONDS, routeFor, SETTLE_SECONDS, SETTLE_VALIDITY_SECONDS, WALLET_VARIABLES, type SellerConfig, type SellerRoute } from './config.ts';
 import { BodyTooLarge, callAndHold, callAndStream, headersForApi, headersFromApi, readRequestBody } from './forward.ts';
 import { RateLimit, schemeOf, sourceOf } from './limits.ts';
+import { hasRefundFile, readRefundFile, refundFileSales, refundsFolderFor, refundTransactionProblem, refundTransferProblem, saleReceived } from './refunds.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 type Hex = `0x${string}`;
@@ -218,8 +219,8 @@ const SEARCH_MARGIN_SECONDS = 600;
  */
 const RECEIPT_RETRY_MS = 500;
 
-/** What the confirmer reads, at the finalised block. */
-export type FinalisedReader = Pick<ChainReader, 'transferIn' | 'authorizationUsed' | 'findAuthorizationUse' | 'latestBlockTime'>;
+/** What the confirmer reads, at the finalised block. `transferTo` is what bears out a refund. */
+export type FinalisedReader = Pick<ChainReader, 'transferIn' | 'transferTo' | 'authorizationUsed' | 'findAuthorizationUse' | 'latestBlockTime'>;
 
 export interface StartOptions {
   /** Where the API's credential, Coinbase's credential and any wallet key would be. Read once, at start. */
@@ -235,6 +236,12 @@ export interface StartOptions {
    * the sales ledger and named for it (`answersFolderFor`).
    */
   answers?: string;
+  /**
+   * The folder of refund files (docs/refunds.md section 3), which `sell
+   * refund` writes and the proxy only reads. Default: beside the sales ledger
+   * and named for it (`refundsFolderFor`).
+   */
+  refunds?: string;
   /**
    * For tests: the address of the facilitator to call instead of the named
    * one's. Everything else about the named facilitator still holds,
@@ -681,12 +688,89 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
     log(`anchor seller: ${sale.id} was ${sale.state}; its authorisation was used${use.transaction ? ` in ${use.transaction}` : ''} without paying this seller`);
   };
 
+  /**
+   * The refunds a person started (docs/refunds.md section 3). `sell refund`
+   * leaves a file for each, and writes nothing in the ledger: this proxy is
+   * its one writer. A file is a claim. For each one the chain is read at the
+   * finalised block, and `refund_sent` and `refunded` are written only for a
+   * transfer of exactly what the sale received, in its token, to the address
+   * that paid, made after the sale, in a transaction the ledger names for
+   * nothing else, and, for a refund made through the signer, from the wallet
+   * the file names. A file the chain does not bear out writes nothing, and
+   * neither does one the chain cannot be asked about yet.
+   */
+  const refundsFolder = options.refunds ?? refundsFolderFor(options.ledger);
+  /** What was last said of each refund file, so that a file that stays wrong is reported once and not on every pass. */
+  const saidOfRefund = new Map<string, string>();
+  const settleRefund = async (saleId: string): Promise<void> => {
+    const sale = ledger.sale(saleId);
+    if (sale?.facts.includes('refunded')) return;
+    const file = readRefundFile(refundsFolder, saleId);
+    if (file === undefined) return;
+    const say = (line: string) => {
+      const key = `${JSON.stringify(file)}|${line}`;
+      if (saidOfRefund.get(saleId) === key) return;
+      saidOfRefund.set(saleId, key);
+      log(line);
+    };
+    const no = (why: string) => say(`anchor seller: ${saleId}: its refund file cannot be used: ${why}. Nothing is written for it`);
+    if ('problem' in file) return no(file.problem);
+    if (!sale) return no('the sales ledger holds no such sale');
+    const received = saleReceived(sale);
+    if ('refused' in received) {
+      if (received.later) return say(`anchor seller: ${saleId}: a refund was started, and the sale is still being confirmed. The refund is looked at once it is`);
+      return no(`the sale cannot be refunded: ${received.refused}`);
+    }
+    const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+    if (file.network !== config.network.id) return no(`it is for another network, ${file.network}, and this ledger is of ${config.network.id}`);
+    if (!same(file.asset, token)) return no(`it is for another token, ${file.asset}, and the sale was paid in ${token}`);
+    if (!same(file.buyer, received.buyer)) return no(`it names another buyer, ${file.buyer}, than the address that paid, ${received.buyer}`);
+    if (file.amount !== received.amount) return no(`it says ${file.amount} and the sale received ${received.amount}: a refund is all of it`);
+    // A pass that was cut short between the two lines: the transaction is the one the ledger already names.
+    const sent = sale.history.find((event) => event.kind === 'refund_sent');
+    const transaction = sent?.transaction ?? file.transaction;
+    // Started, and no transfer is named yet: there is nothing to look for.
+    if (transaction === undefined) return;
+    const used = refundTransactionProblem(sale, ledger.sales(), transaction);
+    if (used !== undefined) return no(`${transaction}: ${used}`);
+    if (!final.transferTo) return no('this proxy\'s chain reader cannot read a transfer at the finalised block');
+    const found = await final.transferTo(token, received.buyer as Hex, received.amount, transaction as Hex);
+    // No receipt at the finalised block yet: not an answer. It is asked again on the next pass.
+    if (found === 'no_receipt') return;
+    if (found === undefined) return no(`at the finalised block, ${transaction} does not show ${received.amount} of ${token} reaching ${received.buyer}`);
+    const wrong = refundTransferProblem(received, file, found);
+    if (wrong !== undefined) return no(`${transaction}: ${wrong}`);
+    if (closed) return;
+    if (!sent) write(() => ledger.record(saleId, 'refund_sent', 'proxy', { transaction, amount: received.amount }));
+    write(() => ledger.record(saleId, 'refunded', 'chain', { finalised: true, transaction, block: found.block, amount: received.amount }));
+    log(`anchor seller: ${saleId} refunded: ${received.amount} to ${received.buyer} in ${transaction}, from ${found.from}, at the finalised block`);
+  };
+  const settleRefunds = async (): Promise<void> => {
+    if (closed) return;
+    let started: string[];
+    try {
+      started = refundFileSales(refundsFolder);
+    } catch (error) {
+      return log(`anchor seller: the folder of refund files, ${refundsFolder}, could not be read (${errorName(error)}); it tries again`);
+    }
+    for (const saleId of started) {
+      if (closed) return;
+      try {
+        await settleRefund(saleId);
+      } catch (error) {
+        if (closed) return;
+        log(`anchor seller: the refund of ${saleId} could not be checked (${errorName(error)}); it tries again`);
+      }
+    }
+  };
+
   let closed = false;
   let pass: Promise<void> = Promise.resolve();
-  /** One pass: the confirmer, then the kept answers that what it decided, or the time, has made removable. */
+  /** One pass: the confirmer, the refunds a person started, then the kept answers that what was decided, or the time, has made removable. */
   const onePass = async (): Promise<void> => {
     try {
       await confirmOnce();
+      await settleRefunds();
     } finally {
       if (!closed) sweepAnswers();
     }
@@ -857,8 +941,7 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
         log(`anchor seller: ${method} ${path} 409 (a payment identifier used for a different request) ${saleId}`);
         return json(res, 409, { error: 'payment_identifier_conflict: this payment identifier was used for a different request: another method, path, query or body. Nothing is sent for it, and nothing was charged' });
       }
-      // A refund, started or made. The refund file check of docs/refunds.md goes here too:
-      // a refund that has been started and has no line in the ledger yet is found in that file.
+      // A refund, started or made.
       const refund = [...sale.history].reverse().find((event) => event.kind === 'refunded' || event.kind === 'refund_sent');
       if (refund) {
         return gone(
@@ -866,6 +949,17 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
           refund.kind === 'refunded' ? 'refunded' : 'a refund was started',
           { refund: { ...(refund.transaction ? { transaction: refund.transaction } : {}), ...(refund.amount ? { amount: refund.amount } : {}), confirmed: refund.kind === 'refunded' }, refunds: config.refunds },
         );
+      }
+      // A refund that a person started, of which the ledger has no line yet (docs/refunds.md section 1): from the
+      // moment its file is there the kept answer is not handed out, whether or not the file can be read. What the
+      // file says of the transfer is passed on as a pointer, never as a fact: the buyer checks the chain itself.
+      if (hasRefundFile(refundsFolder, saleId)) {
+        const file = readRefundFile(refundsFolder, saleId);
+        const pointer = file !== undefined && !('problem' in file) ? { ...(file.transaction ? { transaction: file.transaction } : {}), amount: file.amount } : {};
+        return gone('refunded: this sale is being refunded, so its answer is not sent again. Asking again will not help', 'a refund was started', {
+          refund: { ...pointer, confirmed: false },
+          refunds: config.refunds,
+        });
       }
       const unavailable = (why: string) =>
         gone(`answer_unavailable: this sale was paid and the seller has no answer to send for it. Asking again will not help. ${refundText}`, why, { refunds: config.refunds });

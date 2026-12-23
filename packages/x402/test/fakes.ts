@@ -127,7 +127,8 @@ export class FakeChain implements ChainReader {
     if (!auth) return undefined;
     const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
     if (!same(auth.from, from) || !same(auth.nonce, nonce) || !same(auth.to, to) || BigInt(auth.value) !== BigInt(value)) return undefined;
-    return { block: 1, logIndex: 1 };
+    // The block the transfer is in, as `transferTo` gives it too: every transfer on this chain has a block of its own, in order.
+    return { block: this.received.get(transaction.toLowerCase())?.block ?? 1, logIndex: 1 };
   }
   async authorizationUsed(_token: string, authorizer: string, nonce: string) {
     return this.used.has(this.key(authorizer, nonce));
