@@ -37,6 +37,7 @@ import { decimalFromUnits } from '@withanchor/core';
 import type { DeliveryRecord, ProviderAdapter, ProviderCapabilities, RecoveryContext, SignedApproval, StatusResult, SubmitRequest, SubmitResult } from '@withanchor/core';
 import { fetchOnNewConnection } from './connection.ts';
 import { networkWithId, UnknownNetwork, type X402Network } from './networks.ts';
+import { refundPointerIn, type RefundPointer } from './refund.ts';
 import { isObject, quoted, same } from './text.ts';
 
 type Hex = `0x${string}`;
@@ -525,7 +526,9 @@ export interface RedeliverOptions extends QuoteOptions {
  *
  *   answer   the seller sent it. `response` is that answer, unread
  *   gone     410: the seller no longer has it, and will not. `reason` is the
- *            seller's own, cut short
+ *            seller's own, cut short. `refund` is what it said of a refund,
+ *            when it said anything: a pointer to check on the chain, never
+ *            a fact (docs/refunds.md section 6)
  *   refused  402 or 409: the seller knows of no paid sale under this
  *            payment's identifier, or will not send its answer for this
  *            request. Asking again will say the same
@@ -540,16 +543,40 @@ export interface RedeliverOptions extends QuoteOptions {
  */
 export type Redelivery = (
   | { outcome: 'answer'; response: Response }
-  | { outcome: 'gone'; reason: string }
+  | { outcome: 'gone'; reason: string; refund?: RefundPointer }
   | { outcome: 'refused'; reason: string }
   | { outcome: 'later'; reason: string; retryAfterSeconds?: number }
   | { outcome: 'cannot'; reason: string }
 ) & { keptHours?: number };
 
+/**
+ * What an Anchor seller said when asked for a sale's status only.
+ *
+ *   refund   it says the sale is being refunded or was: `refund` is its
+ *            pointer, to check on the chain, and `reason` its own words
+ *   none     it knows the sale and speaks of no refund
+ *   refused  it answered something that says nothing of a refund: it knows
+ *            no such sale, or will not answer for this request
+ *   later    not now: it could not be reached, or answered something else
+ *   cannot   nothing was asked: the payment has no identifier, or the
+ *            seller does not say it is an Anchor seller that keeps answers,
+ *            or it no longer asks what `expect` says
+ */
+export type SaleStatus =
+  | { outcome: 'refund'; refund: RefundPointer; reason: string }
+  | { outcome: 'none' }
+  | { outcome: 'refused'; reason: string }
+  | { outcome: 'later'; reason: string }
+  | { outcome: 'cannot'; reason: string };
+
 const REFUSAL_BYTES = 16 * 1024;
 
-/** What a seller said in the body of a refusal: its `error`, if the body is JSON that has one. Its own text, cut short. */
-async function saidIn(response: Response): Promise<string | undefined> {
+/**
+ * What a seller said in the body of a refusal, if the body is JSON: its
+ * `error`, its own text, cut short, and what it said of a refund, kept only
+ * in the form each part has.
+ */
+async function saidIn(response: Response): Promise<{ error?: string; refund?: RefundPointer } | undefined> {
   try {
     const reader = response.body?.getReader();
     if (!reader) return undefined;
@@ -564,7 +591,9 @@ async function saidIn(response: Response): Promise<string | undefined> {
     }
     void reader.cancel().catch(() => {});
     const said = JSON.parse(Buffer.concat(pieces).subarray(0, REFUSAL_BYTES).toString('utf8')) as unknown;
-    return isObject(said) && typeof said.error === 'string' ? quoted(said.error) : undefined;
+    if (!isObject(said)) return undefined;
+    const refund = refundPointerIn(said);
+    return { ...(typeof said.error === 'string' ? { error: quoted(said.error) } : {}), ...(refund === undefined ? {} : { refund }) };
   } catch {
     return undefined;
   }
@@ -583,6 +612,42 @@ async function saidIn(response: Response): Promise<string | undefined> {
  * for any other, nothing more is sent. Never throws.
  */
 export async function redeliver(url: string, options: RedeliverOptions): Promise<Redelivery> {
+  return reask(url, options, false);
+}
+
+/**
+ * Ask an Anchor seller what became of a sale, and for nothing else
+ * (docs/redelivery.md, "Asking for the sale's status only"). It is the
+ * re-ask `redeliver` makes, with one mark more: `ask: "status"` under the
+ * `anchor` extension. An Anchor seller answers it with no content, and does
+ * not count it as sending the answer again.
+ *
+ * Only a seller whose 402 says it is an Anchor seller that keeps answers is
+ * asked. Any other would take the request for an ordinary re-ask and send
+ * the content, so it is sent nothing. Like `redeliver`, this is given
+ * nothing that could pay, writes nothing, and never throws. A refund it
+ * reports is the seller's word: the caller checks the chain (`checkRefund`).
+ */
+export async function askSaleStatus(url: string, options: RedeliverOptions): Promise<SaleStatus> {
+  const result = await reask(url, options, true);
+  switch (result.outcome) {
+    case 'answer':
+      // No content was asked for. Whatever came is not read.
+      void result.response.body?.cancel().catch(() => {});
+      return { outcome: 'none' };
+    case 'gone':
+      return result.refund === undefined ? { outcome: 'refused', reason: result.reason } : { outcome: 'refund', refund: result.refund, reason: result.reason };
+    case 'refused':
+      return { outcome: 'refused', reason: result.reason };
+    case 'later':
+      return { outcome: 'later', reason: result.reason };
+    default:
+      return { outcome: 'cannot', reason: result.reason };
+  }
+}
+
+/** The re-ask, as `redeliver` and `askSaleStatus` send it. `statusOnly`: marked as a question about the sale, and sent to an Anchor seller only. */
+async function reask(url: string, options: RedeliverOptions, statusOnly: boolean): Promise<Redelivery> {
   const identifier = identifierOf(options.reference, options.context);
   if (identifier === undefined) return { outcome: 'cannot', reason: 'this payment has no delivery secret on record, so it has no identifier to ask with' };
   const doFetch = options.fetch ?? fetchOnNewConnection;
@@ -595,24 +660,29 @@ export async function redeliver(url: string, options: RedeliverOptions): Promise
   const more = kept === undefined ? {} : { keptHours: kept };
   const extensions = identifierExtension(required.extensions, identifier);
   if (extensions === undefined) return { outcome: 'cannot', reason: 'the seller does not declare the payment-identifier extension, so it is not sent an identifier', ...more };
+  // A seller that does not know the question would send the content. Anchor's seller says how long it keeps answers; no other is asked.
+  if (statusOnly && kept === undefined) {
+    return { outcome: 'cannot', reason: 'the seller does not say it is an Anchor seller that keeps answers, so it is not asked for a status: another seller would send the content' };
+  }
   const { expect } = options;
   if (expect !== undefined && (!same(choice.payTo, expect.destination) || BigInt(choice.amount) !== BigInt(expect.amount))) {
     return { outcome: 'cannot', reason: 'the seller no longer asks the recipient and price this payment was made for', ...more };
   }
 
   // The paid request, with nothing that pays: an empty payment and the identifier.
-  const reask = { x402Version: 2, resource: required.resource, accepted: choice, payload: {}, extensions };
+  const asked = { x402Version: 2, resource: required.resource, accepted: choice, payload: {}, extensions: statusOnly ? { ...extensions, anchor: { info: { ask: 'status' } } } : extensions };
   let response: Response;
   try {
-    response = await doFetch(url, { headers: { 'PAYMENT-SIGNATURE': b64encode(reask) }, signal: AbortSignal.timeout(httpTimeoutMs) });
+    response = await doFetch(url, { headers: { 'PAYMENT-SIGNATURE': b64encode(asked) }, signal: AbortSignal.timeout(httpTimeoutMs) });
   } catch (error) {
     const name = (error as Error).name;
     return { outcome: 'later', reason: name === 'TimeoutError' || name === 'AbortError' ? `no answer within ${httpTimeoutMs} ms` : 'the seller could not be reached', ...more };
   }
   if (response.ok) return { outcome: 'answer', response, ...more };
 
-  const said = (await saidIn(response)) ?? refusalReason(response) ?? `HTTP ${response.status}`;
-  if (response.status === 410) return { outcome: 'gone', reason: said, ...more };
+  const body = await saidIn(response);
+  const said = body?.error ?? refusalReason(response) ?? `HTTP ${response.status}`;
+  if (response.status === 410) return { outcome: 'gone', reason: said, ...(body?.refund === undefined ? {} : { refund: body.refund }), ...more };
   if (response.status === 402 || response.status === 409) return { outcome: 'refused', reason: said, ...more };
   const retry = Number(response.headers.get('retry-after'));
   const retryAfterSeconds = response.status === 503 && Number.isInteger(retry) && retry >= 1 && retry <= 3600 ? retry : undefined;

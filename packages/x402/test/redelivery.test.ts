@@ -24,7 +24,7 @@ import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { Engine, Ledger, signPolicy, type QuotedPaymentRequest } from '@withanchor/core';
-import { nonceFor, paymentIdentifierFor, redeliver, TransferAdapter, X402Adapter, type TypedDataSigner } from '../src/index.ts';
+import { askSaleStatus, nonceFor, paymentIdentifierFor, redeliver, TransferAdapter, X402Adapter, type TypedDataSigner } from '../src/index.ts';
 import { FakeChain, NETWORK, PATIENT, USDC } from './fakes.ts';
 
 const PRICE = '10000';
@@ -364,4 +364,118 @@ test('how long a seller says it keeps answers is its own word: a whole number of
   const unsaid = await redeliver(`${origin}/requires`, { ...reading, reference: payment.id, context: payment.providerContext });
   assert.equal(unsaid.keptHours, undefined, 'a seller that states none');
   if (unsaid.outcome === 'answer') await unsaid.response.arrayBuffer();
+});
+
+// ---------------------------------------------------------------------------
+// A refund the seller speaks of (docs/refunds.md section 6)
+// ---------------------------------------------------------------------------
+
+const REFUND_TX = `0x${'5e'.repeat(32)}`;
+
+test('410 with a refund: what the seller says of it is passed on as a pointer, only in the form each part has', async () => {
+  const { payment } = await pay('/declares');
+  const ask = () => redeliver(`${origin}/declares`, { ...reading, reference: payment.id, context: payment.providerContext });
+  const gone = (body: unknown) => (reask = (res) => res.writeHead(410, { 'content-type': 'application/json' }).end(JSON.stringify(body)));
+
+  gone({ error: 'refunded: this sale was refunded, so its answer is not sent again', refund: { transaction: REFUND_TX.toUpperCase().replace('0X', '0x'), amount: PRICE, confirmed: true, note: 'x'.repeat(2000) }, refunds: { terms: 'In full.' } });
+  const made = await ask();
+  assert.equal(made.outcome, 'gone');
+  assert.ok(made.outcome === 'gone');
+  assert.match(made.reason, /^refunded: /);
+  assert.deepEqual(made.refund, { transaction: REFUND_TX, amount: PRICE, confirmed: true }, 'the transaction, the amount and the seller\'s claim, and nothing else it added');
+
+  // Started, and no transaction yet.
+  gone({ error: 'refunded: this sale is being refunded', refund: { amount: PRICE, confirmed: false } });
+  const started = await ask();
+  assert.deepEqual(started.outcome === 'gone' && started.refund, { amount: PRICE, confirmed: false });
+
+  // What is not in form is dropped: a pointer is looked up on the chain, so it is never free text.
+  gone({ error: 'refunded', refund: { transaction: 'look at https://example.com/refund', amount: 'all of it', confirmed: 'yes' } });
+  const loose = await ask();
+  assert.deepEqual(loose.outcome === 'gone' && loose.refund, {});
+
+  // Gone for another reason: no pointer at all.
+  gone({ error: 'answer_expired: kept for 24 hours' });
+  const expired = await ask();
+  assert.ok(expired.outcome === 'gone');
+  assert.equal('refund' in expired, false);
+
+  // Only a 410 carries one: a seller that will not send the answer says nothing of a refund that is passed on.
+  reask = (res) => res.writeHead(409, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'payment_identifier_conflict', refund: { transaction: REFUND_TX, amount: PRICE } }));
+  const refused = await ask();
+  assert.equal(refused.outcome, 'refused');
+  assert.equal('refund' in refused, false);
+
+  // A refusal is read up to 16 KiB and no further: a pointer in a longer one is not read.
+  gone({ error: 'x'.repeat(20_000), refund: { transaction: REFUND_TX, amount: PRICE } });
+  const long = await ask();
+  assert.ok(long.outcome === 'gone');
+  assert.equal('refund' in long, false);
+  assert.equal(signatures, 1, 'the one signature is the payment\'s own: nothing was signed to ask');
+});
+
+test('askSaleStatus asks an Anchor seller for the sale\'s status only: the identifier, an empty payment, and a mark that no content is wanted', async () => {
+
+  const { payment } = await pay('/declares');
+  seen = [];
+  signatures = 0;
+  // An Anchor seller answers a status question with no content when there is no refund to speak of.
+  reask = (res) => res.writeHead(204).end();
+  const none = await askSaleStatus(`${origin}/declares`, { ...reading, reference: payment.id, context: payment.providerContext });
+  assert.deepEqual(none, { outcome: 'none' });
+
+  // The price was read, and then one request was made.
+  assert.deepEqual(seen.map((entry) => entry.payment !== undefined), [false, true]);
+  const sent = seen[1]!.payment;
+  assert.deepEqual(sent.payload, {}, 'an empty payment: nothing in it can pay');
+  assert.deepEqual(sent.extensions, {
+    [EXTENSION]: { info: { required: false, id: paymentIdentifierFor(payment.id, secretOf(payment)) }, schema: STANDARD_SCHEMA },
+    anchor: { info: { ask: 'status' } },
+  });
+  assert.doesNotMatch(JSON.stringify(sent), /signature|authorization|validBefore|nonce/);
+  assert.equal(signatures, 0, 'the wallet was not asked for anything');
+
+  // A refund: the seller's pointer, to be checked on the chain by whoever asked.
+  reask = (res) => res.writeHead(410, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'refunded: this sale was refunded', refund: { transaction: REFUND_TX, amount: PRICE, confirmed: true } }));
+  const refunded = await askSaleStatus(`${origin}/declares`, { ...reading, reference: payment.id, context: payment.providerContext });
+  assert.deepEqual(refunded, { outcome: 'refund', refund: { transaction: REFUND_TX, amount: PRICE, confirmed: true }, reason: 'refunded: this sale was refunded' });
+
+  // A seller that sends the content after all: none of it is handed on, and that is not a refund.
+  reask = (res) => res.writeHead(200, { 'content-type': 'application/json' }).end('{"report":42}');
+  assert.deepEqual(await askSaleStatus(`${origin}/declares`, { ...reading, reference: payment.id, context: payment.providerContext }), { outcome: 'none' });
+
+  // Anything else says nothing of a refund.
+  reask = (res) => res.writeHead(410, { 'content-type': 'application/json' }).end('{"error":"answer_expired: kept for 24 hours"}');
+  assert.deepEqual(await askSaleStatus(`${origin}/declares`, { ...reading, reference: payment.id, context: payment.providerContext }), { outcome: 'refused', reason: 'answer_expired: kept for 24 hours' });
+  reask = (res) => res.writeHead(409, { 'content-type': 'application/json' }).end('{"error":"payment_identifier_conflict"}');
+  assert.equal((await askSaleStatus(`${origin}/declares`, { ...reading, reference: payment.id, context: payment.providerContext })).outcome, 'refused');
+  reask = (res) => res.writeHead(503, { 'retry-after': '5' }).end();
+  assert.equal((await askSaleStatus(`${origin}/declares`, { ...reading, reference: payment.id, context: payment.providerContext })).outcome, 'later');
+  assert.equal(signatures, 0);
+});
+
+test('a seller that is not Anchor\'s is not asked for a status: it would send the content', async () => {
+
+  const { payment } = await pay('/declares');
+  reask = () => assert.fail('a seller that does not say it is Anchor\'s was asked');
+  // It takes identifiers, and does not say it is an Anchor seller that keeps answers.
+  for (const path of ['/requires', '/dearer', '/plain', '/other-extension']) {
+    seen = [];
+    const status = await askSaleStatus(`${origin}${path}`, { ...reading, reference: payment.id, context: payment.providerContext });
+    assert.equal(status.outcome, 'cannot', path);
+    assert.deepEqual(seen.map((entry) => entry.payment !== undefined), [false], `${path}: only its price was read`);
+  }
+  const notAnchor = await askSaleStatus(`${origin}/requires`, { ...reading, reference: payment.id, context: payment.providerContext });
+  assert.match(notAnchor.outcome === 'cannot' ? notAnchor.reason : '', /does not say it is an Anchor seller/);
+  // A payment with no identifier has nothing to ask with.
+  seen = [];
+  const old = await askSaleStatus(`${origin}/declares`, { ...reading, reference: payment.id, context: { maxValiditySeconds: 60 } });
+  assert.equal(old.outcome, 'cannot');
+  assert.deepEqual(seen, [], 'nothing was sent at all');
+  // And one whose seller now asks another price is not asked, when the caller says what was paid.
+  reask = (res) => res.writeHead(204).end();
+  seen = [];
+  const moved = await askSaleStatus(`${origin}/declares`, { ...reading, reference: payment.id, context: payment.providerContext, expect: { destination: payTo, amount: '20000' } });
+  assert.equal(moved.outcome, 'cannot');
+  assert.deepEqual(seen.map((entry) => entry.payment !== undefined), [false]);
 });
