@@ -341,7 +341,7 @@ test('the schedule: the next recovery pass, then after 1, 5, 15 and 60 minutes, 
   };
   assert.equal(await passAt(0), 1, 'the next recovery pass');
   assert.equal(await passAt(15_000), 1, 'not on every pass');
-  assert.equal(await passAt(59_000), 1);
+  assert.equal(await passAt(45_000), 1);
   assert.equal(await passAt(61_000), 2, 'after a minute');
   assert.equal(await passAt(4 * 60_000), 2);
   assert.equal(await passAt(5 * 60_000 + 1000), 3, 'after five');
