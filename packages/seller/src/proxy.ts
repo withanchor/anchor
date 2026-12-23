@@ -915,6 +915,8 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
       return json(res, 400, { error: 'invalid_payment_identifier: a payment identifier is 16 to 128 letters, digits, hyphens and underscores. Nothing was charged, and the payment sent with it was not used' });
     }
     const identifier = named.kind === 'id' ? identifierRecord(named.id) : undefined;
+    /** A re-ask that asks what became of the sale, and not for its answer: `ask: "status"` under the `anchor` extension. */
+    const statusOnly = (payment as any)?.extensions?.anchor?.info?.ask === 'status';
     /** The sale this request's identifier belongs to, if the ledger has one. */
     const known = () => (identifier === undefined ? undefined : byIdentifier.get(identifier));
     {
@@ -960,6 +962,15 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
           refund: { ...pointer, confirmed: false },
           refunds: config.refunds,
         });
+      }
+      // Asked for the sale's status only (docs/redelivery.md, "Asking for the sale's status only"): there is no
+      // refund to speak of, and that is all that is said. No content: the kept answer is not read, nothing is
+      // written, and it does not count as sending the answer again.
+      if (statusOnly) {
+        log(`anchor seller: ${method} ${path} 204 (asked whether the sale was refunded: no refund) ${saleId}`);
+        res.writeHead(204);
+        res.end();
+        return;
       }
       const unavailable = (why: string) =>
         gone(`answer_unavailable: this sale was paid and the seller has no answer to send for it. Asking again will not help. ${refundText}`, why, { refunds: config.refunds });

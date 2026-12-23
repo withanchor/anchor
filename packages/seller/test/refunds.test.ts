@@ -467,3 +467,62 @@ test('a refund file for a sale the ledger does not hold, or one no money arrived
   assert.equal(sales(w).some((sale) => sale.id === ghost.id), false);
   clean(w);
 });
+
+// --- Asked for a sale's status only (docs/redelivery.md) ------------------------
+
+/** Ask what became of a sale, and for nothing else: the re-ask, with `ask: "status"` under the `anchor` extension. */
+async function askStatus(w: World, id: string, path = '/v1/search') {
+  const o = await offer(w);
+  const extensions = { ...appendPaymentIdentifierToExtensions(structuredClone(o.extensions ?? {}), id), anchor: { info: { ask: 'status' } } };
+  const header = encodePaymentSignatureHeader({ x402Version: 2, resource: o.resource, accepted: o.accepts, payload: {}, extensions } as any);
+  return fetch(`${w.seller.url}${path}`, { headers: { 'payment-signature': header } });
+}
+
+test('asked for a sale\'s status only, the proxy sends no content, writes nothing and counts nothing; a refund is said as on any re-ask', async () => {
+  const w = await world();
+  const id = newId();
+  const sale = await sold(w, id);
+  const lines = readFileSync(w.salesFile, 'utf8');
+  const calls = w.api.requests.length;
+
+  // Asked more often than an answer is ever sent again: no content, and no refund to speak of.
+  for (let n = 0; n < 8; n++) {
+    const answer = await askStatus(w, id);
+    assert.equal(answer.status, 204);
+    assert.equal(await answer.text(), '', 'no content');
+  }
+  assert.equal(readFileSync(w.salesFile, 'utf8'), lines, 'nothing was written: it is not a delivery, and not a redelivery');
+  assert.equal(w.api.requests.length, calls, 'the API was not called');
+  assert.equal(w.facilitator.requests.filter((request) => request.path === '/settle').length, 1, 'and nothing was settled');
+  assert.equal(keptAnswers(w).length, 1);
+  // Another request under the same identifier is told nothing of the sale, as on any re-ask.
+  const other = await askStatus(w, id, '/v1/search?q=another');
+  assert.equal(other.status, 409);
+  await other.arrayBuffer();
+  // An identifier no sale has is no question about a sale: it is a request without a payment.
+  const unknown = await askStatus(w, newId());
+  assert.equal(unknown.status, 402);
+  await unknown.arrayBuffer();
+  assert.equal(readFileSync(w.salesFile, 'utf8'), lines);
+
+  // The eight questions took nothing from how often the answer is sent again.
+  const again = await reask(w, id);
+  assert.equal(again.status, 200);
+  assert.equal(await again.text(), ANSWER);
+  assert.equal(saleNow(w, sale.id).facts.filter((fact) => fact === 'redelivered').length, 1);
+
+  // A refund that was started: said at once, with what its file says of the transfer.
+  createRefundFile(w.folder, sendFile(sale));
+  const started = await askStatus(w, id);
+  assert.equal(started.status, 410);
+  assert.deepEqual(((await started.json()) as { refund: unknown }).refund, { amount: PRICE, confirmed: false });
+  const transaction = transfer(w, { to: sale.request.payer });
+  updateRefundFile(w.folder, sendFile(sale, { transaction }));
+  await w.seller.confirm();
+  const made = await askStatus(w, id);
+  assert.equal(made.status, 410);
+  const said = (await made.json()) as { error: string; refund: unknown };
+  assert.match(said.error, /^refunded: this sale was refunded/);
+  assert.deepEqual(said.refund, { transaction, amount: PRICE, confirmed: true });
+  clean(w);
+});
