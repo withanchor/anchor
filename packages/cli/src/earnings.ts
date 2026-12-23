@@ -58,7 +58,13 @@ const WAITING = new Set(['settling', 'claimed', 'unknown']);
 export const madeAt = (sale: Sale): string => sale.history[0]?.at ?? '';
 
 /** Whether a sale's answer reached the buyer, as far as the ledger knows. */
-export const wasDelivered = (sale: Sale): boolean => sale.delivered && !sale.facts.includes('delivery_failed');
+export const wasDelivered = (sale: Sale): boolean => {
+  if (!sale.delivered) return false;
+  // What the ledger said last about sending the answer. A sale marked `delivery_failed` whose answer was
+  // sent later, when the buyer asked for it again, was delivered: the later line is the one that holds.
+  const about = sale.facts.filter((kind) => kind === 'delivered' || kind === 'redelivered' || kind === 'delivery_failed');
+  return about.at(-1) !== 'delivery_failed';
+};
 
 function add(rows: Map<string, EarningsRow>, key: string, sale: Sale): void {
   const row = rows.get(key) ?? { key, sales: 0, settled: '0', refunded: '0' };

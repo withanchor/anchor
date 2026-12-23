@@ -166,6 +166,45 @@ async function run(args: string[], extra: Partial<CliIo> = {}) {
   return { code, out: out.join('\n'), err: err.join('\n') };
 }
 
+test('a sale whose answer could not be sent, and was delivered later, shows as delivered in earnings and on its receipt', async () => {
+  // What redelivery writes: `delivery_failed` when the buyer had gone, then `delivered` when it asked
+  // again with its payment identifier, then `redelivered` each time after that.
+  const seller = sellerFolder();
+  const ledger = at('2026-12-16T09:00:00.000Z', () => new SaleLedger(seller.ledger, { network: NET, payTo: PAY_TO }));
+  const delivery = { bytes: 2048, sha256: HASH, complete: true };
+  const sold = (transaction: string) => {
+    const id = ledger.receive(request('GET /v1/search', '10000')).id;
+    ledger.move(id, 'verified', 'facilitator');
+    ledger.move(id, 'settling', 'proxy');
+    ledger.move(id, 'claimed', 'facilitator', { transaction });
+    ledger.record(id, 'delivery_failed', 'proxy', { note: 'the buyer\'s connection had closed before the answer could be sent' });
+    ledger.move(id, 'confirmed', 'chain', { ...finalised, transaction, logIndex: 4, settled: '10000' });
+    return id;
+  };
+  const later = at('2026-12-16T09:10:00.000Z', () => sold(tx(201)));
+  const never = at('2026-12-16T09:11:00.000Z', () => sold(tx(202)));
+  at('2026-12-16T09:30:00.000Z', () => {
+    ledger.record(later, 'delivered', 'proxy', { delivery, status: 200 });
+    ledger.record(later, 'redelivered', 'proxy', { delivery, status: 200 });
+  });
+  ledger.close();
+
+  const sales = SaleLedger.read(seller.ledger, { network: NET, payTo: PAY_TO });
+  assert.deepEqual(earningsOf(sales).undelivered.map((sale) => sale.id), [never], 'only the sale that was never delivered is listed as owed a delivery');
+
+  const earnings = await run(['sell', 'earnings', '--config', seller.config]);
+  assert.equal(earnings.code, 0, earnings.err);
+  assert.match(earnings.out, new RegExp(`${never}.*nothing was delivered`));
+  assert.doesNotMatch(earnings.out, new RegExp(later), 'a sale delivered later is not listed as undelivered');
+
+  const receipt = await run(['sell', 'receipt', later, '--config', seller.config]);
+  assert.equal(receipt.code, 0, receipt.err);
+  assert.match(receipt.out, /delivered\s+yes, 2048 bytes, HTTP 200, sha256 abab.*and sent again once/);
+  assert.doesNotMatch(receipt.out, /Owed a delivery/);
+  const owed = await run(['sell', 'receipt', never, '--config', seller.config]);
+  assert.match(owed.out, /delivered\s+no: the answer could not be sent\. Owed a delivery or a refund/);
+});
+
 test('earnings equal the sum of the confirmed sales in the ledger, by day and by route, and nothing else is added in', async () => {
   const seller = sellerFolder();
   shop(seller.ledger);
