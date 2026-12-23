@@ -105,6 +105,46 @@ identifier is never verified or settled, even if it carries a new signature.
   one sale"; making it do so would be a change to the core, and is not
   proposed.
 
+### Asking for the sale's status only
+
+A buyer can ask what became of a sale without asking for its answer. This is
+how `withanchor receipt <payment> --ask-seller` learns of a refund
+(`refunds.md`, section 6).
+
+The request is the re-ask above with one mark more. Beside the identifier,
+the payment's `extensions` carry:
+
+```json
+"anchor": { "info": { "ask": "status" } }
+```
+
+Nothing else changes: the same URL, the same identifier, an empty payment,
+no signature. The 402 does not change either.
+
+| The sale | Answer to a status question |
+|---|---|
+| A refund was started or made | 410 `refunded`, with the refund's transaction once there is one: the same answer as to any re-ask |
+| Any other sale the identifier names | 204. No content |
+| A different method, path, query or body | 409, as for any re-ask |
+| The identifier is unknown | 402, as for any request without a good payment |
+
+- A 204 sends nothing, reads no kept answer and writes nothing in the sales
+  ledger. It is not a `delivered` or a `redelivered`, and it takes nothing
+  from the five times a sale's answer is sent again.
+- The 204 says only "no refund to speak of". It does not say whether the
+  answer is still kept.
+- **Only an Anchor seller is asked.** A seller that does not know the mark
+  would take the request for an ordinary re-ask and send the content. So the
+  buyer sends it only to a seller whose 402 declares `payment-identifier`
+  and, under `extensions.anchor.info`, a `redelivery` entry: the sign of an
+  Anchor seller that keeps answers. Any other seller is sent nothing.
+- This rests on re-asking and the status question shipping in the same
+  release, which they do: no published Anchor seller answers a re-ask and
+  does not know the mark. A seller built from a commit in between would send
+  the kept answer, counted as a redelivery.
+- What the seller answers is a pointer. The buyer reads the chain itself
+  before it records anything (`refunds.md`, section 6).
+
 ## 4. What the buyer does
 
 A named step, `redeliver`, in `packages/x402`. It has no access to the signer.

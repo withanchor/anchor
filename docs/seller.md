@@ -690,6 +690,12 @@ an empty payment: no authorisation and no signature.
   needs a new identifier. Anchor's buyer makes one for every payment.
 - While the proxy has stopped taking payments (§5, "When the chain later
   disagrees"), priced routes answer 503, re-asks included.
+- A buyer may ask what became of a sale without asking for its answer:
+  the same re-ask, marked `ask: "status"` under the `anchor` extension
+  (`docs/redelivery.md`, "Asking for the sale's status only"). A refund is
+  answered as in the table. Any other sale the identifier names is answered
+  204 with no content: nothing is sent, nothing is written, and it does not
+  count among the 5.
 
 `sell earnings` and `sell receipt` show a sale that was marked
 `delivery_failed` and delivered later as delivered.
@@ -817,6 +823,17 @@ it.** The 0.2.0-beta.0 payment server will not start on a ledger in which a
 newer command has recorded a refund. Upgrade every program that opens a
 ledger (the proxy, the payment server, the command line) before the first
 refund is recorded.
+
+**What the buyer sees.** Nothing is sent to the buyer but the money. A buyer
+on Anchor finds out in one of three ways, and in each it reads the chain
+itself before it records anything: its payment server, when it asks again
+for an answer that did not arrive and is told `refunded`; `npx
+@withanchor/cli@beta receipt <payment> --ask-seller`, which asks your proxy
+for the sale's status only; and `npx @withanchor/cli@beta receipt <payment>
+--refund <transaction>`, for a transaction you tell them. Its receipt then
+says who sent the refund: the address that was paid, or another. A refund
+made by `sell refund` comes from the signer's wallet, which is usually not
+the address you are paid at, and the buyer's receipt says so.
 
 Not proven until a live run: a refund through a real signer and a real
 facilitator, and the proxy's read of it on a real chain

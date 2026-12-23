@@ -28,6 +28,20 @@ Not published yet: what the next beta will hold.
   refund only after it has read the transfer on the chain at its finalised
   block: the exact amount, to that buyer, after the sale. `sell earnings`
   and `sell receipt` show a refund that is started and not confirmed.
+- **The buyer's ledger records a refund once the chain shows it.** A seller's
+  word is only a pointer. The buyer reads the chain itself, at its finalised
+  block: exactly what was paid, to the address that paid, after the payment,
+  in a transaction not recorded as another payment's refund. There are three
+  ways to it. The payment server, already asking again for an answer that
+  did not arrive, checks a refund the seller answers with. `receipt
+  <payment> --ask-seller` asks an Anchor seller for the sale's status only:
+  the seller sends no content and does not count it as sending the answer
+  again, and a seller that is not Anchor's is not asked. `receipt <payment>
+  --refund <transaction>` checks a transaction you name. The receipt says
+  who sent the refund: the address that was paid, or another. A refund
+  gives nothing back to the rule's budget or the hard caps. While a payment
+  server holds the ledger, the receipt shows the refund and says it was not
+  recorded.
   Partial refunds are a later decision. `docs/seller.md`, "A refund".
 
 ## 0.2.0-beta.0 (2026-12-18), beta
