@@ -57,6 +57,7 @@ import {
   unitsFromDecimal,
   type IntentPayResult,
   type Payment,
+  type Policy,
   type SignedApproval,
 } from '@withanchor/core';
 import {
@@ -101,7 +102,33 @@ export interface SendIo extends FetchIo {
    * `@withanchor/mcp`). Given in code; no setting reaches it.
    */
   fundsHome?: string;
+  /**
+   * For a command that sends through this one (`sell refund`): it is told
+   * where this run stands, and can stop it. Given in code; no option,
+   * variable or setting reaches it. It can only stop a transfer: every check
+   * here is made whether or not there is one, and nothing is skipped for it.
+   */
+  watch?: SendWatch;
 }
+
+/** What a command that sends through `send` is told, and where it can stop the run. A reason returned means nothing is sent. */
+export interface SendWatch {
+  /**
+   * The settings are read, the ledger is open, the rule is one that can be
+   * used and the chain is the right one. Nothing has been asked of the
+   * signer, and this run has recorded nothing.
+   */
+  opened?(about: { ledger: string; network: string; token: string; amount: string; to: string; policy: Policy }): string | undefined;
+  /**
+   * The signer is there and would sign, and this run is about to ask it:
+   * the last moment before a transfer is recorded and sent. `wallet` is the
+   * address the signer signs as.
+   */
+  signing?(about: { wallet: string }): string | undefined;
+}
+
+/** What is said after a rule that cannot be used, so that a command that sends through this one knows it was the rule. */
+export const SIGN_A_RULE = '      Sign a rule with "npx @withanchor/cli policy create" (run "npx @withanchor/cli policy" for its options).';
 
 /** The setting that names the facilitator a transfer is handed to. */
 export const FACILITATOR_SETTING = 'ANCHOR_FACILITATOR_URL';
@@ -337,7 +364,7 @@ export async function runSend(args: string[], io: SendIo): Promise<number> {
     } catch (error) {
       if (!(error instanceof PolicyNotUsable)) throw error;
       io.err(`send: ${error.message}. Nothing was sent`);
-      io.err('      Sign a rule with "npx @withanchor/cli policy create" (run "npx @withanchor/cli policy" for its options).');
+      io.err(SIGN_A_RULE);
       return 2;
     }
     const { policy } = signedPolicy;
@@ -375,7 +402,14 @@ export async function runSend(args: string[], io: SendIo): Promise<number> {
       }
     }
 
-    const link = signerLink({ url: config.signerUrl, network, signedPolicy, publicKey, signal: closing.signal });
+    // A command that sends through this one may stop here, before the signer is asked and before anything is recorded.
+    const notNow = io.watch?.opened?.({ ledger: here(config.ledgerPath), network: network.id, token: token.address, amount: units, to: destination, policy });
+    if (notNow !== undefined) {
+      return say(1, [`nothing was sent: ${notNow}`, 'Nothing was signed or recorded.'], { state: 'not_sent', sent_now: false, ...(intent === undefined ? {} : { intent_id: intent }), ...about(), ask_again: 'safe', reason: notNow });
+    }
+
+    let wallet: string | undefined;
+    const link = signerLink({ url: config.signerUrl, network, signedPolicy, publicKey, signal: closing.signal, onWallet: (address) => (wallet = address) });
     const submitTimeoutMs = io.reach?.submitTimeoutMs ?? 60_000;
     const engine = new Engine({
       ledger,
@@ -446,6 +480,13 @@ export async function runSend(args: string[], io: SendIo): Promise<number> {
             ],
             { state: 'not_sent', sent_now: false, ...(intent === undefined ? {} : { intent_id: intent }), ...about(), ask_again: 'safe', reason },
           );
+        }
+        // The last moment before a transfer is recorded and sent: a command that sends through this one may still stop it.
+        if (io.watch?.signing !== undefined) {
+          const stopped = wallet === undefined ? 'the signer did not say which wallet it signs as' : io.watch.signing({ wallet });
+          if (stopped !== undefined) {
+            return say(1, [`nothing was sent: ${stopped}`, 'Nothing was signed or recorded.'], { state: 'not_sent', sent_now: false, ...(intent === undefined ? {} : { intent_id: intent }), ...about(), ask_again: 'safe', reason: stopped });
+          }
         }
       }
       // What a person approved at a terminal, for this transfer. Whatever goes wrong in reading them, there are none.

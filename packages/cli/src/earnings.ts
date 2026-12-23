@@ -16,7 +16,11 @@
  *                  did not find. It never counts
  *   late payment   a refused or cancelled sale whose authorisation was used
  *                  to pay the seller anyway. Nothing was sold: it is owed
- *                  back, and it is not earnings
+ *                  back, and it is not earnings. Once the chain shows it
+ *                  was paid back, it is listed as that
+ *
+ * A refund a person started with `sell refund`, which the chain has not
+ * confirmed yet, is listed too: from its refund file, as a claim.
  *
  * And, among the confirmed ones, those that were never delivered: counted,
  * and owed a delivery or a refund.
@@ -50,6 +54,22 @@ export interface Earnings {
   latePayments: Sale[];
   /** Confirmed and never delivered: counted above. */
   undelivered: Sale[];
+}
+
+/** A refund a person started with `sell refund` that the ledger does not record yet: what its refund file says. */
+export interface StartedRefund {
+  amount?: string;
+  transaction?: string;
+  startedAt?: string;
+  /** The file is there and cannot be read. */
+  unreadable?: true;
+}
+
+/** How a started refund reads in a sentence. `units` writes an amount. */
+export function startedRefundText(started: StartedRefund, units: (amount: string) => string): string {
+  if (started.unreadable) return 'a refund was started, and its refund file cannot be read';
+  const what = `a refund${started.amount ? ` of ${units(started.amount)}` : ''} was started${started.startedAt ? ` on ${plain(started.startedAt, 40)}` : ''}`;
+  return started.transaction ? `${what}, sent by ${plain(started.transaction, 80)}, and the chain has not confirmed it yet` : `${what}, and no transfer is named for it yet`;
 }
 
 const WAITING = new Set(['settling', 'claimed', 'unknown']);
@@ -112,7 +132,7 @@ export interface EarningsFacts {
 export const plain = (text: string, longest = 200): string => text.slice(0, longest).replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '?') + (text.length > longest ? '...' : '');
 
 /** The report `sell earnings` prints. */
-export function earningsReport(sales: readonly Sale[], facts: EarningsFacts, ledgerPath: string): string[] {
+export function earningsReport(sales: readonly Sale[], facts: EarningsFacts, ledgerPath: string, started: ReadonlyMap<string, StartedRefund> = new Map()): string[] {
   const units = (amount: string) => `${decimalFromUnits(amount, facts.token.decimals)} ${facts.token.label}`;
   const count = (n: number) => `${n} ${n === 1 ? 'sale' : 'sales'}`;
   const lines = [
@@ -140,6 +160,12 @@ export function earningsReport(sales: readonly Sale[], facts: EarningsFacts, led
     lines.push(`refunded      ${units(total.refunded)}, confirmed by the chain`);
     lines.push(`net           ${units(String(BigInt(total.settled) - BigInt(total.refunded)))}`);
   }
+  // Refunds a person started that the ledger does not record yet. A claim, from the refund files: nothing is taken off for them.
+  const pending = sales.filter((s) => started.has(s.id) && !s.facts.includes('refunded'));
+  if (pending.length > 0) {
+    lines.push('refunds started and not confirmed by the chain yet; nothing is taken off for them until it does:');
+    for (const s of pending) lines.push(`    ${s.id}  ${startedRefundText(started.get(s.id)!, units)}`);
+  }
 
   const sale = (s: Sale, rest: string) => `    ${s.id}  ${rest}`;
   if (earnings.undelivered.length > 0) {
@@ -157,11 +183,21 @@ export function earningsReport(sales: readonly Sale[], facts: EarningsFacts, led
     lines.push('  claimed by the facilitator and not found on the chain; never counted:');
     for (const s of earnings.unconfirmed) lines.push(sale(s, `${units(s.amounts.authorised)}  ${plain(s.request.route)}  ${plain(s.request.facilitator, 60)} named ${s.transaction ?? 'no transaction'}`));
   }
-  if (earnings.latePayments.length > 0) {
+  const late = (s: Sale) => {
+    const event = s.history.find((each) => each.kind === 'late_payment');
+    return `${units(event?.amount ?? s.amounts.authorised)}  ${plain(s.request.route)}  from ${plain(s.request.payer, 60)}  transaction ${event?.transaction ?? 'not named'}`;
+  };
+  const owed = earnings.latePayments.filter((s) => s.amounts.refunded === '0');
+  const paidBack = earnings.latePayments.filter((s) => s.amounts.refunded !== '0');
+  if (owed.length > 0) {
     lines.push('  paid after the sale was refused or cancelled; nothing was sold, and it is owed back to the buyer:');
-    for (const s of earnings.latePayments) {
-      const late = s.history.find((event) => event.kind === 'late_payment');
-      lines.push(sale(s, `${units(late?.amount ?? s.amounts.authorised)}  ${plain(s.request.route)}  from ${plain(s.request.payer, 60)}  transaction ${late?.transaction ?? 'not named'}`));
+    for (const s of owed) lines.push(sale(s, late(s)));
+  }
+  if (paidBack.length > 0) {
+    lines.push('  paid after the sale was refused or cancelled, and paid back to the buyer, confirmed by the chain:');
+    for (const s of paidBack) {
+      const refund = s.history.find((event) => event.kind === 'refunded');
+      lines.push(sale(s, `${late(s)}  paid back ${units(s.amounts.refunded)} by ${refund?.transaction ?? 'a transaction not named'}`));
     }
   }
   return lines;

@@ -13,10 +13,15 @@
  *                the sales that are not counted, listed apart (earnings.ts).
  *   sell receipt <payment>
  *                a receipt for one confirmed sale (receipt.ts).
+ *   sell refund <sale>
+ *                send a buyer's money back, once, by a person at a terminal
+ *                (refund.ts, docs/refunds.md).
  *
- * `earnings` and `receipt` only read the sales ledger: they open nothing for
- * writing, take no lock and need none of the proxy's credentials, so they
- * run beside a running proxy and in a shell that has no credential set.
+ * `earnings`, `receipt` and `refund` only read the sales ledger: they open
+ * nothing for writing, take no lock and need none of the proxy's
+ * credentials, so they run beside a running proxy and in a shell that has
+ * no credential set. `refund` leaves a refund file beside the ledger, which
+ * the proxy checks against the chain before it records anything.
  *
  * The configuration lives in the person's own state folder, beside
  * `payments/`: `selling/<name>/seller.json`, `default` unless `--seller`
@@ -41,13 +46,15 @@ import { homedir } from 'node:os';
 import { dirname, join, posix, resolve, win32 } from 'node:path';
 import { stateDir } from '@withanchor/signer';
 import type { ChainReader } from '@withanchor/x402';
-import { earningsReport, plain } from './earnings.ts';
+import { earningsReport, plain, type StartedRefund } from './earnings.ts';
 import type { PolicyIo } from './policy.ts';
 import { printReceipt, saleReceipt } from './receipt.ts';
+import { refundArgs, refundNeedsPerson, RefundUsage, runRefund, type RefundArgs } from './refund.ts';
+import type { SendIo } from './send.ts';
 import { profileProblem } from './settings.ts';
 import { cliVersion } from './version.ts';
 
-export interface SellIo extends PolicyIo {
+export interface SellIo extends PolicyIo, SendIo {
   cwd: string;
   /**
    * Resolves when the running proxy should stop. Default: when the process
@@ -63,7 +70,7 @@ export interface SellIo extends PolicyIo {
   sellerReach?: {
     facilitatorUrl?: string;
     chain?: Pick<ChainReader, 'transferIn'>;
-    finalised?: Pick<ChainReader, 'transferIn' | 'authorizationUsed' | 'findAuthorizationUse' | 'latestBlockTime'>;
+    finalised?: Pick<ChainReader, 'transferIn' | 'transferTo' | 'authorizationUsed' | 'findAuthorizationUse' | 'latestBlockTime'>;
     confirmEveryMs?: number;
     port?: number;
   };
@@ -140,6 +147,9 @@ const USAGE = `usage:
   sell start    [--seller <name> | --config <file>]
   sell earnings [--seller <name> | --config <file>]
   sell receipt <payment> [--seller <name> | --config <file>]
+  sell refund <sale> [--env <settings file> | --profile <name>] [--wait <seconds>] [--seller <name> | --config <file>]
+  sell refund <sale> --sent <transaction>   [--seller <name> | --config <file>]
+  sell refund <sale> --cancel               [--seller <name> | --config <file>]
 
 init asks a few plain questions and writes the seller's configuration: the
 API to put a price on, the address payments go to, the routes and their
@@ -169,7 +179,29 @@ transaction, whether it was delivered and whether it was refunded, with your
 refund terms. Only for a sale the chain confirmed. Exit 1: the ledger holds
 no such sale, or holds one that was never paid; exit 3: not confirmed yet.
 
-earnings and receipt only read the ledger, and can run while the proxy does.
+refund sends a buyer's money back, once: the whole amount the sale received,
+to the address that paid. A sale is named by its id or its transaction. It
+needs a person at a terminal, who is shown the sale and types "refund": a
+transfer cannot be taken back, and no option stands in for that person. The
+transfer is made by "send", from the wallet your signer holds, under a rule
+you signed that lists the buyer's address; without one, the command prints
+the "policy create" line to run. --env or --profile name the payment
+settings to send with, and --wait how long to keep asking the chain, as for
+"send". The proxy then checks the chain at its finalised
+block and records the refund; until then earnings and receipt show it as
+started. A sale the chain has not confirmed yet, one no money arrived for
+and one already refunded are refused, with the reason.
+  --sent    record a refund you already made with any wallet. It sends
+            nothing, and the proxy makes the same check on the chain
+  --cancel  give up a refund that was started, so the buyer's kept answer is
+            handed out again. Only when the ledger it was started with shows
+            nothing was sent
+Exit 3: the refund may have been sent and the chain has not confirmed it;
+run it again later, and do not send it any other way. How to refund:
+docs/seller.md.
+
+earnings, receipt and refund only read the sales ledger, and can run while the
+proxy does.
 To move what you earned to a safer wallet: docs/earnings.md.
 
 --seller   another seller's configuration, kept beside the default one
@@ -210,7 +242,7 @@ export async function runSell(args: string[], io: SellIo): Promise<number> {
   const [command, ...rest] = args;
   try {
     // `sell init --help` and the like explain every sell command, and do nothing else.
-    if (command !== undefined && ['init', 'start', 'earnings', 'receipt'].includes(command) && rest.some((arg) => arg === '--help' || arg === '-h')) {
+    if (command !== undefined && ['init', 'start', 'earnings', 'receipt', 'refund'].includes(command) && rest.some((arg) => arg === '--help' || arg === '-h')) {
       io.out(USAGE);
       return 0;
     }
@@ -220,6 +252,22 @@ export async function runSell(args: string[], io: SellIo): Promise<number> {
     if (command === 'receipt') {
       const { path, argument } = parse(rest, io, 'the sale: its id, or its transaction');
       return await receipt(path, argument!, io);
+    }
+    if (command === 'refund') {
+      let options: RefundArgs;
+      try {
+        options = refundArgs(rest);
+      } catch (error) {
+        if (error instanceof RefundUsage) throw new Usage(error.message);
+        throw error;
+      }
+      const { path, argument } = parse(options.rest, io, 'the sale: its id, or its transaction');
+      // A person at a terminal, before anything is read.
+      if (refundNeedsPerson(io)) return 2;
+      const { config, ledger, sales } = await salesOf(path, io);
+      const named = options.rest.findIndex((arg) => arg === '--seller' || arg === '--config');
+      const naming = named < 0 ? '' : ` ${options.rest[named]} ${options.rest[named + 1]}`;
+      return await runRefund(argument!, options, { config, ledger, sales, npx: npxCommand(), naming, seller: await loadSeller() }, io);
     }
     if (command === '--help' || command === 'help' || command === undefined) {
       (command === undefined ? io.err : io.out)(USAGE);
@@ -400,15 +448,40 @@ async function salesOf(path: string, io: SellIo) {
   }
 }
 
-async function earnings(path: string, io: SellIo): Promise<number> {
-  const { config, ledger, sales } = await salesOf(path, io);
-  for (const line of earningsReport(sales, { payTo: config.payTo, network: { name: config.network.name, id: config.network.id, realFunds: config.realFunds }, token: config.network.token }, ledger)) io.out(line);
-  return 0;
+/**
+ * The refunds a person started with `sell refund` that the ledger does not
+ * record yet, by sale: what each refund file says. A file is a claim, and
+ * is shown as one.
+ */
+async function startedRefunds(ledger: string, sales: readonly { id: string; facts: readonly string[] }[]): Promise<Map<string, StartedRefund>> {
+  const { readRefundFile, refundFileSales, refundsFolderFor } = await loadSeller();
+  const folder = refundsFolderFor(ledger);
+  const started = new Map<string, StartedRefund>();
+  let ids: string[];
+  try {
+    ids = refundFileSales(folder);
+  } catch {
+    return started;
+  }
+  for (const id of ids) {
+    if (sales.find((sale) => sale.id === id)?.facts.includes('refunded')) continue;
+    const file = readRefundFile(folder, id);
+    if (file === undefined) continue;
+    started.set(id, 'problem' in file ? { unreadable: true } : { amount: file.amount, startedAt: file.startedAt, ...(file.transaction ? { transaction: file.transaction } : {}) });
+  }
+  return started;
 }
 
+async function earnings(path: string, io: SellIo): Promise<number> {
+  const { config, ledger, sales } = await salesOf(path, io);
+  const facts = { payTo: config.payTo, network: { name: config.network.name, id: config.network.id, realFunds: config.realFunds }, token: config.network.token };
+  for (const line of earningsReport(sales, facts, ledger, await startedRefunds(ledger, sales))) io.out(line);
+  return 0;
+}
 async function receipt(path: string, asked: string, io: SellIo): Promise<number> {
   const { config, ledger, sales } = await salesOf(path, io);
-  return printReceipt(saleReceipt(sales, asked, { payTo: config.payTo, network: config.network, token: config.network.token, refunds: config.refunds, ...(config.listing ? { listing: config.listing } : {}) }, ledger), io, 'sell receipt');
+  const seller = { payTo: config.payTo, network: config.network, token: config.network.token, refunds: config.refunds, ...(config.listing ? { listing: config.listing } : {}) };
+  return printReceipt(saleReceipt(sales, asked, seller, ledger, await startedRefunds(ledger, sales)), io, 'sell receipt');
 }
 
 /** Until the process is asked to stop. */

@@ -17,6 +17,7 @@
  *   withanchor mcp [install <tool>]           the payment server, for an agent tool; or add it to one
  *   withanchor sell init|start                put a price on an API, and run the proxy in front of it
  *   withanchor sell earnings|receipt          what the confirmed sales earned; a receipt for one sale
+ *   withanchor sell refund <sale>             send a buyer's money back, once, by a person at a terminal
  *
  * `runCli` is given everything it touches, so that a test can stand in for
  * the person and for the terminal. `main.ts` gives it the real ones.
@@ -74,6 +75,7 @@ export const CLI_USAGE = `usage: withanchor <command> ...
   sell earnings        what the sales the chain confirmed earned, by day and by route
   sell receipt <payment>
                        a receipt for one sale the chain confirmed
+  sell refund <sale>   send a buyer's money back, once. A person types "refund" at a terminal
   --help               this list
   --version            the version of this command`;
 

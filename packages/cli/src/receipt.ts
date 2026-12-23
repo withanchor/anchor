@@ -30,7 +30,7 @@ import { isAbsolute, resolve } from 'node:path';
 import { decimalFromUnits, Ledger, NEEDS_RECOVERY, type Payment, type Sale } from '@withanchor/core';
 import { ConfigError, loadConfig } from '@withanchor/mcp';
 import { isTransferResource } from '@withanchor/x402';
-import { madeAt, plain, wasDelivered } from './earnings.ts';
+import { madeAt, plain, startedRefundText, wasDelivered, type StartedRefund } from './earnings.ts';
 import type { Io } from './policy.ts';
 import { findSettings, SettingsNotFound, SettingsRefused } from './settings.ts';
 
@@ -58,8 +58,12 @@ export function findSale(sales: readonly Sale[], asked: string): Sale | undefine
   return named.find((sale) => sale.state === 'confirmed') ?? named[0];
 }
 
-/** The seller's receipt for the sale `asked` names, or why there is none. */
-export function saleReceipt(sales: readonly Sale[], asked: string, seller: SellerFacts, ledgerPath: string): ReceiptResult {
+/**
+ * The seller's receipt for the sale `asked` names, or why there is none.
+ * `started`: the refunds a person started that the ledger does not record
+ * yet, by sale, as their refund files say.
+ */
+export function saleReceipt(sales: readonly Sale[], asked: string, seller: SellerFacts, ledgerPath: string, started: ReadonlyMap<string, StartedRefund> = new Map()): ReceiptResult {
   const sale = findSale(sales, asked);
   if (!sale) return { refused: `no receipt: the sales ledger ${ledgerPath} holds no sale ${plain(asked, 80)}. A receipt is made only from a sale the ledger holds`, code: 1 };
   const units = (amount: string) => `${decimalFromUnits(amount, seller.token.decimals)} ${seller.token.label}`;
@@ -67,8 +71,13 @@ export function saleReceipt(sales: readonly Sale[], asked: string, seller: Selle
   if (sale.state !== 'confirmed') {
     const late = sale.history.find((event) => event.kind === 'late_payment');
     if (late) {
+      const back = sale.history.find((event) => event.kind === 'refunded');
+      const begun = started.get(sale.id);
+      const now = back
+        ? `That money was paid back to the buyer, ${sale.request.payer}: ${units(sale.amounts.refunded)} by ${back.transaction ?? 'a transaction not named'}, confirmed by the chain`
+        : `That money is owed back to the buyer, ${sale.request.payer}${begun ? `; ${startedRefundText(begun, units)}` : ''}`;
       return {
-        refused: `no receipt: sale ${sale.id} was ${sale.state}, so nothing was sold, and its authorisation was used to pay you anyway (${units(late.amount ?? sale.amounts.authorised)}, transaction ${late.transaction ?? 'not named'}). That money is owed back to the buyer, ${sale.request.payer}`,
+        refused: `no receipt: sale ${sale.id} was ${sale.state}, so nothing was sold, and its authorisation was used to pay you anyway (${units(late.amount ?? sale.amounts.authorised)}, transaction ${late.transaction ?? 'not named'}). ${now}`,
         code: 1,
       };
     }
@@ -110,6 +119,9 @@ export function saleReceipt(sales: readonly Sale[], asked: string, seller: Selle
   }
 
   const pending = sent.map((event) => `a refund of ${units(event.amount ?? '0')} sent by ${event.transaction ?? 'a transaction not named'} is not confirmed by the chain yet`);
+  // A refund a person started, of which the ledger has no line yet: from its refund file, and said as a claim.
+  const begun = started.get(sale.id);
+  if (begun && refunded === 0n && pending.length === 0) pending.push(startedRefundText(begun, units));
   if (refunded > 0n) {
     lines.push(row('refunded', `${units(sale.amounts.refunded)}${refunded === BigInt(settled) ? ', in full' : ` of ${units(settled)}`}, by ${refunds.map((event) => event.transaction).join(', ')}${pending.length ? `; ${pending.join('; ')}` : ''}`));
   } else {
