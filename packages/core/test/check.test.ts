@@ -51,6 +51,16 @@ function written(path = fresh()): string {
   return path;
 }
 
+const REFUND = { transaction: `0x${'cd'.repeat(32)}`, amount: '1000000', sender: '0xServiceWallet' };
+
+/** The same ledger, after the payment `late` was paid back: one line more, the last. */
+function refunded(path = written()): string {
+  const ledger = new Ledger(path, NET);
+  ledger.recordRefund('late', REFUND);
+  ledger.close();
+  return path;
+}
+
 const linesOf = (path: string) => readFileSync(path, 'utf8').split('\n').filter(Boolean);
 const rewrite = (path: string, lines: string[]) => writeFileSync(path, lines.map((line) => line + '\n').join(''));
 const event = (fields: Record<string, unknown>) => JSON.stringify({ seq: 900, at: '2026-12-06T00:00:00.000Z', ...fields });
@@ -276,8 +286,18 @@ test('check: the ledger is never opened for writing', () => {
   assert.equal(existsSync(path + TORN_SUFFIX), false);
 });
 
+test('check: a ledger that holds a refund is clean, and the payment is as it was', () => {
+  const path = refunded();
+  assert.equal(linesOf(path).length, 21);
+  const check = checkLedger(path, { network: NET.id });
+  assert.deepEqual(check.findings, []);
+  assert.equal(check.lines, 21);
+  const before = checkLedger(written(), { network: NET.id });
+  assert.deepEqual({ ...check, lines: 20, path: before.path }, before, 'a refund changes nothing the check counts but the lines');
+});
+
 test('check: it never calls sound a file the ledger itself refuses to open', () => {
-  const base = linesOf(written());
+  const base = linesOf(refunded());
   const states = Object.keys(TRANSITIONS) as State[];
   const mutants: string[][] = [];
   for (const [index, line] of base.entries()) {
@@ -293,7 +313,14 @@ test('check: it never calls sound a file the ledger itself refuses to open', () 
     changed({ paymentId: 'someone-else' });
     changed({ kind: 'reference' });
     changed({ kind: 'delivery' });
+    changed({ kind: 'refund' });
     changed({ kind: undefined });
+    changed({ refund: REFUND });
+    if (parsed.kind === 'refund') {
+      for (const refund of [undefined, null, 'yes', {}, { ...REFUND, amount: '0' }, { ...REFUND, amount: '1000001' }, { ...REFUND, amount: 5 }, { ...REFUND, transaction: '' }, { ...REFUND, sender: '' }, { ...REFUND, sender: undefined }]) {
+        changed({ refund });
+      }
+    }
   }
 
   const path = fresh();

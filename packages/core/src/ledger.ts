@@ -139,8 +139,13 @@ export interface QuotedPaymentRequest {
  *              by the provider or chain (for x402: the transaction hash)
  *   delivery   what was paid for arrived. Reported by this SDK, which saw it
  *              arrive. It says nothing about whether the money moved.
+ *   refund     the money came back: a transfer to the payer that the chain
+ *              showed. Verified, never the seller's word. Once per payment,
+ *              and only for one that completed. The payment stays completed,
+ *              and what it spent stays spent: a refund gives nothing back to
+ *              a rule's budget or to the hard caps (docs/refunds.md).
  */
-export type FactKind = 'reference' | 'delivery';
+export type FactKind = 'reference' | 'delivery' | 'refund';
 
 /**
  * What arrived, as the SDK that received it measured it: how many bytes, the
@@ -158,6 +163,26 @@ function isDeliveryRecord(value: unknown): value is DeliveryRecord {
   if (typeof value !== 'object' || value === null) return false;
   const { bytes, sha256, complete } = value as Record<string, unknown>;
   return Number.isSafeInteger(bytes) && (bytes as number) >= 0 && typeof sha256 === 'string' && /^[0-9a-f]{64}$/.test(sha256) && typeof complete === 'boolean';
+}
+
+/**
+ * A refund as it was found: the transaction that carried it, how much, in the
+ * asset's smallest unit, and who sent it. The sender is kept because the
+ * transfer proves only that the money arrived, not that it was meant as this
+ * refund: a reader can then see whether it came from the address that was
+ * paid or from another.
+ */
+export interface RefundRecord {
+  transaction: string;
+  amount: string;
+  sender: string;
+}
+
+function isRefundRecord(value: unknown): value is RefundRecord {
+  if (typeof value !== 'object' || value === null) return false;
+  const { transaction, amount, sender } = value as Record<string, unknown>;
+  const text = (item: unknown) => typeof item === 'string' && item.length > 0 && item.length <= 200;
+  return text(transaction) && text(sender) && typeof amount === 'string' && /^[1-9][0-9]{0,77}$/.test(amount);
 }
 
 /**
@@ -190,6 +215,8 @@ export interface LedgerEvent {
   note?: string;
   /** Present on a delivery fact when the adapter measured what arrived. Absent on lines written before it existed. */
   delivery?: DeliveryRecord;
+  /** Present on a refund fact, and on no other line. */
+  refund?: RefundRecord;
 }
 
 /**
@@ -227,6 +254,8 @@ export interface Payment {
   delivered: boolean;
   /** What arrived, if the adapter measured it: size, hash and whether it was all of it. */
   delivery?: DeliveryRecord;
+  /** The refund the chain showed for this payment, if one was recorded. The payment is still `completed`. */
+  refund?: RefundRecord;
   /** How many times this payment entered `submitting`. Must never exceed 1 (I3). */
   submissions: number;
   history: LedgerEvent[];
@@ -420,11 +449,23 @@ export class Ledger {
   }
 
   /** A fact must name the payment's current state on both sides, or it is refused. */
-  private static assertFact(payment: Payment | undefined, event: Pick<LedgerEvent, 'paymentId' | 'from' | 'to' | 'kind' | 'source' | 'providerRef' | 'delivery'>): void {
+  private static assertFact(payment: Payment | undefined, event: Pick<LedgerEvent, 'paymentId' | 'from' | 'to' | 'kind' | 'source' | 'providerRef' | 'delivery' | 'refund'>): void {
     if (!payment) throw new Error(`ledger: ${event.kind} event for unknown payment ${event.paymentId}`);
     if (event.from !== payment.state || event.to !== payment.state) {
       throw new Error(`ledger: a ${event.kind} event cannot move payment ${payment.id} (${event.from} -> ${event.to}, state is ${payment.state})`);
     }
+    if (event.kind === 'refund') {
+      if (event.source !== 'verified') throw new Error('ledger: a refund must be verified on the chain; nobody\'s word records one');
+      if (event.delivery !== undefined) throw new Error('ledger: a delivery record belongs on a delivery event');
+      if (!isRefundRecord(event.refund)) throw new Error('ledger: a refund record is a transaction, an amount that is a whole number above zero, and a sender');
+      if (payment.state !== 'completed') throw new Error(`ledger: payment ${payment.id} is ${payment.state}, and only a completed payment can have been refunded`);
+      if (payment.refund !== undefined) throw new Error(`ledger: payment ${payment.id} already has a refund on record (${payment.refund.transaction}); a payment is refunded once`);
+      if (!/^\d+$/.test(payment.request.amount) || BigInt(event.refund.amount) > BigInt(payment.request.amount)) {
+        throw new Error(`ledger: a refund of ${event.refund.amount} is more than the ${payment.request.amount} payment ${payment.id} paid`);
+      }
+      return;
+    }
+    if (event.refund !== undefined) throw new Error('ledger: a refund record belongs on a refund event');
     if (event.kind === 'reference') {
       if (event.source !== 'verified') throw new Error('ledger: a reference must be verified by the provider or chain');
       if (!event.providerRef) throw new Error('ledger: a reference event needs a providerRef');
@@ -476,6 +517,8 @@ export class Ledger {
       if (event.kind === 'reference') {
         payment.verifiedRef = event.providerRef;
         payment.providerRef = event.providerRef;
+      } else if (event.kind === 'refund') {
+        payment.refund = event.refund;
       } else {
         payment.delivered = true;
         if (event.delivery) payment.delivery = event.delivery;
@@ -595,6 +638,24 @@ export class Ledger {
       const record = delivery === undefined ? undefined : { bytes: delivery.bytes, sha256: delivery.sha256, complete: delivery.complete };
       this.append({ paymentId, from: payment.state, to: payment.state, source: 'reported', kind: 'delivery', ...(record ? { delivery: record } : {}) });
     }
+    return payment;
+  }
+
+  /**
+   * Record that a payment's money came back, as a read of the chain showed
+   * it. The caller has made that read; nothing here can. The payment does
+   * not move, and nothing it counted against is given back.
+   *
+   * Once per payment: a second refund, the same or another, is refused, and
+   * so is one for a payment that is not `completed`, or of more than it paid.
+   * Only the transaction, the amount and the sender are written, whatever
+   * else the object holds.
+   */
+  recordRefund(paymentId: string, refund: RefundRecord): Payment {
+    const payment = this.payments.get(paymentId);
+    if (!payment) throw new Error(`ledger: no payment ${paymentId}`);
+    const record = isRefundRecord(refund) ? { transaction: refund.transaction, amount: refund.amount, sender: refund.sender } : refund;
+    this.append({ paymentId, from: payment.state, to: payment.state, source: 'verified', kind: 'refund', refund: record });
     return payment;
   }
 

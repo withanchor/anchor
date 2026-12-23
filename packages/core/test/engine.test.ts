@@ -22,6 +22,7 @@ import {
   type PaymentRequest,
   type Policy,
   type QuotedPaymentRequest,
+  type RefundRecord,
   type State,
 } from '../src/index.ts';
 
@@ -1211,4 +1212,202 @@ test('pay up to a maximum: a provider that cannot quote is a programming error, 
   (provider as { quote?: unknown }).quote = undefined;
   await assert.rejects(engine.payUpTo(quoted(), signed()), /cannot quote/);
   assert.deepEqual(ledger.all(), []);
+});
+
+// ---------- a refund, recorded (docs/refunds.md, section 5) ----------
+
+const REFUND: RefundRecord = { transaction: `0x${'cd'.repeat(32)}`, amount: '1000000', sender: '0xServiceWallet' };
+/** For reading a test ledger that names no network: any network without real funds reads it. */
+const PRACTICE = { id: 'test:practice', realFunds: false };
+const lineCount = (path: string) => readFileSync(path, 'utf8').split('\n').filter(Boolean).length;
+
+test('a refund is recorded as a verified fact on a completed payment, once, and moves nothing', async () => {
+  const { engine, ledger, provider, path } = setup();
+  const { payment } = await engine.pay(request(), signed());
+  assert.equal(payment.state, 'completed');
+  assert.equal(payment.refund, undefined);
+  const before = lineCount(path);
+
+  // Only the three values are written, whatever else the object holds.
+  const after = ledger.recordRefund(payment.id, { ...REFUND, note: 'what was bought' } as RefundRecord);
+  assert.deepEqual(after.refund, REFUND);
+  assert.deepEqual([after.state, after.submissions, after.delivered], ['completed', 1, true]);
+  const last = after.history.at(-1)!;
+  assert.deepEqual([last.kind, last.source, last.from, last.to], ['refund', 'verified', 'completed', 'completed']);
+  assert.equal(lineCount(path), before + 1);
+  const written = JSON.parse(readFileSync(path, 'utf8').trimEnd().split('\n').at(-1)!) as Record<string, unknown>;
+  assert.deepEqual(written.refund, REFUND);
+  assert.equal(JSON.stringify(written).includes('what was bought'), false);
+  assert.equal(provider.submitCalls, 1, 'recording a refund sends nothing');
+
+  // Once per payment: the same one again, or another, is refused and nothing is written.
+  for (const again of [REFUND, { ...REFUND, transaction: `0x${'ef'.repeat(32)}` }, { ...REFUND, amount: '1' }]) {
+    assert.throws(() => ledger.recordRefund(payment.id, again), /already has a refund/);
+  }
+  assert.equal(lineCount(path), before + 1);
+  assert.deepEqual(ledger.get(payment.id)!.refund, REFUND);
+  assert.deepEqual(checkLedger(path).findings, []);
+
+  // And it is there, the same, each time the file is read.
+  ledger.close();
+  const text = readFileSync(path, 'utf8');
+  const first = Ledger.read(path, PRACTICE);
+  assert.deepEqual(first.find((p) => p.id === payment.id)!.refund, REFUND);
+  for (let round = 0; round < 3; round += 1) {
+    assert.deepEqual(Ledger.read(path, PRACTICE), first);
+    const writer = new Ledger(path);
+    assert.deepEqual(writer.all(), first);
+    assert.throws(() => writer.recordRefund(payment.id, REFUND), /already has a refund/);
+    writer.close();
+  }
+  assert.equal(readFileSync(path, 'utf8'), text, 'reading it and opening it wrote nothing');
+});
+
+test('a refund is refused for a payment that did not complete, for one that is not there, and when its record is not one', async () => {
+  const { engine, ledger, provider, path } = setup();
+  const refused = (what: string, act: () => unknown, pattern: RegExp) => {
+    const before = readFileSync(path, 'utf8');
+    assert.throws(act, pattern, what);
+    assert.equal(readFileSync(path, 'utf8'), before, `${what}: nothing written`);
+  };
+  refused('no such payment', () => ledger.recordRefund('nobody', REFUND), /no payment/);
+
+  const rejected = await engine.pay(request({ destination: '0xElsewhere' }), signed());
+  assert.equal(rejected.payment.state, 'rejected');
+  refused('a payment that was never sent', () => ledger.recordRefund(rejected.payment.id, REFUND), /completed/);
+
+  provider.fault = 'timeout_after_execute';
+  const unknown = await engine.pay(request(), signed());
+  provider.fault = 'none';
+  assert.equal(unknown.payment.state, 'unknown');
+  refused('a payment not known to have moved money', () => ledger.recordRefund(unknown.payment.id, REFUND), /completed/);
+  assert.equal(unknown.payment.refund, undefined);
+
+  const { payment } = await engine.pay(request(), signed());
+  assert.equal(payment.state, 'completed');
+  const bad: [string, unknown][] = [
+    ['no amount', { transaction: REFUND.transaction, sender: REFUND.sender }],
+    ['an amount of nothing', { ...REFUND, amount: '0' }],
+    ['an amount that is not whole', { ...REFUND, amount: '1.5' }],
+    ['an amount that is a number', { ...REFUND, amount: 1000000 }],
+    ['an amount below zero', { ...REFUND, amount: '-1' }],
+    ['an empty transaction', { ...REFUND, transaction: '' }],
+    ['no transaction', { amount: REFUND.amount, sender: REFUND.sender }],
+    ['a transaction far too long', { ...REFUND, transaction: 'x'.repeat(201) }],
+    ['an empty sender', { ...REFUND, sender: '' }],
+    ['no sender', { transaction: REFUND.transaction, amount: REFUND.amount }],
+    ['a sender that is not text', { ...REFUND, sender: 7 }],
+    ['nothing', undefined],
+    ['text', 'refunded'],
+  ];
+  for (const [what, record] of bad) refused(what, () => ledger.recordRefund(payment.id, record as RefundRecord), /refund record/);
+  refused('more than was paid', () => ledger.recordRefund(payment.id, { ...REFUND, amount: '1000001' }), /more than/);
+  assert.equal(payment.refund, undefined);
+  assert.deepEqual(ledger.recordRefund(payment.id, { ...REFUND, amount: '999999' }).refund, { ...REFUND, amount: '999999' }, 'less than was paid is a refund all the same');
+
+  // The same for a line someone else wrote: the ledger will not open, and the check reports it.
+  ledger.close();
+  const forged = join(mkdtempSync(join(tmpdir(), 'engine-')), 'forged.ledger.jsonl');
+  const line = { seq: 999, at: '2026-12-03T00:00:00Z', paymentId: unknown.payment.id, from: 'unknown', to: 'unknown', source: 'verified', kind: 'refund', refund: REFUND };
+  writeFileSync(forged, readFileSync(path, 'utf8') + JSON.stringify(line) + '\n');
+  assert.throws(() => new Ledger(forged), /only a completed payment/);
+  assert.ok(checkLedger(forged).findings.some((finding) => finding.kind === 'illegal-event' && /only a completed payment/.test(finding.message)));
+});
+
+test('ledger: a refund line the ledger would not have written is refused, and the check says so too', async () => {
+  const { engine, ledger, path } = setup();
+  const { payment } = await engine.pay(request(), signed());
+  assert.equal(payment.state, 'completed');
+  ledger.close();
+
+  const line = (over: object) => JSON.stringify({ seq: 99, at: '2026-12-03T00:00:00Z', paymentId: payment.id, from: 'completed', to: 'completed', source: 'verified', kind: 'refund', refund: REFUND, ...over });
+  const forged = (...lines: string[]) => {
+    const copy = join(mkdtempSync(join(tmpdir(), 'engine-')), 'forged.ledger.jsonl');
+    writeFileSync(copy, readFileSync(path, 'utf8') + lines.map((each) => each + '\n').join(''));
+    return copy;
+  };
+  const refusedBoth = (file: string, pattern: RegExp, what: string) => {
+    assert.throws(() => new Ledger(file), pattern, what);
+    assert.throws(() => Ledger.read(file, PRACTICE), pattern, what);
+    assert.ok(checkLedger(file).findings.some((finding) => finding.kind === 'illegal-event' && pattern.test(finding.message)), `the check says the same: ${what}`);
+  };
+  const honest = new Ledger(forged(line({})));
+  assert.deepEqual(honest.get(payment.id)!.refund, REFUND);
+  assert.equal(honest.get(payment.id)!.state, 'completed');
+  honest.close();
+  assert.deepEqual(checkLedger(forged(line({}))).findings, []);
+
+  refusedBoth(forged(line({ source: 'reported' })), /must be verified/, 'a refund on the seller\'s word');
+  refusedBoth(forged(line({ to: 'failed' })), /cannot move/, 'a refund that undoes the payment (I2)');
+  refusedBoth(forged(line({ from: 'submitted', to: 'submitted' })), /cannot move/, 'a refund from another state');
+  refusedBoth(forged(line({ refund: undefined })), /refund record/, 'a refund that says nothing');
+  refusedBoth(forged(line({ refund: { ...REFUND, amount: '0' } })), /refund record/, 'a refund of nothing');
+  refusedBoth(forged(line({ refund: { ...REFUND, amount: '1000001' } })), /more than/, 'a refund of more than was paid');
+  refusedBoth(forged(line({ refund: { ...REFUND, sender: '' } })), /refund record/, 'a refund from nobody');
+  refusedBoth(forged(line({ paymentId: 'nobody' })), /unknown payment|has not created/, 'a refund of no payment');
+  refusedBoth(forged(line({}), line({ seq: 100 })), /already has a refund/, 'the same refund twice');
+  refusedBoth(forged(line({}), line({ seq: 100, refund: { ...REFUND, transaction: `0x${'ef'.repeat(32)}` } })), /already has a refund/, 'a second refund');
+  // A refund record belongs on a refund line and on no other fact.
+  refusedBoth(forged(line({ kind: 'reference', providerRef: 'x' })), /refund record belongs/, 'a reference that carries a refund');
+  refusedBoth(forged(line({ kind: 'delivery', source: 'reported' })), /refund record belongs/, 'a delivery that carries a refund');
+});
+
+test('a ledger written before a refund could be recorded opens and reads as it did, and is written on from there', () => {
+  // As 0.2.0-beta.0 wrote it: one payment, completed, delivered, with its reference.
+  const at = '2026-12-18T10:00:00.000Z';
+  const id = 'pay_before_refunds';
+  const lines = [
+    { seq: 1, at, ledger: { network: 'test:one' } },
+    { seq: 2, at, paymentId: id, from: null, to: 'created', source: 'reported', request: request({ idempotencyKey: 'k-old' }) },
+    { seq: 3, at, paymentId: id, from: 'created', to: 'authorized', source: 'reported', policyId: 'pol_research_agent', policyVersion: 1 },
+    { seq: 4, at, paymentId: id, from: 'authorized', to: 'submitting', source: 'reported', provider: 'mock' },
+    { seq: 5, at, paymentId: id, from: 'submitting', to: 'submitted', source: 'reported', providerRef: 'ref-1' },
+    { seq: 6, at, paymentId: id, from: 'submitted', to: 'completed', source: 'verified', providerRef: 'ref-1' },
+    { seq: 7, at, paymentId: id, from: 'completed', to: 'completed', source: 'reported', kind: 'delivery', delivery: { bytes: 12, sha256: 'ab'.repeat(32), complete: true } },
+    { seq: 8, at, paymentId: id, from: 'completed', to: 'completed', source: 'verified', kind: 'reference', providerRef: 'tx-1' },
+  ];
+  const path = join(mkdtempSync(join(tmpdir(), 'engine-')), 'old.ledger.jsonl');
+  writeFileSync(path, lines.map((each) => JSON.stringify(each) + '\n').join(''));
+  const before = readFileSync(path, 'utf8');
+  const net = { id: 'test:one', realFunds: false };
+
+  const old = Ledger.read(path, net).find((p) => p.id === id)!;
+  assert.deepEqual([old.state, old.delivered, old.verifiedRef, old.refund], ['completed', true, 'tx-1', undefined]);
+  assert.equal('refund' in old, false, 'a payment with no refund has no such field');
+  assert.deepEqual(checkLedger(path, { network: net.id }).findings, []);
+  assert.equal(readFileSync(path, 'utf8'), before);
+
+  const ledger = new Ledger(path, net);
+  ledger.recordRefund(id, REFUND);
+  ledger.close();
+  assert.ok(readFileSync(path, 'utf8').startsWith(before), 'nothing that was there was changed');
+  assert.deepEqual(Ledger.read(path, net).find((p) => p.id === id)!.refund, REFUND);
+  assert.deepEqual(checkLedger(path, { network: net.id }).findings, []);
+});
+
+test('a recorded refund gives nothing back to the rule\'s budget', async () => {
+  const { engine, ledger, path } = setup();
+  const paid: string[] = [];
+  for (const amount of ['2000000', '2000000', '1000000']) {
+    const { payment } = await engine.pay(request({ amount }), signed());
+    assert.equal(payment.state, 'completed');
+    paid.push(payment.id);
+  }
+  const over = await engine.pay(request({ amount: '1' }), signed());
+  assert.match(over.reason!, /budget/, 'the 5.00 is spent');
+
+  // Every payment is paid back in full, and the chain is taken to have shown it.
+  for (const id of paid) ledger.recordRefund(id, { ...REFUND, transaction: `0x${id.replace(/[^0-9a-f]/g, '').padEnd(64, '0').slice(0, 64)}`, amount: ledger.get(id)!.request.amount });
+  const still = await engine.pay(request({ amount: '1' }), signed());
+  assert.equal(still.payment.state, 'rejected', 'money that came back is not room to spend again: the owner signed 5.00, not 5.00 at a time');
+  assert.match(still.reason!, /budget/);
+
+  // The same from the file, in a process that never saw the payments made.
+  ledger.close();
+  const reopened = new Ledger(path);
+  const fresh = new Engine({ ledger: reopened, provider: new MockProvider(), developerPublicKey: developer.publicKey, submitTimeoutMs: 30, now: () => new Date('2026-12-03T00:00:00Z') });
+  const again = await fresh.pay(request({ amount: '1' }), signed());
+  assert.equal(again.payment.state, 'rejected');
+  assert.match(again.reason!, /budget/);
+  reopened.close();
 });

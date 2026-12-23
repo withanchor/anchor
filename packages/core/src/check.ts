@@ -105,6 +105,10 @@ interface Followed {
   lost: boolean;
   /** The intent it is an attempt at, if its request names one. */
   intentId?: string;
+  /** What it was to pay, as its request says. */
+  amount?: unknown;
+  /** Set once a refund was recorded for it: a payment is refunded once. */
+  refunded?: true;
 }
 
 const isState = (value: unknown): value is State => typeof value === 'string' && Object.hasOwn(TRANSITIONS, value);
@@ -115,6 +119,13 @@ function isDeliveryRecord(value: unknown): boolean {
   return Number.isSafeInteger(bytes) && (bytes as number) >= 0 && typeof sha256 === 'string' && /^[0-9a-f]{64}$/.test(sha256) && typeof complete === 'boolean';
 }
 
+function isRefundRecord(value: unknown): value is { transaction: string; amount: string; sender: string } {
+  if (typeof value !== 'object' || value === null) return false;
+  const { transaction, amount, sender } = value as Record<string, unknown>;
+  const text = (item: unknown) => typeof item === 'string' && item.length > 0 && item.length <= 200;
+  return text(transaction) && text(sender) && typeof amount === 'string' && /^[1-9][0-9]{0,77}$/.test(amount);
+}
+
 /** Why a fact is not one the ledger would have written, or undefined if it is. The ledger's `assertFact`, said again. */
 function whyNotAFact(payment: Followed | undefined, id: string, event: Record<string, unknown>): string | undefined {
   const kind = String(event.kind);
@@ -122,6 +133,19 @@ function whyNotAFact(payment: Followed | undefined, id: string, event: Record<st
   if (event.from !== payment.state || event.to !== payment.state) {
     return `a ${kind} event cannot move payment ${id} (${String(event.from)} -> ${String(event.to)}, state is ${payment.state})`;
   }
+  if (event.kind === 'refund') {
+    if (event.source !== 'verified') return 'a refund must be verified on the chain; nobody\'s word records one';
+    if (event.delivery !== undefined) return 'a delivery record belongs on a delivery event';
+    if (!isRefundRecord(event.refund)) return 'a refund record is a transaction, an amount that is a whole number above zero, and a sender';
+    if (payment.state !== 'completed') return `it is ${payment.state}, and only a completed payment can have been refunded`;
+    if (payment.refunded) return 'it already has a refund on record; a payment is refunded once';
+    if (typeof payment.amount !== 'string' || !/^\d+$/.test(payment.amount) || BigInt(event.refund.amount) > BigInt(payment.amount)) {
+      return `a refund of ${event.refund.amount} is more than the ${String(payment.amount)} it paid`;
+    }
+    payment.refunded = true;
+    return undefined;
+  }
+  if (event.refund !== undefined) return 'a refund record belongs on a refund event';
   if (event.kind === 'reference') {
     if (event.source !== 'verified') return 'a reference must be verified by the provider or chain';
     if (typeof event.providerRef !== 'string' || event.providerRef === '') return 'a reference event needs a providerRef';
@@ -249,7 +273,7 @@ export function checkLedger(path: string, options: LedgerCheckOptions = {}): Led
       }
       keys.set(key, id);
       const intentId = (event.request as { intentId?: unknown }).intentId;
-      payments.set(id, { state: 'created', submissions: 0, line: number, at, lost: false, ...(typeof intentId === 'string' ? { intentId } : {}) });
+      payments.set(id, { state: 'created', submissions: 0, line: number, at, lost: false, amount: (event.request as { amount?: unknown }).amount, ...(typeof intentId === 'string' ? { intentId } : {}) });
       continue;
     }
     if (event.from === null) {

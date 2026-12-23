@@ -268,3 +268,24 @@ test('the core reads nothing from the environment at all', () => {
     assert.ok(!/process\s*\.\s*env|process\s*\[|argv/.test(readFileSync(join(dir, name), 'utf8')), `${name} reads the environment or the command line`);
   }
 });
+
+test('on mainnet, a refund that was recorded gives nothing back to the hard caps', async () => {
+  const { engine, provider, ledger } = setup(MAINNET);
+  const paid: string[] = [];
+  for (let i = 0; i < 20; i++) {
+    const { payment } = await engine.pay(request('100000'), generous());
+    assert.equal(payment.state, 'completed', `payment ${i + 1}`);
+    paid.push(payment.id);
+  }
+  // All 2.00 came back, and the ledger says so.
+  for (const [i, id] of paid.entries()) {
+    ledger.recordRefund(id, { transaction: `0x${i.toString(16).padStart(64, '0')}`, amount: '100000', sender: SERVICE });
+  }
+  assert.equal(ledger.all().filter((payment) => payment.refund !== undefined).length, 20);
+  for (const amount of ['100000', '1']) {
+    const over = await engine.pay(request(amount), generous());
+    assert.equal(over.payment.state, 'rejected', 'a seller cannot make room under the caps by sending money back');
+    assert.match(over.reason!, /would pass the hard cap of 2 USDC in total on test:real/);
+  }
+  assert.equal(provider.submitCalls, 20);
+});
