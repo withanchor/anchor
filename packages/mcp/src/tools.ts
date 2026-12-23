@@ -55,7 +55,10 @@ export function toolDefinitions(service: ToolService): ToolDefinition[] {
         `and "ask_again_note", which says the same in words. The whole response is saved to a file on the machine ` +
         `this server runs on. A small one is also returned in "content". A large one is not: the answer then has "truncated": true, ` +
         `its size, type, sha256 and the file's path, with a "preview" that is only the first bytes and is not the response. ` +
-        `Paying again does not fetch it again; it pays again.`,
+        `If a payment went through and its response did not arrive, this server asks the seller for it again by itself, free, where the seller keeps paid answers: ` +
+        `calling again with the same intent_id returns it once it has come. Calling again without an intent_id, within 24 hours, for the same URL, recipient and price, ` +
+        `asks for that lost response first: if it comes, it is returned with "earlier_payment": true, that payment's "reference" and "paid_at", and nothing is paid; ` +
+        `it is what the seller kept then, so it may be up to 24 hours old. Otherwise, paying again does not fetch a response again; it pays again.`,
       inputSchema: {
         type: 'object',
         properties: {
@@ -79,7 +82,8 @@ export function toolDefinitions(service: ToolService): ToolDefinition[] {
         'Read back, in pieces, the response a payment of this server already paid for, by the "reference" its pay answer gave. ' +
         'For a response too large to return whole ("truncated": true), when you cannot open the file yourself. ' +
         'Each answer holds one piece in "content" (text as utf8, anything else as base64), "next_offset" for the next piece, ' +
-        '"done" at the end, and the size and sha256 of the whole response. It pays nothing, signs nothing and asks no seller anything.',
+        '"done" at the end, and the size and sha256 of the whole response. It pays nothing and signs nothing. ' +
+        'For a payment whose response did not arrive, it has the seller asked for it again, free, and says to call again.',
       inputSchema: {
         type: 'object',
         properties: {

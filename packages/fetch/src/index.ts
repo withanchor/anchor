@@ -31,6 +31,15 @@
  * to three attempts. An `intentId` belongs to the URL it paid for: given
  * with another URL it throws, unpaid.
  *
+ * A paid response that did not arrive is asked for again, free, where the
+ * seller keeps paid answers: by itself while this Anchor is open, and at
+ * once by a call for the same purchase. A call with no `intentId`, within
+ * 24 hours, for a URL whose earlier payment was paid and never delivered,
+ * asks for that response first. If it comes, it is returned and nothing is
+ * paid: `payment.earlierPayment` is true, and `payment.reference` and
+ * `payment.paidAt` are that payment's. It is what the seller kept then, so
+ * it may be up to 24 hours old.
+ *
  * The paid response is written to disk, whole, before it is handed over, in
  * `.anchor/responses/` beside the ledger. What is returned is read from
  * that file: its status is 200 and its content type is the one it was saved
@@ -110,6 +119,14 @@ export interface PaymentInfo {
   providerReference?: string;
   /** True when this purchase already had this payment and nothing was paid now. */
   replayed: boolean;
+  /**
+   * True when this response is the answer to an earlier payment for the same
+   * URL, recipient and price, whose answer had not arrived: the seller sent
+   * it again, free, and nothing was paid now. It may be up to 24 hours old.
+   */
+  earlierPayment?: boolean;
+  /** When that earlier payment was made. */
+  paidAt?: string;
   /** The purchase: the `intentId` given, or the one derived from the URL, the recipient and the price. */
   intentId?: string;
   /** Which attempt at the purchase this payment was, from 1. */
@@ -290,6 +307,7 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
     payTo: answer.pay_to!,
     ...(answer.provider_reference ? { providerReference: answer.provider_reference } : {}),
     replayed: answer.replayed === true,
+    ...(answer.earlier_payment ? { earlierPayment: true, ...(answer.paid_at ? { paidAt: answer.paid_at } : {}) } : {}),
     ...(answer.intent_id ? { intentId: answer.intent_id } : {}),
     ...(answer.attempt !== undefined ? { attempt: answer.attempt } : {}),
     askAgain: answer.ask_again,

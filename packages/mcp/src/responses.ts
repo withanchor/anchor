@@ -13,10 +13,12 @@
  *     a fixed list by content type. No header reaches the name: not
  *     Content-Disposition, not a parameter of Content-Type, not a path.
  *   - A ceiling stops the read. A seller cannot fill the disk.
- *   - A file is never written over.
+ *   - A file is never written over. An answer that was cut short and is
+ *     fetched again, whole, is written beside the partial one, as
+ *     `<reference>.complete.<extension>`, and is then the one that is read.
  */
 import { createHash } from 'node:crypto';
-import { closeSync, fstatSync, fsyncSync, mkdirSync, openSync, readdirSync, readSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, fsyncSync, mkdirSync, openSync, readdirSync, readSync, renameSync, unlinkSync, writeSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 /** The most of a paid response handed back inline, when nothing else is set. */
@@ -83,6 +85,9 @@ export function fileNameFor(reference: string, mediaType: string): string {
   return `${stem}.${extensionFor(mediaType)}`;
 }
 
+/** In the name of an answer that was fetched again, whole, for a payment that already has a file. A reference holds no dot, so no payment's own file has this name. */
+const COMPLETE = 'complete.';
+
 /**
  * Where the response kept for a payment is, if one was kept in `dir`: the
  * file named by the payment's reference, whatever its extension. Undefined
@@ -97,7 +102,9 @@ export function keptFileFor(dir: string, reference: string): string | undefined 
   } catch {
     return undefined;
   }
-  const name = names.find((entry) => entry.startsWith(stem) && /^[a-z0-9]+$/.test(entry.slice(stem.length)));
+  const named = (start: string) => names.find((entry) => entry.startsWith(start) && /^[a-z0-9]+$/.test(entry.slice(start.length)));
+  // The whole answer, fetched again, when there is one; otherwise the file the payment's own answer was written to.
+  const name = named(stem + COMPLETE) ?? named(stem);
   return name === undefined ? undefined : resolve(dir, name);
 }
 
@@ -116,6 +123,13 @@ export interface KeepOptions {
   inlineBytes: number;
   /** Stop reading once this many bytes have arrived. */
   ceilingBytes: number;
+  /**
+   * This is an answer fetched again, for a payment that may already have a
+   * file: one whose body was cut short. That file is not written over. The
+   * new answer is written beside it, and kept there only if it is all of it:
+   * a second partial file would be the one that is read, and no better.
+   */
+  again?: boolean;
 }
 
 /** What became of one paid response. */
@@ -153,7 +167,19 @@ function why(error: unknown): string {
  */
 export async function keepResponse(response: Response, options: KeepOptions): Promise<KeptResponse> {
   const contentType = mediaTypeOf(response.headers.get('content-type'));
-  const path = resolve(options.dir, fileNameFor(options.reference, contentType));
+  const name = fileNameFor(options.reference, contentType);
+  const beside = options.again === true && keptFileFor(options.dir, options.reference) !== undefined;
+  const at = name.lastIndexOf('.') + 1;
+  // Beside: written under a name nothing reads, and given its own name only once all of it is there.
+  const whole = resolve(options.dir, name.slice(0, at) + COMPLETE + name.slice(at));
+  const path = beside ? `${whole}.part` : resolve(options.dir, name);
+  if (beside) {
+    try {
+      unlinkSync(path); // what an earlier try that died left: never an answer anyone was given
+    } catch {
+      // there was none
+    }
+  }
 
   let fd: number | undefined;
   let saveError: string | undefined;
@@ -241,12 +267,29 @@ export async function keepResponse(response: Response, options: KeepOptions): Pr
       giveUpOnDisk(error);
     }
   }
+  let keptAt = path;
+  if (beside && saveError === undefined) {
+    try {
+      // Cut short again: not kept. And a whole one that is already there is never written over.
+      if (!complete) throw new Error('incomplete');
+      if (existsSync(whole)) throw Object.assign(new Error('there already'), { code: 'EEXIST' });
+      renameSync(path, whole);
+      keptAt = whole;
+    } catch (error) {
+      saveError = complete ? why(error) : 'incomplete again, so not kept';
+      try {
+        unlinkSync(path);
+      } catch {
+        // under this name it is read by nothing
+      }
+    }
+  }
   return {
     bytes,
     sha256: hash.digest('hex'),
     complete,
     contentType,
-    ...(saveError === undefined ? { file: path } : { saveError }),
+    ...(saveError === undefined ? { file: keptAt } : { saveError }),
     head: Buffer.concat(head),
   };
 }

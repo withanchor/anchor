@@ -1,0 +1,845 @@
+/**
+ * Redelivery, both sides together (docs/redelivery.md, sections 4 and 8).
+ *
+ * The buyer is the payment server's own service (`PaymentService`, which the
+ * fetch wrapper uses too), with Anchor's x402 adapter and engine. The seller
+ * is Anchor's proxy. A paid answer is lost on the way, and the buyer gets it
+ * again, free, by asking with the payment's identifier and no payment.
+ *
+ * Held here:
+ *
+ *   a lost answer        is fetched on the next recovery pass, saved under
+ *                        the payment's reference, and recorded as a delivery
+ *   never a payment      asking again reaches no signer, no /verify and no
+ *                        /settle, and never moves the payment's state
+ *   the schedule         at once, then after 1, 5, 15 and 60 minutes, and at
+ *                        once when the caller asks about the payment again
+ *   when it stops        on an answer, on a 410, and when the keep time has
+ *                        passed; the caller is told to see the refund terms
+ *   a body cut short     is fetched again, whole, and kept beside the
+ *                        partial file, which is not written over
+ *   `pay` again          without an intent id, fetches the lost answer of
+ *                        an earlier payment before buying the same again
+ *   the secret           the reference alone fetches nothing, and neither
+ *                        the secret nor the identifier is in any answer,
+ *                        log line or alert
+ *   no extension         a seller that does not declare it is never sent an
+ *                        identifier
+ *
+ * Real: the service, the adapter, the engine and its ledger, the proxy, the
+ * official x402 packages inside it, EIP-712 signing, HTTP, the sales ledger
+ * and the files on both sides. Faked: the facilitator and the chain, and the
+ * loss itself, which is made where the buyer reads the seller's answer. No
+ * network is touched.
+ *
+ * This file is in the seller's tests because the proxy's test world is
+ * here. It imports `@withanchor/mcp`, which the seller package itself does
+ * not use.
+ */
+import assert from 'node:assert/strict';
+import { createHash, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, test } from 'node:test';
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
+import { Ledger, SaleLedger, signPolicy, type Payment, type Sale } from '@withanchor/core';
+import { openAnchor, PaymentError } from '@withanchor/fetch';
+import { PaymentService, REDELIVER_AFTER_MS, type Alert, type PaymentServiceOptions } from '@withanchor/mcp';
+import { Journal, listen, Signer } from '@withanchor/signer';
+import { paymentIdentifierFor, type ChainReader, type TypedDataSigner } from '@withanchor/x402';
+import { answersFolderFor, MAX_REDELIVERIES, parseSellerConfig, startSeller, type RunningSeller } from '../src/index.ts';
+import { FinalisedChain, freshLedger, NETWORK, startApi, startFacilitator, until, USDC, type Api, type Facilitator } from './world.ts';
+
+const PAY_TO = privateKeyToAccount(generatePrivateKey()).address;
+const wallet = privateKeyToAccount(generatePrivateKey());
+const developer = generateKeyPairSync('ed25519');
+const REFUNDS = { terms: 'Refunded in full if nothing was delivered.', contact: 'mailto:payments@example.com', windowDays: 7 };
+const SMALL = JSON.stringify({ posts: ['what was paid for'] });
+/** Larger than one piece of a body as it arrives, and far above what `pay` returns inline. */
+const LARGE = JSON.stringify({ posts: Array.from({ length: 4000 }, (_, i) => `post number ${i}, which was paid for`) });
+const HOUR = 3600_000;
+const sha256 = (text: string | Buffer) => createHash('sha256').update(text).digest('hex');
+
+interface World {
+  api: Api;
+  facilitator: Facilitator;
+  seller: RunningSeller;
+  salesFile: string;
+  sellerLines: string[];
+  /** The seller's clock runs this many seconds ahead. */
+  sellerClock: { ahead: number };
+  service: PaymentService;
+  ledger: Ledger;
+  ledgerPath: string;
+  responsesDir: string;
+  lines: string[];
+  alerts: Alert[];
+  /** The buyer's clock, for asking again, runs this many milliseconds ahead. */
+  clock: { ahead: number };
+  /** What the buyer's connection does to the seller's answers. */
+  net: Net;
+  /** That connection, for another buyer on it. */
+  lossy: typeof fetch;
+  /** How often the wallet was asked to sign. */
+  signatures: () => number;
+  url: (path: string) => string;
+}
+
+/** The buyer's connection to the seller, and what it loses. */
+interface Net {
+  /** What happens to the next answer to a payment: lost whole after the seller sent it, or cut off part-way. Used once. */
+  loseNext?: 'all' | 'half';
+  /** While true, an answer to a request that asks again is lost before it is read. */
+  dropAskingAgain: boolean;
+  /** Every request the buyer made: the path, and the PAYMENT-SIGNATURE header decoded, when it had one. */
+  sent: Array<{ path: string; payment?: any; header?: string }>;
+}
+
+const worlds: World[] = [];
+afterEach(async () => {
+  for (const w of worlds.splice(0)) {
+    w.service.stop();
+    await w.service.recover().catch(() => {});
+    w.ledger.close();
+    await w.seller.close();
+    w.api.close();
+    w.facilitator.close();
+  }
+});
+
+/** A buyer's rule that allows the seller's address. */
+const rule = () =>
+  signPolicy(
+    {
+      id: 'pol_redelivery',
+      version: 1,
+      agentId: 'agent',
+      asset: 'USDC',
+      maxPerPayment: '20000',
+      maxTotal: '1000000',
+      allowedDestinations: [PAY_TO],
+      notBefore: '2026-01-01T00:00:00Z',
+      expiresAt: '2100-01-01T00:00:00Z',
+    },
+    developer.privateKey,
+  );
+
+/**
+ * A proxy in front of an API, and a buyer's payment service that pays it.
+ * `sellerEdit` changes the seller's configuration; `over` the service's
+ * options; `chain` what the buyer reads the chain with.
+ */
+async function world(options: { sellerEdit?: (file: any) => void; over?: Partial<PaymentServiceOptions>; chain?: (real: ChainReader) => ChainReader } = {}): Promise<World> {
+  const api = await startApi();
+  const facilitator = await startFacilitator();
+  api.answer = (request) => ({ status: 200, headers: { 'content-type': 'application/json' }, body: request.url.startsWith('/v1/large') ? LARGE : SMALL });
+  const file: any = {
+    version: 1,
+    upstream: { url: api.url },
+    listen: { port: 0 },
+    payTo: PAY_TO,
+    facilitator: { use: 'payai' },
+    routes: [
+      { method: 'GET', path: '/v1/search', price: '0.01' },
+      { method: 'GET', path: '/v1/large', price: '0.01' },
+    ],
+    refunds: REFUNDS,
+    limits: { perSource: false, perBuyer: false },
+  };
+  options.sellerEdit?.(file);
+  const salesFile = freshLedger();
+  const sellerLines: string[] = [];
+  const sellerClock = { ahead: 0 };
+  const seller = await startSeller(parseSellerConfig(JSON.stringify(file), {}), {
+    env: {},
+    ledger: salesFile,
+    facilitatorUrl: facilitator.url,
+    chain: facilitator.chain,
+    finalised: new FinalisedChain(facilitator.chain),
+    confirmEveryMs: 0,
+    log: (line) => sellerLines.push(line),
+    now: () => Math.floor(Date.now() / 1000) + sellerClock.ahead,
+  });
+
+  let signed = 0;
+  const signer: TypedDataSigner = {
+    address: wallet.address,
+    signTypedData: (args) => {
+      signed += 1;
+      return wallet.signTypedData(args as never);
+    },
+  };
+  const net: Net = { dropAskingAgain: false, sent: [] };
+  const lossy: typeof fetch = async (input, init) => {
+    const header = (init?.headers as Record<string, string> | undefined)?.['PAYMENT-SIGNATURE'];
+    const payment = header === undefined ? undefined : JSON.parse(Buffer.from(header, 'base64').toString('utf8'));
+    net.sent.push({ path: new URL(String(input)).pathname, ...(payment ? { payment, header } : {}) });
+    const askingAgain = payment !== undefined && Object.keys(payment.payload ?? {}).length === 0;
+    if (askingAgain && net.dropAskingAgain) throw new TypeError('fetch failed');
+    const response = await fetch(input, init);
+    if (payment === undefined || askingAgain || net.loseNext === undefined || !response.ok) return response;
+    const lose = net.loseNext;
+    net.loseNext = undefined;
+    // The seller has sent all of it. What the buyer reads of it is the loss.
+    const body = Buffer.from(await response.arrayBuffer());
+    if (lose === 'all') throw new TypeError('fetch failed');
+    const half = body.subarray(0, Math.floor(body.length / 2));
+    const cut = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(half);
+      },
+      pull(controller) {
+        controller.error(new TypeError('terminated'));
+      },
+    });
+    return new Response(cut, { status: response.status, headers: response.headers });
+  };
+
+  const root = mkdtempSync(join(tmpdir(), 'redelivery-buyer-'));
+  const ledgerPath = join(root, 'buyer.ledger.jsonl');
+  const responsesDir = join(root, 'responses');
+  const ledger = new Ledger(ledgerPath);
+  const lines: string[] = [];
+  const alerts: Alert[] = [];
+  const clock = { ahead: 0 };
+  const service = new PaymentService({
+    signer,
+    chain: options.chain ? options.chain(facilitator.chain) : facilitator.chain,
+    ledger,
+    developerPublicKey: developer.publicKey,
+    signedPolicy: rule(),
+    network: NETWORK.id,
+    asset: USDC,
+    assetLabel: 'USDC',
+    decimals: 6,
+    fetch: lossy,
+    httpTimeoutMs: 5000,
+    submitTimeoutMs: 10_000,
+    recoverEveryMs: 0,
+    responsesDir,
+    log: (line) => lines.push(line),
+    alerts: { send: (alert) => void alerts.push(alert), deliver: async () => ({ delivered: true }) as never, flush: async () => {}, destination: 'a test' },
+    now: () => Date.now() + clock.ahead,
+    ...options.over,
+  });
+  const w: World = { api, facilitator, seller, salesFile, sellerLines, sellerClock, service, ledger, ledgerPath, responsesDir, lines, alerts, clock, net, lossy, signatures: () => signed, url: (path) => `${seller.url}${path}` };
+  worlds.push(w);
+  return w;
+}
+
+const sales = (w: World): Sale[] => SaleLedger.read(w.salesFile, { network: { id: NETWORK.id, realFunds: false }, payTo: PAY_TO });
+const facts = (sale: Sale, kind: string) => sale.facts.filter((fact) => fact === kind).length;
+/** How often the buyer asked again: requests with an identifier and an empty payment. */
+const askedAgain = (w: World) => w.net.sent.filter((entry) => entry.payment !== undefined && Object.keys(entry.payment.payload ?? {}).length === 0).length;
+const asked = (w: World) => ({ verify: w.facilitator.count('/verify'), settle: w.facilitator.count('/settle'), api: w.api.requests.length, transfers: w.facilitator.chain.transfers, signatures: w.signatures() });
+const only = (w: World): Payment => {
+  const all = w.ledger.all();
+  assert.equal(all.length, 1, 'one payment in the buyer\'s ledger');
+  return all[0]!;
+};
+const stateMoves = (payment: Payment) => payment.history.filter((event) => event.kind === undefined).map((event) => event.to);
+const kept = (w: World) => (existsSync(w.responsesDir) ? readdirSync(w.responsesDir).sort() : []);
+/** A chain reader that never has an answer: the payment stays as it is. */
+const silent = (real: ChainReader): ChainReader => ({
+  ...real,
+  authorizationUsed: async () => false,
+  latestBlockTime: async () => 0,
+  findAuthorizationUse: async () => undefined,
+  authorizationUseIn: async () => false,
+});
+
+/**
+ * Pay for a path and lose the whole answer on the way back. The seller
+ * settled and sent it. `pay` starts a recovery pass of its own as it
+ * returns, which asks again at once; here that first asking is lost too, so
+ * the answer is still missing when this returns and each test says what
+ * happens next. It has been made once (`askedAgain` is 1), and it was the
+ * first of the schedule.
+ */
+async function payAndLose(w: World, path = '/v1/search', intentId?: string) {
+  w.net.loseNext = 'all';
+  w.net.dropAskingAgain = true;
+  const answer = await w.service.pay(w.url(path), '0.02', intentId === undefined ? {} : { intentId });
+  await until(() => sales(w).some((sale) => sale.delivered));
+  // The pass that `pay` started, to its end.
+  await w.service.recover();
+  return answer;
+}
+
+// ---------------------------------------------------------------------------
+// A lost answer
+// ---------------------------------------------------------------------------
+
+test('a lost answer is delivered again, free, on the next recovery pass: saved, recorded, and nothing is paid twice', async () => {
+  const w = await world();
+  w.net.loseNext = 'all';
+  const first = await w.service.pay(w.url('/v1/search'), '0.02');
+  assert.equal(first.state, 'unknown', 'the paid request ended with no answer');
+  assert.equal(first.delivered, false);
+  assert.equal(first.content, undefined);
+  assert.match(first.note, /asks it for this one again by itself, free/);
+  const before = { verify: 1, settle: 1, api: 1, transfers: 1, signatures: 1 };
+
+  // The recovery pass: the one `pay` starts as it returns, or the timer's.
+  await w.service.recover();
+
+  // The chain said the money moved, and the seller sent the answer again.
+  const payment = only(w);
+  assert.equal(payment.state, 'completed');
+  assert.equal(payment.delivered, true);
+  assert.deepEqual(payment.delivery, { bytes: Buffer.byteLength(SMALL), sha256: sha256(SMALL), complete: true });
+  assert.deepEqual(kept(w), [`${payment.id}.json`], 'saved under the payment\'s reference, as any paid answer is');
+  assert.equal(readFileSync(join(w.responsesDir, kept(w)[0]!), 'utf8'), SMALL);
+  const read = w.service.readResponse(payment.id, 0);
+  assert.equal('content' in read && read.content, SMALL, 'and read returns it');
+
+  // Free: nothing was signed, verified, settled, moved or asked of the API a second time.
+  assert.deepEqual(asked(w), before);
+  assert.equal(askedAgain(w), 1);
+  const sale = sales(w)[0]!;
+  assert.equal(facts(sale, 'delivered'), 1);
+  assert.equal(facts(sale, 'redelivered'), 1, 'the seller recorded that it sent the answer again');
+
+  // Once it is here, nobody asks again.
+  await w.service.recover();
+  await w.service.recover();
+  assert.equal(askedAgain(w), 1);
+});
+
+test('asking again never reaches the signer, /verify or /settle, and is made before the chain has confirmed, without moving the payment', async () => {
+  // This buyer's view of the chain never has an answer, so the payment stays `unknown`.
+  const w = await world({ chain: silent });
+  w.net.loseNext = 'all';
+  const first = await w.service.pay(w.url('/v1/search'), '0.02');
+  assert.equal(first.state, 'unknown');
+  const before = { verify: 1, settle: 1, api: 1, transfers: 1, signatures: 1 };
+
+  await w.service.recover();
+
+  const payment = only(w);
+  assert.equal(payment.delivered, true, 'the answer came while the payment was still unknown');
+  assert.equal(payment.state, 'unknown', 'and the payment is where it was: only the chain settles it (I5)');
+  assert.deepEqual(stateMoves(payment), ['created', 'authorized', 'submitting', 'unknown'], 'no state was written');
+  assert.equal(payment.submissions, 1, 'and it was not submitted again (I3)');
+  assert.deepEqual(asked(w), before, 'no signature, no /verify, no /settle, no transfer');
+  // What was sent to ask again holds nothing that pays.
+  const again = w.net.sent.find((entry) => entry.payment !== undefined && Object.keys(entry.payment.payload).length === 0)!;
+  assert.deepEqual(again.payment.payload, {});
+  assert.doesNotMatch(JSON.stringify(again.payment), /signature|authorization|validBefore/);
+});
+
+test('the schedule: the next recovery pass, then after 1, 5, 15 and 60 minutes, and at once when the caller asks about the payment again', async () => {
+  assert.deepEqual(REDELIVER_AFTER_MS, [0, 60_000, 300_000, 900_000, 3_600_000]);
+  const w = await world({ chain: silent });
+  await payAndLose(w, '/v1/search', 'order-1');
+
+  const passAt = async (ms: number) => {
+    w.clock.ahead = ms;
+    await w.service.recover();
+    return askedAgain(w);
+  };
+  assert.equal(await passAt(0), 1, 'the next recovery pass');
+  assert.equal(await passAt(15_000), 1, 'not on every pass');
+  assert.equal(await passAt(59_000), 1);
+  assert.equal(await passAt(61_000), 2, 'after a minute');
+  assert.equal(await passAt(4 * 60_000), 2);
+  assert.equal(await passAt(5 * 60_000 + 1000), 3, 'after five');
+  assert.equal(await passAt(15 * 60_000 + 1000), 4, 'after fifteen');
+  assert.equal(await passAt(59 * 60_000), 4);
+  assert.equal(await passAt(60 * 60_000 + 1000), 5, 'after an hour');
+  assert.equal(await passAt(3 * HOUR), 5, 'and then no more by itself');
+  assert.equal(await passAt(20 * HOUR), 5);
+
+  // The caller asks about that payment again: asked at once, whatever the schedule says.
+  const again = await w.service.pay(w.url('/v1/search'), '0.02', { intentId: 'order-1' });
+  assert.equal(askedAgain(w), 6);
+  assert.equal(again.replayed, true);
+  assert.equal(again.delivered, false);
+  assert.match(again.note, /has not sent it yet; this server keeps asking by itself/);
+  assert.equal(w.signatures(), 1, 'and nothing was paid');
+
+  // When the seller can be reached again, the same call brings the answer.
+  w.net.dropAskingAgain = false;
+  const got = await w.service.pay(w.url('/v1/search'), '0.02', { intentId: 'order-1' });
+  assert.equal(got.delivered, true);
+  assert.equal(got.content, SMALL);
+  assert.equal(got.replayed, true);
+  assert.equal(got.reference, only(w).id);
+  assert.match(got.note, /the seller was asked for it again, free, and sent it/);
+  assert.equal(w.signatures(), 1);
+  assert.equal(w.facilitator.count('/settle'), 1);
+});
+
+test('a re-ask after the keep time is refused, the buyer stops asking, and the caller is told to see the refund terms', async () => {
+  const w = await world({ chain: silent });
+  await payAndLose(w, '/v1/search', 'order-2');
+  // The seller's clock passes its 24 hours. The buyer asks, a minute after its first try, and is told it is gone.
+  w.sellerClock.ahead = 24 * 3600 + 60;
+  w.net.dropAskingAgain = false;
+  w.clock.ahead = 61_000;
+  await w.service.recover();
+  assert.equal(askedAgain(w), 2);
+  assert.equal(only(w).delivered, false);
+  assert.ok(w.lines.some((line) => /redelivery: payment .* the seller has no answer to send again \(gone: answer_expired/.test(line)));
+
+  // It does not ask again, by itself or for the caller.
+  w.clock.ahead = 2 * HOUR;
+  await w.service.recover();
+  const again = await w.service.pay(w.url('/v1/search'), '0.02', { intentId: 'order-2' });
+  assert.equal(askedAgain(w), 2, 'a 410 is final');
+  assert.equal(again.delivered, false);
+  assert.match(again.note, /no longer has it \(it says: answer_expired: the answer was kept for 24 hours/);
+  assert.match(again.note, /Nothing more can be fetched for this payment: see the seller's refund terms/);
+  const read = w.service.readResponse(only(w).id, 0);
+  assert.match('refused' in read ? read.refused : '', /Nothing more can be fetched for this payment: see the seller's refund terms/);
+  assert.equal(w.signatures(), 1);
+});
+
+test('when the time the seller keeps answers has passed, the buyer does not ask at all', async () => {
+  const w = await world({ chain: silent });
+  await payAndLose(w, '/v1/search', 'order-3');
+  assert.equal(askedAgain(w), 1);
+  // No seller said how long it keeps answers (the asking was lost), so 24 hours it is.
+  w.clock.ahead = 24 * HOUR + 60_000;
+  w.net.dropAskingAgain = false;
+  await w.service.recover();
+  const again = await w.service.pay(w.url('/v1/search'), '0.02', { intentId: 'order-3' });
+  assert.equal(askedAgain(w), 1, 'nothing was asked after the keep time');
+  assert.match(again.note, /The time a seller keeps a paid answer has passed. Nothing more can be fetched for this payment: see the seller's refund terms/);
+});
+
+test('a seller that says it keeps answers for longer is asked for longer', async () => {
+  const w = await world({ chain: silent, sellerEdit: (file) => (file.redelivery = { keepHours: 72 }) });
+  await payAndLose(w, '/v1/search', 'order-4');
+  // The first asking was lost on the way back, but the seller's 402 had been read: 72 hours.
+  w.net.dropAskingAgain = false;
+  w.clock.ahead = 48 * HOUR;
+  w.sellerClock.ahead = 48 * 3600;
+  const again = await w.service.pay(w.url('/v1/search'), '0.02', { intentId: 'order-4' });
+  assert.equal(again.delivered, true, 'after 48 hours, inside the seller\'s 72');
+  assert.equal(again.content, SMALL);
+});
+
+// ---------------------------------------------------------------------------
+// A body cut off half-way
+// ---------------------------------------------------------------------------
+
+test('a body cut off half-way is fetched again, whole; the partial file is not written over, and read returns the complete one', async () => {
+  const w = await world();
+  w.net.loseNext = 'half';
+  const first = await w.service.pay(w.url('/v1/large'), '0.02');
+  assert.equal(first.state, 'submitted');
+  assert.equal(first.incomplete, true);
+  const half = Math.floor(Buffer.byteLength(LARGE) / 2);
+  assert.equal(first.bytes_received, half);
+  const reference = first.reference!;
+  const partial = join(w.responsesDir, `${reference}.json`);
+  const partialBytes = readFileSync(partial);
+  assert.equal(partialBytes.length, half);
+  assert.equal(first.sha256, sha256(partialBytes));
+  const before = { verify: 1, settle: 1, api: 1, transfers: 1, signatures: 1 };
+
+  await w.service.recover();
+
+  // The whole answer, beside the partial one.
+  assert.deepEqual(kept(w), [`${reference}.complete.json`, `${reference}.json`]);
+  assert.deepEqual(readFileSync(partial), partialBytes, 'the partial file is as it was');
+  assert.equal(readFileSync(join(w.responsesDir, `${reference}.complete.json`), 'utf8'), LARGE);
+  // The ledger has both deliveries, and holds the complete one.
+  const payment = w.ledger.get(reference)!;
+  const deliveries = payment.history.filter((event) => event.kind === 'delivery').map((event) => event.delivery);
+  assert.deepEqual(deliveries, [
+    { bytes: half, sha256: sha256(partialBytes), complete: false },
+    { bytes: Buffer.byteLength(LARGE), sha256: sha256(LARGE), complete: true },
+  ]);
+  assert.deepEqual(payment.delivery, deliveries[1]);
+  // `read` returns the complete one, piece by piece.
+  let text = '';
+  for (let offset = 0; ; ) {
+    const piece = w.service.readResponse(reference, offset);
+    assert.ok('content' in piece, 'refused' in piece ? piece.refused : '');
+    assert.equal(piece.total_bytes, Buffer.byteLength(LARGE));
+    assert.equal(piece.sha256, sha256(LARGE));
+    text += piece.content;
+    if (piece.done) break;
+    offset = piece.next_offset!;
+  }
+  assert.equal(text, LARGE);
+  assert.deepEqual(asked(w), before, 'and nothing was paid for it');
+
+  // A ledger written this way reads back the same.
+  w.service.stop();
+  w.ledger.close();
+  const reopened = new Ledger(w.ledgerPath);
+  assert.deepEqual(reopened.get(reference)!.delivery, deliveries[1]);
+  reopened.close();
+});
+
+// ---------------------------------------------------------------------------
+// `pay` again, without an intent id
+// ---------------------------------------------------------------------------
+
+test('pay without an intent id fetches the lost answer of an earlier payment first: it is returned as that payment\'s, and nothing is paid', async () => {
+  const w = await world();
+  // Paid, confirmed on the chain, and the answer is not here: the seller could not be reached when it was asked again.
+  await payAndLose(w);
+  const earlier = only(w);
+  assert.equal(earlier.state, 'completed');
+  assert.equal(earlier.delivered, false);
+  const before = asked(w);
+
+  // An agent that lost the answer calls pay again. Before this, that bought it a second time.
+  w.net.dropAskingAgain = false;
+  const answer = await w.service.pay(w.url('/v1/search'), '0.02');
+  assert.equal(answer.delivered, true);
+  assert.equal(answer.content, SMALL);
+  assert.equal(answer.earlier_payment, true);
+  assert.equal(answer.replayed, true);
+  assert.equal(answer.reference, earlier.id, 'the earlier payment\'s reference');
+  assert.equal(answer.paid_at, earlier.history.find((event) => event.to === 'submitting')!.at, 'and its time');
+  assert.equal(answer.state, 'completed');
+  assert.equal(answer.ask_again, 'done');
+  assert.match(answer.note, /Nothing was paid now\. This is the answer to an earlier payment for the same URL, recipient and price/);
+  assert.match(answer.note, /it may be up to 24 hours old/);
+  assert.equal(w.ledger.all().length, 1, 'no second payment was recorded');
+  assert.deepEqual(asked(w), before, 'nothing was signed, verified, settled or moved');
+
+  // With the answer here, calling again is a new purchase, as it always was.
+  const second = await w.service.pay(w.url('/v1/search'), '0.02');
+  assert.equal(second.earlier_payment, undefined);
+  assert.equal(second.delivered, true);
+  assert.notEqual(second.reference, earlier.id);
+  assert.equal(w.ledger.all().length, 2);
+  assert.equal(w.signatures(), 2);
+});
+
+test('when the lost answer cannot be had, pay goes on as it does today', async () => {
+  const w = await world();
+  await payAndLose(w);
+  // The seller no longer has it: its kept answer is gone from its disk.
+  w.net.dropAskingAgain = false;
+  const folder = answersFolderFor(w.salesFile);
+  for (const name of readdirSync(folder).filter((entry) => entry.endsWith('.answer'))) rmSync(join(folder, name));
+  const answer = await w.service.pay(w.url('/v1/search'), '0.02');
+  assert.equal(answer.earlier_payment, undefined);
+  assert.equal(answer.delivered, true, 'bought again');
+  assert.equal(answer.content, SMALL);
+  assert.equal(w.ledger.all().length, 2);
+  assert.equal(w.signatures(), 2);
+  assert.equal(w.facilitator.count('/settle'), 2);
+});
+
+test('an earlier payment that is older than 24 hours is not looked for', async () => {
+  const w = await world({ sellerEdit: (file) => (file.redelivery = { keepHours: 72 }) });
+  await payAndLose(w);
+  w.net.dropAskingAgain = false;
+  w.clock.ahead = 25 * HOUR;
+  const answer = await w.service.pay(w.url('/v1/search'), '0.02');
+  assert.equal(answer.earlier_payment, undefined);
+  assert.equal(w.ledger.all().length, 2, 'it is a new purchase');
+});
+
+test('an answer this server fetched by itself is handed to the next call for that purchase, once, and that call pays nothing', async () => {
+  const w = await world();
+  // Lost with its payment, and back a moment later on the server's own pass: no caller has been given it.
+  w.net.loseNext = 'all';
+  const first = await w.service.pay(w.url('/v1/search'), '0.02');
+  assert.equal(first.delivered, false);
+  await w.service.recover();
+  const earlier = only(w);
+  assert.equal(earlier.delivered, true, 'the ledger has it as delivered');
+  const before = asked(w);
+
+  // The agent, which has nothing yet, asks for the same URL again.
+  const answer = await w.service.pay(w.url('/v1/search'), '0.02');
+  assert.equal(answer.earlier_payment, true);
+  assert.equal(answer.reference, earlier.id);
+  assert.equal(answer.content, SMALL);
+  assert.match(answer.note, /Nothing was paid now/);
+  assert.deepEqual(asked(w), { ...before, api: before.api }, 'nothing was paid, and the seller was asked for no second answer');
+  assert.equal(askedAgain(w), 1);
+  assert.equal(w.ledger.all().length, 1);
+
+  // It has it now. The next call is a purchase.
+  const second = await w.service.pay(w.url('/v1/search'), '0.02');
+  assert.equal(second.earlier_payment, undefined);
+  assert.equal(w.ledger.all().length, 2);
+});
+
+test('the same with an intent id: the call that asks about the purchase again is handed the answer that came meanwhile', async () => {
+  const w = await world({ chain: silent });
+  w.net.loseNext = 'all';
+  const first = await w.service.pay(w.url('/v1/search'), '0.02', { intentId: 'order-8' });
+  assert.equal(first.delivered, false);
+  await w.service.recover();
+  assert.equal(only(w).delivered, true);
+  const again = await w.service.pay(w.url('/v1/search'), '0.02', { intentId: 'order-8' });
+  assert.equal(again.replayed, true);
+  assert.equal(again.delivered, true);
+  assert.equal(again.content, SMALL);
+  assert.equal(again.sha256, sha256(SMALL));
+  assert.match(again.note, /Its answer had not arrived; the seller was asked for it again, free, and sent it/);
+  assert.equal(askedAgain(w), 1, 'asked once, by the server itself');
+  assert.equal(w.signatures(), 1);
+  // Asked once more, it is the ledger's plain answer: the content is not handed over twice.
+  const third = await w.service.pay(w.url('/v1/search'), '0.02', { intentId: 'order-8' });
+  assert.equal(third.content, undefined);
+  assert.equal(third.delivered, true);
+});
+
+// ---------------------------------------------------------------------------
+// The fetch wrapper
+// ---------------------------------------------------------------------------
+
+test('anchor.fetch: a paid response that was lost comes back from the next call for the same URL, marked as the earlier payment\'s, and nothing is paid', async () => {
+  const w = await world();
+  // A project folder, a signed rule, and a signer on a port of its own, as the wrapper needs them.
+  const dir = mkdtempSync(join(tmpdir(), 'redelivery-fetch-'));
+  mkdirSync(join(dir, '.anchor'));
+  writeFileSync(join(dir, '.anchor', 'policy.json'), JSON.stringify(rule()));
+  writeFileSync(join(dir, '.anchor', 'public-key.pem'), developer.publicKey.export({ type: 'spki', format: 'pem' }));
+  let signed = 0;
+  const signer = new Signer({
+    address: wallet.address,
+    signTypedData: (args) => {
+      signed += 1;
+      return wallet.signTypedData(args);
+    },
+    pinned: developer.publicKey,
+    realFunds: false,
+    journal: Journal.create(join(dir, 'signatures.journal.jsonl'), { key: randomBytes(32), keystoreId: randomUUID() }),
+  });
+  const listening = await listen(signer, { port: 0 });
+  const ledgerPath = join(dir, 'anchor.ledger.jsonl');
+  const anchor = await openAnchor({
+    env: {
+      ANCHOR_NETWORK: 'base-sepolia',
+      POLICY_FILE: join(dir, '.anchor', 'policy.json'),
+      POLICY_PUBLIC_KEY_FILE: join(dir, '.anchor', 'public-key.pem'),
+      LEDGER_PATH: ledgerPath,
+      ANCHOR_SIGNER_URL: listening.url,
+      RPC_URL: 'http://127.0.0.1:1',
+    },
+    chain: w.facilitator.chain,
+    fetch: w.lossy,
+    httpTimeoutMs: 5000,
+    submitTimeoutMs: 10_000,
+  });
+  try {
+    // Paid, and the response is lost; so is the first asking again.
+    w.net.loseNext = 'all';
+    w.net.dropAskingAgain = true;
+    let reference = '';
+    await assert.rejects(anchor.fetch(w.url('/v1/search'), { maxAmount: '0.02' }), (error: unknown) => {
+      assert.ok(error instanceof PaymentError);
+      assert.equal(error.paid, true);
+      reference = error.reference!;
+      return true;
+    });
+    await until(() => anchor.state(reference) === 'completed');
+    await until(() => askedAgain(w) >= 1);
+    assert.equal(signed, 1);
+
+    // The script, which got nothing, fetches the URL again.
+    w.net.dropAskingAgain = false;
+    const response = await anchor.fetch(w.url('/v1/search'), { maxAmount: '0.02' });
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), SMALL);
+    assert.equal(response.payment!.earlierPayment, true);
+    assert.equal(response.payment!.replayed, true);
+    assert.equal(response.payment!.reference, reference, 'the earlier payment\'s reference');
+    assert.match(response.payment!.paidAt ?? '', /^20\d\d-/);
+    assert.equal(signed, 1, 'nothing was signed');
+    assert.equal(w.facilitator.count('/settle'), 1);
+    assert.equal(w.facilitator.chain.transfers, 1);
+    assert.equal(Ledger.read(ledgerPath, NETWORK).length, 1, 'and no second payment was recorded');
+    // Nothing the wrapper hands back holds the secret or the identifier.
+    const payment = Ledger.read(ledgerPath, NETWORK)[0]!;
+    const secret = String(payment.providerContext!.deliverySecret);
+    const shown = JSON.stringify(response.payment);
+    assert.equal(shown.includes(secret), false);
+    assert.equal(shown.includes(paymentIdentifierFor(payment.id, secret)), false);
+  } finally {
+    await anchor.close();
+    listening.close();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Asking about the payment again
+// ---------------------------------------------------------------------------
+
+test('read, for a payment whose answer did not arrive, has the seller asked at once', async () => {
+  const w = await world({ chain: silent });
+  await payAndLose(w);
+  const reference = only(w).id;
+  const before = asked(w);
+  w.net.dropAskingAgain = false;
+  const first = w.service.readResponse(reference, 0);
+  assert.match('refused' in first ? first.refused : '', /its answer did not arrive\. The seller is being asked for it again, which costs nothing\. Call read again/);
+  await until(() => only(w).delivered);
+  const second = w.service.readResponse(reference, 0);
+  assert.equal('content' in second && second.content, SMALL);
+  assert.deepEqual(asked(w), before);
+});
+
+test('after a restart the identifier is worked out again from the ledger, and the answer is fetched', async () => {
+  const w = await world({ chain: silent });
+  await payAndLose(w);
+  const reference = only(w).id;
+  w.service.stop();
+  w.ledger.close();
+
+  // Another process: nothing in hand but the ledger file.
+  const ledger = new Ledger(w.ledgerPath);
+  const service = new PaymentService({
+    signer: { address: wallet.address, signTypedData: async () => assert.fail('asking again never signs') },
+    chain: silent(w.facilitator.chain),
+    ledger,
+    developerPublicKey: developer.publicKey,
+    signedPolicy: rule(),
+    network: NETWORK.id,
+    asset: USDC,
+    assetLabel: 'USDC',
+    decimals: 6,
+    httpTimeoutMs: 5000,
+    recoverEveryMs: 0,
+    responsesDir: w.responsesDir,
+    log: () => {},
+  });
+  try {
+    await service.start();
+    await service.redeliverLost();
+    await until(() => ledger.get(reference)!.delivered);
+    assert.equal(ledger.get(reference)!.delivery!.sha256, sha256(SMALL));
+    assert.equal(w.facilitator.count('/settle'), 1);
+  } finally {
+    service.stop();
+    await service.redeliverLost();
+    ledger.close();
+    w.ledger = new Ledger(w.ledgerPath); // for the clean-up
+  }
+});
+
+// ---------------------------------------------------------------------------
+// The secret
+// ---------------------------------------------------------------------------
+
+test('someone who knows only the payment reference cannot fetch the answer', async () => {
+  const w = await world();
+  await payAndLose(w);
+  const payment = only(w);
+  const offer = w.net.sent.find((entry) => entry.payment !== undefined)!.payment;
+  // Everything a `pay` answer, a receipt or an alert shows of a payment: its reference and its transaction.
+  const guesses = [
+    paymentIdentifierFor(payment.id, ''),
+    paymentIdentifierFor(payment.id, payment.id),
+    `ap_${sha256(payment.id)}`,
+    `ap_${sha256(`anchor/x402/payment-identifier/v1/${payment.id}`)}`,
+    `ap_${sha256(`anchor/x402/v1/${payment.id}`)}`,
+    payment.id.padEnd(16, '0'),
+    `ap_${String(payment.verifiedRef ?? payment.providerRef).slice(2)}`,
+  ];
+  const before = sales(w)[0]!.facts.length;
+  for (const guess of guesses) {
+    const header = Buffer.from(JSON.stringify({ x402Version: 2, resource: offer.resource, accepted: offer.accepted, payload: {}, extensions: { 'payment-identifier': { ...offer.extensions['payment-identifier'], info: { required: false, id: guess } } } })).toString('base64');
+    const response = await fetch(w.url('/v1/search'), { headers: { 'payment-signature': header } });
+    assert.equal(response.status, 402, `${guess.slice(0, 12)}…: as any request without a payment`);
+    assert.equal((await response.text()).includes('what was paid for'), false);
+  }
+  assert.equal(sales(w)[0]!.facts.length, before, 'and nothing was recorded as sent');
+  // The identifier that does fetch it needs the secret, which is on the ledger line and nowhere else.
+  const secret = String(payment.providerContext!.deliverySecret);
+  const real = paymentIdentifierFor(payment.id, secret);
+  const header = Buffer.from(JSON.stringify({ x402Version: 2, resource: offer.resource, accepted: offer.accepted, payload: {}, extensions: { 'payment-identifier': { ...offer.extensions['payment-identifier'], info: { required: false, id: real } } } })).toString('base64');
+  const response = await fetch(w.url('/v1/search'), { headers: { 'payment-signature': header } });
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), SMALL);
+});
+
+test('neither the secret nor the identifier is in any pay answer, read answer, log line or alert, on either side', async () => {
+  const w = await world();
+  const said: unknown[] = [];
+  said.push(await payAndLose(w, '/v1/search', 'order-5'));
+  said.push(await w.service.pay(w.url('/v1/search'), '0.02', { intentId: 'order-5' }));
+  said.push(w.service.readResponse(only(w).id, 0));
+  w.net.dropAskingAgain = false;
+  said.push(await w.service.pay(w.url('/v1/search'), '0.02', { intentId: 'order-5' }));
+  said.push(w.service.readResponse(only(w).id, 0));
+  said.push(await w.service.pay(w.url('/v1/search'), '0.02'));
+  said.push(await w.service.quote(w.url('/v1/search')));
+
+  const payments = w.ledger.all();
+  assert.ok(payments.length >= 1);
+  const shown = JSON.stringify([said, w.lines, w.alerts, w.sellerLines]);
+  for (const payment of payments) {
+    const secret = String(payment.providerContext!.deliverySecret);
+    assert.match(secret, /^[0-9a-f]{64}$/);
+    const identifier = paymentIdentifierFor(payment.id, secret);
+    assert.equal(shown.includes(secret), false, 'the secret is shown somewhere');
+    assert.equal(shown.includes(identifier), false, 'the identifier is shown somewhere');
+    assert.equal(shown.includes(identifier.slice(3)), false);
+    // The seller's ledger and its kept answers hold neither.
+    assert.equal(readFileSync(w.salesFile, 'utf8').includes(identifier), false);
+    assert.equal(readFileSync(w.salesFile, 'utf8').includes(secret), false);
+    // And the buyer's own ledger holds the secret, on the submitting line, and never the identifier.
+    assert.equal(readFileSync(w.ledgerPath, 'utf8').includes(identifier), false);
+  }
+  // No facilitator saw one.
+  for (const request of w.facilitator.requests) {
+    for (const payment of payments) assert.equal(JSON.stringify(request.body ?? {}).includes(paymentIdentifierFor(payment.id, String(payment.providerContext!.deliverySecret))), false);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// A seller that does not declare the extension
+// ---------------------------------------------------------------------------
+
+test('a seller that does not declare the extension is never sent an identifier, with a payment or after', async () => {
+  // A seller that keeps no answers declares nothing.
+  const w = await world({ sellerEdit: (file) => (file.redelivery = { keepHours: 0 }) });
+  await payAndLose(w, '/v1/search', 'order-6');
+  for (const ms of [0, 61_000, 5 * 60_000 + 1000, HOUR + 1000]) {
+    w.clock.ahead = ms;
+    await w.service.recover();
+  }
+  const again = await w.service.pay(w.url('/v1/search'), '0.02', { intentId: 'order-6' });
+  assert.match(again.note, /this seller does not say that it keeps paid answers, so it was not asked for again/);
+  const read = w.service.readResponse(only(w).id, 0);
+  assert.match('refused' in read ? read.refused : '', /^No response was kept for payment/, 'and read does not say that it is being asked for');
+  await w.service.recover();
+
+  const payment = only(w);
+  const identifier = paymentIdentifierFor(payment.id, String(payment.providerContext!.deliverySecret));
+  assert.equal(askedAgain(w), 0, 'nothing was sent to ask again');
+  const paid = w.net.sent.filter((entry) => entry.payment !== undefined);
+  assert.equal(paid.length, 1, 'the payment itself, and no other request that carries a payment header');
+  assert.equal(paid[0]!.payment.extensions, undefined);
+  for (const entry of w.net.sent) assert.equal((entry.header ?? '').includes(identifier), false);
+  assert.equal(JSON.stringify(w.net.sent.map((entry) => entry.payment ?? null)).includes(identifier), false);
+  assert.equal(payment.delivered, false, 'so its answer stays lost, as before');
+  assert.equal(w.signatures(), 1);
+});
+
+test('the seller sends one sale\'s answer again at most five times, and the buyer then stops', async () => {
+  const w = await world({ chain: silent });
+  await payAndLose(w, '/v1/search', 'order-7');
+  const payment = only(w);
+  const offer = w.net.sent.find((entry) => entry.payment !== undefined)!.payment;
+  const identifier = paymentIdentifierFor(payment.id, String(payment.providerContext!.deliverySecret));
+  const header = Buffer.from(JSON.stringify({ x402Version: 2, resource: offer.resource, accepted: offer.accepted, payload: {}, extensions: { 'payment-identifier': { info: { required: false, id: identifier }, schema: offer.extensions['payment-identifier'].schema } } })).toString('base64');
+  // Somebody else with the identifier uses the five up.
+  w.net.dropAskingAgain = false;
+  for (let i = 0; i < MAX_REDELIVERIES; i += 1) {
+    const response = await fetch(w.url('/v1/search'), { headers: { 'payment-signature': header } });
+    assert.equal(response.status, 200, `${i}: ${await response.clone().text()}`);
+    await response.arrayBuffer();
+  }
+  w.clock.ahead = 61_000;
+  await w.service.recover();
+  assert.equal(only(w).delivered, false);
+  const again = await w.service.pay(w.url('/v1/search'), '0.02', { intentId: 'order-7' });
+  assert.match(again.note, /no longer has it \(it says: redelivery_limit/);
+  assert.equal(askedAgain(w), 2, 'a sixth is refused, and that is final');
+});

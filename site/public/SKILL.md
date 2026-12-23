@@ -256,6 +256,12 @@ only after they say yes to that payment, and ask again before the next one.
   response was saved to a file on this machine. Read it in pieces with the
   `read` tool, giving it the `reference` from the `pay` answer. Do not pay
   again to get it: paying again pays again.
+- **A response that did not arrive.** If the answer says the payment went
+  through and has `"delivered": false`, the server asks the seller for the
+  response again by itself, free, where the seller keeps paid answers. Call
+  `pay` again with the same `intent_id`, or `read` with the `reference`, to
+  get it once it has come. An answer with `"earlier_payment": true` is the
+  response to that earlier payment: nothing was paid now.
 
 ## If something goes wrong
 

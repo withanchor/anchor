@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mock, test } from 'node:test';
 import { decimalFromUnits, Ledger, SaleLedger, saleIdFor, type PaymentRequest, type SaleRequest } from '@withanchor/core';
-import { networkNamed } from '@withanchor/x402';
+import { networkNamed, paymentIdentifierFor } from '@withanchor/x402';
 import { earningsOf } from '../src/earnings.ts';
 import { CLI_USAGE, runCli, type CliIo } from '../src/index.ts';
 
@@ -27,6 +27,8 @@ const BUYER = '0x2222222222222222222222222222222222222222';
 const USDC = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
 const NET = { id: 'eip155:84532', realFunds: false };
 const HASH = 'ab'.repeat(32);
+/** A payment's delivery secret, as the x402 adapter writes it on the submitting line. */
+const DELIVERY_SECRET = 'c4'.repeat(32);
 const tx = (n: number) => `0x${n.toString(16).padStart(64, '0')}`;
 const finalised = { finalised: true, block: 12_345_678 };
 
@@ -361,7 +363,7 @@ function buyerProject() {
   const pay = (id: string, edit: Partial<PaymentRequest> = {}) => {
     ledger.create(id, { idempotencyKey: `k-${id}`, agentId: 'agent_1', destination: PAY_TO, amount: '10000', asset: 'USDC', resource: 'https://api.example.com/v1/search?q=coffee', ...edit });
     ledger.transition(id, 'authorized', 'reported', { policyId: 'rule_1', policyVersion: 1 });
-    ledger.transition(id, 'submitting', 'reported', { provider: 'x402', providerContext: { payer: BUYER, maxValiditySeconds: 60 } });
+    ledger.transition(id, 'submitting', 'reported', { provider: 'x402', providerContext: { payer: BUYER, maxValiditySeconds: 60, deliverySecret: DELIVERY_SECRET } });
   };
   at('2026-12-14T10:00:00.000Z', () => {
     pay('pay_done');
@@ -395,6 +397,13 @@ test('the buyer gets the same receipt from its own ledger', async () => {
     assert.match(out, new RegExp(`^transaction\\s+${tx(7)}$`, 'm'), 'confirmed, and not said to be only reported');
     assert.match(out, /^delivered\s+yes, 512 bytes/m);
     assert.match(out, /^payment\s+pay_done$/m);
+    // What fetches the answer again is on no receipt: not the secret, and not the identifier made from it.
+    assert.equal((out + err).includes(DELIVERY_SECRET), false);
+    assert.equal((out + err).includes(paymentIdentifierFor('pay_done', DELIVERY_SECRET).slice(3)), false);
+  }
+  for (const command of [['status'], ['receipt', 'pay_open']]) {
+    const shown = await run(command, { cwd });
+    assert.equal((shown.out + shown.err).includes(DELIVERY_SECRET), false, `${command.join(' ')} shows the delivery secret`);
   }
   const transfer = await run(['receipt', 'pay_transfer'], { cwd });
   assert.equal(transfer.code, 0, transfer.err);

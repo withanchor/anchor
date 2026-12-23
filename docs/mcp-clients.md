@@ -135,6 +135,14 @@ the same in plain words in `ask_again_note`. A purchase is the `intent_id`
 when one is given, otherwise the URL at its price; see [One purchase, many
 attempts](https://withanchor.dev/docs/attempts/).
 
+When a payment went through and its content did not arrive, the server asks
+the seller for it again by itself, free, where the seller keeps paid
+answers. A `pay` call for the same purchase returns the content once it has
+come, and so does `read`. A `pay` answer with `"earlier_payment": true` is
+the content of an earlier payment for the same URL, recipient and price,
+with that payment's `reference` and `paid_at`: nothing was paid by that
+call. See [The payment server](https://withanchor.dev/docs/payment-server/).
+
 The server writes its log to standard error. It never holds a key, and no
 answer or log line contains one.
 

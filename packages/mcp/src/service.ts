@@ -3,6 +3,16 @@
  * pay for one under the developer's signed rule, and keep resolving whatever
  * is still open by asking the chain.
  *
+ * A paid answer can be lost on the way. For a payment that was sent and whose
+ * answer is not here, the service asks the seller for it again, by itself and
+ * free (docs/redelivery.md section 4): on the next recovery pass, then after
+ * about 1, 5, 15 and 60 minutes, and at once when the caller asks about that
+ * payment again. It asks with `redeliver` from the adapter's package, which
+ * is given no signer and cannot pay. It asks while the chain has not
+ * confirmed the payment, too, and it never moves a payment: the answer is a
+ * fact beside it. It stops on an answer, on a 410, and when the time the
+ * seller keeps answers has passed.
+ *
  * It holds the signed rule and something to ask for signatures. In the
  * payment server that is a link to the separate signer (signer.ts), so no
  * wallet key is in this process. It holds no key that can write a rule, and
@@ -26,7 +36,7 @@ import {
   type SignedApproval,
   type SignedPolicy,
 } from '@withanchor/core';
-import { X402Adapter, type ChainReader, type Offer, type TypedDataSigner } from '@withanchor/x402';
+import { redeliver, X402Adapter, type ChainReader, type Offer, type Redelivery, type TypedDataSigner } from '@withanchor/x402';
 import { withoutQuery, type Alerts } from './alerts.ts';
 import { DEFAULT_CEILING_BYTES, DEFAULT_INLINE_BYTES, isText, keepResponse, keptFileFor, mediaTypeOfKept, previewOf, readKept, type KeptResponse } from './responses.ts';
 import type { NotReady } from './signer.ts';
@@ -40,6 +50,18 @@ import type { NotReady } from './signer.ts';
  * the adapter's wait is the one that ends a call and not this limit.
  */
 export const SUBMIT_TIMEOUT_MS = 75_000;
+
+/**
+ * When a seller is asked again for an answer that did not arrive, counted
+ * from when this server first saw that it was missing: at once, which is the
+ * next recovery pass, then after 1, 5, 15 and 60 minutes. Five times, and
+ * then only when the caller asks about the payment.
+ */
+export const REDELIVER_AFTER_MS: readonly number[] = [0, 60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
+/** How long a seller is taken to keep a paid answer when it does not say: 24 hours, in hours. */
+export const DEFAULT_KEPT_HOURS = 24;
+/** How far back `pay` looks for a payment of the same URL, recipient and price whose answer did not arrive. */
+const EARLIER_PAYMENT_MS = 24 * 3600_000;
 
 export interface PaymentServiceOptions {
   /** What signs the payment authorisations. In the payment server: the link to the separate signer. */
@@ -115,6 +137,10 @@ export interface PaymentServiceOptions {
   alerts?: Alerts;
   /** Where log lines go. Never the protocol stream, and never a key. */
   log?: (line: string) => void;
+  /** When a seller is asked again for an answer that did not arrive. Default `REDELIVER_AFTER_MS`. */
+  redeliverAfterMs?: readonly number[];
+  /** For tests: this machine's clock, in milliseconds. Only the asking again reads it. */
+  now?: () => number;
 }
 
 export type QuoteAnswer =
@@ -164,9 +190,20 @@ export interface PayAnswer {
   /**
    * True when this call sent nothing because of what its intent already
    * had: an open payment, a completed one, or no attempts left. The payment
-   * described is that one. Its content is not handed over again here.
+   * described is that one. Its content is not handed over again here,
+   * unless it had not arrived and the seller has now sent it again.
    */
   replayed?: boolean;
+  /**
+   * True when what is returned is the answer to an EARLIER payment for the
+   * same URL, recipient and price: one that was paid and whose answer did
+   * not arrive. The seller sent it again, free, and nothing was paid now.
+   * `reference` and `paid_at` are that payment's. The answer is what the
+   * seller kept then, so it may be up to a day old.
+   */
+  earlier_payment?: boolean;
+  /** When the earlier payment was made. */
+  paid_at?: string;
   /** The purchase this call was for: the caller's own id, or one derived from the URL, the recipient and the price. */
   intent_id?: string;
   /** Which attempt at the purchase the payment described is, from 1. */
@@ -314,6 +351,23 @@ export interface ReadAnswer {
   note: string;
 }
 
+/** What this process knows of asking a seller again for one payment's answer. */
+interface LostAnswer {
+  /** When this process first saw that the answer was missing, in milliseconds. The schedule counts from here. */
+  first: number;
+  /** How many of the scheduled askings have been made. */
+  asked: number;
+  /** How long the seller says it keeps answers, in hours, once it has said. */
+  keptHours?: number;
+  /** Why asking has stopped: the seller said it is gone (410), or has none to send (402, 409), or the keep time has passed. */
+  over?: { why: 'gone' | 'refused'; reason: string } | { why: 'time' };
+  /** True when the last look found nothing to ask with: the seller does not say it keeps paid answers. It is looked at again each time. */
+  notKept?: boolean;
+}
+
+/** What became of asking again: the answer, kept; or why there is none now. */
+type Fetched = { outcome: 'answer'; kept: KeptResponse } | { outcome: 'gone' | 'refused' | 'later' | 'cannot' };
+
 export class PaymentService {
   private readonly adapter: X402Adapter;
   private readonly engine: Engine;
@@ -334,6 +388,25 @@ export class PaymentService {
   private readonly responsesDir: string;
   private readonly ceilingBytes: number;
   private timer?: NodeJS.Timeout;
+  /** How a seller is read and asked again. Nothing in it can sign. */
+  private readonly reading: { network: string; asset: string; fetch?: typeof fetch; httpTimeoutMs?: number };
+  private readonly redeliverAfterMs: readonly number[];
+  private readonly now: () => number;
+  /**
+   * What this process knows of asking again, for each payment whose answer
+   * is not here. Kept in hand only: after a restart it is made again from
+   * the ledger, and a seller is asked once more.
+   */
+  private readonly lost = new Map<string, LostAnswer>();
+  /** The asking again that is under way, by payment. One at a time for one payment. */
+  private readonly asking = new Map<string, Promise<Fetched>>();
+  /**
+   * Whole answers that came by asking again and that no caller has been
+   * handed yet, by payment: the next call for that purchase gets one, once.
+   * In hand only, and only the latest few; all of them are on disk.
+   */
+  private readonly unseen = new Map<string, KeptResponse>();
+  private pass?: Promise<void>;
 
   constructor(options: PaymentServiceOptions) {
     this.inlineBytes = options.maxContentBytes ?? DEFAULT_INLINE_BYTES;
@@ -349,6 +422,9 @@ export class PaymentService {
     this.signerReady = options.signerReady;
     this.approvals = options.approvals;
     this.alerts = options.alerts;
+    this.reading = { network: options.network, asset: options.asset, ...(options.fetch ? { fetch: options.fetch } : {}), ...(options.httpTimeoutMs ? { httpTimeoutMs: options.httpTimeoutMs } : {}) };
+    this.redeliverAfterMs = options.redeliverAfterMs ?? REDELIVER_AFTER_MS;
+    this.now = options.now ?? Date.now;
     const submitTimeoutMs = options.submitTimeoutMs ?? SUBMIT_TIMEOUT_MS;
     this.adapter = new X402Adapter({
       signer: options.signer,
@@ -387,7 +463,9 @@ export class PaymentService {
    * Call this, and wait for it, before serving anything.
    */
   async start(): Promise<void> {
-    await this.recover();
+    await this.recoverPayments();
+    // Answers that did not arrive are asked for without holding the start up: a seller may be slow.
+    void this.redeliverLost();
     if (this.recoverEveryMs > 0 && !this.timer) {
       this.timer = setInterval(() => void this.recover(), this.recoverEveryMs);
       this.timer.unref(); // the timer alone does not keep the process alive
@@ -399,8 +477,18 @@ export class PaymentService {
     this.timer = undefined;
   }
 
-  /** Ask the chain about every open payment. Sends nothing. Never throws. */
+  /**
+   * One recovery pass: ask the chain about every open payment, then ask
+   * sellers again for the answers that are due to be asked for. It pays
+   * nothing and signs nothing. Never throws.
+   */
   async recover(): Promise<void> {
+    await this.recoverPayments();
+    await this.redeliverLost();
+  }
+
+  /** Ask the chain about every open payment. Sends nothing. Never throws. */
+  private async recoverPayments(): Promise<void> {
     try {
       for (const payment of await this.engine.recover()) {
         this.log(`recovery: payment ${payment.id} is ${payment.state}`);
@@ -413,6 +501,239 @@ export class PaymentService {
 
   private human(units: string): string {
     return decimalFromUnits(units, this.decimals);
+  }
+
+  // ---- Answers that did not arrive (docs/redelivery.md section 4) ----
+
+  /** When a payment was sent: the time of its intent, in milliseconds. */
+  private static sentAt(payment: Payment): number {
+    return Date.parse(payment.history.find((event) => event.kind === undefined && event.to === 'submitting')?.at ?? '');
+  }
+
+  /**
+   * Whether a payment was sent and its answer is not here, or not all of it,
+   * and there is something to ask again with. A payment the chain says never
+   * went through is not one: no money moved, so nothing is owed. One that is
+   * being sent at this moment is not one either.
+   */
+  private lostAnswer(payment: Payment): boolean {
+    return (
+      payment.provider === this.adapter.name &&
+      payment.request.resource !== undefined &&
+      (payment.state === 'unknown' || payment.state === 'submitted' || payment.state === 'completed') &&
+      (!payment.delivered || payment.delivery?.complete === false) &&
+      typeof payment.providerContext?.deliverySecret === 'string'
+    );
+  }
+
+  /** Why asking again for a payment's answer has stopped, or is past its time; undefined while it can still be asked for. */
+  private overFor(payment: Payment): LostAnswer['over'] {
+    const known = this.lost.get(payment.id);
+    if (known?.over) return known.over;
+    const keptMs = (known?.keptHours ?? DEFAULT_KEPT_HOURS) * 3600_000;
+    return this.now() > PaymentService.sentAt(payment) + keptMs ? { why: 'time' } : undefined;
+  }
+
+  /** Said to the caller of a payment whose answer can no longer be fetched. */
+  private static overNote(over: NonNullable<LostAnswer['over']>): string {
+    if (over.why === 'gone') return ` The seller was asked for the answer again and no longer has it (it says: ${over.reason}). Nothing more can be fetched for this payment: see the seller's refund terms.`;
+    if (over.why === 'refused') return ` The seller was asked for the answer again and has none to send for this payment (it says: ${over.reason}). Nothing more can be fetched: see the seller's refund terms.`;
+    return ' The time a seller keeps a paid answer has passed. Nothing more can be fetched for this payment: see the seller\'s refund terms.';
+  }
+
+  /**
+   * Ask the seller again for one payment's answer, and keep it if it comes.
+   * Free: nothing is signed, and the payment is not moved. One asking at a
+   * time for one payment; a second caller gets the first one's result.
+   */
+  private fetchAgain(payment: Payment, expect?: { destination: string; amount: string }): Promise<Fetched> {
+    const running = this.asking.get(payment.id);
+    if (running) return running;
+    const work = this.fetchAgainOnce(payment, expect).finally(() => this.asking.delete(payment.id));
+    this.asking.set(payment.id, work);
+    return work;
+  }
+
+  private async fetchAgainOnce(payment: Payment, expect?: { destination: string; amount: string }): Promise<Fetched> {
+    const entry = this.lost.get(payment.id) ?? { first: this.now(), asked: 0 };
+    this.lost.set(payment.id, entry);
+    // What is in hand of it now. A partial file is never written over: a whole answer is kept beside it.
+    const partial = payment.delivered;
+    let result: Redelivery;
+    try {
+      result = await redeliver(payment.request.resource!, { ...this.reading, reference: payment.id, context: payment.providerContext, ...(expect ? { expect } : {}) });
+    } catch {
+      result = { outcome: 'later', reason: 'the seller could not be asked' };
+    }
+    if (result.keptHours !== undefined) entry.keptHours = result.keptHours;
+    entry.notKept = result.outcome === 'cannot';
+    if (result.outcome === 'gone' || result.outcome === 'refused') {
+      entry.over = { why: result.outcome, reason: result.reason };
+      this.log(`redelivery: payment ${payment.id}: the seller has no answer to send again (${result.outcome}: ${result.reason})`);
+      return { outcome: result.outcome };
+    }
+    if (result.outcome !== 'answer') {
+      this.log(`redelivery: payment ${payment.id}: not now (${result.reason})`);
+      return { outcome: result.outcome };
+    }
+    let kept: KeptResponse;
+    try {
+      kept = await keepResponse(result.response, { dir: this.responsesDir, reference: payment.id, inlineBytes: this.inlineBytes, ceilingBytes: this.ceilingBytes, again: true });
+    } catch {
+      this.log(`redelivery: payment ${payment.id}: the seller answered and nothing of the answer arrived`);
+      return { outcome: 'later' };
+    }
+    // Cut short again, with a partial answer already in hand: nothing new to record.
+    if (!kept.complete && partial) {
+      this.log(`redelivery: payment ${payment.id}: the answer was cut short again, after ${kept.bytes} bytes`);
+      return { outcome: 'later' };
+    }
+    if (kept.saveError !== undefined) this.log(`redelivery: the content of ${payment.id} could not be saved (${kept.saveError})`);
+    try {
+      // A fact beside the payment. It moves nothing (I1, I5).
+      this.ledger.recordDelivery(payment.id, { bytes: kept.bytes, sha256: kept.sha256, complete: kept.complete });
+    } catch (error) {
+      this.log(`redelivery: payment ${payment.id}: the answer arrived and could not be recorded (${(error as Error).message})`);
+      return { outcome: 'later' };
+    }
+    if (kept.complete) {
+      this.lost.delete(payment.id);
+      this.unseen.set(payment.id, kept);
+      while (this.unseen.size > 32) this.unseen.delete(this.unseen.keys().next().value!);
+    }
+    this.log(`redelivery: payment ${payment.id}: the seller sent the answer again, ${kept.bytes} bytes${kept.complete ? '' : ', not all of it'}`);
+    return { outcome: 'answer', kept };
+  }
+
+  /**
+   * Ask again for every answer that is due to be asked for. One pass at a
+   * time; a second call joins the one under way. Never throws.
+   */
+  redeliverLost(): Promise<void> {
+    this.pass ??= this.redeliverLostOnce().finally(() => {
+      this.pass = undefined;
+    });
+    return this.pass;
+  }
+
+  private async redeliverLostOnce(): Promise<void> {
+    try {
+      for (const payment of this.ledger.all()) {
+        if (!this.lostAnswer(payment)) {
+          this.lost.delete(payment.id);
+          continue;
+        }
+        if (this.overFor(payment)) continue;
+        const entry = this.lost.get(payment.id) ?? { first: this.now(), asked: 0 };
+        this.lost.set(payment.id, entry);
+        const due = this.redeliverAfterMs[entry.asked];
+        if (due === undefined || this.now() < entry.first + due) continue;
+        entry.asked += 1;
+        await this.fetchAgain(payment);
+      }
+    } catch (error) {
+      this.log(`redelivery: could not finish this pass: ${(error as Error).message}`);
+    }
+  }
+
+  /**
+   * A call that was answered from a payment already in the ledger, whose
+   * answer is not here: the caller is asking about that payment again, so
+   * the seller is asked for the answer at once. If it comes, it is handed
+   * over with what the ledger says of the payment. Nothing is paid.
+   */
+  private async withLostAnswer(answer: PayAnswer): Promise<PayAnswer> {
+    const payment = answer.replayed === true && answer.reference !== undefined ? this.ledger.get(answer.reference) : undefined;
+    if (!payment) return answer;
+    const handOver = (kept: KeptResponse): PayAnswer => {
+      this.unseen.delete(payment.id);
+      const about = describe(kept, this.inlineBytes, this.ceilingBytes);
+      const { sha256: _sha256, bytes: _bytes, incomplete: _incomplete, bytes_received: _received, ...rest } = answer;
+      return { ...rest, delivered: true, note: `${answer.note} Its answer had not arrived; the seller was asked for it again, free, and sent it.${about.note}`, ...about.fields };
+    };
+    // It came since, on a pass of this server's own, and nobody has been handed it.
+    const came = this.unseen.get(payment.id);
+    if (came) return handOver(came);
+    if (!this.lostAnswer(payment)) return answer;
+    const over = this.overFor(payment);
+    if (over) return { ...answer, note: answer.note + PaymentService.overNote(over) };
+    const got = await this.fetchAgain(payment);
+    if (got.outcome === 'answer') return handOver(got.kept);
+    const now = this.lost.get(payment.id)?.over;
+    if (now) return { ...answer, note: answer.note + PaymentService.overNote(now) };
+    if (got.outcome === 'cannot') return { ...answer, note: `${answer.note} Its answer has not arrived, and this seller does not say that it keeps paid answers, so it was not asked for again.` };
+    return { ...answer, note: `${answer.note} Its answer has not arrived. The seller was asked for it again, free, and has not sent it yet; this server keeps asking by itself.` };
+  }
+
+  /**
+   * `pay` with no intent id, for a URL that has a payment from the last 24
+   * hours that was paid and whose answer did not arrive: ask for that answer
+   * first. Only if the seller still asks the same recipient and price, which
+   * is what makes it the same purchase. If the answer comes, it is returned,
+   * marked as the earlier payment's, and nothing is paid. Otherwise
+   * undefined, and `pay` goes on as it always did.
+   *
+   * The same for an answer that did not arrive with its payment and that
+   * this server has fetched since, by itself, with no caller to hand it to:
+   * the caller that paid for it has still not been given it.
+   */
+  private async earlierAnswer(url: string): Promise<PayAnswer | undefined> {
+    const since = this.now() - EARLIER_PAYMENT_MS;
+    const earlier = this.ledger
+      .all()
+      .filter(
+        (payment) =>
+          payment.request.resource === url &&
+          payment.state === 'completed' &&
+          PaymentService.sentAt(payment) >= since &&
+          (this.unseen.has(payment.id) || (this.lostAnswer(payment) && !this.overFor(payment))),
+      )
+      .at(-1);
+    if (!earlier) return undefined;
+    let kept = this.unseen.get(earlier.id);
+    // Whether the seller was seen to ask the same recipient and price still: that is what makes it the same purchase.
+    let same = false;
+    if (!kept) {
+      // An asking that is already under way was not told what to expect, so its answer is checked below.
+      same = !this.asking.has(earlier.id);
+      const got = await this.fetchAgain(earlier, { destination: earlier.request.destination, amount: earlier.request.amount });
+      if (got.outcome !== 'answer' || !got.kept.complete) return undefined;
+      kept = got.kept;
+    }
+    if (!same) {
+      try {
+        const quote = await this.adapter.quote(url);
+        if (quote.status !== 'priced' || quote.destination.toLowerCase() !== earlier.request.destination.toLowerCase() || BigInt(quote.amount) !== BigInt(earlier.request.amount)) return undefined;
+      } catch {
+        return undefined;
+      }
+    }
+    this.unseen.delete(earlier.id);
+    const about = describe(kept, this.inlineBytes, this.ceilingBytes);
+    const paidAt = new Date(PaymentService.sentAt(earlier)).toISOString();
+    const intentId = earlier.request.intentId;
+    this.log(`pay: not paid again: the answer to the earlier payment ${earlier.id} was fetched instead`);
+    return {
+      state: earlier.state,
+      replayed: true,
+      earlier_payment: true,
+      paid_at: paidAt,
+      ...(intentId ? { intent_id: intentId } : {}),
+      ask_again: 'done',
+      ask_again_note: 'Nothing was paid now. Asking again for the same URL at the same price buys it again.',
+      note:
+        `Nothing was paid now. This is the answer to an earlier payment for the same URL, recipient and price: ${earlier.id}, made at ${paidAt}. ` +
+        'It was paid for then and its answer did not arrive; the seller has sent it again, free. It is what the seller kept at that time, so it may be up to 24 hours old.' +
+        about.note,
+      reference: earlier.id,
+      ...(earlier.verifiedRef ?? earlier.providerRef ? { provider_reference: earlier.verifiedRef ?? earlier.providerRef } : {}),
+      price: this.human(earlier.request.amount),
+      asset: this.assetLabel,
+      amount_units: earlier.request.amount,
+      pay_to: earlier.request.destination,
+      delivered: true,
+      ...about.fields,
+    };
   }
 
   /** What a URL costs. Signs nothing and records nothing. */
@@ -428,14 +749,29 @@ export class PaymentService {
       return { refused: `There is no payment ${JSON.stringify(reference.slice(0, 80))} in this ledger. Use the "reference" a pay answer gave.` };
     }
     const file = keptFileFor(this.responsesDir, reference);
+    // Asking to read a payment's answer that is not here, or not all of it, is asking about that payment again:
+    // the seller is asked for it at once, free. This call does not wait for that.
+    const payment = this.ledger.get(reference)!;
+    const over = this.lostAnswer(payment) ? this.overFor(payment) : undefined;
+    // From the start of it only: a caller part-way through a partial file is not asking anew with each piece.
+    const asked = this.lostAnswer(payment) && !over && offset === 0;
+    if (asked) void this.fetchAgain(payment).catch(() => {});
     if (file === undefined) {
-      return { refused: `No response was kept for payment ${reference}: its pay answer says whether one was delivered and saved. Paying again would pay again; it would not bring this one back.` };
+      // A seller that was looked at and does not say it keeps paid answers is not said to be asked.
+      if (asked && this.lost.get(payment.id)?.notKept !== true) return { refused: `No response is kept for payment ${reference} yet: its answer did not arrive. The seller is being asked for it again, which costs nothing. Call read again in a few seconds. Paying again would pay again.` };
+      return {
+        refused:
+          `No response was kept for payment ${reference}: its pay answer says whether one was delivered and saved. Paying again would pay again; it would not bring this one back.` +
+          (over ? PaymentService.overNote(over) : ''),
+      };
     }
     const contentType = mediaTypeOfKept(file);
     const text = isText(contentType);
     const piece = readKept(file, offset, Math.min(length ?? this.inlineBytes, this.inlineBytes), text);
     const next = offset + piece.bytes.length;
     const done = next >= piece.total;
+    // The caller has it now.
+    this.unseen.delete(reference);
     return {
       reference,
       content_type: contentType,
@@ -528,10 +864,21 @@ export class PaymentService {
    * in it.
    */
   async pay(url: string, maxAmount: string, options: PayOptions = {}): Promise<PayAnswer> {
+    const problem = options.intentId === undefined ? undefined : intentIdProblem(options.intentId);
+    if (problem !== undefined) throw new TypeError(`pay: ${problem}`);
+    unitsFromDecimal(maxAmount, this.decimals); // a maximum that is not an amount is refused before anything is asked of anyone
+    // A lost answer is fetched before the same thing is bought again.
+    if (options.intentId === undefined) {
+      const earlier = await this.earlierAnswer(url);
+      if (earlier) return earlier;
+    }
+    // And a call that is answered from a payment already made asks for that payment's answer, if it is not here.
+    return this.withLostAnswer(await this.payOnce(url, maxAmount, options));
+  }
+
+  private async payOnce(url: string, maxAmount: string, options: PayOptions): Promise<PayAnswer> {
     const maxUnits = unitsFromDecimal(maxAmount, this.decimals);
     const { intentId } = options;
-    const problem = intentId === undefined ? undefined : intentIdProblem(intentId);
-    if (problem !== undefined) throw new TypeError(`pay: ${problem}`);
     if (intentId !== undefined) {
       const status = intentStatus(this.ledger.all(), intentId);
       // One intent is one URL: another URL's content under this one's name would be a wrong answer with a receipt.
@@ -696,7 +1043,13 @@ export class PaymentService {
       ask_again_note: askAgainNote(ask, { derived: result.derived, ...(refused ? { nothingRecorded: true } : { attempt: result.attempt }) }),
       ...(reason ? { reason } : {}),
       ...(needsPerson ? { approval_needed: true, approve_with: `npx @withanchor/cli approve ${payment.id}` } : {}),
-      note: NOTES[payment.state] + (needsPerson ? NEEDS_A_PERSON : '') + (paid && !delivered ? ' The content did not arrive; paying again would pay twice.' : '') + (about?.note ?? ''),
+      note:
+        NOTES[payment.state] +
+        (needsPerson ? NEEDS_A_PERSON : '') +
+        (paid && !delivered ? ' The content did not arrive; paying again would pay twice.' : '') +
+        // Said only when there is something to ask again with. Whether the seller keeps answers is the seller's to say.
+        (!delivered && this.lostAnswer(payment) ? ' If the seller keeps paid answers, this server asks it for this one again by itself, free: call again for the same purchase, or use read with this reference, to get it once it has come.' : '') +
+        (about?.note ?? ''),
       reference: payment.id,
       ...(payment.verifiedRef ?? payment.providerRef ? { provider_reference: payment.verifiedRef ?? payment.providerRef } : {}),
       price: this.human(payment.request.amount),

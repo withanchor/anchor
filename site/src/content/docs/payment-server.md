@@ -9,7 +9,7 @@ it gets three tools and nothing else:
 | Tool | Input | What it does |
 |---|---|---|
 | `quote` | `url` | Reads the price of a paid URL. Pays nothing, signs nothing, records nothing |
-| `read` | `reference`, and `offset` and `length` if wanted | Returns one piece of the response kept for a payment of this ledger, by the reference its `pay` answer gave: text as UTF-8, anything else as base64, with the size and sha256 of the whole and where the next piece starts. Pays nothing, signs nothing, asks no seller anything |
+| `read` | `reference`, and `offset` and `length` if wanted | Returns one piece of the response kept for a payment of this ledger, by the reference its `pay` answer gave: text as UTF-8, anything else as base64, with the size and sha256 of the whole and where the next piece starts. Pays nothing and signs nothing. For a payment whose response did not arrive, it has the seller asked for it again, free |
 | `pay` | `url`, `max_amount`, and `intent_id` if wanted | Reads the price, and pays only if it is at most `max_amount` and the signed rule allows the recipient and the amount. Returns the payment's state, its reference, the content that was paid for, the intent and attempt, and whether asking again is safe |
 
 `max_amount` is in whole tokens, as a decimal string such as `"0.05"`. A JSON
@@ -27,6 +27,21 @@ another key, older than a version already used, if it is told where the
 signing key is, or if there is a wallet key in its environment. On start it
 asks the chain about every payment an earlier run left open, and only then
 serves. It asks again on a timer.
+
+A paid response can be lost on the way back. Where the seller keeps paid
+answers, which it says in its price, the server asks for the lost one again
+by itself: at once, then after about 1, 5, 15 and 60 minutes, and whenever
+the agent asks about that payment again. Asking again pays nothing and
+signs nothing. It stops when the response comes, when the seller says it no
+longer has it, or when the time the seller keeps answers has passed: 24
+hours unless the seller says otherwise. The agent gets the response by
+calling `pay` again with the same `intent_id`, or with `read`. If it calls
+`pay` with no `intent_id` for the same URL at the same price within 24
+hours, the lost response is asked for first: if it comes, the answer has
+`"earlier_payment": true` with that payment's `reference` and `paid_at`, and
+nothing is paid. It is what the seller kept then, so it may be up to 24
+hours old. A seller that does not keep paid answers is not asked, and a
+second `pay` there pays again, as before.
 
 ```bash
 # You, at a terminal: sign a rule, then start the signer and leave it running.

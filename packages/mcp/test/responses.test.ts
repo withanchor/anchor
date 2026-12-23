@@ -24,6 +24,7 @@ import {
   DEFAULT_INLINE_BYTES,
   fileNameFor,
   keepResponse,
+  keptFileFor,
   loadConfig,
   callTool,
   PaymentService,
@@ -569,6 +570,63 @@ test('a saved response is never written over', async () => {
   assert.match(second.saveError!, /./);
   assert.equal(readFileSync(first.file!, 'utf8'), 'first');
   assert.equal(second.head.toString(), 'second', 'what arrived is still in hand');
+});
+
+test('an answer fetched again is kept whole beside a partial file, which is not written over; the whole one is the one read back', async () => {
+  const cut = (pieces: string[]) => {
+    let next = 0;
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (next < pieces.length) controller.enqueue(new TextEncoder().encode(pieces[next++]!));
+          else controller.error(new TypeError('terminated'));
+        },
+      }),
+      { headers: { 'Content-Type': 'text/plain' } },
+    );
+  };
+  const text = (body: string) => new Response(body, { headers: { 'Content-Type': 'text/plain' } });
+  const dir = mkdtempSync(join(tmpdir(), 'kept-again-'));
+  const options = { dir, reference: 'pay_again_0001', inlineBytes: 100, ceilingBytes: 1000 };
+
+  // The payment's own answer, cut short.
+  const partial = await keepResponse(cut(['one ', 'two ']), options);
+  assert.equal(partial.complete, false);
+  assert.equal(keptFileFor(dir, 'pay_again_0001'), partial.file);
+
+  // Fetched again and cut short again: nothing new is kept, and no unfinished file is left.
+  const cutAgain = await keepResponse(cut(['one ']), { ...options, again: true });
+  assert.equal(cutAgain.complete, false);
+  assert.equal(cutAgain.file, undefined);
+  assert.match(cutAgain.saveError!, /incomplete again/);
+  assert.deepEqual(filesUnder(dir), ['pay_again_0001.txt']);
+  assert.equal(readFileSync(partial.file!, 'utf8'), 'one two ');
+
+  // Fetched again, whole: kept beside the partial file under a name of its own.
+  const whole = await keepResponse(text('one two three'), { ...options, again: true });
+  assert.equal(whole.complete, true);
+  assert.equal(whole.saveError, undefined);
+  assert.equal(whole.sha256, sha256('one two three'));
+  assert.deepEqual(filesUnder(dir), ['pay_again_0001.complete.txt', 'pay_again_0001.txt']);
+  assert.equal(whole.file, resolve(dir, 'pay_again_0001.complete.txt'));
+  assert.equal(readFileSync(partial.file!, 'utf8'), 'one two ', 'the partial file is as it was');
+  assert.equal(readFileSync(whole.file!, 'utf8'), 'one two three');
+  assert.equal(keptFileFor(dir, 'pay_again_0001'), whole.file, 'the whole one is the one read back');
+  assert.equal(readKept(keptFileFor(dir, 'pay_again_0001')!, 0, 100, true).bytes.toString(), 'one two three');
+
+  // And the whole one is never written over either.
+  const third = await keepResponse(text('something else'), { ...options, again: true });
+  assert.equal(third.file, undefined);
+  assert.match(third.saveError!, /./);
+  assert.deepEqual(filesUnder(dir), ['pay_again_0001.complete.txt', 'pay_again_0001.txt']);
+  assert.equal(readFileSync(whole.file!, 'utf8'), 'one two three');
+
+  // With nothing kept yet, an answer fetched again is kept under the payment's plain name, as any paid answer is.
+  const fresh = await keepResponse(text('all of it'), { ...options, reference: 'pay_again_0002', again: true });
+  assert.equal(fresh.file, resolve(dir, 'pay_again_0002.txt'));
+  assert.equal(readFileSync(fresh.file!, 'utf8'), 'all of it');
+  // Another payment's reference that begins the same way is not taken for it.
+  assert.equal(keptFileFor(dir, 'pay_again_000'), undefined);
 });
 
 // ---------------------------------------------------------------------------
