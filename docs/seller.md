@@ -117,8 +117,8 @@ authentication page before building the Coinbase switch.
 - **No key.** The proxy holds the receiving address only. It refuses to
   start with `EVM_PRIVATE_KEY` or `EVM_PRIVATE_KEY_MAINNET` in its
   environment, as the payment server does. It never settles a payment
-  itself, so it pays no gas and needs no wallet. Refunds (step 4.7.3) go
-  through the signer, by a person.
+  itself, so it pays no gas and needs no wallet. A refund goes through the
+  signer, by a person (§5, "A refund").
 - **No TLS of its own.** It listens on a local port and expects the
   seller's existing HTTPS front (a host's load balancer, nginx, Caddy) in
   front of it. Wrapping a partner's API on Base Sepolia fits this: the
@@ -420,7 +420,7 @@ chain's:
 | `delivered` | The answer is about to be sent. Written before the first byte, with status, size and SHA-256 (`DeliveryRecord`, reused from core). | proxy |
 | `delivery_failed` | The answer could not be sent, or money moved and there was no answer to send (the API failed after an `upfront` settle, or a restart found a confirmed sale with no `delivered`). Listed for redelivery or refund. | proxy |
 | `redelivered` | Step 4.7: the same content sent again for the same sale, with its SHA-256, which must match the `delivered` one. | proxy |
-| `refund_sent`, `refunded` | Step 4.7.3: a person sent a refund through the signer (with its transaction), then a finalised read confirmed it. | proxy, then chain |
+| `refund_sent`, `refunded` | A person made a refund (`sell refund`, §5), and a finalised read showed its transfer: the exact amount, to the buyer, after the sale. Both are written then, by the proxy, with the transaction. Also on a `refused` or `cancelled` sale with a `late_payment`, up to what was paid. | proxy, then chain |
 | `late_payment` | A `refused` or `cancelled` sale whose authorisation was used on the chain anyway (a facilitator settled what it was not asked to). Money arrived and nothing was delivered: listed for refund. | chain |
 | `expired_unused` | The closing check of a `refused` or `cancelled` sale: after its expiry the authorisation is unused at a finalised block. | chain |
 
@@ -698,6 +698,130 @@ Not proven until a live run: that x402.org's and PayAI's facilitators
 accept a payment from which the proxy has removed the identifier, and one
 that carries a buyer's identifier at all (`docs/redelivery.md` section 9).
 
+### A refund
+
+A payment on the chain cannot be reversed, so a refund is a new transfer,
+made by a person. Anchor never decides who is owed one. The design is
+`docs/refunds.md`.
+
+```bash
+npx @withanchor/cli@beta sell refund <sale>
+```
+
+`<sale>` is the sale's id or its transaction, as `sell earnings` and `sell
+receipt` show them. The command shows the amount, the buyer's address, the
+network, what was bought, whether it was delivered, and whether the refund
+window you state has passed. It goes on only when you type `refund`. **It
+needs a person at a terminal, as `approve` does, and no option, variable or
+input says yes for them**: run by a program, an agent or a pipe, it does
+nothing.
+
+A refund is everything the sale received, in the token that was paid, to
+the address that paid. **Partial refunds are a later decision.**
+
+| The sale | |
+|---|---|
+| Confirmed by the chain | Can be refunded, delivered or not |
+| Refused or cancelled, and paid anyway (`late_payment`) | Can be refunded |
+| Still being settled or confirmed | Refused for now: ask again later |
+| No money arrived, not in the ledger, or already refunded | Refused, with the reason |
+
+**What it does, in order.** It writes a refund file for the sale in a
+folder beside the sales ledger (`sales.refunds` beside
+`sales.ledger.jsonl`), whole and flushed, before anything is sent. A second
+run cannot make a second file. Then it sends the amount with `send`, under
+the name `refund-<sale id>`, with every check `send` has, and notes the
+transaction in the file. From the moment the file is there, the proxy
+answers a re-ask for that sale with 410 `refunded` and does not send its
+kept answer.
+
+**It is never sent twice.** One name is one transfer (I6, I7). Run again
+after a crash, the command asks the chain what became of the first: it
+sends nothing while that transfer is open or once it is done. The file
+names the wallet and the ledger that were used, and the command refuses to
+go on from another wallet or another ledger, which could not know of the
+first transfer. `send` gives one name three attempts. Once the chain has
+shown all three failed, the command goes on as `refund-<sale id>-2`, and
+writes that name in the file first.
+
+**The proxy records it.** The command only reads the sales ledger; the
+running proxy is its one writer. On its next pass, and when it starts, the
+proxy reads each refund file and does not trust it. It reads the chain at
+its finalised block and must find a transfer of exactly that amount, in
+that token, to that buyer, made after the sale's payment, in a transaction
+not used for another refund or for a sale, and, for a refund made with
+`send`, from the wallet the file names. Only then does it write
+`refund_sent` and `refunded` (S4). A file the chain does not bear out
+writes nothing, and the proxy says why in its log. Until then `sell
+earnings` and `sell receipt` show the refund as started and not confirmed,
+and take nothing off for it.
+
+**The rule must name the buyer.** Money leaves a wallet only for an address
+on a rule its owner signed, and a buyer's address is not on yours. When no
+rule allows the refund, the command stops before anything is recorded and
+prints the exact line to run: this address, this amount, one hour.
+
+```bash
+npx @withanchor/cli@beta policy create --asset USDC --max-per-payment 10000 --max-total 10000 --destination <the buyer's address> --expires-in 1h --id refund-<sale id>
+```
+
+Signing it replaces the rule those settings have. To leave your everyday
+rule as it is, give refunds a profile of their own (`npx
+@withanchor/cli@beta init --profile refunds`) and run both commands with
+`--profile refunds`. There is no rule that means "any buyer": the signer
+cannot see your sales, so it could not check that.
+
+**The hard caps apply.** Where funds are real, one transfer is at most 0.10
+USDC and everything paid together at most 2.00 USDC, and a refund counts
+towards both. A sale that received more than 0.10 USDC cannot be refunded
+with this command, and nothing here changes the caps.
+
+**Stop a payment server on the same ledger first**, as for any `send`: a
+ledger has one writer. Where funds are real, every profile on a network
+shares that network's one ledger, so a seller who also buys there stops
+their payment server to refund.
+
+**A refund made with another wallet.** The wallet may not be where the
+proxy is, the receiving address may be a wallet Anchor does not hold, or
+the amount may be above the cap. Then pay the buyer back yourself, and
+record it:
+
+```bash
+npx @withanchor/cli@beta sell refund <sale> --sent <transaction>
+```
+
+It sends nothing. It writes the refund file only when the chain, at its
+finalised block, shows that transaction paying the whole amount to the
+buyer after the sale, and the proxy makes the same check again before it
+writes anything. The chain shows the transfer; that it was meant as this
+refund is your word, which is why this too asks you to type `refund`.
+
+**Giving up a refund that was started.**
+
+```bash
+npx @withanchor/cli@beta sell refund <sale> --cancel
+```
+
+It removes the refund file, so that a refund that was started and not made
+does not hold the buyer's answer back for good. It is refused once anything
+was or may have been sent: it works only when the ledger named in the file
+shows no transfer for the refund, or only transfers the chain showed were
+never made; for a refund recorded with `--sent`, only when the chain shows
+that transaction is not the refund. It asks you to type `cancel`.
+
+**Upgrade before the first refund.** A ledger that holds a refund has lines
+an older Anchor does not know: `refund_sent` or `refunded` on a refused or
+cancelled sale in a sales ledger, and `refund` in a buyer's ledger. **An
+older version stops with an error on such a ledger; it does not misread
+it.** The 0.2.0-beta.0 payment server will not start on a ledger in which a
+newer command has recorded a refund. Upgrade every program that opens a
+ledger (the proxy, the payment server, the command line) before the first
+refund is recorded.
+
+Not proven until a live run: a refund through a real signer and a real
+facilitator, and the proxy's read of it on a real chain
+(`docs/refunds.md`).
+
 ---
 
 ## 6. The attacks in the facilitator study, and what stops each
@@ -952,7 +1076,8 @@ All eleven answered as recommended by the owner on 14 December 2026.
   make it possible, and it is left for a later step.
 - Encrypting kept answers, and a store shared by several proxies
   (`docs/redelivery.md` section 10).
-- Refunds: step 4.7.3; §4 has their facts and amounts.
+- Partial refunds, and refunds nobody typed a word for
+  (`docs/refunds.md`).
 - Listings, verification files and the readiness check: step 4.8; §3 holds
   the fields.
 - Onboarding many sellers through a platform: step 4.6.6, only if

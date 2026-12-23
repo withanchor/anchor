@@ -27,8 +27,9 @@ Only `total` is money the chain has confirmed, at its finalised block, and
   amount where it is until it is decided.
 - Keep what you owe. A sale under "nothing was delivered", and a payment
   under "paid after the sale was refused or cancelled", is owed to its buyer
-  under your refund terms. Anchor has no refund command yet, so keep enough
-  in the receiving wallet to pay those back.
+  under your refund terms. `sell refund <sale>` pays one back, from a wallet
+  a signer holds and under a rule you sign for that buyer
+  (`docs/seller.md`, "A refund"), so keep enough to pay those back.
 - `sell receipt <sale>` shows one sale's buyer, amount and transaction, if
   a buyer asks.
 

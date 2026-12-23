@@ -4,6 +4,32 @@ Every release of Anchor, the open-source payments engine. Versions follow
 [Semantic Versioning](https://semver.org/); before 1.0.0, a minor version may
 change behaviour.
 
+## Unreleased
+
+Not published yet: what the next beta will hold.
+
+- **Upgrade every program that opens a ledger before the first refund is
+  recorded.** A refund adds lines an older Anchor does not know:
+  `refund_sent` and `refunded` on a refused or cancelled sale that was paid
+  anyway, in a sales ledger, and `refund` in a buyer's ledger. An older
+  version stops with an error on a ledger that holds one; it does not
+  misread it. The 0.2.0-beta.0 payment server will not start on a ledger in
+  which a newer command has recorded a refund, until it is upgraded too.
+- **`sell refund <sale>` pays a buyer back, once.** It needs a person at a
+  terminal, who types `refund`; no option, variable or input says yes for
+  them. It refunds everything the sale received, to the address that paid,
+  with `send` and every check `send` has, under the name `refund-<sale
+  id>`. A refund file beside the sales ledger is on disk before anything is
+  sent, and from then on the proxy answers a re-ask for that sale with 410
+  `refunded`. When no signed rule allows the buyer's address, the command
+  stops and prints the `policy create` line to run. `--sent <transaction>`
+  records a refund made with another wallet and sends nothing; `--cancel`
+  gives up a refund that was started and never sent. The proxy records a
+  refund only after it has read the transfer on the chain at its finalised
+  block: the exact amount, to that buyer, after the sale. `sell earnings`
+  and `sell receipt` show a refund that is started and not confirmed.
+  Partial refunds are a later decision. `docs/seller.md`, "A refund".
+
 ## 0.2.0-beta.0 (2026-12-18), beta
 
 A beta, published under npm's `beta` tag: `npx @withanchor/cli@beta` runs
