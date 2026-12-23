@@ -576,7 +576,12 @@ export class Ledger {
 
   /**
    * Record that what was paid for arrived. The payment does not move, and the
-   * money is not implied either way. Recording it twice changes nothing.
+   * money is not implied either way. Recording it twice changes nothing, with
+   * one exception: when the delivery on record was cut short (`complete` is
+   * false) and this one is all of it, a second line is written, and the
+   * payment then holds the complete record. That is an answer that stopped
+   * arriving part-way and was fetched again, whole. An older version of this
+   * code reads such a file the same way: the later line is the one it keeps.
    *
    * `delivery` says what arrived: its size, its hash and whether it was all
    * of it. Only those three are written, whatever else the object holds, so
@@ -585,7 +590,8 @@ export class Ledger {
   recordDelivery(paymentId: string, delivery?: DeliveryRecord): Payment {
     const payment = this.payments.get(paymentId);
     if (!payment) throw new Error(`ledger: no payment ${paymentId}`);
-    if (!payment.delivered) {
+    const nowWhole = payment.delivered && payment.delivery !== undefined && !payment.delivery.complete && delivery?.complete === true;
+    if (!payment.delivered || nowWhole) {
       const record = delivery === undefined ? undefined : { bytes: delivery.bytes, sha256: delivery.sha256, complete: delivery.complete };
       this.append({ paymentId, from: payment.state, to: payment.state, source: 'reported', kind: 'delivery', ...(record ? { delivery: record } : {}) });
     }

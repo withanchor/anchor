@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import {
   assertTransition,
+  checkLedger,
   Engine,
   InvalidTransition,
   Ledger,
@@ -191,6 +192,55 @@ test('a delivery line written before the record existed still reads, and a recor
   assert.throws(() => open.ledger.recordDelivery(pending.payment.id, { bytes: -5, sha256: 'cd'.repeat(32), complete: true }), /delivery record/);
   assert.equal(readFileSync(open.path, 'utf8'), before);
   assert.equal(open.ledger.get(pending.payment.id)!.delivered, false);
+});
+
+test('a delivery that was cut short can be followed by the complete one, once; nothing else is recorded twice', async () => {
+  const { engine, ledger, provider, path } = setup();
+  provider.fault = 'timeout_after_execute';
+  const { payment } = await engine.pay(request(), signed());
+  const id = payment.id;
+  const deliveries = () => ledger.get(id)!.history.filter((e) => e.kind === 'delivery');
+  const part = { bytes: 100, sha256: 'ab'.repeat(32), complete: false };
+  const whole = { bytes: 2048, sha256: 'cd'.repeat(32), complete: true };
+
+  // The body stopped arriving part-way: recorded as what it was.
+  ledger.recordDelivery(id, part);
+  assert.deepEqual(ledger.get(id)!.delivery, part);
+  // Another partial one adds nothing.
+  ledger.recordDelivery(id, { ...part, bytes: 200 });
+  ledger.recordDelivery(id);
+  assert.equal(deliveries().length, 1);
+
+  // The whole answer, fetched again: a second line, and the payment now holds the complete record.
+  const state = ledger.get(id)!.state;
+  ledger.recordDelivery(id, whole);
+  assert.equal(deliveries().length, 2);
+  assert.deepEqual(ledger.get(id)!.delivery, whole);
+  assert.deepEqual([deliveries()[1]!.source, deliveries()[1]!.from, deliveries()[1]!.to], ['reported', state, state], 'a fact: the payment does not move');
+  assert.equal(ledger.get(id)!.submissions, 1, 'and it is not a second submission (I3)');
+
+  // Once complete, nothing more is written: not the same again, not another complete one, not a partial one.
+  ledger.recordDelivery(id, whole);
+  ledger.recordDelivery(id, { ...whole, sha256: 'ef'.repeat(32) });
+  ledger.recordDelivery(id, part);
+  assert.equal(deliveries().length, 2);
+  assert.deepEqual(ledger.get(id)!.delivery, whole);
+
+  // The file reads back the same, and the checker finds nothing wrong with it.
+  ledger.close();
+  const reopened = new Ledger(path);
+  assert.deepEqual(reopened.get(id)!.delivery, whole);
+  assert.equal(reopened.get(id)!.delivered, true);
+  reopened.close();
+  assert.deepEqual(checkLedger(path).findings, []);
+
+  // A delivery recorded with no measure, as by an adapter that measures nothing, is left as it is.
+  const bare = setup();
+  bare.provider.fault = 'timeout_after_execute';
+  const other = await bare.engine.pay(request(), signed());
+  bare.ledger.recordDelivery(other.payment.id);
+  bare.ledger.recordDelivery(other.payment.id, whole);
+  assert.equal(bare.ledger.get(other.payment.id)!.history.filter((e) => e.kind === 'delivery').length, 1);
 });
 
 test('paid, not delivered: the money moved, the answer never arrived, and nothing is sent again', async () => {
