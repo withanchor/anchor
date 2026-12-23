@@ -105,10 +105,11 @@ function interrupted(ledger: Ledger, maker: Maker, context?: { maxValiditySecond
 }
 
 test('the code that judges a payment is one piece of code, not two copies', () => {
-  for (const method of ['getStatus', 'findSettlement', 'recoveryContext'] as const) {
+  for (const method of ['getStatus', 'findSettlement'] as const) {
     assert.equal(X402Adapter.prototype[method], Eip3009Adapter.prototype[method], `the x402 adapter has its own ${method}`);
     assert.equal(TransferAdapter.prototype[method], Eip3009Adapter.prototype[method], `the transfer adapter has its own ${method}`);
   }
+  assert.equal(TransferAdapter.prototype.recoveryContext, Eip3009Adapter.prototype.recoveryContext, 'the transfer adapter has its own recoveryContext');
   // The pieces those are built from are the shared ones too.
   for (const adapter of [X402Adapter, TransferAdapter]) {
     for (const piece of ['payerOf', 'validityBound', 'authorise', 'shortOfFunds']) {
@@ -116,7 +117,12 @@ test('the code that judges a payment is one piece of code, not two copies', () =
     }
   }
   const [x402, transfer] = [purchases(), transfers()];
-  assert.deepEqual(x402.recoveryContext(), transfer.recoveryContext());
+  // What a payment is judged by is the same in both. A purchase records one thing more, which judges nothing:
+  // the delivery secret its answer is asked for again with (redelivery.test.ts). A transfer delivers nothing.
+  const { deliverySecret, ...judgedBy } = x402.recoveryContext();
+  assert.deepEqual(judgedBy, transfer.recoveryContext());
+  assert.match(String(deliverySecret), /^[0-9a-f]{64}$/);
+  assert.equal(Eip3009Adapter.prototype.recoveryContext.call(x402).deliverySecret, undefined, 'the shared piece knows nothing of it');
   assert.deepEqual(x402.capabilities, transfer.capabilities);
   assert.deepEqual(x402.network, transfer.network);
   // What the ledger records of who sent a payment still tells them apart.

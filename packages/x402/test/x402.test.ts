@@ -399,7 +399,9 @@ test('the authorisation is signed for the configured validity, 60 seconds unless
     const { payment } = await engine.pay(request(), policy());
     const { validAfter, validBefore } = facilitator.lastPayload!.payload.authorization;
     assert.equal(Number(validAfter), intentOf(payment) - 600);
-    return { seconds: Number(validBefore) - intentOf(payment), recorded: payment.providerContext };
+    // What the payment is judged by. The delivery secret recorded beside it judges nothing (redelivery.test.ts).
+    const { deliverySecret: _secret, ...recorded } = payment.providerContext!;
+    return { seconds: Number(validBefore) - intentOf(payment), recorded };
   };
   assert.deepEqual(await signedFor({}), { seconds: 60, recorded: { maxValiditySeconds: 60, payer: buyer.address } });
   assert.deepEqual(await signedFor({ maxValiditySeconds: 120 }), { seconds: 120, recorded: { maxValiditySeconds: 120, payer: buyer.address } });
@@ -419,7 +421,7 @@ test('recovery judges a payment by the validity recorded with its intent, not by
   // Restart with a much shorter setting while that payment is still open.
   const second = setup(first.path, { maxValiditySeconds: 60 });
   const reloaded = second.ledger.get(payment.id)!;
-  assert.deepEqual(reloaded.providerContext, { maxValiditySeconds: 300, payer: buyer.address });
+  assert.deepEqual({ ...reloaded.providerContext, deliverySecret: undefined }, { maxValiditySeconds: 300, payer: buyer.address, deliverySecret: undefined });
 
   chain.now = intentOf(reloaded) + 60 + MARGIN + 1; // the new setting would call this expired
   await second.engine.recover();
@@ -586,7 +588,8 @@ test('crash switch (test only): intent on disk, nothing signed or sent; recovery
   const second = setup(first.path);
   const payment = second.ledger.findByKey(req.idempotencyKey)!;
   assert.equal(payment.state, 'submitting');
-  assert.deepEqual(payment.providerContext, { maxValiditySeconds: 60, payer: buyer.address });
+  assert.deepEqual({ ...payment.providerContext, deliverySecret: undefined }, { maxValiditySeconds: 60, payer: buyer.address, deliverySecret: undefined });
+  assert.match(String(payment.providerContext!.deliverySecret), /^[0-9a-f]{64}$/, 'and the delivery secret, which judges nothing');
 
   // The restarted process cannot know that nothing was sent. It asks the chain and waits.
   await second.engine.recover();

@@ -23,8 +23,15 @@
  * between signing and sending. The two things that cannot be derived, the
  * validity in force and the wallet that pays, are written to the ledger with
  * the intent, before anything is signed.
+ *
+ * Delivery is a separate fact, and a paid answer can be lost on the way. So a
+ * third thing is written with the intent: a delivery secret, 32 random bytes.
+ * From it and the reference comes the identifier the payment carries in
+ * x402's `payment-identifier` extension, to a seller that declares that
+ * extension. `redeliver` asks such a seller for the answer again, with the
+ * identifier and no payment. It is given no signer, so it cannot pay.
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { getAddress } from 'viem';
 import { decimalFromUnits } from '@withanchor/core';
 import type { DeliveryRecord, ProviderAdapter, ProviderCapabilities, RecoveryContext, SignedApproval, StatusResult, SubmitRequest, SubmitResult } from '@withanchor/core';
@@ -413,6 +420,176 @@ export async function quote(url: string, options: QuoteOptions): Promise<Quote> 
   };
 }
 
+/**
+ * The identifier a payment carries in x402's `payment-identifier` extension:
+ * `ap_` and the SHA-256, in hex, of a fixed prefix, the payment's reference
+ * and its delivery secret. 67 characters; the extension allows 16 to 128.
+ *
+ * Whoever holds it can fetch that one payment's answer from the seller, and
+ * can do nothing else with it. The reference is not private (answers,
+ * receipts and alerts show it), which is why the secret is in it. Nothing
+ * prints, logs or records the identifier: it is worked out again, when it is
+ * needed, from what the ledger holds.
+ */
+export function paymentIdentifierFor(reference: string, secret: string): string {
+  // This prefix is permanent, like the one in `nonceFor`, and different from
+  // it. A seller keeps a paid answer under this identifier: change the prefix
+  // and no answer kept for a payment already made can be fetched again.
+  return `ap_${createHash('sha256').update(`anchor/x402/payment-identifier/v1/${reference}/${secret}`).digest('hex')}`;
+}
+
+/** The name the delivery secret has in a payment's recovery context. */
+const DELIVERY_SECRET = 'deliverySecret';
+
+/** A payment's identifier, from what its ledger line holds. Undefined for a payment recorded with no secret: one from before there was one, or a transfer. */
+function identifierOf(reference: string, context?: RecoveryContext): string | undefined {
+  const secret = context?.[DELIVERY_SECRET];
+  return typeof secret === 'string' && /^[0-9a-f]{64}$/.test(secret) ? paymentIdentifierFor(reference, secret) : undefined;
+}
+
+/** The extension's own schema, as x402's package declares it (`declarePaymentIdentifierExtension`). */
+const PAYMENT_IDENTIFIER_SCHEMA = {
+  $schema: 'https://json-schema.org/draft/2020-12/schema',
+  type: 'object',
+  properties: { required: { type: 'boolean' }, id: { type: 'string', minLength: 16, maxLength: 128, pattern: '^[a-zA-Z0-9_-]+$' } },
+  required: ['required'],
+} as const;
+
+/**
+ * What a buyer sends under the extension's name, or undefined when the
+ * seller's 402 does not declare the extension: then nothing is sent. It is
+ * built from the extension's fixed form, never from the seller's own text.
+ */
+function identifierExtension(declared: unknown, identifier: string): Record<string, unknown> | undefined {
+  const extension = isObject(declared) ? declared[PAYMENT_IDENTIFIER] : undefined;
+  if (!isObject(extension)) return undefined;
+  const required = isObject(extension.info) && extension.info.required === true;
+  return { [PAYMENT_IDENTIFIER]: { info: { required, id: identifier }, schema: PAYMENT_IDENTIFIER_SCHEMA } };
+}
+
+/** The longest a seller's word on how long it keeps answers is taken for: a week, the most Anchor's own seller keeps one. */
+const MAX_KEPT_HOURS = 168;
+
+/** How long the seller says it keeps paid answers, in hours, when its 402 says so in the `anchor` extension. Its own word, bounded. */
+function keptHoursIn(declared: unknown): number | undefined {
+  const anchor = isObject(declared) ? declared.anchor : undefined;
+  const info = isObject(anchor) ? anchor.info : undefined;
+  const redelivery = isObject(info) ? info.redelivery : undefined;
+  const hours = isObject(redelivery) ? redelivery.keptHours : undefined;
+  return typeof hours === 'number' && Number.isInteger(hours) && hours >= 1 ? Math.min(hours, MAX_KEPT_HOURS) : undefined;
+}
+
+export interface RedeliverOptions extends QuoteOptions {
+  /** The payment whose answer is asked for: its id in the ledger. */
+  reference: string;
+  /** That payment's recovery context, exactly as the ledger recorded it. It holds the delivery secret. */
+  context?: RecoveryContext;
+  /**
+   * Ask only if the seller still asks this recipient and this amount, in the
+   * asset's smallest unit. Left out, it is asked whatever it asks now.
+   */
+  expect?: { destination: string; amount: string };
+}
+
+/**
+ * What became of asking a seller for a paid answer again.
+ *
+ *   answer   the seller sent it. `response` is that answer, unread
+ *   gone     410: the seller no longer has it, and will not. `reason` is the
+ *            seller's own, cut short
+ *   refused  402 or 409: the seller knows of no paid sale under this
+ *            payment's identifier, or will not send its answer for this
+ *            request. Asking again will say the same
+ *   later    not now: the sale is still being settled (503), or the seller
+ *            could not be reached or answered something else
+ *   cannot   nothing was asked: the payment has no identifier, or the seller
+ *            does not declare the extension, or it cannot be read, or it no
+ *            longer asks what `expect` says
+ *
+ * `keptHours` is how long the seller says it keeps answers, when its 402
+ * said so.
+ */
+export type Redelivery = (
+  | { outcome: 'answer'; response: Response }
+  | { outcome: 'gone'; reason: string }
+  | { outcome: 'refused'; reason: string }
+  | { outcome: 'later'; reason: string; retryAfterSeconds?: number }
+  | { outcome: 'cannot'; reason: string }
+) & { keptHours?: number };
+
+const REFUSAL_BYTES = 16 * 1024;
+
+/** What a seller said in the body of a refusal: its `error`, if the body is JSON that has one. Its own text, cut short. */
+async function saidIn(response: Response): Promise<string | undefined> {
+  try {
+    const reader = response.body?.getReader();
+    if (!reader) return undefined;
+    const pieces: Uint8Array[] = [];
+    let size = 0;
+    // A refusal is a sentence or two. Nothing past the first 16 KiB is read.
+    while (size < REFUSAL_BYTES) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      pieces.push(value);
+      size += value.length;
+    }
+    void reader.cancel().catch(() => {});
+    const said = JSON.parse(Buffer.concat(pieces).subarray(0, REFUSAL_BYTES).toString('utf8')) as unknown;
+    return isObject(said) && typeof said.error === 'string' ? quoted(said.error) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Ask a seller again for the answer a payment already paid for. Free: what
+ * is sent is the ordinary paid request with the payment's identifier and an
+ * EMPTY payment. There is no authorisation and no signature in it, and this
+ * function is given nothing that could make one: no signer, no key and no
+ * chain. It writes nothing and moves no payment; what to do with the answer
+ * is the caller's.
+ *
+ * The seller's price is read first, as for any payment. Only a seller whose
+ * 402 declares the `payment-identifier` extension is sent the identifier;
+ * for any other, nothing more is sent. Never throws.
+ */
+export async function redeliver(url: string, options: RedeliverOptions): Promise<Redelivery> {
+  const identifier = identifierOf(options.reference, options.context);
+  if (identifier === undefined) return { outcome: 'cannot', reason: 'this payment has no delivery secret on record, so it has no identifier to ask with' };
+  const doFetch = options.fetch ?? fetchOnNewConnection;
+  const httpTimeoutMs = options.httpTimeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS;
+
+  const read = await readRequirements(url, { network: options.network, asset: options.asset, fetch: doFetch, httpTimeoutMs });
+  if (!read.ok) return read.cause === 'error' ? { outcome: 'later', reason: read.reason } : { outcome: 'cannot', reason: read.reason };
+  const { required, choice } = read;
+  const kept = keptHoursIn(required.extensions);
+  const more = kept === undefined ? {} : { keptHours: kept };
+  const extensions = identifierExtension(required.extensions, identifier);
+  if (extensions === undefined) return { outcome: 'cannot', reason: 'the seller does not declare the payment-identifier extension, so it is not sent an identifier', ...more };
+  const { expect } = options;
+  if (expect !== undefined && (!same(choice.payTo, expect.destination) || BigInt(choice.amount) !== BigInt(expect.amount))) {
+    return { outcome: 'cannot', reason: 'the seller no longer asks the recipient and price this payment was made for', ...more };
+  }
+
+  // The paid request, with nothing that pays: an empty payment and the identifier.
+  const reask = { x402Version: 2, resource: required.resource, accepted: choice, payload: {}, extensions };
+  let response: Response;
+  try {
+    response = await doFetch(url, { headers: { 'PAYMENT-SIGNATURE': b64encode(reask) }, signal: AbortSignal.timeout(httpTimeoutMs) });
+  } catch (error) {
+    const name = (error as Error).name;
+    return { outcome: 'later', reason: name === 'TimeoutError' || name === 'AbortError' ? `no answer within ${httpTimeoutMs} ms` : 'the seller could not be reached', ...more };
+  }
+  if (response.ok) return { outcome: 'answer', response, ...more };
+
+  const said = (await saidIn(response)) ?? refusalReason(response) ?? `HTTP ${response.status}`;
+  if (response.status === 410) return { outcome: 'gone', reason: said, ...more };
+  if (response.status === 402 || response.status === 409) return { outcome: 'refused', reason: said, ...more };
+  const retry = Number(response.headers.get('retry-after'));
+  const retryAfterSeconds = response.status === 503 && Number.isInteger(retry) && retry >= 1 && retry <= 3600 ? retry : undefined;
+  return { outcome: 'later', reason: said, ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }), ...more };
+}
+
 /** One reference, one nonce, always. This is what makes recovery possible. */
 export function nonceFor(reference: string): Hex {
   // This prefix is part of every payment's identity. Never change it, not even
@@ -509,7 +686,11 @@ export abstract class Eip3009Adapter implements ProviderAdapter {
 
   abstract submit(request: SubmitRequest): Promise<SubmitResult>;
 
-  /** Stored in the ledger with the intent, before anything is signed or sent. */
+  /**
+   * Stored in the ledger with the intent, before anything is signed or sent.
+   * These two decide every payment's outcome, and are the same for every
+   * adapter of this package.
+   */
   recoveryContext(): RecoveryContext {
     return { maxValiditySeconds: this.maxValiditySeconds, payer: this.signer.address };
   }
@@ -703,6 +884,17 @@ export class X402Adapter extends Eip3009Adapter {
     return { network: this.network.id, asset: this.asset, fetch: this.fetch, httpTimeoutMs: this.httpTimeoutMs };
   }
 
+  /**
+   * What the shared adapter records, and a delivery secret: 32 random bytes,
+   * made here for each payment and written with its intent, so it is on disk
+   * before anything is sent. It has no part in judging a payment: it only
+   * names the payment's answer to the seller, through `paymentIdentifierFor`.
+   * Nothing prints it. A transfer delivers nothing and has none.
+   */
+  override recoveryContext(): RecoveryContext {
+    return { ...super.recoveryContext(), [DELIVERY_SECRET]: randomBytes(32).toString('hex') };
+  }
+
   async submit(request: SubmitRequest): Promise<SubmitResult> {
     if (!request.resource) return declined('x402 needs the URL of the paid resource');
     // Never sign as a wallet other than the one the ledger recorded: recovery
@@ -750,7 +942,11 @@ export class X402Adapter extends Eip3009Adapter {
     const validity = Math.min(sellerLimit, Eip3009Adapter.recordedValidity(request.context) ?? this.maxValiditySeconds);
     const signed = await this.authorise(request, choice.payTo as Hex, BigInt(choice.amount), validity);
     if ('refused' in signed) return declined(signed.refused); // nothing left this machine
-    const paymentPayload = { x402Version: 2, resource: required.resource, accepted: choice, payload: signed };
+    // The payment's identifier goes with it to a seller whose 402 declares the extension, and to no other.
+    // A seller that keeps paid answers can then send this one again, free, if it is lost on the way.
+    const identifier = identifierOf(request.reference, request.context);
+    const extensions = identifier === undefined ? undefined : identifierExtension(required.extensions, identifier);
+    const paymentPayload = { x402Version: 2, resource: required.resource, accepted: choice, payload: signed, ...(extensions ? { extensions } : {}) };
 
     // ---- Phase 3: send. From here on, anything short of a transaction hash is
     // ---- "we do not know", and is thrown so the engine records `unknown`.
