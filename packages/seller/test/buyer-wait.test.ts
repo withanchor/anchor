@@ -1,38 +1,34 @@
 /**
- * A known gap, written down as it is today: Anchor's buyer stops waiting for
- * a paid request before Anchor's seller is done with it.
+ * The buyer's wait and the seller's time (docs/seller.md section 5, "Time").
  *
- * The buyer's adapter gives a paid request `DEFAULT_HTTP_TIMEOUT_MS` (30
- * seconds). The seller may call the API for up to `upstream.timeoutSeconds`,
- * then settle for up to `SETTLE_SECONDS`, then read the receipt for up to
- * `RECEIPT_SECONDS`, and the configuration is only held to the 60 seconds
- * the buyer's authorisation is valid. Nothing holds it to the 30 seconds the
- * buyer waits. A buyer that has gone is not noticed: the proxy settles, and
- * writes `delivered` for an answer nobody received.
+ * Anchor's seller may call the API for up to `upstream.timeoutSeconds`, then
+ * settle for up to `SETTLE_SECONDS`, then read the receipt for up to
+ * `RECEIPT_SECONDS`. A buyer may stop waiting before all that is done. What
+ * the proxy does about it:
  *
- * No invariant is broken. The buyer records `unknown`, sends nothing again,
- * and learns from the chain that it paid. But money moved and nothing was
- * delivered, and the seller's ledger says the opposite.
- *
- * These tests pass while the gap is open. They show it; they do not say it
- * is right. A fix changes the assertions marked "the gap", and which of
- * them depends on the fix: a buyer that waits as long as its authorisation
- * is valid changes the first test, and a seller that does not settle for a
- * buyer that has gone changes the second.
+ *   1. Before `settling` is written: a buyer whose connection has closed is
+ *      not charged. The sale is `cancelled` and settle is never asked.
+ *   2. At the same point, on an `authorization` route: when less of the
+ *      authorisation's validity is left than settle, the receipt read and
+ *      the margin need (`SETTLE_VALIDITY_SECONDS`, 35), the same. This is
+ *      what covers a slow `/verify`.
+ *   3. When the answer is to be sent and the connection has closed:
+ *      `delivery_failed` is recorded, never `delivered`.
  *
  * Real here: the proxy, Anchor's x402 adapter, the engine, both ledgers,
  * HTTP, EIP-712 signing. Faked: the facilitator and the chain. No network is
- * touched. The times are scaled down: the buyer waits 400 ms where it waits
- * 30 seconds by default, and the API takes 1.2 seconds.
+ * touched. The times are scaled down: the buyer waits 400 ms, and the API
+ * takes 1.2 seconds.
  */
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { after, before, test } from 'node:test';
+import { afterEach, test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { Engine, Ledger, paidNotDelivered, SaleLedger, signPolicy } from '@withanchor/core';
+import { checkSaleLedger, Engine, Ledger, SaleLedger, signPolicy, type Sale } from '@withanchor/core';
+import { decodePaymentRequiredHeader } from '@x402/core/http';
 import { DEFAULT_HTTP_TIMEOUT_MS, DEFAULT_MAX_VALIDITY_SECONDS, X402Adapter } from '@withanchor/x402';
 import {
   BUYER_VALIDITY_SECONDS,
@@ -41,11 +37,12 @@ import {
   parseSellerConfig,
   RECEIPT_SECONDS,
   SETTLE_SECONDS,
+  SETTLE_VALIDITY_SECONDS,
   startSeller,
   type RunningSeller,
   type SellerConfig,
 } from '../src/index.ts';
-import { FinalisedChain, freshLedger, NETWORK, startApi, startFacilitator, until, USDC, type Api, type Facilitator } from './world.ts';
+import { buyer, FinalisedChain, freshLedger, NETWORK, startApi, startFacilitator, until, USDC, type Api, type Facilitator, type Requirements } from './world.ts';
 
 const PAY_TO = privateKeyToAccount(generatePrivateKey()).address;
 const wallet = privateKeyToAccount(generatePrivateKey());
@@ -91,44 +88,78 @@ test('the gap, in the limits: a configuration the seller accepts can take longer
   assert.ok(buyerWaits - SETTLE_SECONDS - RECEIPT_SECONDS <= 0);
 });
 
-let api: Api;
-let facilitator: Facilitator;
-let seller: RunningSeller;
-let config: SellerConfig;
-let salesFile: string;
+interface World {
+  api: Api;
+  facilitator: Facilitator;
+  seller: RunningSeller;
+  salesFile: string;
+  lines: string[];
+}
 
-before(async () => {
-  api = await startApi();
-  facilitator = await startFacilitator();
-  // The default limit for the API, 15 seconds: the API below answers well within it.
-  config = parseSellerConfig(JSON.stringify({ ...file(), upstream: { url: api.url } }), {});
-  salesFile = freshLedger();
-  seller = await startSeller(config, {
+const worlds: World[] = [];
+afterEach(async () => {
+  for (const w of worlds.splice(0)) {
+    await w.seller.close();
+    w.api.close();
+    w.facilitator.close();
+  }
+});
+
+/** A proxy in front of an API, with one `authorization` route and one `upfront` route. `now` is the proxy's clock, in seconds. */
+async function world(now?: () => number): Promise<World> {
+  const api = await startApi();
+  const facilitator = await startFacilitator();
+  const config: SellerConfig = parseSellerConfig(
+    JSON.stringify({ ...file(), upstream: { url: api.url }, routes: [{ method: 'GET', path: '/v1/slow', price: '0.01' }, { method: 'GET', path: '/v1/first', price: '0.01', flow: 'upfront' }] }),
+    {},
+  );
+  const salesFile = freshLedger();
+  const lines: string[] = [];
+  const seller = await startSeller(config, {
     env: {},
     ledger: salesFile,
     facilitatorUrl: facilitator.url,
     chain: facilitator.chain,
     finalised: new FinalisedChain(facilitator.chain),
     confirmEveryMs: 0,
-    log: () => {},
+    log: (line) => lines.push(line),
+    ...(now ? { now } : {}),
   });
-});
+  const w = { api, facilitator, seller, salesFile, lines };
+  worlds.push(w);
+  return w;
+}
 
-after(async () => {
-  await seller.close();
-  api.close();
-  facilitator.close();
-});
+const sales = (w: World) => SaleLedger.read(w.salesFile, { network: { id: NETWORK.id, realFunds: false }, payTo: PAY_TO });
+/** The states a sale went through, and its facts, in the order written. */
+const pathOf = (sale: Sale) => sale.history.map((event) => (event.kind ? `+${event.kind}` : event.to));
+const slowly = (ms: number) => () => ({ status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ posts: ['what was paid for'] }), delayMs: ms });
 
-const sales = () => SaleLedger.read(salesFile, { network: { id: NETWORK.id, realFunds: false }, payTo: PAY_TO });
+/** What a route asks for, from its 402 answer. */
+async function required(w: World, path: string): Promise<Requirements> {
+  const response = await fetch(w.seller.url + path);
+  await response.arrayBuffer();
+  assert.equal(response.status, 402);
+  return decodePaymentRequiredHeader(response.headers.get('payment-required')!).accepts[0] as unknown as Requirements;
+}
 
-test('the gap, end to end: the buyer stops waiting, the seller settles and records a delivery, and the buyer has paid for nothing', async () => {
-  api.answer = () => ({ status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ posts: ['what was paid for'] }), delayMs: API_TAKES_MS });
+/** Send a paid request and close the connection once `when` holds, as a buyer that stops waiting does. */
+async function sendAndLeave(w: World, path: string, header: string, when: () => boolean): Promise<void> {
+  const leaving = new AbortController();
+  const pending = fetch(w.seller.url + path, { headers: { 'payment-signature': header }, signal: leaving.signal }).then((response) => response.arrayBuffer()).catch(() => undefined);
+  await until(when);
+  leaving.abort();
+  await pending;
+}
+
+test('end to end: Anchor\'s buyer stops waiting before the API has answered, and it is not charged', async () => {
+  const w = await world();
+  w.api.answer = slowly(API_TAKES_MS);
 
   const received: string[] = [];
   const adapter = new X402Adapter({
     signer: wallet,
-    chain: facilitator.chain,
+    chain: w.facilitator.chain,
     network: NETWORK.id,
     asset: USDC,
     httpTimeoutMs: BUYER_WAITS_MS,
@@ -142,38 +173,97 @@ test('the gap, end to end: the buyer stops waiting, the seller settles and recor
   );
 
   const started = Date.now();
-  const { payment } = await engine.pay({ idempotencyKey: randomUUID(), agentId: 'agent_1', destination: PAY_TO, amount: PRICE, asset: 'USDC', resource: `${seller.url}/v1/slow` }, rule);
+  const { payment } = await engine.pay({ idempotencyKey: randomUUID(), agentId: 'agent_1', destination: PAY_TO, amount: PRICE, asset: 'USDC', resource: `${w.seller.url}/v1/slow` }, rule);
   const waited = Date.now() - started;
 
   // The buyer: it gave up, and says it does not know. That is the rule, and it holds.
   assert.equal(payment.state, 'unknown');
   assert.equal(payment.submissions, 1);
   assert.ok(waited < API_TAKES_MS, `the buyer had gone (${waited} ms) before the API answered (${API_TAKES_MS} ms)`);
-  assert.equal(facilitator.chain.transfers, 0, 'nothing had moved when the buyer gave up');
-  assert.equal(facilitator.count('/settle'), 0, 'settle had not been asked when the buyer gave up');
 
-  // The seller: it goes on. The gap: it settles for a buyer that is no longer there.
-  await until(() => sales().some((sale) => sale.delivered));
-  const [sale] = sales();
-  assert.equal(sales().length, 1);
-  assert.equal(api.requests.length, 1, 'the API was called once');
-  assert.equal(facilitator.count('/settle'), 1, 'the gap: settle was asked after the buyer had gone');
-  assert.equal(facilitator.chain.transfers, 1, 'the gap: the money moved');
-  // The gap: the seller's ledger says the answer was delivered, whole. Nobody received it.
-  assert.equal(sale!.state, 'claimed');
-  assert.equal(sale!.delivered, true);
-  assert.equal(sale!.delivery?.complete, true);
-  assert.ok(!sale!.facts.includes('delivery_failed'), 'the seller does not list the sale for redelivery or refund');
+  // The seller: its API answers, it finds the buyer gone, and it does not settle.
+  await until(() => sales(w).some((sale) => sale.state === 'cancelled'));
+  const [sale] = sales(w);
+  assert.equal(sales(w).length, 1);
+  assert.deepEqual(pathOf(sale!), ['received', 'verified', 'cancelled']);
+  assert.match(sale!.history.at(-1)!.note ?? '', /buyer.*closed.*settle was never asked/);
+  assert.equal(w.api.requests.length, 1, 'the API was called once');
+  assert.equal(w.facilitator.count('/settle'), 0, 'settle was never asked');
+  assert.equal(w.facilitator.chain.transfers, 0, 'no money moved');
+  assert.equal(sale!.delivered, false);
   assert.deepEqual(received, [], 'the buyer received nothing');
+  assert.ok(w.lines.some((line) => /buyer had gone.*not settled, nothing charged/.test(line)), 'the proxy says so, once');
 
-  // The buyer again: recovery asks the chain, sends nothing, and finds it paid.
-  const asked = api.requests.length;
+  // The buyer again: recovery asks the chain, sends nothing, and finds the authorisation expired unused.
+  const asked = w.api.requests.length;
+  await engine.recover();
+  assert.equal(ledger.get(payment.id)!.state, 'unknown', 'not decided while the authorisation could still be used');
+  w.facilitator.chain.now += 3600;
   await engine.recover();
   const after = ledger.get(payment.id)!;
-  assert.equal(after.state, 'completed');
+  assert.equal(after.state, 'failed', 'no money moved, and the chain says so');
   assert.equal(after.submissions, 1, 'I3: it was sent once');
-  assert.equal(api.requests.length, asked, 'recovery sent the seller nothing');
-  assert.equal(after.delivered, false);
-  assert.ok(paidNotDelivered(after), 'the gap: paid, and nothing delivered');
+  assert.equal(w.api.requests.length, asked, 'recovery sent the seller nothing');
   ledger.close();
+});
+
+test('an upfront route too: a buyer that leaves before settle is asked is not charged, and the API is not called', async () => {
+  const w = await world();
+  w.facilitator.verifyDelayMs = 400;
+  const header = await buyer().pay(await required(w, '/v1/first'));
+  await sendAndLeave(w, '/v1/first', header, () => w.facilitator.count('/verify') === 1);
+  await until(() => sales(w).some((sale) => sale.state === 'cancelled'));
+  assert.deepEqual(pathOf(sales(w)[0]!), ['received', 'verified', 'cancelled']);
+  assert.equal(w.facilitator.count('/settle'), 0, 'settle was never asked');
+  assert.equal(w.facilitator.chain.transfers, 0);
+  assert.equal(w.api.requests.length, 0, 'the API was not called');
+});
+
+test('too little validity left when settle would be asked: cancelled, 402, nothing charged; with enough left it is sold', async () => {
+  // The proxy's clock, which a test can move: a slow /verify, without the wait.
+  let ahead = 0;
+  const w = await world(() => Math.floor(Date.now() / 1000) + ahead);
+  assert.equal(SETTLE_VALIDITY_SECONDS, SETTLE_SECONDS + RECEIPT_SECONDS + MARGIN_SECONDS);
+  assert.equal(SETTLE_VALIDITY_SECONDS, 35);
+  const requirements = await required(w, '/v1/slow');
+  const pay = async (verifyTakes: number) => {
+    ahead = 0;
+    w.facilitator.onRequest = (path) => {
+      if (path === '/verify') ahead = verifyTakes;
+    };
+    // Signed for 60 seconds, so 60 are left on arrival: more than the 50 the default configuration asks.
+    const response = await fetch(`${w.seller.url}/v1/slow`, { headers: { 'payment-signature': await buyer().pay(requirements) } });
+    return { status: response.status, reason: response.headers.get('payment-required') ? String(decodePaymentRequiredHeader(response.headers.get('payment-required')!).error) : '', body: await response.text() };
+  };
+
+  // 60 - 28 = 32 seconds left: less than the 35 that settle, the receipt read and the margin need.
+  const late = await pay(28);
+  assert.equal(late.status, 402);
+  assert.match(late.reason, /^authorization_expires_too_soon: .*35 seconds.*Nothing was charged/);
+  assert.deepEqual(pathOf(sales(w)[0]!), ['received', 'verified', 'cancelled']);
+  assert.match(sales(w)[0]!.history.at(-1)!.note ?? '', /validity.*settle was never asked/);
+  assert.equal(w.facilitator.count('/settle'), 0, 'settle was never asked');
+  assert.equal(w.facilitator.chain.transfers, 0);
+
+  // 60 - 20 = 40 seconds left: enough.
+  const inTime = await pay(20);
+  assert.equal(inTime.status, 200);
+  assert.match(inTime.body, /"answer":42/);
+  assert.equal(w.facilitator.count('/settle'), 1);
+  assert.equal(sales(w)[1]!.delivered, true);
+});
+
+test('the buyer leaves while settle is in flight: the money moved, and the sale records delivery_failed, never delivered', async () => {
+  const w = await world();
+  w.facilitator.settleDelayMs = 500;
+  const header = await buyer().pay(await required(w, '/v1/slow'));
+  await sendAndLeave(w, '/v1/slow', header, () => w.facilitator.count('/settle') === 1);
+  await until(() => sales(w).some((sale) => sale.facts.includes('delivery_failed') || sale.delivered));
+  const [sale] = sales(w);
+  assert.deepEqual(pathOf(sale!), ['received', 'verified', 'settling', 'claimed', '+seen', '+delivery_failed']);
+  assert.equal(sale!.delivered, false, 'nothing is recorded as delivered');
+  assert.match(sale!.history.at(-1)!.note ?? '', /buyer.*closed/);
+  assert.equal(w.facilitator.chain.transfers, 1, 'the money moved: settle was already asked when the buyer left');
+  assert.ok(w.lines.some((line) => /paid and not delivered/.test(line)), 'the proxy lists it');
+  assert.deepEqual(checkSaleLedger(w.salesFile, { network: NETWORK.id, payTo: PAY_TO }).findings, []);
 });

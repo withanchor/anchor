@@ -58,6 +58,16 @@
  *                            and send. If the API fails then, money moved
  *                            and nothing was delivered: `delivery_failed`.
  *
+ * A buyer that stops waiting (docs/seller.md section 5, "Time"). Settle is
+ * never asked for a buyer whose connection has already closed: the sale is
+ * cancelled and nothing is charged. On an `authorization` route the same
+ * holds when less of the authorisation's validity is left than settling,
+ * reading the receipt and a margin need (`SETTLE_VALIDITY_SECONDS`), which
+ * is what a slow /verify can cause. Once settle is asked the money may
+ * move whatever the buyer does; an answer that then cannot be sent,
+ * because the connection has closed, is recorded as `delivery_failed` and
+ * never as `delivered`.
+ *
  * Delivery: under `included` (the default) the answer is sent only once the
  * proxy's own read of the settling transaction's receipt, at the latest
  * block, shows the exact transfer to the seller, in a transaction not
@@ -96,7 +106,7 @@ import { VerifyError } from '@x402/core/types';
 import { ExactEvmScheme } from '@x402/evm/exact/server';
 import { checkCoinbaseKey, coinbaseAuthHeaders, CoinbaseCredentialError } from './cdp.ts';
 import { checkPayment } from './checks.ts';
-import { BUYER_VALIDITY_SECONDS, HEADERS_SECONDS, RECEIPT_SECONDS, REQUEST_SECONDS, routeFor, SETTLE_SECONDS, WALLET_VARIABLES, type SellerConfig, type SellerRoute } from './config.ts';
+import { BUYER_VALIDITY_SECONDS, HEADERS_SECONDS, RECEIPT_SECONDS, REQUEST_SECONDS, routeFor, SETTLE_SECONDS, SETTLE_VALIDITY_SECONDS, WALLET_VARIABLES, type SellerConfig, type SellerRoute } from './config.ts';
 import { BodyTooLarge, callAndHold, callAndStream, headersForApi, headersFromApi, readRequestBody } from './forward.ts';
 import { RateLimit, schemeOf, sourceOf } from './limits.ts';
 
@@ -616,6 +626,13 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
       getUserAgent: () => String(req.headers['user-agent'] ?? ''),
     };
     const context: HTTPRequestContext = { adapter, path, method };
+    /**
+     * Whether the buyer's connection has closed, so that nothing more can be
+     * sent on it. Behind a front server this is the front's connection: the
+     * proxy sees a buyer leave only if the front closes its own when the
+     * buyer does.
+     */
+    const buyerGone = () => res.destroyed || req.socket.destroyed;
 
     if (header === undefined) {
       const result = await httpServer.processHTTPRequest(context);
@@ -742,6 +759,24 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
 
       /** Settle once. Undefined when the money is not shown to have moved to the seller: the answer must not be sent. */
       const settle = async (phase: 'after-handler' | 'before-handler'): Promise<Record<string, string> | undefined> => {
+        // A buyer that has already gone is not charged: there is nobody to send the answer to.
+        if (buyerGone()) {
+          write(() => ledger.move(saleId, 'cancelled', 'proxy', { note: 'the buyer\'s connection had closed before settling; settle was never asked' }));
+          log(`anchor seller: ${method} ${path} the buyer had gone before settling; not settled, nothing charged ${saleId}`);
+          return undefined;
+        }
+        // Nor is one whose authorisation has too little validity left to settle, read the transfer and
+        // answer in time: a slow /verify can leave that. Asked of the API-first order of work only; under
+        // `upfront` the API's time is still to come, and the check on arrival has allowed for all of it.
+        const left = Number(authorization.validBefore) - now();
+        if (phase === 'after-handler' && left < SETTLE_VALIDITY_SECONDS) {
+          write(() => ledger.move(saleId, 'cancelled', 'proxy', { note: `too little validity was left to settle (${left} of ${SETTLE_VALIDITY_SECONDS} seconds); settle was never asked` }));
+          await paymentRequired(
+            `authorization_expires_too_soon: when the API had answered, less of its validity was left than the ${SETTLE_VALIDITY_SECONDS} seconds this seller needs to settle and read the transfer. Nothing was charged`,
+            saleId,
+          );
+          return undefined;
+        }
         // On disk before /settle is asked, which it is once, of this facilitator only (S3).
         write(() => ledger.move(saleId, 'settling', 'proxy'));
         let settled;
@@ -792,12 +827,22 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
         return settled.headers;
       };
 
-      /** Written before the first byte (S1, S2): a sale is delivered once. */
+      /**
+       * Written before the first byte (S1, S2): a sale is delivered once. An
+       * answer that cannot be sent, because the buyer's connection has
+       * closed, is not a delivery: the sale records `delivery_failed`.
+       */
       const send = (answer: { status: number; headers: import('node:http').IncomingHttpHeaders; body: Buffer }, paymentHeaders: Record<string, string>) => {
+        if (buyerGone()) {
+          write(() => ledger.record(saleId, 'delivery_failed', 'proxy', { note: 'the buyer\'s connection had closed before the answer could be sent' }));
+          log(`anchor seller: ${method} ${path} the buyer had gone when the answer was ready: paid and not delivered, listed for redelivery or refund ${saleId}`);
+          return;
+        }
         const delivery: DeliveryRecord = { bytes: answer.body.length, sha256: createHash('sha256').update(answer.body).digest('hex'), complete: true };
         write(() => ledger.record(saleId, 'delivered', 'proxy', { delivery, status: answer.status }));
         res.writeHead(answer.status, { ...headersFromApi(answer.headers, true), ...paymentHeaders, 'content-length': String(answer.body.length) });
         res.end(answer.body);
+        log(`anchor seller: ${method} ${path} ${answer.status} delivered ${saleId}`);
       };
       const apiFailed = (why: 'timeout' | 'too_large' | 'unreachable') =>
         why === 'timeout'
@@ -825,7 +870,6 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
         const paid = await settle('after-handler');
         if (!paid) return;
         send(answer, paid);
-        log(`anchor seller: ${method} ${path} ${answer.status} delivered ${saleId}`);
         return;
       }
 
@@ -847,7 +891,6 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
         return;
       }
       send(answer, paid);
-      log(`anchor seller: ${method} ${path} ${answer.status} delivered ${saleId}`);
     }
   }
 

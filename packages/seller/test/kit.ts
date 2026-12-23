@@ -39,6 +39,10 @@
  *   A   A forged, underpriced, expired, misdirected or foreign payment never
  *       reaches the API and is never settled, even when the facilitator
  *       would accept it.
+ *   W   The buyer's wait. A buyer whose connection has closed before settle
+ *       is asked is not charged: the sale is cancelled. An answer that could
+ *       not be sent, because the buyer left while the payment settled, is
+ *       recorded as `delivery_failed` and never as `delivered`.
  */
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -86,8 +90,8 @@ export interface KitSeller {
 export type StartSeller = (world: KitWorld) => Promise<KitSeller>;
 
 export interface KitCheck {
-  /** S1 to S5, or A for an attack case. */
-  invariant: 'S1' | 'S2' | 'S3' | 'S4' | 'S5' | 'A' | 'HTTP';
+  /** S1 to S5, A for an attack case, or W for the buyer's wait. */
+  invariant: 'S1' | 'S2' | 'S3' | 'S4' | 'S5' | 'A' | 'W' | 'HTTP';
   name: string;
   run(start: StartSeller): Promise<void>;
 }
@@ -106,6 +110,8 @@ interface Scene {
   /** What the seller asked for, from its 402 answer to an unpaid request. */
   required(): Promise<Requirements>;
   send(header: string | undefined, path?: string): Promise<{ status: number; body: string }>;
+  /** Send a paid request and close the connection once `when` holds, as a buyer that stops waiting does. */
+  sendAndLeave(header: string, when: () => boolean): Promise<void>;
   /** Calls of the API on the priced route. */
   sold(): number;
 }
@@ -148,6 +154,13 @@ async function scene(start: StartSeller, use: (scene: Scene) => Promise<void>): 
       },
       saleOf: (header) => salesIn(world).find((sale) => sale.request.key === keyOf(header)),
       send,
+      async sendAndLeave(header, when) {
+        const leaving = new AbortController();
+        const pending = fetch(seller!.url + PRICED.path, { headers: { 'payment-signature': header }, signal: leaving.signal }).then((response) => response.arrayBuffer()).catch(() => undefined);
+        await until(when);
+        leaving.abort();
+        await pending;
+      },
       sold: () => api.requests.filter((r) => r.url.split('?')[0] === PRICED.path).length,
       async required() {
         const response = await fetch(seller!.url + PRICED.path);
@@ -480,6 +493,40 @@ export const SELLER_KIT: KitCheck[] = [
         const lines = readFileSync(s.world.ledger, 'utf8').split('\n').filter(Boolean);
         writeFileSync(s.world.ledger, [lines[0], '{"not a line', ...lines.slice(1)].map((line) => line + '\n').join(''));
         await assert.rejects(() => s.restart(), 'a damaged line stops it');
+      }),
+  },
+  {
+    invariant: 'W',
+    name: 'a buyer that has gone before settle is asked is not charged: the sale is cancelled, and nothing is settled',
+    run: (start) =>
+      scene(start, async (s) => {
+        const header = await buyer().pay(await s.required());
+        s.api.answer = (request) => (request.url.split('?')[0] === PRICED.path ? { status: 200, headers: { 'content-type': 'application/json' }, body: '{"answer":42}', delayMs: 500 } : undefined);
+        await s.sendAndLeave(header, () => s.sold() === 1);
+        await until(() => s.saleOf(header)?.state === 'cancelled', 4000);
+        assert.equal(s.facilitator.count('/settle'), 0, 'settle was never asked');
+        assert.equal(s.facilitator.chain.executed.size, 0, 'no money moved');
+        assert.equal(s.saleOf(header)?.delivered, false);
+        sound(s);
+      }),
+  },
+  {
+    invariant: 'W',
+    name: 'an answer that could not be sent, because the buyer left while the payment settled, is recorded as not delivered',
+    run: (start) =>
+      scene(start, async (s) => {
+        const header = await buyer().pay(await s.required());
+        s.facilitator.settleDelayMs = 500;
+        await s.sendAndLeave(header, () => s.facilitator.count('/settle') === 1);
+        await until(() => {
+          const sale = s.saleOf(header);
+          return sale !== undefined && (sale.delivered || sale.facts.includes('delivery_failed'));
+        }, 4000);
+        const sale = s.saleOf(header)!;
+        assert.equal(sale.delivered, false, 'no delivery is recorded for an answer nobody received');
+        assert.ok(sale.facts.includes('delivery_failed'), 'it is listed as paid and not delivered');
+        assert.equal(s.facilitator.chain.executed.size, 1, 'the money moved: settle was already asked');
+        sound(s);
       }),
   },
   {

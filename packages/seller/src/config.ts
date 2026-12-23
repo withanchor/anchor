@@ -43,6 +43,14 @@ export const WALLET_VARIABLES = ['EVM_PRIVATE_KEY', 'EVM_PRIVATE_KEY_MAINNET'] a
 export const SETTLE_SECONDS = 20;
 export const RECEIPT_SECONDS = 10;
 export const MARGIN_SECONDS = 5;
+/**
+ * The validity an authorisation must still have when the proxy is about to
+ * ask for settlement on an `authorization` route: time to settle, to read
+ * the receipt, and to spare. With less, the sale is cancelled and nothing is
+ * charged. So an answer leaves at least `MARGIN_SECONDS` before the
+ * authorisation expires, or the buyer is not charged.
+ */
+export const SETTLE_VALIDITY_SECONDS = SETTLE_SECONDS + RECEIPT_SECONDS + MARGIN_SECONDS;
 /** The longest Anchor's buyer signs an authorisation for, and what the 402 answer states. */
 export const BUYER_VALIDITY_SECONDS = 60;
 /** How long a buyer may take to send a whole request, and its headers alone. Not a setting. */

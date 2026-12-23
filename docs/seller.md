@@ -572,6 +572,32 @@ The 402 answer states `maxTimeoutSeconds: 60`. A seller who raises the API's
 limit raises the minimum with it, and `sell start` refuses a configuration
 that no buyer signing for 60 seconds could pay.
 
+### A buyer that stops waiting
+
+A buyer may stop waiting before the proxy is done: another client with a
+shorter wait, a cancelled call, a lost connection. Once settle is asked the
+money may move whatever the buyer does, so the proxy looks before it asks:
+
+1. **Before `settling` is written**, in both orders of work: if the buyer's
+   connection has closed, the sale is `cancelled` and settle is never
+   asked. Nothing is charged.
+2. **At the same point, on an `authorization` route:** if less of the
+   authorisation's validity is left than settle (20 s), the receipt read
+   (10 s) and the margin (5 s) need, 35 seconds, the sale is `cancelled`
+   the same way and the buyer gets 402 with
+   `authorization_expires_too_soon`. A slow `/verify` can cause this: it
+   comes before the API and is in no other sum. So an answer is sent at
+   least 5 seconds before the authorisation expires, or the buyer is not
+   charged.
+3. **When the answer is ready and the connection has closed:** the sale
+   records `delivery_failed`, never `delivered`. It is listed for
+   redelivery or refund, as an `upfront` sale whose API failed is.
+
+A buyer that leaves while settle is in flight is charged, and part 3 makes
+the ledger say so. Behind a front server the proxy sees the front's
+connection, not the buyer's: it sees a buyer leave only if the front closes
+its own connection to the proxy when the buyer does.
+
 ---
 
 ## 6. The attacks in the facilitator study, and what stops each
