@@ -7,7 +7,20 @@
  *
  * A receipt says who was paid, who paid, what was bought, how much, when,
  * by which transaction, and whether it was delivered; the seller's also
- * says whether it was refunded, and the seller's refund terms.
+ * says whether it was refunded, and the seller's refund terms. The buyer's
+ * says so when its ledger records a refund, with who sent it.
+ *
+ * The buyer finds out about a refund in two ways here (docs/refunds.md
+ * section 6):
+ *
+ *   withanchor receipt <payment> --ask-seller            asks an Anchor seller
+ *   withanchor receipt <payment> --refund <transaction>  checks one a person names
+ *
+ * Either way the chain is read, at its finalised block: exactly what was
+ * paid, to the address that paid, after the payment, in a transaction not
+ * recorded as another payment's refund. Only then is the refund recorded,
+ * as a fact beside the payment that moves nothing and gives nothing back
+ * to the rule's budget. What a seller says is a pointer and no more.
  *
  * A receipt is made only from a sale or a payment the ledger holds, and
  * only once the chain has confirmed its money moved: a seller's sale that
@@ -22,14 +35,18 @@
  *   exit 3   no receipt yet: money may have moved, and the chain has not
  *            confirmed it
  *
- * It only reads. The ledger is not opened for writing and takes no lock,
- * so it is safe beside a running proxy or payment server.
+ * Without --ask-seller or --refund it only reads. The ledger is not opened
+ * for writing and takes no lock, so it is safe beside a running proxy or
+ * payment server. With one of them, the ledger is opened for writing only
+ * once the chain has shown a refund, for the one line that records it. A
+ * ledger has one writer: while a payment server holds it, the receipt shows
+ * the refund and says it was not recorded.
  */
 import { existsSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
-import { decimalFromUnits, Ledger, NEEDS_RECOVERY, type Payment, type Sale } from '@withanchor/core';
-import { ConfigError, loadConfig } from '@withanchor/mcp';
-import { isTransferResource } from '@withanchor/x402';
+import { decimalFromUnits, Ledger, LedgerLocked, NEEDS_RECOVERY, type Payment, type RefundRecord, type Sale } from '@withanchor/core';
+import { assertLedgersAsRecorded, ConfigError, HOME, LedgerNotAsRecorded, loadConfig, registerAtStart } from '@withanchor/mcp';
+import { askSaleStatus, chainReaderFor, checkRefund, fetchOnNewConnection, isTransferResource, type ChainReader, type SaleStatus } from '@withanchor/x402';
 import { madeAt, plain, startedRefundText, wasDelivered, type StartedRefund } from './earnings.ts';
 import type { Io } from './policy.ts';
 import { findSettings, SettingsNotFound, SettingsRefused } from './settings.ts';
@@ -138,8 +155,27 @@ export function findPayment(payments: readonly Payment[], asked: string): Paymen
   return payments.find((payment) => payment.id === asked) ?? payments.find((payment) => sameTx(payment.verifiedRef, asked)) ?? payments.find((payment) => sameTx(payment.providerRef, asked));
 }
 
-/** The buyer's receipt for the payment `asked` names, or why there is none. */
-export function paymentReceipt(payments: readonly Payment[], asked: string, network: { name: string; id: string; token: { label: string; decimals: number } }, ledgerPath: string): ReceiptResult {
+/**
+ * A refund the chain showed for a payment and the ledger does not record:
+ * the receipt shows it, and says why it is not recorded.
+ */
+export interface ShownRefund {
+  refund: RefundRecord;
+  notRecorded: string;
+}
+
+/**
+ * The buyer's receipt for the payment `asked` names, or why there is none.
+ * A refund is on it when the ledger records one, or when `shown` is one
+ * the chain showed that could not be recorded.
+ */
+export function paymentReceipt(
+  payments: readonly Payment[],
+  asked: string,
+  network: { name: string; id: string; token: { label: string; decimals: number } },
+  ledgerPath: string,
+  shown?: ShownRefund,
+): ReceiptResult {
   const payment = findPayment(payments, asked);
   if (!payment) return { refused: `no receipt: the ledger ${ledgerPath} holds no payment ${plain(asked, 80)}. A receipt is made only from a payment the ledger holds`, code: 1 };
   if (payment.state !== 'completed') {
@@ -173,30 +209,75 @@ export function paymentReceipt(payments: readonly Payment[], asked: string, netw
     row('time', `${payment.history[0]?.at ?? ''}${done ? `; confirmed ${done.at}` : ''}`),
     row('transaction', confirmedRef ?? (payment.providerRef === undefined ? 'not recorded' : `${payment.providerRef} (reported, not confirmed)`)),
     row('delivered', transfer ? 'nothing to deliver: a transfer' : payment.delivered ? `yes${payment.delivery ? `, ${payment.delivery.bytes} bytes, sha256 ${payment.delivery.sha256}${payment.delivery.complete ? '' : ' (not all of it)'}` : ''}` : 'no: nothing was recorded as delivered'),
-    row('payment', payment.id),
   ];
+  // A refund: the one the ledger records, or one the chain showed just now that could not be recorded.
+  const refund = payment.refund ?? shown?.refund;
+  if (refund !== undefined) {
+    const unrecorded = payment.refund === undefined ? shown?.notRecorded : undefined;
+    // The chain proves the transfer, not what it was meant for. So the receipt says who sent it.
+    const sender = `from ${plain(refund.sender, 100)}, ${sameTx(refund.sender, request.destination) ? 'the address that was paid' : 'which is not the address that was paid'}`;
+    lines.unshift(`REFUNDED: ${units(refund.amount)} came back to the address that paid.${unrecorded === undefined ? '' : ' NOT RECORDED in the ledger.'}`);
+    lines.push(
+      row(
+        'refunded',
+        `${units(refund.amount)}, by ${plain(refund.transaction, 100)}, ${sender}. The chain shows that transfer; it cannot show that it was meant as this refund${unrecorded === undefined ? '' : `. NOT RECORDED in the ledger: ${unrecorded}`}`,
+      ),
+    );
+  }
+  lines.push(row('payment', payment.id));
   return { lines };
 }
 
 export interface ReceiptIo extends Io {
   cwd: string;
   env: Record<string, string | undefined>;
+  /** For tests: how the seller and the chain are reached. Left out, the network. */
+  reach?: { fetch?: typeof fetch; chain?: ChainReader; httpTimeoutMs?: number };
+  /** For tests: the folder of the ledgers with real funds. Left out, the one beside the installed package. */
+  fundsHome?: string;
 }
 
 const USAGE = `usage: withanchor receipt <payment> [--env <settings file> | --profile <name>]
+       withanchor receipt <payment> --ask-seller
+       withanchor receipt <payment> --refund <transaction>
 
 A receipt for one payment from your ledger, named by its id or by its
 transaction: who was paid, from which address, what was bought, how much,
-when, the transaction and whether it was delivered. Only for a payment the
-chain confirmed. Reads only: nothing is paid, signed or changed.
+when, the transaction, whether it was delivered, and a refund when the
+ledger records one. Only for a payment the chain confirmed. By itself it
+reads only: nothing is paid, signed or changed.
+
+A refund is recorded in two ways. Neither pays or signs anything.
+
+  --ask-seller   asks the seller whether it refunded this payment, and for
+                 nothing else: it sends no content. Only a seller that says
+                 it is an Anchor seller is asked, and only for a payment
+                 that carried an identifier.
+  --refund <transaction>
+                 checks a transaction you name: the only way for any other
+                 payment.
+
+What a seller says is only a pointer. Either way the chain is read at its
+finalised block, and a refund is recorded only when it shows exactly what
+was paid coming back to the address that paid, after the payment, in a
+transaction not recorded as another payment's refund. That proves the
+transfer, not what it was meant for, so the receipt says who sent it: the
+address that was paid, or another. A refund gives nothing back to the rule's
+budget. While a payment server holds the ledger, the receipt shows the
+refund and says it was not recorded: run this again when the server is
+stopped.
 
 The ledger is the one the payment server's settings name, found as every
 command finds them: --env, --profile, ./.env if it is the server's settings,
 then your default profile, "test".
 
-Exit code: 0 the receipt; 1 no such payment, or one that was not paid;
-           2 bad input; 3 not confirmed yet. A seller's receipt is
+Exit code: 0 the receipt; 1 no such payment, or one that was not paid, or
+           the chain does not show the refund, or the seller could not be
+           asked; 2 bad input; 3 not confirmed yet, or the chain cannot
+           show the refund yet: ask again later. A seller's receipt is
            "withanchor sell receipt <payment>".`;
+
+const TRANSACTION = /^0x[0-9a-fA-F]{64}$/;
 
 class Usage extends Error {}
 
@@ -211,10 +292,14 @@ export function printReceipt(result: ReceiptResult, io: Io, command: string): nu
 }
 
 /** Run `withanchor receipt ...`, the buyer's. Returns the exit code. */
-export function runReceipt(args: string[], io: ReceiptIo): number {
+export async function runReceipt(args: string[], io: ReceiptIo): Promise<number> {
   let asked: string | undefined;
   let ledgerPath: string;
   let network;
+  let config;
+  let namedRefund: string | undefined;
+  let askSeller = false;
+  const home = io.fundsHome ?? HOME;
   try {
     const named: { env?: string; profile?: string } = {};
     for (let i = 0; i < args.length; i++) {
@@ -228,16 +313,26 @@ export function runReceipt(args: string[], io: ReceiptIo): number {
         asked = arg;
         continue;
       }
+      if (arg === '--ask-seller') {
+        askSeller = true;
+        continue;
+      }
       const equals = arg.indexOf('=');
       const name = equals < 0 ? arg : arg.slice(0, equals);
-      if (name !== '--env' && name !== '--profile') throw new Usage(`unknown option ${name.slice(0, 30)}`);
+      if (name !== '--env' && name !== '--profile' && name !== '--refund') throw new Usage(`unknown option ${name.slice(0, 30)}`);
       const value = equals < 0 ? args[++i] : arg.slice(equals + 1);
       if (value === undefined || value === '') throw new Usage(`${name} needs a value`);
+      if (name === '--refund') {
+        if (!TRANSACTION.test(value)) throw new Usage('--refund takes a transaction: 0x and 64 hexadecimal characters');
+        namedRefund = value.toLowerCase();
+        continue;
+      }
       named[name === '--env' ? 'env' : 'profile'] = value;
     }
     if (asked === undefined || asked === '') throw new Usage('name the payment: its id, or its transaction');
+    if (askSeller && namedRefund !== undefined) throw new Usage('--ask-seller or --refund, one at a time');
     const found = findSettings(named, io);
-    const config = loadConfig(found.settings);
+    config = loadConfig(found.settings, home);
     network = config.network;
     // As the server reads it, and as "ledger check" does: a path that is not whole is in the settings' folder.
     ledgerPath = isAbsolute(config.ledgerPath) ? config.ledgerPath : resolve(found.folder, config.ledgerPath);
@@ -263,5 +358,117 @@ export function runReceipt(args: string[], io: ReceiptIo): number {
       return 1;
     }
   }
-  return printReceipt(paymentReceipt(payments, asked, network, ledgerPath), io, 'receipt');
+  const plainReceipt = paymentReceipt(payments, asked, network, ledgerPath);
+  // By itself, and for a payment that has no receipt: only what the ledger says. Nobody is asked, and the chain is not read.
+  if ((!askSeller && namedRefund === undefined) || 'refused' in plainReceipt) return printReceipt(plainReceipt, io, 'receipt');
+
+  const payment = findPayment(payments, asked)!;
+  const { token } = network;
+  const say = (first: string, more: string[] = []) => {
+    io.err(`receipt: ${first}`);
+    for (const line of more) io.err(`         ${line}`);
+  };
+  /** The receipt as the ledger has it, a note on why no refund was recorded, and the exit code. */
+  const without = (code: 1 | 3, why: string, more: string[] = []): number => {
+    printReceipt(plainReceipt, io, 'receipt');
+    say(`${why}. Nothing was recorded`, more);
+    return code;
+  };
+  if (askSeller && payment.refund !== undefined) {
+    printReceipt(plainReceipt, io, 'receipt');
+    say(`a refund of this payment is already recorded, by ${payment.refund.transaction}. The seller was not asked`);
+    return 0;
+  }
+
+  // --- Which transaction: the one the person names, or the one the seller points at -----------------------------
+  let transaction = namedRefund;
+  let said = '';
+  if (askSeller) {
+    const { resource } = payment.request;
+    if (resource === undefined || isTransferResource(resource)) return without(1, 'a transfer has no seller to ask. If money came back for it, name the transaction with --refund <transaction>');
+    let status: SaleStatus;
+    try {
+      status = await askSaleStatus(resource, {
+        network: network.id,
+        asset: token.address,
+        fetch: io.reach?.fetch ?? fetchOnNewConnection,
+        ...(io.reach?.httpTimeoutMs ? { httpTimeoutMs: io.reach.httpTimeoutMs } : {}),
+        reference: payment.id,
+        context: payment.providerContext,
+        // Only the seller that was paid, at the price that was paid, is asked.
+        expect: { destination: payment.request.destination, amount: payment.request.amount },
+      });
+    } catch (error) {
+      status = { outcome: 'later', reason: plain((error as Error).message, 200) };
+    }
+    const byHand = 'If money came back for it, name the transaction with --refund <transaction>.';
+    if (status.outcome === 'none') {
+      printReceipt(plainReceipt, io, 'receipt');
+      say('the seller was asked, and speaks of no refund of this payment. Nothing was recorded');
+      return 0;
+    }
+    if (status.outcome === 'cannot') return without(1, `the seller was not asked: ${plain(status.reason, 300)}`, [byHand]);
+    if (status.outcome === 'refused') return without(1, `the seller was asked, and did not say whether this payment was refunded (it says: ${plain(status.reason, 300)})`, [byHand]);
+    if (status.outcome === 'later') return without(3, `the seller could not be asked now (${plain(status.reason, 300)})`, ['Ask again later.']);
+    if (status.refund.transaction === undefined) {
+      return without(3, 'the seller says it is refunding this payment, and names no transaction yet', ['A seller\'s word is not a refund: one is recorded when the chain shows it. Ask again later.']);
+    }
+    transaction = status.refund.transaction;
+    said = `the seller says it refunded this payment, by ${transaction}. `;
+  }
+
+  // --- The chain, read here: the seller's word and the person's are both only pointers ----------------------------
+  if (network.realFunds && io.reach !== undefined && io.fundsHome === undefined) throw new Error('receipt: a test on a network with real funds must name its own folder for the ledgers');
+  const chain = io.reach?.chain ?? chainReaderFor(network, config.rpcUrl);
+  /** What to say and how to end when the check does not show a refund to record. `receipt`: as the ledger has it then. */
+  const unless = (checked: Awaited<ReturnType<typeof checkRefund>>, receipt: ReceiptResult): number | undefined => {
+    if (checked.outcome === 'shown') return undefined;
+    printReceipt(receipt, io, 'receipt');
+    if (checked.outcome === 'recorded') {
+      say(`${said}That refund is already recorded in the ledger`);
+      return 0;
+    }
+    if (checked.outcome === 'not') {
+      say(`${said}That is not a refund of this payment: ${plain(checked.reason, 400)}. Nothing was recorded`);
+      return 1;
+    }
+    say(`${said}That cannot be checked yet: ${plain(checked.reason, 400)}. Nothing was recorded`, ['A finalised block trails the newest by minutes. Ask again later.']);
+    return 3;
+  };
+  const checked = await checkRefund(chain, token.address, payment, payments, transaction!);
+  const ended = unless(checked, plainReceipt);
+  if (ended !== undefined) return ended;
+  if (checked.outcome !== 'shown') throw new Error('receipt: a refund the chain did not show');
+
+  // --- Recorded, by the ledger's one writer ------------------------------------------------------------------------
+  let notRecorded: string | undefined;
+  let ledger: Ledger | undefined;
+  try {
+    // Where funds are real, as every writer does before it opens a ledger: each registered ledger is there and as long as it was.
+    if (network.realFunds) assertLedgersAsRecorded(home);
+    ledger = new Ledger(ledgerPath, network);
+    if (network.realFunds) registerAtStart(network, home);
+    // As the ledger is now, under its lock: it may have gained lines since it was read. What it says now decides.
+    const now = ledger.all();
+    const again = await checkRefund(chain, token.address, ledger.get(payment.id) ?? payment, now, transaction!);
+    const changed = unless(again, paymentReceipt(now, asked, network, ledgerPath));
+    if (changed !== undefined) return changed;
+    if (again.outcome === 'shown') ledger.recordRefund(payment.id, again.refund);
+  } catch (error) {
+    if (error instanceof LedgerLocked) notRecorded = `another program holds the ledger, and a ledger has one writer (${plain(error.message, 300)}). A payment server on these settings holds the ledger while it runs: stop it, run this again, and start it again`;
+    else if (error instanceof LedgerNotAsRecorded) notRecorded = plain(error.message, 400);
+    else throw error;
+  } finally {
+    ledger?.close();
+  }
+  if (notRecorded !== undefined) {
+    printReceipt(paymentReceipt(payments, asked, network, ledgerPath, { refund: checked.refund, notRecorded }), io, 'receipt');
+    say(`not recorded: ${said}The chain shows it, and ${notRecorded}`);
+    return 0;
+  }
+  printReceipt(paymentReceipt(Ledger.read(ledgerPath, network), asked, network, ledgerPath), io, 'receipt');
+  say(`recorded in the ledger ${ledgerPath}: ${said}The chain at its finalised block shows ${decimalFromUnits(checked.refund.amount, token.decimals)} ${token.label} coming back by ${checked.refund.transaction}, from ${checked.refund.sender}${checked.fromPaidAddress ? ', the address that was paid' : ', which is not the address that was paid'}`, [
+    'A refund gives nothing back to the rule\'s budget.',
+  ]);
+  return 0;
 }

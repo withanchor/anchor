@@ -62,7 +62,8 @@ export const CLI_USAGE = `usage: withanchor <command> ...
                        send tokens to an address on the rule's list. Buys nothing
   approve <payment id> approve one payment that the rule asks a person about
   status               the rule in force, what is spent and left, the signer and the wallet
-  receipt <payment>    a receipt for one payment the chain confirmed, from your ledger
+  receipt <payment>    a receipt for one payment the chain confirmed, from your ledger;
+                       --ask-seller or --refund <transaction> records a refund the chain shows
   alerts [test]        where alerts are sent, and how to be sent them; "test" sends one now
   pause                stop every payment, now: the signer signs nothing
   resume               lift a pause. Asks for the rule passphrase
