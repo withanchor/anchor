@@ -48,7 +48,7 @@ import { openAnchor, PaymentError } from '@withanchor/fetch';
 import { PaymentService, REDELIVER_AFTER_MS, type Alert, type PaymentServiceOptions } from '@withanchor/mcp';
 import { Journal, listen, Signer } from '@withanchor/signer';
 import { paymentIdentifierFor, type ChainReader, type TypedDataSigner } from '@withanchor/x402';
-import { answersFolderFor, MAX_REDELIVERIES, parseSellerConfig, startSeller, type RunningSeller } from '../src/index.ts';
+import { answersFolderFor, createRefundFile, MAX_REDELIVERIES, parseSellerConfig, refundsFolderFor, startSeller, type RefundFile, type RunningSeller } from '../src/index.ts';
 import { FinalisedChain, freshLedger, NETWORK, startApi, startFacilitator, until, USDC, type Api, type Facilitator } from './world.ts';
 
 const PAY_TO = privateKeyToAccount(generatePrivateKey()).address;
@@ -842,4 +842,183 @@ test('the seller sends one sale\'s answer again at most five times, and the buye
   const again = await w.service.pay(w.url('/v1/search'), '0.02', { intentId: 'order-7' });
   assert.match(again.note, /no longer has it \(it says: redelivery_limit/);
   assert.equal(askedAgain(w), 2, 'a sixth is refused, and that is final');
+});
+
+// ---------------------------------------------------------------------------
+// A refund the seller speaks of (docs/refunds.md section 6)
+// ---------------------------------------------------------------------------
+
+/** The seller's other wallet: where a refund comes from. Not the address that is paid. */
+const REFUND_WALLET = privateKeyToAccount(generatePrivateKey()).address;
+
+/**
+ * The seller says a transaction refunded a sale: a refund file, as `sell
+ * refund --sent` leaves one. From then on its proxy answers a re-ask for
+ * the sale with 410 `refunded` and that transaction as a pointer, whatever
+ * the chain shows of it.
+ */
+function sellerSays(w: World, sale: Sale, transaction: string): void {
+  const file: RefundFile = { version: 1, sale: sale.id, network: NETWORK.id, asset: sale.request.asset, amount: sale.amounts.authorised, buyer: sale.request.payer, by: 'sent', transaction, startedAt: new Date().toISOString() };
+  createRefundFile(refundsFolderFor(w.salesFile), file);
+}
+const refundLines = (w: World) => w.lines.filter((line) => line.startsWith('refund:'));
+
+test('a refund of a payment whose answer was lost: the seller says so when asked again, the buyer checks the chain itself, and records it with its sender', async () => {
+  const w = await world();
+  await payAndLose(w, '/v1/search', 'order-r1');
+  const payment = only(w);
+  assert.equal(payment.state, 'completed', 'the chain confirmed the payment');
+  assert.equal(payment.refund, undefined);
+  await w.seller.confirm();
+  const sale = sales(w)[0]!;
+  assert.equal(sale.state, 'confirmed');
+
+  // The seller refunds, from another wallet than the one it is paid at, and its proxy records it.
+  const { chain } = w.facilitator;
+  const transaction = chain.transfer({ from: REFUND_WALLET, to: wallet.address, value: '10000' });
+  sellerSays(w, sale, transaction);
+  await w.seller.confirm();
+  assert.equal(sales(w)[0]!.amounts.refunded, '10000');
+  const before = asked(w);
+  const moves = stateMoves(only(w));
+
+  // The buyer's next asking, a minute after the first: told of the refund, it reads the chain, and records what the chain shows.
+  w.net.dropAskingAgain = false;
+  w.clock.ahead = 61_000;
+  await w.service.recover();
+  assert.equal(askedAgain(w), 2);
+  assert.deepEqual(only(w).refund, { transaction, amount: '10000', sender: REFUND_WALLET.toLowerCase() });
+  assert.deepEqual(stateMoves(only(w)), moves, 'the payment did not move: a refund is a fact beside it (I2)');
+  assert.equal(only(w).state, 'completed');
+  assert.deepEqual(asked(w), before, 'nothing was signed, verified, settled or bought to learn it');
+  assert.ok(refundLines(w).some((line) => line.includes(only(w).id) && line.includes(transaction) && /which is not the address that was paid\. Recorded$/.test(line)), refundLines(w).join('\n'));
+
+  // The caller is told, with who sent it: not the address that was paid.
+  const again = await w.service.pay(w.url('/v1/search'), '0.02', { intentId: 'order-r1' });
+  assert.equal(again.delivered, false);
+  assert.match(again.note, /This payment was refunded: 0\.01 USDC came back to the wallet that paid, by 0x[0-9a-f]{64}/);
+  assert.ok(again.note.includes(`from ${REFUND_WALLET.toLowerCase()}, which is not the address that was paid`), again.note);
+  assert.match(again.note, /The chain shows that transfer; it cannot show that it was meant as this refund/);
+
+  // It is recorded once, and not asked about again.
+  w.clock.ahead = 2 * HOUR;
+  await w.service.recover();
+  await w.service.recover();
+  assert.equal(askedAgain(w), 2);
+  assert.equal(only(w).history.filter((event) => event.kind === 'refund').length, 1);
+  assert.equal(w.signatures(), 1);
+  // On disk, as the ledger check reads it.
+  assert.match(readFileSync(w.ledgerPath, 'utf8').trimEnd().split('\n').at(-1)!, /"kind":"refund"/, 'the ledger\'s last line is the refund');
+});
+
+test('a buyer told of a refund the chain does not show records nothing', async () => {
+  const cases: Array<{ what: string; pointer: (w: World, sale: Sale, paid: Payment) => string; why: RegExp }> = [
+    { what: 'one unit less', pointer: (w) => w.facilitator.chain.transfer({ from: REFUND_WALLET, to: wallet.address, value: '9999' }), why: /does not show 10000 of/ },
+    { what: 'to another address', pointer: (w) => w.facilitator.chain.transfer({ from: REFUND_WALLET, to: PAY_TO, value: '10000' }), why: /does not show 10000 of/ },
+    { what: 'in another token', pointer: (w) => w.facilitator.chain.transfer({ from: REFUND_WALLET, to: wallet.address, value: '10000', token: '0x000000000000000000000000000000000000dEaD' }), why: /does not show 10000 of/ },
+    { what: 'the payment itself', pointer: (_w, _sale, paid) => paid.verifiedRef!, why: /it is the transaction that paid/ },
+  ];
+  for (const { what, pointer, why } of cases) {
+    const w = await world();
+    await payAndLose(w, '/v1/search', 'order-r2');
+    const payment = only(w);
+    assert.equal(payment.state, 'completed', what);
+    await w.seller.confirm();
+    sellerSays(w, sales(w)[0]!, pointer(w, sales(w)[0]!, payment));
+    const before = readFileSync(w.ledgerPath, 'utf8');
+
+    w.net.dropAskingAgain = false;
+    w.clock.ahead = 61_000;
+    await w.service.recover();
+    assert.equal(askedAgain(w), 2, what);
+    assert.equal(only(w).refund, undefined, `${what}: no refund is recorded`);
+    assert.equal(readFileSync(w.ledgerPath, 'utf8'), before, `${what}: nothing was written in the ledger`);
+    assert.ok(refundLines(w).some((line) => /the seller says it refunded .* and nothing was recorded/.test(line) && why.test(line)), `${what}: ${refundLines(w).join('\n')}`);
+    // The caller is told what the seller said, and that the chain does not bear it out.
+    const again = await w.service.pay(w.url('/v1/search'), '0.02', { intentId: 'order-r2' });
+    assert.match(again.note, /The seller says it refunded this payment, by 0x[0-9a-f]{64}; the chain does not show that, and no refund is recorded/, what);
+    // It is settled: the buyer does not keep asking about a pointer the chain refuted.
+    w.clock.ahead = 2 * HOUR;
+    await w.service.recover();
+    assert.equal(askedAgain(w), 2, what);
+    assert.equal(only(w).refund, undefined);
+  }
+
+  // A transfer made before the payment, of the right amount to the right address.
+  const w = await world();
+  const early = w.facilitator.chain.transfer({ from: REFUND_WALLET, to: wallet.address, value: '10000' });
+  await payAndLose(w, '/v1/search', 'order-r3');
+  await w.seller.confirm();
+  sellerSays(w, sales(w)[0]!, early);
+  w.net.dropAskingAgain = false;
+  w.clock.ahead = 61_000;
+  await w.service.recover();
+  assert.equal(only(w).refund, undefined);
+  assert.ok(refundLines(w).some((line) => /not after the payment/.test(line)), refundLines(w).join('\n'));
+});
+
+test('a refund that is not final yet is not recorded; the buyer asks again on its schedule, and records it once the chain shows it', async () => {
+  const w = await world();
+  await payAndLose(w, '/v1/search', 'order-r4');
+  await w.seller.confirm();
+  const { chain } = w.facilitator;
+  const transaction = chain.transfer({ from: PAY_TO, to: wallet.address, value: '10000' });
+  chain.notFinal.add(transaction);
+  sellerSays(w, sales(w)[0]!, transaction);
+
+  w.net.dropAskingAgain = false;
+  w.clock.ahead = 61_000;
+  await w.service.recover();
+  assert.equal(askedAgain(w), 2);
+  assert.equal(only(w).refund, undefined, 'mined and not final: nothing is recorded yet');
+  assert.ok(refundLines(w).some((line) => /not recorded yet/.test(line) && /no receipt/.test(line)), refundLines(w).join('\n'));
+  const waiting = await w.service.pay(w.url('/v1/search'), '0.02', { intentId: 'order-r4' });
+  assert.match(waiting.note, /The seller says it refunded this payment, by 0x[0-9a-f]{64}; the chain has not shown that yet, and this server looks again by itself/);
+  assert.equal(only(w).refund, undefined);
+
+  // Not due yet: nothing is asked.
+  await w.service.recover();
+  assert.equal(askedAgain(w), 2);
+  // Five minutes after the first try the block is final. The seller is asked again, and the chain now shows the refund.
+  chain.notFinal.delete(transaction);
+  w.clock.ahead = 5 * 60_000 + 1000;
+  await w.service.recover();
+  assert.equal(askedAgain(w), 3);
+  assert.deepEqual(only(w).refund, { transaction, amount: '10000', sender: PAY_TO.toLowerCase() });
+  const told = await w.service.pay(w.url('/v1/search'), '0.02', { intentId: 'order-r4' });
+  assert.ok(told.note.includes(`from ${PAY_TO.toLowerCase()}, the address that was paid`), told.note);
+  // Recorded: the asking stops.
+  w.clock.ahead = 2 * HOUR;
+  await w.service.recover();
+  assert.equal(askedAgain(w), 3);
+  assert.equal(w.signatures(), 1);
+});
+
+test('a recorded refund gives nothing back to the rule: the buyer can spend no more than it could before', async () => {
+  // A rule with room for exactly one payment of 0.01.
+  const tight = signPolicy(
+    { id: 'pol_tight', version: 1, agentId: 'agent', asset: 'USDC', maxPerPayment: '10000', maxTotal: '10000', allowedDestinations: [PAY_TO], notBefore: '2026-01-01T00:00:00Z', expiresAt: '2100-01-01T00:00:00Z' },
+    developer.privateKey,
+  );
+  const w = await world({ over: { signedPolicy: tight } });
+  await payAndLose(w, '/v1/search', 'order-r5');
+  await w.seller.confirm();
+  const transaction = w.facilitator.chain.transfer({ from: PAY_TO, to: wallet.address, value: '10000' });
+  sellerSays(w, sales(w)[0]!, transaction);
+  // Before the refund is known, the rule is spent: a second purchase is refused.
+  const refusedBefore = await w.service.pay(w.url('/v1/large'), '0.02', { intentId: 'order-r6' });
+  assert.equal(refusedBefore.state, 'rejected');
+
+  w.net.dropAskingAgain = false;
+  w.clock.ahead = 61_000;
+  await w.service.recover();
+  assert.deepEqual(w.ledger.all().find((each) => each.request.intentId === 'order-r5')!.refund, { transaction, amount: '10000', sender: PAY_TO.toLowerCase() });
+
+  // The money is back in the wallet, and the rule is as spent as it was: its owner signed for 0.01 in all.
+  const refusedAfter = await w.service.pay(w.url('/v1/large'), '0.02', { intentId: 'order-r7' });
+  assert.equal(refusedAfter.state, 'rejected', refusedAfter.note);
+  assert.equal(refusedAfter.reason, refusedBefore.reason, 'for the reason it was refused before the refund');
+  assert.match(refusedAfter.reason ?? '', /budget|total/i);
+  assert.equal(w.signatures(), 1, 'one payment was ever signed');
+  assert.equal(w.facilitator.chain.transfers, 2, 'the payment and the refund, and nothing else');
 });

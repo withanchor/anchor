@@ -13,6 +13,15 @@
  * fact beside it. It stops on an answer, on a 410, and when the time the
  * seller keeps answers has passed.
  *
+ * A 410 may say the sale was refunded, and name a transaction
+ * (docs/refunds.md section 6). That is the seller's word, and only a
+ * pointer: the service reads the chain itself, at its finalised block, and
+ * records a refund only when the chain shows exactly what was paid coming
+ * back to the wallet that paid, after the payment. A pointer the chain does
+ * not show records nothing. While the chain cannot say yet, the seller is
+ * asked again on the same schedule. A recorded refund is a fact beside the
+ * payment: it moves nothing and gives nothing back to the rule's budget.
+ *
  * It holds the signed rule and something to ask for signatures. In the
  * payment server that is a link to the separate signer (signer.ts), so no
  * wallet key is in this process. It holds no key that can write a rule, and
@@ -36,7 +45,7 @@ import {
   type SignedApproval,
   type SignedPolicy,
 } from '@withanchor/core';
-import { redeliver, X402Adapter, type ChainReader, type Offer, type Redelivery, type TypedDataSigner } from '@withanchor/x402';
+import { checkRefund, redeliver, X402Adapter, type ChainReader, type Offer, type Redelivery, type RefundPointer, type TypedDataSigner } from '@withanchor/x402';
 import { withoutQuery, type Alerts } from './alerts.ts';
 import { DEFAULT_CEILING_BYTES, DEFAULT_INLINE_BYTES, isText, keepResponse, keptFileFor, mediaTypeOfKept, previewOf, readKept, type KeptResponse } from './responses.ts';
 import type { NotReady } from './signer.ts';
@@ -361,6 +370,13 @@ interface LostAnswer {
   keptHours?: number;
   /** Why asking has stopped: the seller said it is gone (410), or has none to send (402, 409), or the keep time has passed. */
   over?: { why: 'gone' | 'refused'; reason: string } | { why: 'time' };
+  /**
+   * What became of a refund the seller spoke of, when it spoke of one.
+   * `open`: the chain cannot say yet, or the seller named no transaction
+   * yet, so it is asked about again on the schedule. `not`: the chain shows
+   * that the transaction it named is no refund of this payment.
+   */
+  refund?: { state: 'open' | 'not'; transaction?: string };
   /** True when the last look found nothing to ask with: the seller does not say it keeps paid answers. It is looked at again each time. */
   notKept?: boolean;
 }
@@ -390,6 +406,8 @@ export class PaymentService {
   private timer?: NodeJS.Timeout;
   /** How a seller is read and asked again. Nothing in it can sign. */
   private readonly reading: { network: string; asset: string; fetch?: typeof fetch; httpTimeoutMs?: number };
+  /** The chain, read only: a refund a seller speaks of is looked for on it. */
+  private readonly chain: ChainReader;
   private readonly redeliverAfterMs: readonly number[];
   private readonly now: () => number;
   /**
@@ -423,6 +441,7 @@ export class PaymentService {
     this.approvals = options.approvals;
     this.alerts = options.alerts;
     this.reading = { network: options.network, asset: options.asset, ...(options.fetch ? { fetch: options.fetch } : {}), ...(options.httpTimeoutMs ? { httpTimeoutMs: options.httpTimeoutMs } : {}) };
+    this.chain = options.chain;
     this.redeliverAfterMs = options.redeliverAfterMs ?? REDELIVER_AFTER_MS;
     this.now = options.now ?? Date.now;
     const submitTimeoutMs = options.submitTimeoutMs ?? SUBMIT_TIMEOUT_MS;
@@ -534,8 +553,31 @@ export class PaymentService {
     return this.now() > PaymentService.sentAt(payment) + keptMs ? { why: 'time' } : undefined;
   }
 
-  /** Said to the caller of a payment whose answer can no longer be fetched. */
-  private static overNote(over: NonNullable<LostAnswer['over']>): string {
+  /**
+   * Said to the caller of a payment whose answer can no longer be fetched.
+   * When the ledger records a refund of it, or the seller spoke of one, that
+   * is said too: what the chain showed, and never the seller's word alone.
+   */
+  private overNote(over: NonNullable<LostAnswer['over']>, payment: Payment): string {
+    return PaymentService.overSaid(over) + this.refundNote(payment);
+  }
+
+  private refundNote(payment: Payment): string {
+    const { refund } = payment;
+    if (refund !== undefined) {
+      const sender = refund.sender.toLowerCase() === payment.request.destination.toLowerCase() ? `${refund.sender}, the address that was paid` : `${refund.sender}, which is not the address that was paid`;
+      return ` This payment was refunded: ${this.human(refund.amount)} ${this.assetLabel} came back to the wallet that paid, by ${refund.transaction}, from ${sender}. The chain shows that transfer; it cannot show that it was meant as this refund. A refund gives nothing back to the rule's budget.`;
+    }
+    const spoken = this.lost.get(payment.id)?.refund;
+    if (spoken === undefined) return '';
+    const by = spoken.transaction === undefined ? '' : `, by ${spoken.transaction}`;
+    if (spoken.state === 'not') return ` The seller says it refunded this payment${by}; the chain does not show that, and no refund is recorded.`;
+    return spoken.transaction === undefined
+      ? ' The seller says it is refunding this payment and names no transaction yet; no refund is recorded, and this server asks again by itself.'
+      : ` The seller says it refunded this payment${by}; the chain has not shown that yet, and this server looks again by itself.`;
+  }
+
+  private static overSaid(over: NonNullable<LostAnswer['over']>): string {
     if (over.why === 'gone') return ` The seller was asked for the answer again and no longer has it (it says: ${over.reason}). Nothing more can be fetched for this payment: see the seller's refund terms.`;
     if (over.why === 'refused') return ` The seller was asked for the answer again and has none to send for this payment (it says: ${over.reason}). Nothing more can be fetched: see the seller's refund terms.`;
     return ' The time a seller keeps a paid answer has passed. Nothing more can be fetched for this payment: see the seller\'s refund terms.';
@@ -570,6 +612,7 @@ export class PaymentService {
     if (result.outcome === 'gone' || result.outcome === 'refused') {
       entry.over = { why: result.outcome, reason: result.reason };
       this.log(`redelivery: payment ${payment.id}: the seller has no answer to send again (${result.outcome}: ${result.reason})`);
+      if (result.outcome === 'gone' && result.refund !== undefined) await this.refundSpokenOf(payment, entry, result.refund);
       return { outcome: result.outcome };
     }
     if (result.outcome !== 'answer') {
@@ -606,6 +649,51 @@ export class PaymentService {
   }
 
   /**
+   * A seller said a payment was refunded. Its word is a pointer: the chain
+   * is read, at its finalised block, and the refund is recorded only when
+   * the chain shows it (docs/refunds.md section 6). Nothing is signed, the
+   * payment does not move, and nothing it counted against is given back.
+   * Never throws.
+   */
+  private async refundSpokenOf(payment: Payment, entry: LostAnswer, pointer: RefundPointer): Promise<void> {
+    const { transaction } = pointer;
+    if (transaction === undefined) {
+      entry.refund = { state: 'open' };
+      this.log(`refund: payment ${payment.id}: the seller says it is being refunded and names no transaction yet. Nothing is recorded`);
+      return;
+    }
+    // As the ledger has it now: the chain may have confirmed the payment since this asking began.
+    const now = this.ledger.get(payment.id) ?? payment;
+    const checked = await checkRefund(this.chain, this.reading.asset, now, this.ledger.all(), transaction);
+    if (checked.outcome === 'recorded') {
+      delete entry.refund;
+      return;
+    }
+    if (checked.outcome === 'later') {
+      entry.refund = { state: 'open', transaction };
+      this.log(`refund: payment ${payment.id}: the seller says it refunded it by ${transaction}; not recorded yet (${checked.reason})`);
+      return;
+    }
+    if (checked.outcome === 'not') {
+      entry.refund = { state: 'not', transaction };
+      this.log(`refund: payment ${payment.id}: the seller says it refunded it by ${transaction}, and nothing was recorded: ${checked.reason}`);
+      return;
+    }
+    try {
+      // A fact beside the payment, written only from what the chain showed. It moves nothing (I1, I2, I5).
+      this.ledger.recordRefund(payment.id, checked.refund);
+    } catch (error) {
+      entry.refund = { state: 'open', transaction };
+      this.log(`refund: payment ${payment.id}: the chain shows the refund ${transaction}, and it could not be recorded (${(error as Error).message})`);
+      return;
+    }
+    delete entry.refund;
+    this.log(
+      `refund: payment ${payment.id}: the chain shows ${checked.refund.amount} came back by ${transaction}, from ${checked.refund.sender}${checked.fromPaidAddress ? ', the address that was paid' : ', which is not the address that was paid'}. Recorded`,
+    );
+  }
+
+  /**
    * Ask again for every answer that is due to be asked for. One pass at a
    * time; a second call joins the one under way. Never throws.
    */
@@ -623,7 +711,11 @@ export class PaymentService {
           this.lost.delete(payment.id);
           continue;
         }
-        if (this.overFor(payment)) continue;
+        const over = this.overFor(payment);
+        // A 410 ends the asking for the answer. While the seller spoke of a refund that the chain could not
+        // show yet, it is asked again on the same schedule, for the refund's sake, until the keep time is over.
+        const refundOpen = over?.why === 'gone' && this.lost.get(payment.id)?.refund?.state === 'open' && payment.refund === undefined;
+        if (over && !refundOpen) continue;
         const entry = this.lost.get(payment.id) ?? { first: this.now(), asked: 0 };
         this.lost.set(payment.id, entry);
         const due = this.redeliverAfterMs[entry.asked];
@@ -656,11 +748,11 @@ export class PaymentService {
     if (came) return handOver(came);
     if (!this.lostAnswer(payment)) return answer;
     const over = this.overFor(payment);
-    if (over) return { ...answer, note: answer.note + PaymentService.overNote(over) };
+    if (over) return { ...answer, note: answer.note + this.overNote(over, payment) };
     const got = await this.fetchAgain(payment);
     if (got.outcome === 'answer') return handOver(got.kept);
     const now = this.lost.get(payment.id)?.over;
-    if (now) return { ...answer, note: answer.note + PaymentService.overNote(now) };
+    if (now) return { ...answer, note: answer.note + this.overNote(now, payment) };
     if (got.outcome === 'cannot') return { ...answer, note: `${answer.note} Its answer has not arrived, and this seller does not say that it keeps paid answers, so it was not asked for again.` };
     return { ...answer, note: `${answer.note} Its answer has not arrived. The seller was asked for it again, free, and has not sent it yet; this server keeps asking by itself.` };
   }
@@ -762,7 +854,7 @@ export class PaymentService {
       return {
         refused:
           `No response was kept for payment ${reference}: its pay answer says whether one was delivered and saved. Paying again would pay again; it would not bring this one back.` +
-          (over ? PaymentService.overNote(over) : ''),
+          (over ? this.overNote(over, payment) : ''),
       };
     }
     const contentType = mediaTypeOfKept(file);
