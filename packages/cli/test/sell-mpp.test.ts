@@ -245,8 +245,10 @@ test('sell earnings reports the two ledgers apart, each in its own token, and ne
   assert.match(mpp, new RegExp(`${ids.unknown}\\s+unknown\\s+0\\.01 OUSD`));
   assert.doesNotMatch(mpp.replace(/0\.2[56] OUSD/g, ''), /USDC/);
   assert.match(mpp, /sell refund" sends refunds for x402 sales only\.$/);
-  // No line anywhere holds a sum of the two tokens.
-  assert.doesNotMatch(result.out, /0\.27/);
+  // No line anywhere holds a sum of the two tokens. (An amount, not the digits: a time of day can end in .271Z.)
+  assert.doesNotMatch(result.out, /(?<![\d.])0\.27(?!\d)/);
+  assert.match('total  0.27 OUSD', /(?<![\d.])0\.27(?!\d)/);
+  assert.doesNotMatch('since 2026-12-24T21:43:30.271Z', /(?<![\d.])0\.27(?!\d)/);
 });
 
 test('sell earnings for a seller with `mpp` and no MPP sale yet says so, and without `mpp` says nothing of it', async () => {
