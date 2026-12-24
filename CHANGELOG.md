@@ -197,6 +197,21 @@ Not published yet: what the next beta will hold.
   that says who signed a transfer and refuses anything that is not one
   transfer. No adapter, no signer support and no command use it yet, and no
   network with real funds is listed.
+- **The seller's settings take `mpp`, and the seller can check an MPP
+  credential. It sells nothing over MPP yet.** `"mpp": { "network":
+  "tempo-moderato", "payTo": "0x..." }` in the seller's file names the
+  Tempo network and the address to be paid at there; the address is never
+  taken from `payTo`, and a test network and one with real funds are
+  refused in one file. Every priced route then has its one price in both
+  tokens. The seller package holds the challenge an MPP seller hands out,
+  bound to its terms by one secret the proxy makes itself and never
+  prints (`mpp-challenge.secret`), and the checks on a credential: its
+  challenge is the proxy's own, unexpired and for the route's terms as they
+  stand, and its transaction is exactly one transfer of the price to the
+  seller, paying its own fee. The proxy does not hand out the challenge or
+  take a credential yet. One thing changes for every seller now: an
+  `Authorization` header of the `Payment` scheme, which holds a signed
+  transaction, is never passed to the API. `docs/seller.md`, section 11.
 
 ## 0.2.0-beta.0 (2026-12-18), beta
 

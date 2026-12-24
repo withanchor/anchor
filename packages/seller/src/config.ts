@@ -15,6 +15,7 @@
 import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { unitsFromDecimal } from '@withanchor/core';
+import { mppNetworkNamed, type MppNetwork } from '@withanchor/mpp';
 import { defaultFacilitatorFor, FACILITATOR_URLS, networkNamed, type X402Network } from '@withanchor/x402';
 import { getAddress, isAddress } from 'viem';
 import { DEFAULT_REDELIVERY } from './answers.ts';
@@ -89,6 +90,8 @@ export interface SellerRoute {
   price?: string;
   /** The price in the token's smallest unit, an integer string. Priced routes only. */
   amount?: string;
+  /** The same price in the smallest unit of the MPP network's token. Priced routes of a file with `mpp` only. */
+  mppAmount?: string;
   flow: Flow;
   description?: string;
   mimeType?: string;
@@ -115,6 +118,13 @@ export interface SellerConfig {
   token: string;
   /** The receiving address, with its checksum. */
   payTo: `0x${string}`;
+  /**
+   * Sales over MPP, when the file has `mpp` (docs/seller.md section 11):
+   * the Tempo network, from the list in `@withanchor/mpp`, and the address
+   * paid at on it, with its checksum. Every priced route is then offered
+   * over both protocols, at its one price.
+   */
+  mpp?: { network: MppNetwork; payTo: `0x${string}` };
   facilitator: { use: FacilitatorUse; url: string };
   delivery: Delivery;
   routes: SellerRoute[];
@@ -463,6 +473,37 @@ function readRedelivery(value: unknown, upstream: SellerConfig['upstream']): Sel
   return { keepHours, maxTotalBytes, stated: true };
 }
 
+/**
+ * The `mpp` field: sales in OUSD on Tempo, beside x402 (docs/seller.md
+ * section 11). The network is one from the list in `@withanchor/mpp`. The
+ * address is always written out: an address on one chain is not known to be
+ * the seller's on another, so it is never taken from `payTo`. A test
+ * network and one with real funds are never in one file.
+ */
+function readMpp(value: unknown, network: X402Network): SellerConfig['mpp'] {
+  if (value === undefined) return undefined;
+  if (!isObject(value)) return fail('mpp must be an object, such as { "network": "tempo-moderato", "payTo": "0x..." }: the Tempo network to be paid on over MPP, and the address to be paid at there');
+  onlyFields(value, ['network', 'payTo'], 'mpp');
+  if (typeof value.network !== 'string') return fail('mpp.network is required: the name of a Tempo network, such as "tempo-moderato"');
+  let tempo: MppNetwork;
+  try {
+    tempo = mppNetworkNamed(value.network);
+  } catch (error) {
+    return fail(`mpp.network: ${(error as Error).message}`);
+  }
+  if (tempo.realFunds !== network.realFunds) {
+    const said = (name: string, real: boolean) => `${name} ${real ? 'has real funds' : 'is a test network'}`;
+    return fail(`${said(network.name, network.realFunds)} and ${said(tempo.name, tempo.realFunds)}. One file takes test payments or real ones, never both: a buyer must not be able to pay for the same route with test money`);
+  }
+  if (tempo.realFunds && tempo.support !== 'proven') return fail(`${tempo.name} is untested: no real payment through Anchor's signer is recorded on it. A seller takes real funds only on a proven network`);
+  if (typeof value.payTo !== 'string') return fail(`mpp.payTo is required: the address payments are sent to on ${tempo.name}. It is never taken from payTo, and it is an address only, never a key`);
+  if (!isAddress(value.payTo, { strict: false })) return fail('mpp.payTo is not an address');
+  if (value.payTo !== value.payTo.toLowerCase() && !isAddress(value.payTo, { strict: true })) return fail('mpp.payTo has a wrong checksum: one of its letters is in the wrong case. Copy it again from your wallet');
+  const payTo = getAddress(value.payTo);
+  if (BigInt(payTo) === 0n) return fail('mpp.payTo is the zero address: nothing sent there can be spent');
+  return { network: tempo, payTo };
+}
+
 /** Check a configuration file's text against `env`. Throws `SellerConfigError`. */
 export function parseSellerConfig(source: string, env: Env): SellerConfig {
   let value: unknown;
@@ -473,7 +514,7 @@ export function parseSellerConfig(source: string, env: Env): SellerConfig {
   }
   if (!isObject(value)) return fail('the file must hold one JSON object');
   refuseCredentials(value, '');
-  onlyFields(value, ['version', 'upstream', 'listen', 'network', 'realFunds', 'token', 'payTo', 'facilitator', 'delivery', 'routes', 'refunds', 'listing', 'limits', 'redelivery'], '');
+  onlyFields(value, ['version', 'upstream', 'listen', 'network', 'realFunds', 'token', 'payTo', 'mpp', 'facilitator', 'delivery', 'routes', 'refunds', 'listing', 'limits', 'redelivery'], '');
   if (value.version !== 1) return fail('version must be 1');
 
   if (value.network !== undefined && typeof value.network !== 'string') return fail('network must be a name, such as "base-sepolia"');
@@ -499,6 +540,8 @@ export function parseSellerConfig(source: string, env: Env): SellerConfig {
   const payTo = getAddress(value.payTo);
   if (BigInt(payTo) === 0n) return fail('payTo is the zero address: nothing sent there can be spent');
 
+  const mpp = readMpp(value.mpp, network);
+
   const upstream = readUpstream(value.upstream, env);
   const facilitator = readFacilitator(value.facilitator, env, network);
 
@@ -518,6 +561,18 @@ export function parseSellerConfig(source: string, env: Env): SellerConfig {
 
   if (!Array.isArray(value.routes) || value.routes.length === 0) return fail('routes is required: at least one route, priced or free. Any path not listed is answered 404');
   const routes = value.routes.map((route, i) => readRoute(route, i, network));
+  if (mpp) {
+    // One price, in each network's own token: the same decimal text, read with that token's decimals.
+    for (const [i, route] of routes.entries()) {
+      if (route.free) continue;
+      try {
+        route.mppAmount = unitsFromDecimal(route.price!, mpp.network.token.decimals);
+      } catch (error) {
+        return fail(`routes[${i}].price cannot be used for ${mpp.network.token.label} on ${mpp.network.name}: ${(error as Error).message}`);
+      }
+      if (BigInt(route.mppAmount) === 0n) return fail(`routes[${i}].price is zero in ${mpp.network.token.label} on ${mpp.network.name}`);
+    }
+  }
   for (let i = 0; i < routes.length; i++) {
     for (let j = i + 1; j < routes.length; j++) {
       if (couldMeet(routes[i]!, routes[j]!)) fail(`routes[${i}] and routes[${j}] could both match the same request (${routes[j]!.method} ${routes[j]!.path}). Give each request one route`);
@@ -535,6 +590,7 @@ export function parseSellerConfig(source: string, env: Env): SellerConfig {
     realFunds,
     token: network.token.label,
     payTo,
+    ...(mpp ? { mpp } : {}),
     facilitator,
     delivery,
     routes,

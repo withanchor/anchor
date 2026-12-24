@@ -6,19 +6,28 @@
  *
  * Headers that belong to one connection are not passed on, nor are the
  * payment headers (a signed authorisation is never sent anywhere but the
- * facilitator), nor an `Anchor-Sale` header a buyer made up. The API's own
- * credential, when the configuration names one, is set here from the value
- * read at start; it replaces any header of that name the buyer sent.
+ * facilitator, and a signed Tempo transaction nowhere but the chain), nor an
+ * `Anchor-Sale` header a buyer made up. The API's own credential, when the
+ * configuration names one, is set here from the value read at start; it
+ * replaces any header of that name the buyer sent.
+ *
+ * MPP's credential travels in `Authorization`, which an API may use for
+ * its own callers. So an `Authorization` whose scheme is `Payment` is
+ * never passed on, and any other is, as before (docs/seller.md section 11).
  */
 import { request as httpRequest, type ClientRequest, type IncomingHttpHeaders, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from 'node:http';
 import { request as httpsRequest } from 'node:https';
+import { isPaymentAuthorization, parseChallenges } from './mpp-wire.ts';
 
 /** Headers about one connection (RFC 9110 section 7.6.1), never passed on in either direction. */
 const HOP_BY_HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade']);
 /** Headers the buyer sends that never reach the API. */
-const NOT_TO_THE_API = new Set(['host', 'content-length', 'payment-signature', 'x-payment', 'anchor-sale']);
+const NOT_TO_THE_API = new Set(['host', 'content-length', 'payment-signature', 'x-payment', 'payment-authorization', 'anchor-sale']);
 /** Headers from the API that never reach a buyer of a priced route: the proxy alone speaks for payment. */
-const NOT_FROM_THE_API = new Set(['payment-required', 'payment-response', 'x-payment-response', 'settlement-overrides']);
+const NOT_FROM_THE_API = new Set(['payment-required', 'payment-response', 'x-payment-response', 'settlement-overrides', 'payment-receipt']);
+
+/** Whether a `WWW-Authenticate` value holds a challenge of the Payment scheme. */
+const asksForPayment = (value: string) => parseChallenges(value).length > 0;
 
 /** The headers to send the API: the buyer's, cleaned, then the proxy's own. */
 export function headersForApi(incoming: IncomingHttpHeaders, own: Record<string, string>): OutgoingHttpHeaders {
@@ -28,6 +37,8 @@ export function headersForApi(incoming: IncomingHttpHeaders, own: Record<string,
   for (const [name, value] of Object.entries(incoming)) {
     const lower = name.toLowerCase();
     if (value === undefined || HOP_BY_HOP.has(lower) || NOT_TO_THE_API.has(lower) || connectionNamed.has(lower) || named.has(lower)) continue;
+    // An MPP credential: a signed transaction, good until its deadline.
+    if (lower === 'authorization' && isPaymentAuthorization(Array.isArray(value) ? value.join(', ') : value)) continue;
     out[lower] = value;
   }
   for (const [name, value] of Object.entries(own)) out[name] = value;
@@ -42,6 +53,12 @@ export function headersFromApi(incoming: IncomingHttpHeaders, priced: boolean): 
     const lower = name.toLowerCase();
     if (value === undefined || HOP_BY_HOP.has(lower) || connectionNamed.has(lower)) continue;
     if (priced && (NOT_FROM_THE_API.has(lower) || lower === 'content-length')) continue;
+    if (priced && lower === 'www-authenticate') {
+      // A Payment challenge is the proxy's to hand out. Any other scheme's is the API's own.
+      const kept = (Array.isArray(value) ? value : [value]).filter((one) => !asksForPayment(one));
+      if (kept.length > 0) out[lower] = Array.isArray(value) ? kept : kept[0];
+      continue;
+    }
     out[lower] = value;
   }
   return out;

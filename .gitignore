@@ -31,6 +31,8 @@ ethereum.ledger.jsonl
 real-funds.lock
 # One small file for each of those ledgers, saying it exists and how long it was. A registered ledger that goes missing stops payments.
 real-funds.registry/
+# The one secret a seller's proxy binds its MPP challenges with. It makes the file itself, beside the seller's settings.
+mpp-challenge.secret
 # The signer keeps these outside the project by default. Named here for a keystore someone puts inside it with --dir.
 *.keystore.json
 *.sealed.json
