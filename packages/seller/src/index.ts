@@ -5,3 +5,5 @@ export * from './proxy.ts';
 export * from './limits.ts';
 export * from './answers.ts';
 export * from './refunds.ts';
+export * from './bazaar.ts';
+export * from './sell-check.ts';

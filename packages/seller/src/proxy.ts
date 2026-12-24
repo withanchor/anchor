@@ -130,6 +130,7 @@ import { HTTPFacilitatorClient, x402HTTPResourceServer, x402ResourceServer, type
 import { VerifyError } from '@x402/core/types';
 import { ExactEvmScheme } from '@x402/evm/exact/server';
 import { AnswerStore, answersFolderFor, MAX_REDELIVERIES } from './answers.ts';
+import { BAZAAR, declarationFor, readRouteSchemas, SchemaRefused, type RouteDeclaration } from './bazaar.ts';
 import { checkCoinbaseKey, coinbaseAuthHeaders, CoinbaseCredentialError } from './cdp.ts';
 import { checkPayment } from './checks.ts';
 import { BUYER_VALIDITY_SECONDS, HEADERS_SECONDS, RECEIPT_SECONDS, REQUEST_SECONDS, routeFor, SETTLE_SECONDS, SETTLE_VALIDITY_SECONDS, WALLET_VARIABLES, type SellerConfig, type SellerRoute } from './config.ts';
@@ -345,6 +346,23 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
     apiHeaders[header] = value;
   }
 
+  // How each priced route is called, from its own configuration (bazaar.ts). A
+  // schema file that cannot be used stops the start here, before anything is
+  // asked or opened; a schema that is left out is said once, and the route
+  // still takes payments.
+  const declarations = new Map<SellerRoute, RouteDeclaration>();
+  for (const [index, route] of config.routes.entries()) {
+    if (route.free) continue;
+    try {
+      const declaration = declarationFor(route, readRouteSchemas(config.file, route, `routes[${index}]`));
+      declarations.set(route, declaration);
+      for (const problem of declaration.problems) log(`anchor seller: ${route.method} ${route.path}: ${problem}`);
+    } catch (error) {
+      if (error instanceof SchemaRefused) throw new SellerStartRefused(error.message);
+      throw error;
+    }
+  }
+
   const facilitatorUrl = options.facilitatorUrl ?? config.facilitator.url;
   let createAuthHeaders: Awaited<ReturnType<typeof coinbaseAuthHeaders>> | undefined;
   if (config.facilitator.use === 'coinbase') {
@@ -507,9 +525,38 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
       },
       // Declared only while an answer can be promised to be kept: a buyer sends an identifier to a seller that declares this, and to no other.
       ...(promise ? { [PAYMENT_IDENTIFIER]: PAYMENT_IDENTIFIER_DECLARATION } : {}),
+      // How the route is called: its method, and its input and answer where the configuration gives them.
+      [BAZAAR]: declarations.get(route)!.extension,
     },
   });
   const priced = config.routes.filter((route) => !route.free);
+  /**
+   * What the body of a 402 answer says, for a caller with no x402 client:
+   * what the route costs and how it is paid for, in plain words. Nothing in
+   * it is needed to pay, and nothing in it is the terms: those are in the
+   * PAYMENT-REQUIRED header only, where a client reads them.
+   */
+  const networkSaid = `${config.network.name} (${config.network.id})${config.network.realFunds ? '' : ', a test network'}`;
+  const anchorSaid = (route: SellerRoute): string =>
+    route.method === 'GET'
+      ? " With Anchor's command line, once it is set up (https://withanchor.dev): npx @withanchor/cli fetch <this URL>"
+      : route.method === 'POST'
+        ? " With Anchor's command line, once it is set up (https://withanchor.dev): npx @withanchor/cli fetch <this URL> --data '<the body>'"
+        : '';
+  const said = new Map(
+    priced.map((route) => [
+      route,
+      {
+        price: `${route.price} ${config.token}`,
+        network: networkSaid,
+        payTo: config.payTo,
+        request: `${route.method} ${route.path}`,
+        ...(route.description ? { description: route.description } : {}),
+        refunds: refundText,
+        howToPay: `This route is paid for with x402, version 2: one signed ${config.token} authorisation, and nothing by hand. The exact terms are in the PAYMENT-REQUIRED header sent with this, as base64 JSON. An x402 client reads them, signs, and sends the same request again with a PAYMENT-SIGNATURE header.${anchorSaid(route)}`,
+      },
+    ]),
+  );
   /** Each priced route twice: promising to keep the answer, and not. A request is answered by the one that is true when it arrives. */
   const httpServers = new Map(priced.map((route) => [route, { promising: new x402HTTPResourceServer(resourceServer, routeConfig(route, true)), plain: new x402HTTPResourceServer(resourceServer, routeConfig(route, false)) }]));
 
@@ -881,7 +928,7 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
       const result = await httpServer.processHTTPRequest(context);
       if (result.type !== 'payment-error') throw new Error(`the package did not ask for payment on a priced route (${result.type})`);
       const { status, headers, body: answer, isHtml } = result.response;
-      const text = isHtml ? String(answer) : JSON.stringify(answer ?? {});
+      const text = isHtml ? String(answer) : JSON.stringify({ error: 'payment required', ...said.get(route) });
       res.writeHead(status, { ...headers, 'content-length': String(Buffer.byteLength(text)) });
       res.end(text);
       log(`anchor seller: ${method} ${path} ${status} (no payment)`);
@@ -895,7 +942,7 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
     const paymentRequired = async (reason: string, saleId?: string) => {
       // The promise as it stands now: it may have ended while this request was at work.
       const answer = await resourceServer.createPaymentRequiredResponse(requirements, resource, reason, routeConfig(route, promising()).extensions);
-      json(res, 402, { error: reason }, { 'payment-required': encodePaymentRequiredHeader(answer), 'cache-control': PAYMENT_REQUIRED_CACHE_CONTROL });
+      json(res, 402, { error: reason, ...said.get(route) }, { 'payment-required': encodePaymentRequiredHeader(answer), 'cache-control': PAYMENT_REQUIRED_CACHE_CONTROL });
       log(`anchor seller: ${method} ${path} 402 (${reason.split(':')[0]})${saleId ? ` ${saleId}` : ''}`);
     };
 

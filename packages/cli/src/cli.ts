@@ -16,6 +16,7 @@
  *   withanchor ledger check <file>
  *   withanchor mcp [install <tool>]           the payment server, for an agent tool; or add it to one
  *   withanchor sell init|start                put a price on an API, and run the proxy in front of it
+ *   withanchor sell check                     whether the official x402 client can pay each priced route
  *   withanchor sell earnings|receipt          what the confirmed sales earned; a receipt for one sale
  *   withanchor sell refund <sale>             send a buyer's money back, once, by a person at a terminal
  *
@@ -74,6 +75,7 @@ export const CLI_USAGE = `usage: withanchor <command> ...
   mcp install <tool>   add the payment server to an agent tool's configuration
   sell init            put a price on an API: a few questions, and a seller's configuration
   sell start           run the proxy in front of that API, asking buyers to pay
+  sell check           whether the official x402 client can pay each priced route. Pays nothing
   sell earnings        what the sales the chain confirmed earned, by day and by route
   sell receipt <payment>
                        a receipt for one sale the chain confirmed

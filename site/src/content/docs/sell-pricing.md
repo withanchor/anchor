@@ -54,8 +54,28 @@ A route has a `price` or says `"free": true`, never both. The price is
 decimal text in the network's token, such as `"0.01"`: a number is refused,
 and so is zero. A free route is passed to the API and back untouched.
 
-A route may also carry a `description`, a `mimeType`, an `inputSchema` and
-an `outputSchema`, as text.
+A route may also carry a `description` and a `mimeType`, as text.
+
+## How a route says it is called
+
+Every 402 answer declares x402's `bazaar` extension: the route's method,
+so that a buyer sends a POST where a POST is wanted. A facilitator that
+keeps a public catalogue, as Coinbase's does, may list a route that
+declares it once a payment settles. The answer's body says the price and
+how to pay in plain words, for a caller with no x402 client.
+
+`inputSchema` and `outputSchema` add the shape of the request and of the
+answer. Each is the path of a JSON Schema file in the settings file's
+folder, at most 1,024 bytes without its spacing, because it travels in a
+header. `inputSchema` is the query of a `GET` or `DELETE`, and the JSON
+body of the rest. A schema is declared with the first of its own
+`examples`. One that requires fields and gives no example with them is
+left out, and `sell start` says so.
+
+`sell check` asks the running seller the price of each priced route and
+hands each answer to the official x402 client, which Anchor did not write.
+It pays nothing. `--url` checks the public address, through whatever is in
+front of the seller.
 
 ## The order of work
 

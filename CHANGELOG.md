@@ -54,6 +54,30 @@ Not published yet: what the next beta will hold.
   (`docs/evidence/delivery-kills.json`). A seller killed after it asked
   for settlement sends the kept answer only once its confirmer has read
   the sale at a finalised block, 17 to 22 minutes later in that run.
+- **Anchor's seller says how each route is called, and `sell check` tests
+  it with the official client.** Every 402 answer of a priced route
+  declares x402's `bazaar` extension: the route's method and, where the
+  settings file names them, the schemas of its input and of its answer. A
+  buyer reads it to send a POST where a POST is wanted. `inputSchema` and
+  `outputSchema` are now paths of JSON Schema files in the settings file's
+  folder, each at most 1,024 bytes without its spacing. **A seller whose
+  file gives them as any other text does not start** until they name such
+  files or are removed; before, they were read as text and not used. A
+  schema is declared with the first of its own `examples`, and one that
+  requires fields and gives no example with them is left out, which the
+  start says. The body of a 402 answer now says the price, the network, the
+  receiving address, the refund terms and how to pay, in plain words, for a
+  caller with no x402 client; the terms a client signs stay in the header.
+  `sell check` sends one unpaid request for each priced route to a running
+  seller and hands each answer to the official x402 client (`@x402/core`
+  and `@x402/evm`). A route passes when that client builds a payment for
+  what the settings file says. It pays nothing, and `--url` checks the
+  seller through whatever is in front of it. The 402 header of a route with
+  no schema grows by about 600 bytes. **Upgrading turns the declaration
+  on.** A facilitator that keeps a public catalogue, as Coinbase's does, may
+  list a route that declares it once a payment for that route settles.
+  Not built: a setting to leave it out, and the rest of a readiness check
+  (response time, price against others, delivery rate).
 - **`quote`, `pay`, `anchor.fetch` and the command line take a POST.** The
   payment server's `quote` and `pay` take `method`, `body` (text, sent as
   UTF-8) and `content_type`. `anchor.fetch` takes `method`, `body` (a

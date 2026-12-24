@@ -145,6 +145,7 @@ export function sellerDir(name: string, env: Record<string, string | undefined>,
 const USAGE = `usage:
   sell init     [--seller <name> | --config <file>]
   sell start    [--seller <name> | --config <file>]
+  sell check    [--url <address>] [--seller <name> | --config <file>]
   sell earnings [--seller <name> | --config <file>]
   sell receipt <payment> [--seller <name> | --config <file>]
   sell refund <sale> [--env <settings file> | --profile <name>] [--wait <seconds>] [--seller <name> | --config <file>]
@@ -167,6 +168,17 @@ Paths that are not listed are answered 404. The proxy holds no key. Every
 sale is recorded in the sales ledger beside the configuration, and counted
 as paid only once the chain shows it at its finalised block. Check that
 ledger with "ledger check <file>".
+
+check asks a running seller for the price of each priced route, once, and
+hands each answer to the official x402 client, which Anchor did not write.
+A route passes when that client reads the terms, builds a payment from
+them, and would pay what the configuration says. Nothing is paid: the
+payment is signed with a key made for the check, which holds nothing, and
+is never sent. It also says how each route tells a buyer it is called, and
+what is worth fixing. --url is where the seller answers: its public
+address, to check it through whatever is in front of it. Default: the
+address the configuration listens on. Exit 0: every priced route can be
+paid by the official client; exit 1: one cannot, or nothing answered.
 
 earnings shows what the sales the chain confirmed earned, by day (UTC) and
 by route, with refunds taken off. Sales not confirmed yet, those a
@@ -242,12 +254,16 @@ export async function runSell(args: string[], io: SellIo): Promise<number> {
   const [command, ...rest] = args;
   try {
     // `sell init --help` and the like explain every sell command, and do nothing else.
-    if (command !== undefined && ['init', 'start', 'earnings', 'receipt', 'refund'].includes(command) && rest.some((arg) => arg === '--help' || arg === '-h')) {
+    if (command !== undefined && ['init', 'start', 'check', 'earnings', 'receipt', 'refund'].includes(command) && rest.some((arg) => arg === '--help' || arg === '-h')) {
       io.out(USAGE);
       return 0;
     }
     if (command === 'init') return await init(parse(rest, io).path, io);
     if (command === 'start') return await start(parse(rest, io).path, io);
+    if (command === 'check') {
+      const { url, others } = urlOption(rest);
+      return await check(parse(others, io).path, url, io);
+    }
     if (command === 'earnings') return await earnings(parse(rest, io).path, io);
     if (command === 'receipt') {
       const { path, argument } = parse(rest, io, 'the sale: its id, or its transaction');
@@ -470,6 +486,81 @@ async function startedRefunds(ledger: string, sales: readonly { id: string; fact
     started.set(id, 'problem' in file ? { unreadable: true } : { amount: file.amount, startedAt: file.startedAt, ...(file.transaction ? { transaction: file.transaction } : {}) });
   }
   return started;
+}
+
+/** `sell check`'s own option, taken out of the arguments: `--url <address>`. */
+function urlOption(args: string[]): { url?: string; others: string[] } {
+  const others: string[] = [];
+  let url: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] !== '--url') {
+      others.push(args[i]!);
+      continue;
+    }
+    const value = args[++i];
+    if (value === undefined || value === '') throw new Usage('--url needs a value');
+    if (url !== undefined) throw new Usage('--url is given once');
+    let parsed: URL;
+    try {
+      parsed = new URL(value);
+    } catch {
+      throw new Usage('--url must be an address such as https://api.example.com');
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Usage('--url must start with http:// or https://');
+    if (parsed.username !== '' || parsed.password !== '') throw new Usage('--url must not carry a name or a password');
+    if (parsed.search !== '' || parsed.hash !== '') throw new Usage('--url is the address the seller answers at, with no query and no fragment');
+    url = `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+  }
+  return { ...(url === undefined ? {} : { url }), others };
+}
+
+/**
+ * `sell check`: whether the official x402 client can pay each priced route
+ * of a running seller. It reads the configuration as `earnings` does, with
+ * no credential, sends one unpaid request for each priced route, and pays
+ * nothing.
+ */
+async function check(path: string, given: string | undefined, io: SellIo): Promise<number> {
+  const config = await configForReading(path);
+  const { checkSeller } = await loadSeller();
+  const { decimalFromUnits } = await import('@withanchor/core');
+  const { host, port } = config.listen;
+  // An address that means "every interface" is listened on and not called.
+  const local = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host.includes(':') ? `[${host}]` : host;
+  const url = given ?? `http://${local}:${port}`;
+  const priced = config.routes.filter((route) => !route.free);
+  if (priced.length === 0) {
+    io.out(`${path} has no priced route, so there is nothing for a buyer to pay and nothing to check.`);
+    return 0;
+  }
+  io.out(`Checking the seller at ${url} with the official x402 client (@x402/core and @x402/evm, not Anchor's own buyer).`);
+  io.out(`One unpaid request for each priced route. Nothing is paid.`);
+  io.out('');
+  const checks = await checkSeller(config, { url });
+  const priceOf = (route: (typeof checks)[number]['route']) => `${decimalFromUnits(route.amount!, config.network.token.decimals)} ${config.token}`;
+  const width = Math.max(...checks.map((one) => `${one.route.method} ${one.route.path}`.length));
+  const priceWidth = Math.max(...checks.map((one) => priceOf(one.route).length));
+  for (const one of checks) {
+    const name = `${one.route.method} ${one.route.path}`.padEnd(width);
+    const price = priceOf(one.route).padEnd(priceWidth);
+    const verdict = one.result === 'payable' ? 'the official client can pay' : one.result === 'no_answer' ? 'no answer' : one.result === 'differs' ? 'NOT what the configuration says' : 'the official client CANNOT pay';
+    io.out(`  ${name}  ${price}  ${verdict}`);
+    if (one.reason !== undefined) io.out(`      ${one.reason}`);
+    if (one.declares !== undefined) io.out(`      says it is called with: ${one.declares}`);
+    for (const note of one.notes) io.out(`      to fix: ${note}`);
+  }
+  io.out('');
+  const payable = checks.filter((one) => one.result === 'payable').length;
+  if (checks.every((one) => one.result === 'no_answer')) {
+    io.err(`sell check: nothing answered at ${url}. Start the seller with "${npxCommand()} sell start", or name where it answers with --url`);
+    return 1;
+  }
+  io.out(`${payable} of ${checks.length} priced route${checks.length === 1 ? '' : 's'} can be paid by the official x402 client.`);
+  if (payable === checks.length) {
+    io.out(`This shows that a buyer can read the terms and build a payment. It does not show a payment settling: for that, pay a route once on a test network.`);
+    return 0;
+  }
+  return 1;
 }
 
 async function earnings(path: string, io: SellIo): Promise<number> {
