@@ -214,6 +214,10 @@ export const sidebar = [
       {
         label: "Security and licence",
         link: "/docs/security/"
+      },
+      {
+        label: "Contribute",
+        link: "/docs/contribute/"
       }
     ]
   }

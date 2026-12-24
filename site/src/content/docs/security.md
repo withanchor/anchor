@@ -10,5 +10,6 @@ description: "How to report a security problem, the licence, and how to contribu
 - **Licence**: Apache License 2.0 ([LICENSE](https://github.com/withanchor/anchor/blob/main/LICENSE), [NOTICE](https://github.com/withanchor/anchor/blob/main/NOTICE)).
 - **Contributing**: [CONTRIBUTING.md](https://github.com/withanchor/anchor/blob/main/CONTRIBUTING.md). The invariants are
   not relaxed, and every change keeps the tests and the typecheck clean.
+  [Contribute](/docs/contribute/) has where help is wanted.
 - **Changes**: [CHANGELOG.md](https://github.com/withanchor/anchor/blob/main/CHANGELOG.md), and the release notes in
   [`docs/releases/`](https://github.com/withanchor/anchor/tree/main/docs/releases).

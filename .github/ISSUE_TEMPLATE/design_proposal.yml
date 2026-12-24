@@ -1,0 +1,71 @@
+name: Design proposal
+description: For a change to what is not open without a design agreed first. The invariants, the ledger format, the rule format, the signer's checks, the nonce prefix.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Money already paid, and rules already signed, depend on these five things staying as they are. So a change to one of them starts here, as a design, and code follows only once the design is agreed. A pull request that changes one without an agreed design is not merged.
+
+        - **Never paste a key, a passphrase, a keystore, an env file or a ledger file.** None is needed.
+        - A security problem goes to security@withanchor.dev, not here. See SECURITY.md.
+  - type: dropdown
+    id: touches
+    attributes:
+      label: What it would change
+      multiple: true
+      options:
+        - The invariants (I1 to I7, S1 to S5)
+        - The ledger format
+        - The rule format
+        - The signer's checks
+        - The nonce prefix
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What cannot be done today, or what goes wrong, and for whom. An example helps more than a principle.
+    validations:
+      required: true
+  - type: textarea
+    id: design
+    attributes:
+      label: The design
+      description: What would change, in plain words. Name the files and the exported names it touches.
+    validations:
+      required: true
+  - type: textarea
+    id: existing
+    attributes:
+      label: What happens to what exists
+      description: Ledgers already written, rules already signed, payments in flight, and older versions that open a newer file. Say what each of them does after the change.
+    validations:
+      required: true
+  - type: textarea
+    id: invariants
+    attributes:
+      label: The invariants, one by one
+      description: For each of I1 to I7 and S1 to S5 the change comes near, say why it still holds. If one would be weakened, say so plainly.
+    validations:
+      required: true
+  - type: textarea
+    id: tests
+    attributes:
+      label: The tests that would show it
+      description: What would fail today and pass after, and what must keep passing.
+  - type: textarea
+    id: instead
+    attributes:
+      label: What else you considered
+      description: Other ways to solve the problem, and why not those.
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Before you send
+      options:
+        - label: I have read CONTRIBUTING.md, and I understand that code follows only once the design is agreed.
+          required: true
+        - label: Nothing above is a key, a passphrase, a keystore, an env file or a ledger file.
+          required: true

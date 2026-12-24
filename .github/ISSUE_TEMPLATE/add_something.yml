@@ -1,0 +1,54 @@
+name: I want to add something
+description: A network, a protocol, a facilitator, a wallet or signer, an agent tool, a seller, or docs. Say what it is and the proof you will bring.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. CONTRIBUTING.md has the table of where help is wanted, and what each area takes. Opening this first saves you work: it says whether the change fits before you write it.
+
+        - **Never paste a key, a passphrase, a keystore, an env file or a ledger file.** None is needed.
+        - A security problem goes to security@withanchor.dev, not here. See SECURITY.md.
+        - A change to the invariants, the ledger format, the rule format, the signer's checks or the nonce prefix does not start here: use the design proposal form.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Networks
+        - Protocols
+        - Facilitators
+        - Wallets and signers
+        - Agent tools
+        - Sellers
+        - Docs and translations
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What it is
+      description: What you want to add, and who it is for. A link to its own documentation helps.
+    validations:
+      required: true
+  - type: textarea
+    id: proof
+    attributes:
+      label: The proof you will bring
+      description: The tests you will write, and the evidence if you want it called proven. For a seller, the seller kit (packages/seller/test/kit.ts). For the other areas there is no kit yet, and the proof is tests modelled on packages/x402/test/x402.test.ts (success, timeout after execution, timeout before execution, duplicate request, restart).
+    validations:
+      required: true
+  - type: textarea
+    id: unsure
+    attributes:
+      label: What you are not sure of
+      description: Anything you would like answered before you start.
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Before you send
+      options:
+        - label: I have read CONTRIBUTING.md, and this needs no test, script or example run on a network with real funds.
+          required: true
+        - label: Nothing above is a key, a passphrase, a keystore, an env file or a ledger file.
+          required: true

@@ -119,6 +119,8 @@ export function check(link: Link, site: Map<string, string>): Verdict {
     // The repository's own pages on GitHub: actions, the workflow badge, the watch page, the private form for a security report.
     const rest = href.slice(GITHUB.length + 1);
     if (rest === 'actions' || rest === 'subscription' || rest === 'security/advisories/new') return { ok: true, kind: 'repository' };
+    // The page that offers the issue forms: there only while the repository has forms to offer.
+    if (rest === 'issues/new/choose') return inRepository('.github/ISSUE_TEMPLATE/config.yml') ? { ok: true, kind: 'repository' } : { ok: false, why: 'the repository has no issue forms to choose from' };
     const workflow = /^actions\/workflows\/([\w.-]+)(?:\/badge\.svg)?$/.exec(rest);
     if (workflow) return inRepository(`.github/workflows/${workflow[1]}`) ? { ok: true, kind: 'repository' } : { ok: false, why: `there is no workflow ${workflow[1]}` };
     return { ok: false, why: `this check does not know ${href}` };
