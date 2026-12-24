@@ -3,10 +3,11 @@
  *
  * x402 says how a seller asks for payment. It does not say what the request
  * underneath looks like. A seller's 402 answer may say that, in the `bazaar`
- * extension: `extensions.bazaar.info.input.method`. This adapter sends GET
- * and nothing else, so a seller that asks for payment on a GET while
- * declaring that it is called with POST could take the money and hand back
- * nothing useful. Such a seller is refused before anything is signed.
+ * extension: `extensions.bazaar.info.input.method`. A seller that asks for
+ * payment on a GET while declaring that it is called with POST could take
+ * the money for that GET and hand back nothing useful. Such a seller is
+ * refused before anything is signed. These tests send GET; the same check
+ * for a POST sent to a seller that declares GET is in post.test.ts.
  *
  * Measured on 24 December 2026, one unpaid GET to each of 120 hosts that
  * Coinbase's public catalogue lists with POST: 52 asked for payment on the
@@ -197,7 +198,7 @@ test('quote: a seller that prices a GET and declares POST is not priced, and the
   assert.equal(q.method, 'POST', 'the method the seller declares, for a caller to read');
   assert.equal(q.x402Version, 2);
   assert.match(q.reason, /called with POST/);
-  assert.match(q.reason, /sends GET only/);
+  assert.match(q.reason, /and this request is a GET/);
   assert.match(q.reason, /could buy nothing/);
 });
 
@@ -206,7 +207,7 @@ test('pay up to a maximum: a seller that declares POST is refused, nothing is si
   const { payment, reason } = await engine.payUpTo(upTo('/declares-post'), rule());
   assert.equal(payment, undefined, 'no payment was written down');
   assert.match(reason!, /called with POST/);
-  assert.match(reason!, /sends GET only/);
+  assert.match(reason!, /and this request is a GET/);
   assert.deepEqual(ledger.all(), []);
   nothingSigned();
 });
@@ -268,7 +269,7 @@ test('a seller that declares a request body and no method is refused too: a GET 
     assert.equal(q.cause, 'unsupported', path);
     assert.equal(q.method, undefined, 'it named no method');
     assert.match(q.reason, /called with a request body/, path);
-    assert.match(q.reason, /sends GET only/, path);
+    assert.match(q.reason, /and this request is a GET/, path);
 
     const { engine, ledger } = setup();
     const { payment, reason } = await engine.payUpTo({ ...upTo(path), resource: bareOrigin + path }, rule());

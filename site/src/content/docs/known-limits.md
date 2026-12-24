@@ -37,16 +37,21 @@ description: "The payment server, GET only, what was paid for, and what is not b
 
 ## GET only
 
-- **Anchor's buyer sends GET, with no body, and nothing else.** x402 says
-  how a seller asks for payment, not what request it serves. A seller that
-  is called with POST usually answers a GET with no price, and `quote` says
-  `not_payable`.
+- **Anchor's tools send GET, with no body, and nothing else:** the payment
+  server's `quote` and `pay`, `withanchor fetch` and `@withanchor/fetch`.
+  The engine and the x402 adapter also pay for a POST, for a program that
+  calls them itself ([a POST](/docs/attempts/)). x402 says how a seller asks
+  for payment, not what request it serves. A seller that is called with
+  POST usually answers a GET with no price, and `quote` says `not_payable`.
+- **A paid POST whose answer was lost is not asked for again.** Asking again
+  is making the paid request again with no payment in it, and a POST's body
+  is not kept, only its hash. No GET is sent in its place.
 - **A seller that prices a GET and declares POST is not paid.** Some sellers
   ask for payment on a GET while their 402 answer declares, in the `bazaar`
   extension (`extensions.bazaar.info.input`), that the URL is called with
   POST. A paid GET could buy nothing there. A seller whose 402 answer
-  declares another method than GET, or a request body with no method, is
-  refused: `quote` answers `unsupported` with the reason and the declared
+  declares another method than the one sent, or for a GET a request body
+  with no method, is refused: `quote` answers `unsupported` with the reason and the declared
   `method`, and paying signs nothing and records nothing. Of 120 hosts a
   public catalogue lists with POST, asked once each on 24 December 2026, 52
   asked for payment on a plain GET, and 43 of those are refused this way.

@@ -54,8 +54,24 @@ Not published yet: what the next beta will hold.
   (`docs/evidence/delivery-kills.json`). A seller killed after it asked
   for settlement sends the kept answer only once its confirmer has read
   the sale at a finalised block, 17 to 22 minutes later in that run.
+- **The engine and the x402 adapter pay for a POST.** `Engine.payIntent`
+  takes `method: 'POST'`, a `body` of at most 65,536 bytes and a
+  `contentType` (`application/json` unless given). It hashes the body and
+  records the method and the SHA-256, never the body: the same URL with
+  another body is another purchase, and a GET purchase keeps the intent id
+  it had. The adapter asks the price and pays with the same method and
+  body, and does not follow a redirect for a POST. A POST the rule wants a
+  person's approval for is refused with the reason and nothing is signed,
+  since an approval names a URL and not a body; `withanchor approve` and
+  `status` leave such a payment alone. The tools still send GET only; a
+  payment for a POST already in a ledger is never taken for a payment for
+  the GET of the same URL, and its answer is not asked for again. In
+  `@withanchor/core`: `ResourceCall` is new, `SubmitRequest` gains `call`,
+  `ProviderAdapter.quote` takes it as a second argument, and
+  `PaymentRequest` gains `method` and `bodySha256`, written for a POST
+  only. An adapter written before this sees a GET exactly as it did.
 - **A seller that prices a GET and declares POST is not paid.** Anchor's
-  buyer sends GET and nothing else. Some sellers ask for payment on a GET
+  tools send GET and nothing else. Some sellers ask for payment on a GET
   while their 402 answer declares, in the `bazaar` extension, that the URL
   is called with POST: a paid GET could buy nothing there. Of 120 hosts the
   public catalogue lists with POST, asked once each on 24 December, 52 asked

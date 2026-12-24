@@ -28,8 +28,9 @@
  * completed, makes no request and no payment: a completed one hands back what
  * it bought, read from the file it was kept in and checked against the hash
  * the ledger recorded. After a payment that failed, the call is the retry, up
- * to three attempts. An `intentId` belongs to the URL it paid for: given
- * with another URL it throws, unpaid.
+ * to three attempts. An `intentId` belongs to the request it paid for: given
+ * with another URL, or for a payment the ledger records as a POST, it throws,
+ * unpaid.
  *
  * A paid response that did not arrive is asked for again, free, where the
  * seller keeps paid answers: by itself while this Anchor is open, and at
@@ -60,10 +61,12 @@ import { intentStatus, Ledger, loadPolicyForStart, unitsFromDecimal, type AskAga
 import {
   approvalsDir,
   ConfigError,
+  getOf,
   intentIdProblem,
   keptFileFor,
   loadConfig,
   mediaTypeOfKept,
+  otherRequest,
   PaymentService,
   readApprovals,
   RESPONSES_FOLDER,
@@ -399,10 +402,10 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
       if (BigInt(unitsFromDecimal(given.maxAmount, token.decimals)) <= 0n) throw new TypeError('anchor.fetch: maxAmount must be above zero');
       const intent = given.intentId === undefined ? {} : { intentId: given.intentId };
 
-      // A purchase that has payments is answered from them, or refused for another URL. The seller is not asked anything first.
+      // A purchase that has payments is answered from them, or refused for another request. The seller is not asked anything first.
       if (given.intentId !== undefined && intentStatus(ledger.all(), given.intentId).payments.length > 0) {
         const next = intentStatus(ledger.all(), given.intentId).next;
-        const elsewhere = intentStatus(ledger.all(), given.intentId).payments.some((payment) => payment.request.resource !== undefined && payment.request.resource !== given.url);
+        const elsewhere = intentStatus(ledger.all(), given.intentId).payments.some((payment) => otherRequest(payment, getOf(given.url)));
         if (elsewhere || (next !== 'pay' && next !== 'retry')) return respond(await service.pay(given.url, given.maxAmount, intent));
       }
 

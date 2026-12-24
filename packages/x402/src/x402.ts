@@ -34,9 +34,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { getAddress } from 'viem';
 import { decimalFromUnits } from '@withanchor/core';
-import type { DeliveryRecord, ProviderAdapter, ProviderCapabilities, RecoveryContext, SignedApproval, StatusResult, SubmitRequest, SubmitResult } from '@withanchor/core';
+import type { DeliveryRecord, ProviderAdapter, ProviderCapabilities, RecoveryContext, ResourceCall, SignedApproval, StatusResult, SubmitRequest, SubmitResult } from '@withanchor/core';
 import { fetchOnNewConnection } from './connection.ts';
-import { otherCall, SENT_METHOD } from './method.ts';
+import { otherCall, SENT_METHODS } from './method.ts';
 import { networkWithId, UnknownNetwork, type X402Network } from './networks.ts';
 import { refundPointerIn, type RefundPointer } from './refund.ts';
 import { isObject, quoted, same } from './text.ts';
@@ -363,13 +363,38 @@ const unreadable = (cause: Unreadable['cause'], reason: string, more: { x402Vers
 });
 
 /**
- * Ask a URL, unpaid, what it wants, and pick the option this adapter can pay.
- * Nothing is signed or sent beyond that one plain GET, so every way this can
- * go wrong is a certain "no money moved". Paying and quoting both read the
- * seller through here, by way of `readToPay`, so they cannot disagree about
- * what it said.
+ * A request as `fetch` takes it: the method, the body and its content type,
+ * with these headers. The unpaid question and the paid request are both made
+ * here, so they are the same request.
+ *
+ * A plain GET adds nothing: it is sent exactly as it was before a POST could
+ * be. A POST is not sent on to wherever a redirect points: the body, and the
+ * signed payment with it, go to the URL that was asked for and nowhere else.
  */
-async function readRequirements(url: string, options: Required<QuoteOptions>): Promise<Requirements> {
+function sending(call: ResourceCall | undefined, headers?: Record<string, string>): RequestInit {
+  if (call === undefined || call.method === 'GET') return headers ? { headers } : {};
+  const all: Record<string, string> = { ...headers };
+  if (call.body !== undefined && call.contentType !== undefined) all['content-type'] = call.contentType;
+  return { method: call.method, redirect: 'manual', headers: all, ...(call.body === undefined ? {} : { body: call.body as BodyInit }) };
+}
+
+/** Why a call cannot be sent by this adapter, or nothing if it can. Checked before anything is sent. */
+function cannotSend(call: ResourceCall | undefined): string | undefined {
+  if (call === undefined) return undefined;
+  if (!SENT_METHODS.includes(call.method)) return `this adapter sends ${SENT_METHODS.join(' and ')} only`;
+  if (call.method === 'GET' && call.body !== undefined) return 'a GET is sent with no body';
+  return undefined;
+}
+
+/**
+ * Ask a URL, unpaid, what it wants, and pick the option this adapter can pay.
+ * Nothing is signed or sent beyond that one request, which carries no
+ * payment, so every way this can go wrong is a certain "no money moved".
+ * Paying and quoting both read the seller through here, by way of
+ * `readToPay`, so they cannot disagree about what it said. `call` is how the
+ * resource is called when that is not a plain GET.
+ */
+async function readRequirements(url: string, options: Required<QuoteOptions>, call?: ResourceCall): Promise<Requirements> {
   let target: URL | undefined;
   try {
     target = new URL(url);
@@ -382,7 +407,7 @@ async function readRequirements(url: string, options: Required<QuoteOptions>): P
 
   let probe: Response;
   try {
-    probe = await options.fetch(url, { signal: AbortSignal.timeout(options.httpTimeoutMs) });
+    probe = await options.fetch(url, { ...sending(call), signal: AbortSignal.timeout(options.httpTimeoutMs) });
   } catch (error) {
     const name = (error as Error).name;
     const why = name === 'TimeoutError' || name === 'AbortError' ? `no answer within ${options.httpTimeoutMs} ms` : quoted((error as Error).message);
@@ -390,7 +415,10 @@ async function readRequirements(url: string, options: Required<QuoteOptions>): P
   }
   // Only the status and one header are needed. Let go of the body.
   void probe.body?.cancel().catch(() => {});
-  if (probe.status !== 402) return unreadable('not_payable', `resource did not ask for payment (HTTP ${probe.status})`);
+  if (probe.status !== 402) {
+    const moved = call !== undefined && call.method !== 'GET' && probe.status >= 300 && probe.status < 400;
+    return unreadable('not_payable', `resource did not ask for payment (HTTP ${probe.status})${moved ? `: a redirect is not followed for a ${call.method}` : ''}`);
+  }
   const header = probe.headers.get('PAYMENT-REQUIRED');
   if (!header) return unreadable('error', '402 response has no PAYMENT-REQUIRED header');
 
@@ -435,20 +463,25 @@ async function readRequirements(url: string, options: Required<QuoteOptions>): P
  * A seller may ask for payment on a GET and declare, in the same 402 answer,
  * that the resource is called with POST or with a request body. Paying for
  * that GET could buy nothing, so it is refused here, where nothing is signed
- * yet. A seller that declares GET or declares nothing is read as before.
+ * yet. The same holds the other way round, for a POST to a seller that
+ * declares GET. A seller that declares the method being sent, or declares
+ * nothing, is read as before.
  *
  * Asking again for an answer already paid for does not come through here:
  * it sends no payment, so there is no money to protect, and the answer of a
  * payment made before this check must stay within reach.
  */
-async function readToPay(url: string, options: Required<QuoteOptions>): Promise<Requirements> {
-  const read = await readRequirements(url, options);
+async function readToPay(url: string, options: Required<QuoteOptions>, call?: ResourceCall): Promise<Requirements> {
+  const cannot = cannotSend(call);
+  if (cannot !== undefined) return unreadable('unsupported', cannot);
+  const read = await readRequirements(url, options, call);
   if (!read.ok) return read;
-  const other = otherCall(read.required.extensions);
+  const sent = call?.method ?? 'GET';
+  const other = otherCall(read.required.extensions, sent);
   if (other === undefined) return read;
   return unreadable(
     'unsupported',
-    `seller declares this URL is called with ${other.calledWith}, but Anchor sends ${SENT_METHOD} only: a paid ${SENT_METHOD} could buy nothing, so it is not paid`,
+    `seller declares this URL is called with ${other.calledWith}, and this request is a ${sent}: a paid ${sent} could buy nothing, so it is not paid`,
     { x402Version: read.required.x402Version, ...(other.method === undefined ? {} : { method: other.method }) },
   );
 }
@@ -457,14 +490,22 @@ async function readToPay(url: string, options: Required<QuoteOptions>): Promise<
  * Read a paid URL's price without paying it. Signs nothing, writes nothing,
  * and never throws: a URL that cannot be paid comes back as `unavailable`
  * with the reason.
+ *
+ * `call` is how the resource will be called when it is paid for, when that
+ * is not a plain GET: the price of a POST is asked with that POST, body and
+ * all, and with no payment in it.
  */
-export async function quote(url: string, options: QuoteOptions): Promise<Quote> {
-  const read = await readToPay(url, {
-    network: options.network,
-    asset: options.asset,
-    fetch: options.fetch ?? fetchOnNewConnection,
-    httpTimeoutMs: options.httpTimeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS,
-  });
+export async function quote(url: string, options: QuoteOptions, call?: ResourceCall): Promise<Quote> {
+  const read = await readToPay(
+    url,
+    {
+      network: options.network,
+      asset: options.asset,
+      fetch: options.fetch ?? fetchOnNewConnection,
+      httpTimeoutMs: options.httpTimeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS,
+    },
+    call,
+  );
   if (!read.ok) {
     const { ok: _ok, ...why } = read;
     return { status: 'unavailable', url, ...why };
@@ -1009,8 +1050,8 @@ export class X402Adapter extends Eip3009Adapter {
    * What the URL costs and who it pays, in this adapter's asset and network.
    * It does not use the signer and does not touch the chain or any ledger.
    */
-  quote(url: string): Promise<Quote> {
-    return quote(url, this.reading());
+  quote(url: string, call?: ResourceCall): Promise<Quote> {
+    return quote(url, this.reading(), call);
   }
 
   private reading(): Required<QuoteOptions> {
@@ -1039,7 +1080,8 @@ export class X402Adapter extends Eip3009Adapter {
 
     // ---- Phase 1: ask what the seller wants. Nothing is signed yet, so every
     // ---- failure in this phase is a certain "no money moved" and is declined.
-    const read = await readToPay(request.resource, this.reading());
+    // The seller is asked with the request that will be paid for: the same method and the same body.
+    const read = await readToPay(request.resource, this.reading(), request.call);
     if (!read.ok) return declined(read.reason);
     const { choice, required } = read;
 
@@ -1091,7 +1133,7 @@ export class X402Adapter extends Eip3009Adapter {
     // whole answer, body included. A caller's own limit, if it gave one, stands.
     const untilExpiryMs = Number(signed.authorization.validBefore) * 1000 - Date.now();
     const response = await this.fetch(request.resource, {
-      headers: { 'PAYMENT-SIGNATURE': b64encode(paymentPayload) },
+      ...sending(request.call, { 'PAYMENT-SIGNATURE': b64encode(paymentPayload) }),
       signal: AbortSignal.timeout(this.paidTimeoutMs ?? Math.max(LAST_WAIT_MS, untilExpiryMs)),
     });
     const settleHeader = response.headers.get('PAYMENT-RESPONSE');

@@ -448,12 +448,12 @@ test('a seller that prices a GET and declares POST: quote says so, pay refuses, 
   assert.equal(quoted.json.status, 'unavailable');
   assert.equal(quoted.json.cause, 'unsupported');
   assert.equal(quoted.json.method, 'POST');
-  assert.match(quoted.json.reason, /called with POST, but Anchor sends GET only/);
+  assert.match(quoted.json.reason, /called with POST, and this request is a GET/);
 
   const paid = await call(client, 'pay', { url, max_amount: '1' });
   assert.equal(paid.isError, true);
   assert.equal(paid.json.state, 'not_paid');
-  assert.match(paid.json.reason, /called with POST, but Anchor sends GET only/);
+  assert.match(paid.json.reason, /called with POST, and this request is a GET/);
   assert.equal(paid.json.reference, undefined);
   assert.equal(paid.json.delivered, false);
   assert.equal(paid.json.content, undefined);
@@ -541,6 +541,74 @@ test('pay with an intent_id: asked again it pays nothing, says how it stands, an
   }
   assert.equal(signatures, 1);
   assert.equal(ledger.all().length, 1);
+  await client.close();
+});
+
+/**
+ * A payment for a POST to the report's URL, as the engine records one: the
+ * method and the body's hash, and never the body. These tools do not make
+ * such a payment yet; a program that uses the engine on the same ledger can.
+ */
+function paidWithPost(ledger: Ledger, state: 'submitted' | 'completed', intentId: string): string {
+  const id = randomUUID();
+  ledger.create(id, { idempotencyKey: intentId, agentId: 'agent', destination: seller, amount: '10000', asset: 'USDC', resource: report, maxAmount: '10000', intentId, method: 'POST', bodySha256: 'ab'.repeat(32) });
+  ledger.transition(id, 'authorized', 'reported', { policyId: 'pol_agent', policyVersion: 1 });
+  ledger.transition(id, 'submitting', 'reported', { provider: 'x402', providerContext: { maxValiditySeconds: 60, payer: buyer.address, deliverySecret: 'cd'.repeat(32) } });
+  ledger.transition(id, 'submitted', 'reported', { providerRef: `0x${'ab'.repeat(32)}` });
+  if (state === 'completed') ledger.transition(id, 'completed', 'verified', { providerRef: `0x${'ab'.repeat(32)}` });
+  return id;
+}
+
+test('a payment for a POST is not a payment for the GET of the same URL: its intent is refused for the GET, and it does not stand in for one', async () => {
+  const { service, ledger, signer } = await world();
+  const posted = paidWithPost(ledger, 'submitted', 'order-post');
+  const client = await connect(service);
+
+  // One intent is one request. The same URL asked for another way is not what that intent bought.
+  const other = await call(client, 'pay', { url: report, max_amount: '0.01', intent_id: 'order-post' });
+  assert.equal(other.json.state, 'not_paid', other.text);
+  assert.match(other.json.reason, /another request to this URL/);
+  assert.equal(other.json.reference, posted);
+  assert.equal(other.json.ask_again, 'safe');
+  nothingSigned();
+
+  // With no signer, an open payment for this URL is the answer. An open payment for a POST to it is not.
+  signer.close();
+  const unsigned = await call(client, 'pay', { url: report, max_amount: '0.01' });
+  assert.equal(unsigned.json.state, 'not_paid', unsigned.text);
+  assert.equal(unsigned.json.reference, undefined, 'the POST is not handed back as this GET\'s payment');
+  assert.equal(ledger.all().length, 1);
+  nothingSigned();
+  await client.close();
+});
+
+test('the answer to a POST is not asked for again with a GET, and is not handed to a GET that comes later', async () => {
+  // What paying for the report costs in requests to the seller, with nothing else in the ledger.
+  const plain = await world();
+  const plainClient = await connect(plain.service);
+  const before = sellerRequests;
+  assert.equal((await call(plainClient, 'pay', { url: report, max_amount: '0.01' })).json.state, 'submitted');
+  const requestsToPay = sellerRequests - before;
+  await plainClient.close();
+
+  // A POST that was paid and whose answer never arrived. Its body was not kept, so its request cannot be made again.
+  const { service, ledger } = await world();
+  const posted = paidWithPost(ledger, 'completed', `derived:${'c'.repeat(64)}`);
+  const client = await connect(service);
+  const asked = sellerRequests;
+  const read = await call(client, 'read', { reference: posted });
+  assert.equal(read.isError, true);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(sellerRequests, asked, 'the seller is not sent a GET for what a POST bought');
+
+  signatures = 0;
+  const paid = await call(client, 'pay', { url: report, max_amount: '0.01' });
+  assert.equal(paid.json.state, 'submitted', paid.text);
+  assert.equal(paid.json.earlier_payment, undefined);
+  assert.notEqual(paid.json.reference, posted);
+  assert.equal(sellerRequests - asked, requestsToPay, 'paying for the GET asks the seller what paying for it always asks, and nothing about the POST');
+  assert.equal(signatures, 1);
+  assert.equal(ledger.all().length, 2);
   await client.close();
 });
 

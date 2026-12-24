@@ -49,8 +49,7 @@ export interface IntentParts {
   destination: string;
   /** Compared as a URL: written as `new URL(resource).href`. */
   resource: string;
-  /** The only method paid for today. */
-  method: 'GET';
+  method: 'GET' | 'POST';
   /** SHA-256 of the request body in lower-case hex; for GET, of the empty body. */
   bodySha256: string;
   /** In the asset's smallest unit. */

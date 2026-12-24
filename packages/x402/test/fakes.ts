@@ -443,15 +443,21 @@ export class FakeFacilitator {
 }
 
 export interface PaidRoute {
-  /** For example `/report`. Served for GET. */
+  /** For example `/report`. */
   path: string;
+  /** The method the route is priced and served for. Default GET. */
+  method?: 'GET' | 'POST';
   /** As the seller SDK takes it, for example `$0.01`. */
   price: string;
   payTo: string;
   /** What the route answers once paid. */
   body: unknown;
-  /** Set to answer the paid request by hand instead: headers and body as this seller chooses. */
-  respond?: (res: SellerResponse) => void;
+  /**
+   * Set to answer the paid request by hand instead: headers and body as this
+   * seller chooses. For a POST route it is also handed the request body as it
+   * arrived, and its content type.
+   */
+  respond?: (res: SellerResponse, received?: { body: Buffer; contentType?: string }) => void;
   network?: string;
   /** Protocol extensions the seller declares for this route. */
   extensions?: Record<string, unknown>;
@@ -474,7 +480,7 @@ export async function startSeller(facilitator: FakeFacilitator, routes: PaidRout
   const app = express();
   const config: Record<string, unknown> = {};
   for (const route of routes) {
-    config[`GET ${route.path}`] = {
+    config[`${route.method ?? 'GET'} ${route.path}`] = {
       accepts: [
         {
           scheme: 'exact',
@@ -489,7 +495,17 @@ export async function startSeller(facilitator: FakeFacilitator, routes: PaidRout
     };
   }
   app.use(paymentMiddleware(config as any, resourceServer));
-  for (const route of routes) app.get(route.path, (_req, res) => (route.respond ? route.respond(res) : res.json(route.body)));
+  for (const route of routes) {
+    if (route.method === 'POST') {
+      // The body as it arrived, whatever it says it is: these tests compare bytes.
+      app.post(route.path, express.raw({ type: () => true, limit: '1mb' }), (req, res) => {
+        const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        return route.respond ? route.respond(res, { body, contentType: req.headers['content-type'] }) : res.json(route.body);
+      });
+    } else {
+      app.get(route.path, (_req, res) => (route.respond ? route.respond(res) : res.json(route.body)));
+    }
+  }
   const server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -497,7 +513,7 @@ export async function startSeller(facilitator: FakeFacilitator, routes: PaidRout
   // that can take longer than the short HTTP timeouts these tests use. Make
   // that first request here, unpaid, so no test spends its timeout on the
   // seller's cold start.
-  if (routes[0]) await fetch(origin + routes[0].path).then((response) => response.arrayBuffer());
+  if (routes[0]) await fetch(origin + routes[0].path, { method: routes[0].method ?? 'GET' }).then((response) => response.arrayBuffer());
   return {
     server,
     origin,

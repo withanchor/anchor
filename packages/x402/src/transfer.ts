@@ -187,6 +187,8 @@ export class TransferAdapter extends Eip3009Adapter {
     if (!isTransferResource(request.resource)) {
       return declined('this adapter sends transfers only, recorded as "transfer" or "transfer:<label>". Nothing else is paid through it');
     }
+    // A transfer is not a request to anyone: there is no method to use and nowhere to send a body.
+    if (request.call !== undefined) return declined('a transfer has no method and no body: nothing is called');
     if (!isAddress(request.destination)) return declined('the recipient is not an address');
     if (!isUnits(request.amount) || BigInt(request.amount) <= 0n) return declined("the amount is not a whole number of the token's smallest units, above zero");
     // Never sign as a wallet other than the one the ledger recorded: recovery

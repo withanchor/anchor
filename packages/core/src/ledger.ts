@@ -109,6 +109,17 @@ export interface PaymentRequest {
    * or `unknown`, no other may enter `submitting` (I7).
    */
   intentId?: string;
+  /**
+   * How the resource is called. Written for a POST only. Absent: GET, as on
+   * every line written before a POST could be paid for.
+   */
+  method?: 'GET' | 'POST';
+  /**
+   * SHA-256 of the request body that is sent, in lower-case hex. Written
+   * for a POST only. Absent: the empty body. The body itself is never
+   * recorded.
+   */
+  bodySha256?: string;
 }
 
 /**

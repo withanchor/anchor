@@ -215,8 +215,8 @@ test('find: a listing with a method Anchor does not send says it cannot be paid 
       ['api.stablecoingateways.com', 'GET', undefined],
       ['api.stablecoingateways.com', 'GET', undefined],
       ['omniterminal.app', 'GET', undefined],
-      ['crosscheckapi.com', 'POST', 'listed as called with POST, and Anchor sends GET only'],
-      ['rook-x402-service.onrender.com', 'POST', 'listed as called with POST, and Anchor sends GET only'],
+      ['crosscheckapi.com', 'POST', 'listed as called with POST, and Anchor\'s tools send GET only'],
+      ['rook-x402-service.onrender.com', 'POST', 'listed as called with POST, and Anchor\'s tools send GET only'],
     ],
   );
   assert.ok(!('cannotBePaidYet' in found.services[0]), 'a listing that can be paid has no such field at all');
@@ -237,11 +237,11 @@ test('find: a listing with a method Anchor does not send says it cannot be paid 
   assert.deepEqual(
     read.services.map((s) => s.cannotBePaidYet),
     [
-      'listed as called with POST, and Anchor sends GET only',
+      'listed as called with POST, and Anchor\'s tools send GET only',
       undefined,
-      'listed as called with a method that is not GET, and Anchor sends GET only',
-      'listed as called with a method that is not GET, and Anchor sends GET only',
-      'listed as called with a request body, and Anchor sends GET only',
+      'listed as called with a method that is not GET, and Anchor\'s tools send GET only',
+      'listed as called with a method that is not GET, and Anchor\'s tools send GET only',
+      'listed as called with a request body, and Anchor\'s tools send GET only',
       undefined,
       undefined,
       undefined,

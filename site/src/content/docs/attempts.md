@@ -25,6 +25,22 @@ total counts every attempt whose money may have moved. Two calls for the
 same purchase at the same moment make one payment: the second waits for the
 first to record its payment and sends nothing.
 
+## A POST
+
+`Engine.payIntent` also pays for a POST: `method: 'POST'`, with `body` as
+the exact bytes to send, at most 65,536, and `contentType`, which is
+`application/json` unless given. The body is part of what is bought: the
+same URL with another body is another purchase, and the same body asked for
+twice is one. The engine hashes the bytes and records the method and the
+SHA-256. The body is never written or logged. The x402 adapter asks the
+price and pays with the same request, and does not follow a redirect for a
+POST. Recovery sends nothing, so it needs no body.
+
+A POST above the amount a rule sets for a person's approval is refused, and
+nothing is signed: an approval names a URL and not a body. The tools (`pay`,
+`withanchor fetch`, `anchor.fetch`) send GET only
+([known limits](/docs/known-limits/)).
+
 Every answer says whether asking again is safe: `ask_again` is `safe` (no
 money moved), `check-status` (money may have moved: do not pay again; asking
 again for the same purchase sends nothing and says how it stands) or `done`,

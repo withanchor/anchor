@@ -17,8 +17,15 @@
  */
 import { isObject } from './text.ts';
 
-/** The one method this adapter sends, for the unpaid question and for the paid request alike. */
+/**
+ * The method the tools send: `find` marks a listing with any other as one
+ * that cannot be paid yet. The adapter itself sends GET or POST, whichever
+ * the engine hands it (`SENT_METHODS`).
+ */
 export const SENT_METHOD = 'GET';
+
+/** The methods this adapter sends, for the unpaid question and for the paid request alike. */
+export const SENT_METHODS: readonly string[] = ['GET', 'POST'];
 
 /** `extensions.bazaar.info.input`, where the bazaar extension says how the resource is called. */
 function declaredInput(extensions: unknown): Record<string, unknown> | undefined {
@@ -52,13 +59,15 @@ const given = (value: unknown) => value !== undefined && value !== null;
  * A declared method decides alone. With none, a declared `bodyType` or
  * `body` means the request carries a body, which a GET here never does.
  */
-export function otherCall(extensions: unknown): OtherCall | undefined {
+export function otherCall(extensions: unknown, sent: 'GET' | 'POST' = SENT_METHOD): OtherCall | undefined {
   const input = declaredInput(extensions);
   if (!input) return undefined;
   if (given(input.method)) {
     const method = declaredMethod(extensions);
-    if (method === SENT_METHOD) return undefined;
-    return method === undefined ? { calledWith: `a method that is not ${SENT_METHOD}` } : { method, calledWith: method };
+    if (method === sent) return undefined;
+    return method === undefined ? { calledWith: `a method that is not ${sent}` } : { method, calledWith: method };
   }
+  // A body and no method is a POST by the official packages' own reading. A POST is what it asks for.
+  if (sent === 'POST') return undefined;
   return given(input.bodyType) || given(input.body) ? { calledWith: 'a request body' } : undefined;
 }

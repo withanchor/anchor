@@ -588,3 +588,15 @@ test('a recipient is read as a person typed it: an address, and one whose checks
   }
   assert.match((transferRecipient(42 as unknown as string) as { problem: string }).problem, /0x and 40/);
 });
+
+test('a transfer is not a request: one handed a method and a body is declined, with nothing signed or sent', async () => {
+  const { engine } = setup();
+  const result = await engine.payIntent(
+    { agentId: 'agent_1', asset: 'USDC', resource: transferResource(), amount: AMOUNT, destination: recipient, intentId: 'transfer-with-a-body', method: 'POST', body: new TextEncoder().encode('{"note":"x"}') },
+    policy(),
+  );
+  assert.equal(result.payment!.state, 'failed');
+  assert.match(result.reason!, /no method and no body/);
+  assert.equal(httpCalls, 0);
+  assert.equal(chain.transfers, 0);
+});

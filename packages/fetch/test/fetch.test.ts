@@ -707,3 +707,33 @@ test('what it is given is checked before anything is asked of anyone', async () 
   await assert.rejects(w.anchor.fetch(url, { maxAmount: '0.05' }), /has been closed/);
   await w.anchor.close(); // twice is once
 });
+
+test('an intent that paid for a POST is not used for a GET of the same URL: it throws, unpaid, and the seller is not asked', async () => {
+  const at = project();
+  const url = `${shop.origin}/report`;
+  // A program that uses the engine on this ledger paid for a POST to this URL, and that payment failed.
+  // The wrapper does not send a POST yet; the ledger can hold one all the same.
+  const ledger = new Ledger(at.ledgerPath, networkNamed('base-sepolia'));
+  const id = randomUUID();
+  ledger.create(id, { idempotencyKey: 'order-post', agentId: 'script', destination: seller, amount: '10000', asset: 'USDC', resource: url, maxAmount: '10000', intentId: 'order-post', method: 'POST', bodySha256: 'ab'.repeat(32) });
+  ledger.transition(id, 'authorized', 'reported', { policyId: 'pol_script', policyVersion: 1 });
+  ledger.transition(id, 'submitting', 'reported', { provider: 'x402', providerContext: { maxValiditySeconds: 60, payer: seller } });
+  ledger.transition(id, 'unknown', 'reported', { note: 'no answer' });
+  ledger.transition(id, 'failed', 'verified', { note: 'the authorisation expired unused' });
+  ledger.close();
+
+  const signer = await startSigner();
+  const anchor = await openAnchor({ env: at.env(signer.url), chain, httpTimeoutMs: 2000, submitTimeoutMs: 1500 });
+  opened.push(anchor);
+  sellerRequests = 0;
+  // After a failed attempt the next call would be the retry. It is not: a GET is not what this intent tried to buy.
+  await rejects(anchor.fetch(url, { maxAmount: '0.05', intentId: 'order-post' }), (error) => {
+    assert.equal(error.state, 'not_paid');
+    assert.equal(error.paid, false);
+    assert.match(error.message, /another request to this URL/);
+    assert.equal(error.reference, id);
+  });
+  assert.equal(sellerRequests, 0, 'the seller was not asked anything');
+  assert.equal(chain.transfers, 0);
+  assert.equal(signatures, 0);
+});

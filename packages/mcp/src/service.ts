@@ -47,6 +47,7 @@ import {
 } from '@withanchor/core';
 import { checkRefund, redeliver, X402Adapter, type ChainReader, type Offer, type Redelivery, type RefundPointer, type TypedDataSigner } from '@withanchor/x402';
 import { withoutQuery, type Alerts } from './alerts.ts';
+import { getOf, otherRequest, requestOf, sameRequest } from './request.ts';
 import { DEFAULT_CEILING_BYTES, DEFAULT_INLINE_BYTES, isText, keepResponse, keptFileFor, mediaTypeOfKept, previewOf, readKept, type KeptResponse } from './responses.ts';
 import type { NotReady } from './signer.ts';
 
@@ -543,11 +544,15 @@ export class PaymentService {
    * and there is something to ask again with. A payment the chain says never
    * went through is not one: no money moved, so nothing is owed. One that is
    * being sent at this moment is not one either.
+   *
+   * Nor is a payment for a POST. Asking again is making the paid request
+   * again, without a payment, and a POST's body is not kept: only its hash
+   * is. A GET in its place would be another request, so nothing is sent.
    */
   private lostAnswer(payment: Payment): boolean {
     return (
       payment.provider === this.adapter.name &&
-      payment.request.resource !== undefined &&
+      requestOf(payment)?.method === 'GET' &&
       (payment.state === 'unknown' || payment.state === 'submitted' || payment.state === 'completed') &&
       (!payment.delivered || payment.delivery?.complete === false) &&
       typeof payment.providerContext?.deliverySecret === 'string'
@@ -784,7 +789,7 @@ export class PaymentService {
       .all()
       .filter(
         (payment) =>
-          payment.request.resource === url &&
+          sameRequest(payment, getOf(url)) &&
           payment.state === 'completed' &&
           PaymentService.sentAt(payment) >= since &&
           (this.unseen.has(payment.id) || (this.lostAnswer(payment) && !this.overFor(payment))),
@@ -952,9 +957,12 @@ export class PaymentService {
     return this.replay(payment, { intentId, derived: intentId?.startsWith(DERIVED_INTENT) ?? true, outcome: 'paid' });
   }
 
-  /** An intent given with a URL other than the one its payments are for: nothing is paid and nothing is handed over. */
-  private forAnotherUrl(intentId: string, payment: Payment): PayAnswer {
-    const reason = 'this intent id already has a payment, for another URL. One intent is one purchase: use another intent id for another URL';
+  /** An intent given with a request other than the one its payments are for: nothing is paid and nothing is handed over. */
+  private forAnotherUrl(intentId: string, payment: Payment, url: string): PayAnswer {
+    const reason =
+      payment.request.resource === url
+        ? 'this intent id already has a payment, for another request to this URL: another method or another body. One intent is one purchase: use another intent id for another request'
+        : 'this intent id already has a payment, for another URL. One intent is one purchase: use another intent id for another URL';
     return { state: 'not_paid', reason, note: 'Nothing was paid now.', reference: payment.id, intent_id: intentId, delivered: false, ask_again: 'safe', ask_again_note: askAgainNote('safe', { derived: false, nothingRecorded: true }) };
   }
 
@@ -995,9 +1003,9 @@ export class PaymentService {
     const { intentId } = options;
     if (intentId !== undefined) {
       const status = intentStatus(this.ledger.all(), intentId);
-      // One intent is one URL: another URL's content under this one's name would be a wrong answer with a receipt.
-      const elsewhere = status.payments.find((payment) => payment.request.resource !== undefined && payment.request.resource !== url);
-      if (elsewhere) return this.forAnotherUrl(intentId, elsewhere);
+      // One intent is one request: another request's content under this one's name would be a wrong answer with a receipt.
+      const elsewhere = status.payments.find((payment) => otherRequest(payment, getOf(url)));
+      if (elsewhere) return this.forAnotherUrl(intentId, elsewhere, url);
       // An intent that must not be paid now is answered from the ledger, with or without a signer.
       if (status.next !== 'pay' && status.next !== 'retry') return this.answer(url, maxUnits, await this.engine.payIntent({ agentId: this.signedPolicy.policy.agentId, asset: this.assetLabel, resource: url, maxAmount: maxUnits, intentId }, this.signedPolicy));
     }
@@ -1015,7 +1023,7 @@ export class PaymentService {
         const { reason, note, askAgainNote } = typeof why === 'string' ? { reason: why, note: NO_SIGNER, askAgainNote: 'Safe to ask again: nothing was paid. It will say the same until a person starts the signer.' } : why;
         this.log(`pay: not paid, ${reason}`);
         // A payment for this URL that is still open is the answer, signer or not: saying "no payment was made" would be untrue.
-        const open = intentId === undefined ? this.ledger.all().filter((payment) => payment.request.resource === url && NEEDS_RECOVERY.has(payment.state)).at(-1) : undefined;
+        const open = intentId === undefined ? this.ledger.all().filter((payment) => sameRequest(payment, getOf(url)) && NEEDS_RECOVERY.has(payment.state)).at(-1) : undefined;
         if (open) return this.replay(open, { intentId: open.request.intentId, derived: open.request.intentId?.startsWith(DERIVED_INTENT) ?? true, outcome: 'in-progress' });
         return { state: 'not_paid', reason, note, ...(intentId ? { intent_id: intentId } : {}), delivered: false, ask_again: 'safe', ask_again_note: askAgainNote };
       }
@@ -1128,8 +1136,8 @@ export class PaymentService {
       return { state: 'not_paid', ...(result.reason ? { reason: result.reason } : {}), note, ...intent, delivered: false, ask_again: 'safe', ask_again_note: askAgainNote('safe', { derived: result.derived, nothingRecorded: true }) };
     }
     if (result.outcome !== 'paid') {
-      // Another call for this intent, with another URL, got there first.
-      if (payment.request.resource !== undefined && payment.request.resource !== url) return this.forAnotherUrl(result.intentId!, payment);
+      // Another call for this intent, with another request, got there first.
+      if (otherRequest(payment, getOf(url))) return this.forAnotherUrl(result.intentId!, payment, url);
       return this.replay(payment, result);
     }
 

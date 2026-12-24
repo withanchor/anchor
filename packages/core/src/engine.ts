@@ -2,12 +2,12 @@
  * The payment engine: policy check, durable intent, one provider call, and
  * recovery by asking the provider. No retries of money movement, ever.
  */
-import { randomUUID, type KeyObject } from 'node:crypto';
+import { createHash, randomUUID, type KeyObject } from 'node:crypto';
 import { checkHardCaps, uncountedTotal } from './caps.ts';
 import { Ledger, type Payment, type PaymentRequest, type QuotedPaymentRequest } from './ledger.ts';
 import type { Network } from './network.ts';
 import { evaluate, verifyApproval, verifyPolicy, type Decision, type Policy, type SignedApproval, type SignedPolicy } from './policy.ts';
-import type { ProviderAdapter, QuoteResult } from './provider.ts';
+import type { ProviderAdapter, QuoteResult, ResourceCall } from './provider.ts';
 import { askAgain, DERIVED_INTENT, intentIdFor, intentStatus, MAX_ATTEMPTS, type AskAgain } from './intent.ts';
 import { NEEDS_RECOVERY } from './state.ts';
 
@@ -98,9 +98,22 @@ export type IntentPaymentRequest = {
    * what is bought, once the recipient and the amount are known.
    */
   intentId?: string;
-  /** Default GET, the only method paid for today. */
-  method?: 'GET';
-  /** SHA-256 of the request body in lower-case hex. Default: of the empty body. */
+  /** How the resource is called. Default GET. */
+  method?: 'GET' | 'POST';
+  /**
+   * For a POST: the exact bytes to send, at most 65,536. The engine hashes
+   * them, hands them to the adapter and never writes them: the ledger holds
+   * the hash. They are part of what is bought, so the same URL with another
+   * body is another purchase.
+   */
+  body?: Uint8Array;
+  /** The body's media type: one line, at most 100 characters. Default `application/json`. Given only with a body. */
+  contentType?: string;
+  /**
+   * SHA-256 of the body in lower-case hex, for a caller that wants it
+   * checked. It must be the hash of `body` (with no body, of the empty
+   * body), or nothing is paid. The engine works it out either way.
+   */
   bodySha256?: string;
   /** As on `QuotedPaymentRequest`. */
   approvals?: readonly SignedApproval[];
@@ -129,6 +142,41 @@ export interface IntentPayResult {
 }
 
 const EMPTY_SHA256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+/** The largest body a payment is made for. */
+const MAX_BODY_BYTES = 65_536;
+const DEFAULT_CONTENT_TYPE = 'application/json';
+/** One media type as a header value: type/subtype and parameters, printable ASCII, nothing that could start another header. */
+const MEDIA_TYPE = /^[\w!#$%&'*+.^`|~-]+\/[\w!#$%&'*+.^`|~-]+(?:[ \t]*;[ \t]*[\w!#$%&'*+.^`|~-]+=(?:[\w!#$%&'*+.^`|~-]+|"[\x20\x21\x23-\x5B\x5D-\x7E]*"))*$/;
+
+/**
+ * How a purchase's resource is called, from what the caller gave: checked,
+ * the body copied so that what is hashed is what is sent, and its hash.
+ * Throws for anything that is not a GET with no body or a POST.
+ */
+function callOf(request: IntentPaymentRequest): { call?: ResourceCall; method: 'GET' | 'POST'; bodySha256: string } {
+  const method: unknown = request.method ?? 'GET';
+  if (method !== 'GET' && method !== 'POST') throw new TypeError('payIntent: the method is GET or POST');
+  const given: unknown = request.body;
+  if (given !== undefined && !(given instanceof Uint8Array)) throw new TypeError('payIntent: a body is given as bytes (a Uint8Array)');
+  if (method === 'GET' && given !== undefined) throw new TypeError('payIntent: a GET is paid for with no body');
+  if (method === 'GET' && request.contentType !== undefined) throw new TypeError('payIntent: a GET has no body, and so no content type');
+  if (given !== undefined && given.byteLength > MAX_BODY_BYTES) throw new TypeError(`payIntent: a body is at most 65,536 bytes, and this one is ${given.byteLength}`);
+  // A copy: the caller's buffer may change while the price is asked, and what is hashed here is what is sent.
+  const body = given === undefined || given.byteLength === 0 ? undefined : new Uint8Array(given);
+  const contentType: unknown = request.contentType;
+  if (contentType !== undefined) {
+    if (body === undefined) throw new TypeError('payIntent: a content type is given only with a body');
+    if (typeof contentType !== 'string' || contentType.length > 100 || !MEDIA_TYPE.test(contentType)) {
+      throw new TypeError('payIntent: the content type is one media type on one line, of at most 100 characters');
+    }
+  }
+  const bodySha256 = body === undefined ? EMPTY_SHA256 : createHash('sha256').update(body).digest('hex');
+  if (request.bodySha256 !== undefined && request.bodySha256 !== bodySha256) {
+    throw new TypeError('payIntent: bodySha256 is not the SHA-256 of the body given, in lower-case hex');
+  }
+  if (method === 'GET') return { method, bodySha256 };
+  return { method, bodySha256, call: body === undefined ? { method } : { method, body, contentType: contentType ?? DEFAULT_CONTENT_TYPE } };
+}
 /** Printable, no space, no # (which names later attempts). */
 const CALLER_INTENT = /^[\x21\x22\x24-\x7E]{1,100}$/;
 
@@ -221,6 +269,10 @@ export class Engine {
   }
 
   async pay(request: PaymentRequest, signedPolicy: SignedPolicy): Promise<PayResult> {
+    // `pay` takes no body, so it cannot send one, and it does not record a request it did not send.
+    if ((request.method !== undefined && request.method !== 'GET') || request.bodySha256 !== undefined) {
+      throw new TypeError('pay: a request with a method other than GET, or with a body, is paid for with payIntent, which is given the body');
+    }
     // I6: the same key always returns the same payment and never acts twice.
     const existing = this.ledger.findByKey(request.idempotencyKey);
     if (existing) return { payment: existing, replayed: true };
@@ -313,10 +365,8 @@ export class Engine {
     }
     const maxAttempts = request.maxAttempts ?? MAX_ATTEMPTS;
     if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 100) throw new TypeError('payIntent: maxAttempts is a whole number from 1 to 100');
-    const method = request.method ?? 'GET';
-    if (method !== 'GET') throw new TypeError('payIntent: GET is the only method paid for');
-    const bodySha256 = request.bodySha256 ?? EMPTY_SHA256;
-    if (typeof bodySha256 !== 'string' || !/^[0-9a-f]{64}$/.test(bodySha256)) throw new TypeError('payIntent: bodySha256 is 64 lower-case hex characters');
+    // Before anything waits: the body is copied here, and nothing the caller does to its own afterwards is seen.
+    const { call, method, bodySha256 } = callOf(request);
     if (typeof request.resource !== 'string' || request.resource === '') throw new TypeError('payIntent: a resource is needed');
     const fixed = request.amount !== undefined || request.destination !== undefined;
     if (fixed ? request.maxAmount !== undefined || typeof request.amount !== 'string' || typeof request.destination !== 'string' : typeof request.maxAmount !== 'string') {
@@ -378,7 +428,8 @@ export class Engine {
         if (!WHOLE_UNITS.test(request.maxAmount!)) return nothing('maxAmount must be a non-negative integer string of smallest units');
         let quote: QuoteResult;
         try {
-          quote = await withTimeout(this.provider.quote(request.resource), this.submitTimeoutMs);
+          // The price is asked with the request that will be paid for. A plain GET is asked as it always was.
+          quote = await withTimeout(call === undefined ? this.provider.quote(request.resource) : this.provider.quote(request.resource, call), this.submitTimeoutMs);
         } catch (error) {
           return nothing(`no price: ${error instanceof Error ? error.message : String(error)}`);
         }
@@ -411,12 +462,15 @@ export class Engine {
         resource: request.resource,
         ...(fixed ? {} : { maxAmount: request.maxAmount }),
         intentId,
+        // Written for a POST only: a GET is recorded as it always was.
+        ...(call === undefined ? {} : { method, bodySha256 }),
       };
       const refusal =
         !fixed && BigInt(amount) > BigInt(request.maxAmount!) ? `price ${amount} is above the caller's maximum of ${request.maxAmount}` : undefined;
-      const approval = refusal === undefined ? this.approvalFor(request.approvals, priced, signedPolicy.policy) : undefined;
+      // An approval says which URL, how much and to whom. It does not say what body, so none is used for a POST.
+      const approval = refusal === undefined && call === undefined ? this.approvalFor(request.approvals, priced, signedPolicy.policy) : undefined;
       // `execute` writes the payment and runs up to the provider call before it returns its promise.
-      const running = this.execute(approval === undefined ? priced : { ...priced, approval }, signedPolicy, refusal);
+      const running = this.execute(approval === undefined ? priced : { ...priced, approval }, signedPolicy, refusal, call);
       seen.paymentId = this.ledger.findByKey(priced.idempotencyKey)?.id;
       decide(seen);
       const result = await running;
@@ -467,9 +521,10 @@ export class Engine {
    * Record the payment, check it, write the intent and call the provider
    * once. Nothing in here waits before the intent is on disk. `refusal` is a
    * reason the caller already has for not paying; the payment is recorded and
-   * rejected with it.
+   * rejected with it. `call` is how the resource is called when that is not
+   * a plain GET: it goes to the provider and nowhere else.
    */
-  private async execute(request: PaymentRequest, signedPolicy: SignedPolicy, refusal?: string): Promise<PayResult> {
+  private async execute(request: PaymentRequest, signedPolicy: SignedPolicy, refusal?: string, call?: ResourceCall): Promise<PayResult> {
     const id = randomUUID();
     this.ledger.create(id, request);
     if (refusal !== undefined) {
@@ -508,6 +563,13 @@ export class Engine {
       const decision = valid.allowed
         ? evaluate(policy, request, others, { developerPublicKey: this.developerPublicKey, now: this.now(), network: this.network?.id })
         : valid;
+      // A POST the rule wants a person to approve is not paid at all: an approval could not say which body it is for.
+      // The answer does not ask for one, because one would change nothing.
+      if (!decision.allowed && decision.approvalNeeded && call !== undefined) {
+        return {
+          reason: `amount ${request.amount} is above ${policy.approveAbove}, the most this rule pays without a person's approval. An approval names a URL and not a request body, so a ${call.method} is not paid on one. Nothing was signed`,
+        };
+      }
       if (!decision.allowed) return { reason: decision.reason, ...(decision.approvalNeeded ? { approvalNeeded: true as const } : {}) };
       // An approval that let the payment through is on record from this line on, and pays nothing else.
       this.ledger.transition(id, 'authorized', 'reported', {
@@ -562,6 +624,7 @@ export class Engine {
           reference: id,
           intentAt,
           context,
+          ...(call === undefined ? {} : { call }),
           // Delivery is its own fact. It is recorded when it happens, whatever
           // state the payment is in, and never moves the payment.
           markDelivered: (delivery) => void this.ledger.recordDelivery(id, delivery),

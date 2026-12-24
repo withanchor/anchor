@@ -69,7 +69,7 @@ export interface Service {
   /**
    * Set when the listing says the service is called in a way this adapter
    * does not call it: with another method than GET, or with a request body.
-   * It says why, in one line. Such a service cannot be paid yet: a quote may
+   * It says why, in one line. Such a service cannot be paid with the tools yet: a quote may
    * find no price there at all, and where the seller prices a GET all the
    * same, `quote` and `pay` refuse it. Left out for a listing that declares
    * GET or declares nothing.
@@ -156,7 +156,7 @@ function readEntry(entry: unknown, network: string, asset: string): Service | 'u
   const method = declaredMethod(entry.extensions);
   if (method) service.method = method;
   const other = otherCall(entry.extensions);
-  if (other) service.cannotBePaidYet = `listed as called with ${other.calledWith}, and Anchor sends ${SENT_METHOD} only`;
+  if (other) service.cannotBePaidYet = `listed as called with ${other.calledWith}, and Anchor's tools send ${SENT_METHOD} only`;
   // Version 1 kept the description on the offer.
   const description = typeof entry.description === 'string' ? entry.description : offer.description;
   if (typeof description === 'string' && description.length > 0) service.description = quoted(description);

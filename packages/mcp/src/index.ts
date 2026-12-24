@@ -3,6 +3,7 @@ export * from './approvals.ts';
 export * from './config.ts';
 export * from './ledgers.ts';
 export * from './registry.ts';
+export * from './request.ts';
 export * from './responses.ts';
 export * from './serve.ts';
 export * from './service.ts';

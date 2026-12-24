@@ -187,6 +187,8 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
       const window = approvalSeconds(signed.policy) * 1000 + 24 * 3_600_000;
       const waiting = payments.filter((payment, at) => {
         if (payment.state !== 'rejected') return false;
+        // A POST is not approved: an approval could not say which body it was for.
+        if (payment.request.method !== undefined && payment.request.method !== 'GET') return false;
         const last = payment.history.at(-1);
         if (!last?.note?.includes("person's approval") || now.getTime() - Date.parse(last.at) > window) return false;
         const same = (other: Payment) => other.request.resource === payment.request.resource && other.request.amount === payment.request.amount && other.request.destination === payment.request.destination;

@@ -231,6 +231,31 @@ test('a wrong passphrase approves nothing', async () => {
   assert.deepEqual(approvalFiles(), []);
 });
 
+test('a POST is not approved: approve signs nothing for one, and status does not send a person to it', async () => {
+  const never: CliIo = { ...w.io, secret: () => assert.fail('a passphrase was asked for when there was nothing to approve') };
+  // A payment for a POST that the rule would want a person for, as the engine records and refuses one.
+  // An approval names a URL, a recipient and an amount, and not a body: it could not say which POST it was for.
+  const like = payments().find((payment) => payment.id === firstRefused)!;
+  const { approval: _none, ...asked } = like.request;
+  const ledger = new Ledger(ledgerPath(), NETWORK);
+  const id = randomUUID();
+  const intentId = `derived:${'d'.repeat(64)}`;
+  ledger.create(id, { ...asked, idempotencyKey: intentId, intentId, method: 'POST', bodySha256: 'ab'.repeat(32) });
+  ledger.transition(id, 'rejected', 'reported', { note: like.history.at(-1)!.note });
+  ledger.close();
+
+  const files = approvalFiles();
+  const ran = await anchorAs(never, 'approve', id);
+  assert.equal(ran.code, 1, ran.out);
+  assert.match(ran.err, /was for a POST/);
+  assert.match(ran.err, /names a URL and not a request body/);
+  assert.deepEqual(approvalFiles(), files, 'no approval was written');
+
+  const status = await anchor('status');
+  assert.equal(status.code, 0);
+  assert.ok(!status.out.includes(id), 'status sends nobody to approve a POST');
+});
+
 test('what cannot be approved: a payment that is not there, one that was paid, one the rule refuses anyway, one that needs no approval', async () => {
   const never: CliIo = { ...w.io, secret: () => assert.fail('a passphrase was asked for when there was nothing to approve') };
 

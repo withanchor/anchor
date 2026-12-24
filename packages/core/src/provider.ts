@@ -7,6 +7,21 @@
 import type { DeliveryRecord, PaymentRequest, RecoveryContext } from './ledger.ts';
 import type { Network } from './network.ts';
 
+/**
+ * How a resource is called: its method, and for a POST the body to send.
+ *
+ * The engine hands it to the adapter and never writes it. What the ledger
+ * holds of a body is its SHA-256 (`PaymentRequest.bodySha256`). An adapter
+ * sends `body` byte for byte, and must not log it or keep it.
+ */
+export interface ResourceCall {
+  method: 'GET' | 'POST';
+  /** The exact bytes to send. Absent: no body. */
+  body?: Uint8Array;
+  /** The body's media type, as one header value. Absent when there is no body. */
+  contentType?: string;
+}
+
 export interface SubmitRequest extends PaymentRequest {
   /**
    * Our payment id, sent to the provider as its idempotency key or unique
@@ -25,6 +40,13 @@ export interface SubmitRequest extends PaymentRequest {
    * current settings, so that recovery sees what submit saw.
    */
   context?: RecoveryContext;
+  /**
+   * How the resource is called, when it is not a plain GET. Absent: GET with
+   * no body, which is all an adapter written before this was ever asked for.
+   * An adapter that cannot send what is asked must decline, having sent
+   * nothing.
+   */
+  call?: ResourceCall;
   /**
    * Call this once what was paid for has arrived (for x402: the paid response
    * was received and handled). The engine records it at once, as a reported
@@ -90,8 +112,13 @@ export interface ProviderAdapter {
    * must be safe to call any number of times. The engine calls it before it
    * writes a payment down, so a price that cannot be had costs nothing.
    * An adapter without it cannot be used with `Engine.payUpTo`.
+   *
+   * `call` is how the resource will be called when it is paid for, given
+   * only when that is not a plain GET. The price of a request is asked with
+   * that request: an adapter that cannot ask it that way must answer
+   * `unavailable`.
    */
-  quote?(resource: string): Promise<QuoteResult>;
+  quote?(resource: string, call?: ResourceCall): Promise<QuoteResult>;
   /**
    * Optional. Settings this adapter must see again, unchanged, when it
    * recovers a payment: anything that decides when the payment can no longer

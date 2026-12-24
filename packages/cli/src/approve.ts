@@ -160,6 +160,10 @@ async function approve(args: string[], io: ApproveIo): Promise<number> {
     throw new Stop(`payment ${paymentId} is ${payment.state}, not refused. Only a payment that was refused for want of an approval is approved`);
   }
   if (request.resource === undefined) throw new Stop(`payment ${paymentId} does not say what it was for, so an approval cannot name it`);
+  // An approval says which URL, how much and to whom. It could not say which body, so it is not made for a request that has one.
+  if (request.method !== undefined && request.method !== 'GET') {
+    throw new Stop(`payment ${paymentId} was for a ${plain(request.method, 10)}. An approval names a URL and not a request body, so it cannot approve one, and nothing is signed`);
+  }
   if (!/^\d+$/.test(request.amount) || BigInt(request.amount) <= BigInt(policy.approveAbove)) {
     throw new Stop(`payment ${paymentId} is for ${amount(request.amount)}, which is not above ${amount(policy.approveAbove)}. It needs no approval: ask again`);
   }
