@@ -930,6 +930,19 @@ export class PaymentService {
     };
   }
 
+  /**
+   * What the ledger holds for one payment, by its reference, in the words
+   * `pay` uses for a payment already recorded. Nothing is asked of anyone and
+   * nothing is sent, so it also answers after `stop`. Undefined for a
+   * reference the ledger does not hold.
+   */
+  about(reference: string): PayAnswer | undefined {
+    const payment = this.ledger.get(reference);
+    if (!payment) return undefined;
+    const intentId = payment.request.intentId;
+    return this.replay(payment, { intentId, derived: intentId?.startsWith(DERIVED_INTENT) ?? true, outcome: 'paid' });
+  }
+
   /** An intent given with a URL other than the one its payments are for: nothing is paid and nothing is handed over. */
   private forAnotherUrl(intentId: string, payment: Payment): PayAnswer {
     const reason = 'this intent id already has a payment, for another URL. One intent is one purchase: use another intent id for another URL';

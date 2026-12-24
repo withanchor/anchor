@@ -40,6 +40,11 @@
  * `payment.paidAt` are that payment's. It is what the seller kept then, so
  * it may be up to 24 hours old.
  *
+ * When `fetch` throws for a payment whose money moved or may have
+ * (`PaymentError`, `paid: true`), its response may still come: asked for
+ * again, as above, or in `close`. `kept(reference)` hands it over once it
+ * is here, and pays nothing.
+ *
  * The paid response is written to disk, whole, before it is handed over, in
  * `.anchor/responses/` beside the ledger. What is returned is read from
  * that file: its status is 200 and its content type is the one it was saved
@@ -206,6 +211,22 @@ export interface Anchor {
    * (`submitted`) is then often `completed`.
    */
   state(reference: string): Payment['state'] | undefined;
+  /**
+   * What a payment bought, when `fetch` could not hand it over and it is
+   * here now: for a payment `fetch` threw about with `paid: true`, whose
+   * response the seller has sent again since. It reads the ledger and the
+   * file the response is kept in. It asks nobody, pays nothing and signs
+   * nothing, so it also answers after `close`, with what that last look
+   * found.
+   *
+   * The response, when the ledger records that the whole of it arrived and
+   * the file kept for the payment is the one recorded. `payment.state` says
+   * how the payment stands: `completed` once the chain has shown it, and
+   * otherwise still open, which the content does not settle. Undefined when
+   * the response is not here, and for a payment the chain says never went
+   * through.
+   */
+  kept(reference: string): Promise<PaidResponse | undefined>;
 }
 
 /** States in which the money has moved or may have: not to be paid for again. */
@@ -408,6 +429,23 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
     state(reference) {
       // The ledger keeps what it read and wrote in hand after its file is closed.
       return ledger.get(reference)?.state;
+    },
+
+    async kept(reference) {
+      const answer = typeof reference === 'string' ? service.about(reference) : undefined;
+      // Only a payment whose money moved or may have, and only the whole of what it bought.
+      if (!answer || !MAY_HAVE_PAID.has(answer.state) || !answer.delivered || answer.incomplete || !answer.sha256) return undefined;
+      const file = keptFileFor(responsesDir, answer.reference!);
+      if (!file) return undefined;
+      try {
+        // The file is what the ledger recorded, or it is not handed over as the purchase.
+        if (createHash('sha256').update(readFileSync(file)).digest('hex') !== answer.sha256) return undefined;
+        const response: PaidResponse = new Response(await openAsBlob(file), { status: 200, headers: { 'content-type': mediaTypeOfKept(file) } });
+        Object.defineProperty(response, 'payment', { value: info(answer, file), enumerable: true });
+        return response;
+      } catch {
+        return undefined;
+      }
     },
   };
 }

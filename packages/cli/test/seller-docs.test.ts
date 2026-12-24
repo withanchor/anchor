@@ -217,6 +217,10 @@ test('the buyer is told how a refund is recorded and what fetch does after a los
   assert.match(fetch, /'--intent'/);
   assert.match(reference, /`--intent`/);
   assert.match(reference, /exit 3/);
+  // An answer that comes before the command ends is printed, with exit 0; exit 3 is for content that is not here.
+  assert.match(fetch, /the seller was asked for it again, free, and sent it/);
+  assert.match(reference, /If the answer comes, the command prints it and ends with exit 0/);
+  assert.doesNotMatch(reference, /still ends with exit 3/);
 });
 
 test('the changelog says, under Unreleased, that a lost answer is sent again', () => {

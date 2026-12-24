@@ -80,15 +80,18 @@ was bought is printed. Without a name the purchase is the URL at its price,
 and a run after that payment completed buys it again. So a purchase meant
 to be paid once must be named with `--intent`.
 
-When the seller's answer to a paid request is lost on the way, that run of
-`fetch` prints no content and ends with exit 3, saying the outcome is not
-known. Before it ends it asks the chain once more. If the chain shows the
-payment by then, and the seller keeps paid answers, it asks the seller
-again, free, and keeps the answer on disk; it still ends with exit 3. Run
-the same command again with the same `--intent`: it pays nothing and
-prints the content. This is tested offline, against Anchor's own seller,
-and has not been run on a real network. Sellers that keep answers are
-described under [a lost answer](/docs/sell-redelivery/).
+When the seller's answer to a paid request is lost on the way, `fetch`
+takes one more look before it ends: it asks the chain about the payment,
+and asks a seller that keeps paid answers for the answer again, free. If
+the answer comes, the command prints it and ends with exit 0, and says how
+the payment stands: confirmed on the chain, or sent and not confirmed yet.
+An answer does not settle a payment the chain has not shown. If the answer
+does not come, the command prints no content and ends with exit 3. Do not
+pay again: run the same command again with the same `--intent`, and it
+pays nothing and prints the content once it is here. This is tested
+offline, against Anchor's own seller, and has not been run on a real
+network. Sellers that keep answers are described under
+[a lost answer](/docs/sell-redelivery/).
 
 `withanchor receipt <payment>` prints a receipt for one payment the chain
 confirmed, named by its id or its transaction: who was paid, what was

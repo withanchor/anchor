@@ -50,6 +50,14 @@ and `anchor.state(reference)` gives the state the ledger has now, also after
 `close()`: then usually `completed`, confirmed on the chain.
 `withanchor fetch` prints that one.
 
+When `fetch` throws a `PaymentError` with `paid: true`, the money moved or
+may have and the response is not here. It may still come: a seller that
+keeps paid answers is asked for it again, free, while the Anchor is open
+and in `close()`. `anchor.kept(error.reference)` hands it over once the
+whole of it is on disk, also after `close()`, and is undefined until then.
+It pays nothing and asks nobody. `withanchor fetch` does this before it
+ends.
+
 What it does not do:
 
 - **Only GET.** A method, a body or headers given to `fetch` are refused, not

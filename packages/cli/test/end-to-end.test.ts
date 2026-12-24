@@ -11,18 +11,21 @@
  *                `quote` reads the price and pays nothing; `fetch` pays
  *   the loss     the seller's answer to the paid request is lost on the way:
  *                the seller sent all of it, and the buyer read none. `fetch`
- *                cannot know whether the money moved: it ends with exit
- *                code 3, prints no content, and says not to pay again
- *   redelivery   before that command ended it asked the chain, which showed
- *                the transfer, and then asked the seller again, free, with
- *                the payment's identifier and no payment. The seller sent
- *                the answer it had kept. The buyer runs the same command
- *                again, with the same `--intent`, and has the content:
- *                nothing is paid, and the seller is not asked a third time.
- *                One transfer on the chain, and the API was called once
+ *                cannot know then whether the money moved
+ *   redelivery   before the command ends it asks the chain, which shows the
+ *                transfer, and then asks the seller again, free, with the
+ *                payment's identifier and no payment. The seller sends the
+ *                answer it had kept, and the command prints it and ends with
+ *                exit code 0: the buyer is not left to run it again. Run
+ *                again all the same, with the same `--intent`, it pays
+ *                nothing and the seller is not asked a third time. One
+ *                transfer on the chain, and the API was called once
  *   the seller   `sell earnings` shows the sale, and `sell receipt` gives a
  *                receipt for it
- *   a refund     the buyer buys once more. The seller sends that money back
+ *   a refund     the buyer buys once more, with no `--intent`, and that
+ *                answer is lost too: one run has the content, so nothing
+ *                tells the buyer to run a command that, with no name for
+ *                the purchase, would buy it again. The seller sends that money back
  *                with `sell refund`, through its own signer and a rule it
  *                signed. The seller's sales ledger records the refund, and
  *                the buyer's `receipt --ask-seller` checks the chain and
@@ -54,9 +57,13 @@
  * both ledgers. It does not show a real facilitator, a real chain, or two
  * machines.
  *
- * The purchase is named with `--intent`, as the command's own help says to
- * for a purchase that must not be paid twice. Without that name a second
- * run is a second purchase, by design, and is not what this test is about.
+ * The first purchase is named with `--intent`, as the command's own help
+ * says to for a purchase that must not be paid twice. Without that name a
+ * second run is a second purchase, by design; the second purchase here has
+ * no name, and is run once.
+ *
+ * A second test plays the loss with a buyer whose chain does not show the
+ * transfer yet, as a chain read at its finalised block does for minutes.
  */
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
@@ -100,6 +107,8 @@ let forProxy: { url: string; server: Server; asked: string[] };
 /** The API the seller puts a price on, with how often it was called. Every answer it makes has a number of its own. */
 let api: { url: string; server: Server; calls: number };
 let stopProxy: () => void = () => {};
+/** Where the proxy listens, once the first test has left `sell start` running. */
+let proxyAt = '';
 let proxyRun: Promise<number> | undefined;
 const proxyLog: string[] = [];
 /** Every request the buyer's commands made, and whether the next paid answer is to be lost. */
@@ -266,6 +275,7 @@ test('an API is priced and sold, the answer is lost and delivered again for one 
   process.chdir(home);
   const proxyUrl = await Promise.race([listened, proxyRun.then((code) => assert.fail(`sell start ended (${code}): ${proxyLog.join('\n')}`))]);
   await until(() => proxyLog.some((said) => said.includes('priced routes are open')), 'the facilitator to answer');
+  proxyAt = proxyUrl;
   assert.ok(existsSync(salesFile), 'sell start opened the sales ledger where the test expects it');
 
   const binding = { network: { id: TESTNET.id, realFunds: false }, payTo };
@@ -300,14 +310,16 @@ test('an API is priced and sold, the answer is lost and delivered again for one 
   net.loseNextPaidAnswer = true;
   const lost = await run(buyer, purchase);
   assert.ok(!net.loseNextPaidAnswer, 'the answer to the paid request was lost');
-  // The command cannot know whether the money moved, says so, and prints no content.
-  assert.equal(lost.code, 3, lost.all);
-  assert.equal(lost.out, '');
-  assert.match(lost.err, /the payment's outcome is not known yet \(unknown\)/);
-  assert.match(lost.err, /Do not ask to pay for this again: the money may have moved\. Asking again with the same intent id sends nothing while this payment is open/);
   assert.equal(chain.transfers, 1, 'the money had moved');
   // Before it ended it asked the chain, which showed the transfer, and then asked the seller again, free:
-  // the same request, with the payment's identifier and no payment. The answer is kept on the buyer's disk.
+  // the same request, with the payment's identifier and no payment. The answer is kept on the buyer's disk,
+  // and the command hands it over: the content, exit code 0, and what happened.
+  assert.equal(lost.code, 0, lost.all);
+  assert.deepEqual(JSON.parse(lost.out), { report: 'what was paid for', asked: '/v1/report?week=1', answer: 1 }, 'the buyer has the answer the API made for this payment');
+  assert.match(lost.err, /^fetch: paid 0\.01 USDC to 0x[0-9a-fA-F]{40}\. Its response did not arrive at first; the seller was asked for it again, free, and sent it$/m);
+  assert.match(lost.err, /^ {7}payment \S+ \(completed\)/m);
+  assert.match(lost.err, /Paid, and confirmed on the chain\. Asking again with the same intent id returns this payment and pays nothing\./);
+  assert.doesNotMatch(lost.err, /outcome is not known|[Dd]o not pay again/, 'it does not say the outcome is open once the chain has shown it and the content is here');
   const kinds = net.sent.map((each) => each.kind);
   assert.equal(kinds.filter((kind) => kind === 'paid').length, 1, 'one payment was sent');
   assert.equal(kinds.filter((kind) => kind === 'asked again').length, 1, 'and the seller was asked again once');
@@ -316,11 +328,11 @@ test('an API is priced and sold, the answer is lost and delivered again for one 
   assert.equal(forProxy.asked.filter((call) => call === 'POST /verify').length, 1);
   assert.equal(forProxy.asked.filter((call) => call === 'POST /settle').length, 1, 'asking again reached no facilitator');
 
-  // The buyer runs the same command again, as the first one said to. Nothing is paid, and the content is here.
+  // The buyer runs the same command again all the same. Nothing is paid, and the content is here.
   const asked = net.sent.length;
   const paid = await run(buyer, purchase);
   assert.equal(paid.code, 0, paid.all);
-  assert.deepEqual(JSON.parse(paid.out), { report: 'what was paid for', asked: '/v1/report?week=1', answer: 1 }, 'the buyer has the answer the API made for this payment');
+  assert.equal(paid.out, lost.out, 'the same answer, from the file it is kept in');
   assert.match(paid.err, /^fetch: already paid for this purchase: 0\.01 USDC to 0x[0-9a-fA-F]{40}\. Nothing was paid now$/m);
   assert.equal(net.sent.length, asked, 'the second run asked the seller for nothing: the answer was already kept');
   assert.equal(chain.transfers, 1, 'exactly one transfer on the chain');
@@ -354,9 +366,15 @@ test('an API is priced and sold, the answer is lost and delivered again for one 
 
   // ---- Another payment, and its refund ----
   const second = `${proxyUrl}/v1/report?week=2`;
+  // With no name for the purchase, and its answer lost on the way as well. One run has the content, so
+  // nothing sends the buyer to run it again: without a name, that would be a second purchase.
+  net.loseNextPaidAnswer = true;
   const again = await run(buyer, ['fetch', second, '--max', '0.01']);
+  assert.ok(!net.loseNextPaidAnswer, 'the answer to the second paid request was lost');
   assert.equal(again.code, 0, again.all);
   assert.equal(JSON.parse(again.out).answer, 2);
+  assert.match(again.err, /Its response did not arrive at first; the seller was asked for it again, free, and sent it$/m);
+  assert.match(again.err, /Paid, and confirmed on the chain\. Asking again for the same URL buys it again\./);
   assert.equal(chain.transfers, 2);
   await until(() => sales().length === 2 && sales().every((each) => each.state === 'confirmed'), 'the second sale to be confirmed');
   const other = sales().find((each) => each.id !== sale!.id)!;
@@ -414,4 +432,51 @@ test('an API is priced and sold, the answer is lost and delivered again for one 
   // Nothing the commands printed is a passphrase, and nothing was left in the folder of whoever runs the tests.
   const everything = [...buyer.said, ...seller.said, ...proxyLog].join('\n');
   assert.ok(!everything.includes(RULE_PASSPHRASE) && !everything.includes(WALLET_PASSPHRASE));
+});
+
+test("a lost answer whose payment the buyer's chain does not show yet is handed over all the same, and running again sends nothing", { timeout: 60_000 }, async () => {
+  assert.notEqual(proxyAt, '', 'the first test left the proxy running');
+  const url = `${proxyAt}/v1/report?week=3`;
+  const transfers = chain.transfers;
+  const calls = api.calls;
+  // The buyer's read of the chain trails, as a read at the finalised block does for minutes: it does not
+  // show this payment's authorisation as used. The seller's own read does, so the seller has settled.
+  const reach = buyer.io.reach!;
+  const behind = new Proxy(chain, {
+    get(target, property) {
+      if (property === 'authorizationUsed' || property === 'authorizationUseIn') return async () => false;
+      if (property === 'findAuthorizationUse') return async () => undefined;
+      const value = Reflect.get(target, property, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  buyer.io.reach = { ...reach, chain: behind };
+  try {
+    net.sent.length = 0;
+    net.loseNextPaidAnswer = true;
+    const purchase = ['fetch', url, '--max', '0.01'];
+    const ran = await run(buyer, purchase);
+    assert.ok(!net.loseNextPaidAnswer, 'the answer to the paid request was lost');
+    assert.equal(chain.transfers, transfers + 1, 'the money had moved');
+    // The chain did not show it, so the payment is still open. The seller was asked for the answer, free, and sent it.
+    assert.equal(ran.code, 0, ran.all);
+    assert.deepEqual(JSON.parse(ran.out), { report: 'what was paid for', asked: '/v1/report?week=3', answer: calls + 1 });
+    assert.match(ran.err, /^fetch: 0\.01 USDC to 0x[0-9a-fA-F]{40} was sent, and the chain has not confirmed it yet\. The seller was asked for the response, free, and sent it$/m);
+    assert.match(ran.err, /^ {7}payment \S+ \(unknown\)/m);
+    assert.match(ran.err, /Do not ask to pay for this again: the money may have moved\. Asking again for the same URL at the same price sends nothing while this payment is open/);
+    const payment = Ledger.read(join(buyer.project, INIT_LEDGER), TESTNET).find((each) => each.request.resource === url)!;
+    assert.equal(payment.state, 'unknown', 'the content does not settle what the chain has not shown');
+    assert.ok(payment.delivered && payment.delivery?.complete, "the buyer's ledger records that the whole answer arrived");
+    assert.equal(net.sent.filter((each) => each.kind === 'paid').length, 1);
+
+    // Run again while the payment is open: nothing is sent, and the content is here again, from the file.
+    const again = await run(buyer, purchase);
+    assert.equal(again.code, 0, again.all);
+    assert.equal(again.out, ran.out);
+    assert.equal(net.sent.filter((each) => each.kind === 'paid').length, 1, 'no second payment was sent');
+    assert.equal(chain.transfers, transfers + 1, 'exactly one transfer for this purchase');
+    assert.equal(api.calls, calls + 1, 'the API was called once');
+  } finally {
+    buyer.io.reach = reach;
+  }
 });

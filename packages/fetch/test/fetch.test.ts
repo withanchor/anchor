@@ -420,6 +420,40 @@ test('a kept file that was changed or removed is not handed back as the purchase
   assert.equal(signatures, 1);
 });
 
+test('kept hands over what a payment bought only when the whole of it is here as recorded, and pays nothing', async () => {
+  const w = await world();
+  const url = `${shop.origin}/report`;
+  assert.equal(await w.anchor.kept('pay_no_such_payment'), undefined, 'a reference the ledger does not hold');
+  const first = await w.anchor.fetch(url, { maxAmount: '0.05', intentId: 'kept-again' });
+  const body = await first.text();
+  const { reference, file } = first.payment!;
+
+  const again = await w.anchor.kept(reference);
+  assert.ok(again, 'what the payment bought is on disk');
+  assert.equal(await again.text(), body);
+  assert.equal(again.headers.get('content-type'), first.headers.get('content-type'));
+  assert.equal(again.payment!.reference, reference);
+  assert.equal(again.payment!.file, file);
+  assert.equal(again.payment!.replayed, true, 'nothing was paid now');
+  assert.equal(chain.transfers, 1);
+  assert.equal(signatures, 1);
+
+  // It reads the ledger and the file and asks nobody, so it answers after close, with the state the last look found.
+  await w.anchor.close();
+  const closed = await w.anchor.kept(reference);
+  assert.equal(await closed!.text(), body);
+  assert.equal(closed!.payment!.state, 'completed');
+  assert.equal(closed!.payment!.askAgain, 'done');
+
+  // A file that is not what the ledger recorded, or is gone, is not handed over as the purchase.
+  writeFileSync(file!, '{"report":"something else"}');
+  assert.equal(await w.anchor.kept(reference), undefined);
+  rmSync(file!);
+  assert.equal(await w.anchor.kept(reference), undefined);
+  assert.equal(chain.transfers, 1);
+  assert.equal(signatures, 1);
+});
+
 test('a payment whose outcome is not known says so, is never made again, and is settled by the chain', async () => {
   const w = await world();
   const url = `${shop.origin}/report`;
@@ -447,6 +481,7 @@ test('a payment whose outcome is not known says so, is never made again, and is 
   await w.anchor.close();
   assert.deepEqual(w.payments().map((p) => [p.state, p.delivered]), [['completed', false]]);
   assert.equal(chain.transfers, 1);
+  assert.equal(await w.anchor.kept(w.payments()[0]!.id), undefined, 'paid, and nothing of the content is here to hand over');
 
   // Later, with the same intent: it is known to be paid now, and the content never came.
   const later = await openAnchor({ env: w.env(w.signer.url), chain });

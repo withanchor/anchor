@@ -16,6 +16,10 @@
  *   exit 1   it is not, and nothing was paid
  *   exit 2   the command or the settings could not be used
  *   exit 3   it is not here, and the money moved or may have: do not pay again
+ *
+ * A paid response that did not arrive is asked for again, free, before the
+ * command ends, where the seller keeps paid answers. If it comes, it is
+ * printed and the exit code is 0, with how the payment stands.
  */
 import { findSettings, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
 import { ConfigError, LedgerLocked, openAnchor, PaymentError, PolicyNotUsable, type Anchor, type AnchorOptions, type PaidResponse } from '@withanchor/fetch';
@@ -126,6 +130,18 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
 
   // What was paid is said after the last look at the chain, so that the state it gives is the one the ledger ends with.
   let report: (() => void) | undefined;
+  const said = (paid: NonNullable<PaidResponse['payment']>, first: string) => {
+    const state = anchor.state(paid.reference) ?? paid.state;
+    // Confirmed by the chain: nothing about it is open any more, whatever was said when the seller answered.
+    const note =
+      state === 'completed'
+        ? `Paid, and confirmed on the chain. ${intent === undefined ? 'Asking again for the same URL buys it again.' : 'Asking again with the same intent id returns this payment and pays nothing.'}`
+        : paid.askAgainNote;
+    io.err(first);
+    io.err(`       payment ${paid.reference} (${state})${paid.attempt !== undefined && paid.attempt > 1 ? `, attempt ${paid.attempt}` : ''}${paid.providerReference ? `, transaction ${paid.providerReference}` : ''}`);
+    if (paid.file) io.err(`       the response is kept in ${paid.file}`);
+    io.err(`       ${note}`);
+  };
   try {
     const response = await anchor.fetch(url, { maxAmount: max, ...(intent === undefined ? {} : { intentId: intent }) });
     const paid = response.payment;
@@ -138,21 +154,31 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
       return 1;
     }
     const what = `${paid.price} ${paid.asset} to ${paid.payTo}`;
-    report = () => {
-      const state = anchor.state(paid.reference) ?? paid.state;
-      // Confirmed by the chain: nothing about it is open any more, whatever was said when the seller answered.
-      const note =
-        state === 'completed'
-          ? `Paid, and confirmed on the chain. ${intent === undefined ? 'Asking again for the same URL buys it again.' : 'Asking again with the same intent id returns this payment and pays nothing.'}`
-          : paid.askAgainNote;
-      io.err(paid.replayed ? `fetch: already paid for this purchase: ${what}. Nothing was paid now` : `fetch: paid ${what}`);
-      io.err(`       payment ${paid.reference} (${state})${paid.attempt !== undefined && paid.attempt > 1 ? `, attempt ${paid.attempt}` : ''}${paid.providerReference ? `, transaction ${paid.providerReference}` : ''}`);
-      if (paid.file) io.err(`       the response is kept in ${paid.file}`);
-      io.err(`       ${note}`);
-    };
+    report = () => said(paid, paid.replayed ? `fetch: already paid for this purchase: ${what}. Nothing was paid now` : `fetch: paid ${what}`);
     return 0;
   } catch (error) {
     if (error instanceof PaymentError) {
+      // The money moved or may have, and the response is not here. The last look at the chain, and at a
+      // seller that keeps paid answers, is taken now and not after this is said: if the response has come
+      // by then it is handed over, so that nobody is sent to run again a command that could buy it twice.
+      if (error.paid && error.reference !== undefined) {
+        await anchor.close();
+        const arrived = await anchor.kept(error.reference);
+        const bought = arrived?.payment;
+        if (arrived && bought) {
+          const unprinted = await print(arrived, io);
+          if (unprinted) io.err(`fetch: ${unprinted}`);
+          const what = `${bought.price} ${bought.asset} to ${bought.payTo}`;
+          const settled = bought.state === 'completed' || bought.state === 'submitted';
+          said(
+            bought,
+            settled
+              ? `fetch: paid ${what}. Its response did not arrive at first; the seller was asked for it again, free, and sent it`
+              : `fetch: ${what} was sent, and the chain has not confirmed it yet. The seller was asked for the response, free, and sent it`,
+          );
+          return 0;
+        }
+      }
       io.err(`fetch: ${error.message}`);
       if (error.reference) io.err(`       payment ${error.reference} (${error.state})${error.attempt !== undefined ? `, attempt ${error.attempt}` : ''}`);
       io.err(`       ${error.askAgainNote}`);
