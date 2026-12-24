@@ -1224,12 +1224,16 @@ Cache-Control: no-store
 - `expires` is five minutes ahead.
 - `digest` is added for a request with a body, as the SHA-256 of that body
   (RFC 9530), and is bound into the `id`.
-- `opaque` is 16 random bytes, made for each challenge. Without it two
-  challenges for one route in the same second would be the same
-  challenge, and one buyer's payment would use up another's. A credential
-  echoes it as it is.
+- `opaque` holds 16 random bytes, made for each challenge, and the route
+  the challenge was handed out for, as its method and its path. Without
+  the random bytes two challenges for one route in the same second would
+  be the same challenge, and one buyer's payment would use up another's.
+  Without the route a challenge from one route would be good on any other
+  at the same price: the specification's own terms name no route. A
+  credential echoes `opaque` as it is.
 - `id` is the specification's HMAC-SHA256 over
-  `realm|method|intent|request|expires|digest|opaque`, in base64url.
+  `realm|method|intent|request|expires|digest|opaque`, in base64url: 43
+  characters.
 - Nothing is written for an unpaid request, as today.
 
 The body of the 402 stays the JSON it is today, with the Problem Details
@@ -1246,22 +1250,34 @@ nothing written and nothing asked of anyone:
 
 1. The credential is base64url JSON with a `challenge` and a `payload`.
 2. The challenge is this proxy's: `method` and `intent` are the two above,
-   and the `id` is the HMAC of the echoed terms, compared in constant time.
+   and the `id` is the HMAC of the echoed terms. The two are compared as
+   text, in constant time, and never as decoded bytes: base64url read
+   loosely takes more than one spelling for the same bytes, and each
+   spelling would be a new challenge to the count of used ones in check 8.
 3. It has not expired.
-4. Its `request` is, byte for byte, the one this route hands out now, and
-   its `digest` is this request's body's. A challenge issued for another
-   price or another route is refused here.
+4. Its `request` is, byte for byte, the one this route hands out now, its
+   `digest` is this request's body's, and the route its `opaque` names is
+   this request's, method and path. A challenge issued for another price,
+   another route or another method is refused here.
 5. The payload is `type: "transaction"`. `hash` and `proof` are refused.
 6. The transaction decodes as a Tempo transaction (type `0x76`) for the
    configured chain, and is exactly this, as local policy that the
    specification allows:
    - one call, to the configured token, with no value sent;
-   - the call is `transfer(to, amount)` or `transferWithMemo(to, amount,
-     memo)`, with nothing after its arguments;
+   - the call is `transferWithMemo(to, amount, memo)`, with nothing after
+     its arguments;
    - `to` is `mpp.payTo` and `amount` is the route's price, exactly;
-   - a memo in MPP's attribution format must be the one for this
-     challenge's `realm` and `id`; any other memo, or none, is accepted, as
-     the specification requires;
+   - the memo is MPP's attribution memo for this challenge's `realm` and
+     `id`. A plain `transfer`, a memo that is not in that format and an
+     attribution memo for another challenge are all refused. The
+     specification makes the memo optional for a transaction the seller
+     sends, and tells a seller to accept a transfer without one; this
+     proxy does not, as `mppx` does not for a payment whose fee the buyer
+     pays. A transaction that names no challenge could be offered to every
+     proxy paid at the same address for the same price. Two that sent it
+     in the same moment would each see the one transfer in a receipt and
+     each count it as a sale of its own, and each would deliver for it if
+     its endpoint took the send: open point 11;
    - an expiring nonce (`nonce_key` is `2^256 - 1`);
    - `valid_after` has passed; `valid_before` is no later than the
      challenge's `expires`, as the specification says, and leaves the
@@ -1269,9 +1285,13 @@ nothing written and nothing asked of anyone:
    - no access list, no key authorisation and no authorisation list;
    - it pays its own fee: a fee token is set and there is no fee payer
      signature and no placeholder for one.
-7. The signature is a plain secp256k1 signature in canonical form, and it
-   recovers an address over the bytes Tempo says the sender signs. That
-   address is the payer. Passkey, P-256 and access-key signatures are
+7. The signature is a plain secp256k1 signature in its one form: `s` in
+   the lower half, and the last byte 27 or 28. It recovers an address over
+   the bytes Tempo says the sender signs. That address is the payer. A
+   last byte of 0 or 1 recovers the same payer from other bytes, and
+   the sale is kept under the hash of the bytes as they came: if the chain
+   knew the transaction under the hash of the usual form, the sale would
+   never find its receipt and would end `failed` though the buyer paid. Passkey, P-256 and access-key signatures are
    refused, as contract-wallet signatures are for x402 (question 6 of
    section 9). When the credential names a `source`, it must be that
    address on that chain.
@@ -1289,9 +1309,9 @@ fresh challenge is safe to hand out.
 | Line | Source | When, for an MPP sale |
 |---|---|---|
 | `received` | proxy | After check 8, before the chain is asked anything. The reservation: the signed hash is refused from now on, across restarts. |
-| `refused` | facilitator | The RPC endpoint says the transaction is on the chain already, or that its transfer would fail. Nothing is sent. |
+| `refused` | facilitator | The RPC endpoint says the transaction is on the chain already, or ran its transfer and it reverted. Nothing is sent. |
 | `verified` | facilitator | The endpoint says it is not on the chain and its transfer would succeed. Before the API is called. |
-| `cancelled` | proxy | The endpoint did not answer that question; or the API failed; or the buyer had gone, or too little time was left, when it was time to send. The proxy sent nothing. |
+| `cancelled` | proxy | The endpoint did not answer that question, or answered it with an error that is not a revert (a rate limit, a fault of its own): that says nothing of the transfer, so the buyer gets a 503 and may offer the same transaction again. Or the API failed; or the buyer had gone, or too little time was left, when it was time to send. The proxy sent nothing. |
 | `settling` | proxy | Before `eth_sendRawTransaction`. This is what the specification calls the broadcast-pending record. |
 | `claimed` | facilitator | The endpoint's receipt for the transaction, at its latest block, shows it succeeded with the exact transfer. A claim. |
 | `seen` (fact) | chain | The same read, recorded as the proxy's own look, as for x402. |
@@ -1563,4 +1583,23 @@ each is met without a change:
    sign with a passkey cannot pay this seller.
 10. **When the x402 facilitator is not answering**, priced routes answer
     503 today. With `mpp` set, a 402 offers whichever protocol can be
-    settled at that moment, and 503 only when neither can.
+    settled at that moment, and 503 only when neither can. Only a request
+    that carries an MPP credential waits for the Tempo endpoint. An unpaid
+    request and an x402 payment are answered as things stand, and an
+    endpoint that has not answered is tried again behind them, at most
+    every two seconds counted from the end of the try that failed. So the
+    first 402 after the endpoint comes back may still offer x402 alone.
+11. **A transfer must name the challenge it answers** (check 6), against
+    the letter of the specification, which says a seller MUST accept a
+    plain `transfer` in a transaction it sends itself, and with `mppx`
+    0.24.1, which requires the bound memo of a pull payment whose fee the
+    buyer pays. The specification's own answer to a transaction offered
+    twice is to refuse one that is on the chain already, which the proxy
+    also does; that leaves two proxies paid at one address, asking one
+    price, that send the same transaction in the same moment. A buyer whose
+    client sends a plain transfer is refused before anything is sent and
+    told why. `mppx` clients and Anchor's own buyer set the memo.
+12. **A challenge is bound to its route** through `opaque`, which grows
+    by the route's method and path. The route's name is the seller's own
+    configuration text and is readable by anyone who asks for a challenge,
+    as it already is in the x402 answer.

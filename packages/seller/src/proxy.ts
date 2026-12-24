@@ -981,7 +981,9 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
      */
     const buyerGone = () => res.destroyed || req.socket.destroyed;
     // Each protocol is open while what settles it answers: the facilitator for x402, the Tempo endpoint for MPP.
-    const [x402Ready, mppReady] = await Promise.all([initialise(), mppSide ? mppSide.ready() : Promise.resolve(false)]);
+    // Only a request that carries an MPP credential waits for the Tempo endpoint. Every other, an x402 payment
+    // among them, is told how things stand now, and an endpoint that has not answered is tried again behind it.
+    const [x402Ready, mppReady] = await Promise.all([initialise(), mppSide ? (credential !== undefined ? mppSide.ready() : mppSide.readyNow()) : false]);
     if (!x402Ready && !mppReady) {
       log(`anchor seller: ${method} ${path} 503 (${mppSide ? 'neither the facilitator nor the Tempo endpoint is answering' : 'the facilitator is not answering'})`);
       return json(res, 503, { error: PAYMENT_UNAVAILABLE }, { 'retry-after': '10' });

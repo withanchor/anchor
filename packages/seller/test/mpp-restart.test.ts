@@ -15,6 +15,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { setSignEntropy } from 'viem/accounts';
 import { checkSaleLedger } from '@withanchor/core';
 import { PROBLEM_BASE } from '../src/index.ts';
 import { challengeOf, GET_ROUTE, linesOf, MPP_PAY_TO, mppWorld, POST_ROUTE, type MppWorld } from './mpp-kit.ts';
@@ -236,6 +237,31 @@ test('killed after `confirmed`, before the line that says nothing was delivered:
   await w.start();
   assert.deepEqual(lines(), ['received', 'verified', 'settling', 'unknown', 'confirmed', 'delivery_failed']);
   assert.equal(sends(), 1);
+  await finish(w);
+});
+
+test('a sold transaction signed a second time and offered after a restart, under its still-good challenge: refused from the ledger, never sent, the API not called', async () => {
+  const w = await mppWorld({ limits: { sendMs: 400, receiptMs: 400 } });
+  const buyer = new TempoBuyer();
+  const offered = await challengeOf(w);
+  const at = Math.floor(Date.now() / 1000);
+  const first = await buyer.pay(offered, { nonce: 31_337n, now: at });
+  // The same key signs the same bytes again with fresh randomness: another signature, so another transaction hash.
+  setSignEntropy(true);
+  const second = await buyer.pay(offered, { nonce: 31_337n, now: at });
+  assert.equal(second.signedHash, first.signedHash);
+  assert.notEqual(second.hash, first.hash);
+  assert.equal((await fetch(w.seller.url + GET_ROUTE.path, { headers: { authorization: first.authorization } })).status, 200);
+  // The proxy that remembered the challenge as used is gone. What the ledger holds is what the buyer signed.
+  const port = new URL(w.seller.url).port;
+  await w.stop();
+  await w.start((file) => {
+    file.listen.port = Number(port);
+  });
+  assert.equal(await problemOf(await fetch(w.seller.url + GET_ROUTE.path, { headers: { authorization: second.authorization } })), 'invalid-challenge');
+  assert.equal(w.tempo.sent.includes(second.raw), false, 'the second signature is never sent');
+  assert.equal(w.api.requests.length, 1, 'and the API is not called for it');
+  assert.equal(w.sales().filter((sale) => sale.request.payer === buyer.address).length, 1);
   await finish(w);
 });
 

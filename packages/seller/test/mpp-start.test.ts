@@ -16,6 +16,15 @@ import { challengeOf, GET_ROUTE, linesOf, mppConfig, mppWorld, payOverMpp } from
 import { offeredIn, TempoBuyer } from './mpp-world.ts';
 import { buyer as x402Buyer, FinalisedChain, type Requirements } from './world.ts';
 
+/** Ask for the priced route until its 402 carries an MPP challenge. */
+const offersMpp = async (url: string): Promise<void> => {
+  for (let i = 0; i < 300; i += 1) {
+    if ((await fetch(url + GET_ROUTE.path)).headers.get('www-authenticate') !== null) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.fail('the 402 never offered MPP');
+};
+
 const x402Payment = async (url: string): Promise<string> => {
   const unpaid = await fetch(url + GET_ROUTE.path);
   const requirements = decodePaymentRequiredHeader(unpaid.headers.get('payment-required')!).accepts[0] as unknown as Requirements;
@@ -109,12 +118,89 @@ test('the Tempo endpoint is down at the start: x402 only, an MPP credential gets
   assert.equal(refused.status, 503);
   assert.match(((await refused.json()) as { error: string }).error, /Tempo endpoint is not answering\. Nothing was charged/);
   assert.equal(w.sales().length, 0);
-  // It comes back. The proxy asks again at most every two seconds.
+  // It comes back. The proxy asks again at most every two seconds, behind a request and not in front of it:
+  // the request that starts the try is answered as things stood, and the 402 offers MPP once the endpoint has answered.
   w.tempo.down = false;
   await new Promise((resolve) => setTimeout(resolve, 2100));
-  assert.equal((await payOverMpp(w, new TempoBuyer())).response.status, 200);
+  await offersMpp(w.seller.url);
   assert.equal(w.seller.mppReady(), true);
   assert.equal(askedWhichChain(), 2);
+  assert.equal((await payOverMpp(w, new TempoBuyer())).response.status, 200);
+  await w.close();
+});
+
+test('an MPP credential does wait for the endpoint: one signed before a restart is sold to as soon as the endpoint answers again', async () => {
+  const w = await mppWorld();
+  const buyer = new TempoBuyer();
+  const paid = await buyer.pay(await challengeOf(w));
+  const port = new URL(w.seller.url).port;
+  await w.stop();
+  w.tempo.down = true;
+  await w.start((file) => {
+    file.listen.port = Number(port);
+  });
+  assert.equal(w.seller.mppReady(), false);
+  // The endpoint is back, and the two seconds since the try that failed have passed. Nobody has asked for a 402 since.
+  w.tempo.down = false;
+  await new Promise((resolve) => setTimeout(resolve, 2100));
+  const response = await fetch(w.seller.url + GET_ROUTE.path, { headers: { authorization: paid.authorization } });
+  assert.equal(response.status, 200, 'the request that needs Tempo waits for the try it starts');
+  assert.deepEqual(linesOf(w.saleOf(buyer)), ['received', 'verified', 'settling', 'claimed', 'seen', 'delivered']);
+  await w.close();
+});
+
+test('a Tempo endpoint that hangs holds up nobody but an MPP buyer: a 402 and an x402 sale do not wait on it', async () => {
+  let hangs = true;
+  let asked = 0;
+  const w = await mppWorld({
+    // The start waits for the endpoint once, for this long at most.
+    limits: { sendMs: 2500, receiptMs: 400 },
+    reader: (honest) => ({
+      ...honest,
+      chainId: () => {
+        asked += 1;
+        return hangs ? new Promise<number>(() => {}) : honest.chainId();
+      },
+    }),
+  });
+  assert.equal(w.seller.mppReady(), false);
+  assert.equal(asked, 1, 'asked once, at the start');
+  const timed = async <T>(what: () => Promise<T>): Promise<{ result: T; ms: number }> => {
+    const from = Date.now();
+    const result = await what();
+    return { result, ms: Date.now() - from };
+  };
+  // An unpaid request is told x402's terms at once. The endpoint is asked again behind it, by nobody's request.
+  const unpaid = await timed(() => fetch(w.seller.url + GET_ROUTE.path));
+  assert.equal(unpaid.result.status, 402);
+  assert.ok(unpaid.result.headers.get('payment-required'));
+  assert.equal(unpaid.result.headers.get('www-authenticate'), null);
+  assert.ok(unpaid.ms < 1500, `a 402 took ${unpaid.ms} ms while the Tempo endpoint hung`);
+  // An x402 buyer pays and is delivered to, without waiting on Tempo.
+  const payment = await x402Payment(w.seller.url);
+  const sold = await timed(() => fetch(w.seller.url + GET_ROUTE.path, { headers: { 'payment-signature': payment } }));
+  assert.equal(sold.result.status, 200);
+  assert.ok(sold.ms < 1500, `an x402 sale took ${sold.ms} ms while the Tempo endpoint hung`);
+  assert.equal(w.x402Sales().length, 1);
+  assert.equal(asked, 1, 'and for two seconds after the try that failed, no request starts another');
+  // After the pause a request starts a try, and is answered without waiting for it. However many come, one try is under way.
+  await new Promise((resolve) => setTimeout(resolve, 2100));
+  const starts = await timed(() => fetch(w.seller.url + GET_ROUTE.path));
+  assert.equal(starts.result.status, 402);
+  assert.ok(starts.ms < 1500, `the 402 that started a try took ${starts.ms} ms`);
+  for (let i = 0; i < 5; i += 1) await fetch(w.seller.url + GET_ROUTE.path);
+  assert.equal(asked, 2);
+  // That try hangs and gives up. The two seconds count from when it gave up, not from when it began.
+  await new Promise((resolve) => setTimeout(resolve, 2700));
+  for (let i = 0; i < 5; i += 1) await fetch(w.seller.url + GET_ROUTE.path);
+  assert.equal(asked, 2, 'no new try within two seconds of one that failed');
+  // The endpoint answers again: after the pause a request starts a try, and the 402 offers MPP once it has answered.
+  hangs = false;
+  await new Promise((resolve) => setTimeout(resolve, 2100));
+  await offersMpp(w.seller.url);
+  assert.equal(w.seller.mppReady(), true);
+  assert.equal(asked, 3);
+  assert.equal((await payOverMpp(w, new TempoBuyer())).response.status, 200);
   await w.close();
 });
 

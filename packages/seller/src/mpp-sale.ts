@@ -122,8 +122,20 @@ export interface MppRequest {
 
 export interface MppSide {
   network: MppNetwork;
-  /** Whether the endpoint has answered for the right chain. Asks again, at most every few seconds, while it has not. */
+  /**
+   * Whether the endpoint has answered for the right chain. While it has
+   * not, this asks it and waits for the answer, unless a try failed within
+   * the last two seconds. For a request that needs the endpoint anyway: one
+   * with an MPP credential, and the start.
+   */
   ready(): Promise<boolean>;
+  /**
+   * The same, without waiting: how things stand now. While the endpoint has
+   * not answered it is tried again behind the caller, so a request that
+   * does not need Tempo (an unpaid one, an x402 payment) is never held up
+   * by an endpoint that hangs.
+   */
+  readyNow(): boolean;
   isReady(): boolean;
   /** The `WWW-Authenticate` value for a request to a priced route: a fresh challenge. */
   challenge(route: SellerRoute, realm: string, body: Buffer): string;
@@ -216,15 +228,15 @@ export function startMppSide(options: MppSideOptions): MppSide {
     log(`anchor seller: ${sale.id} ended unconfirmed: ${sale.request.facilitator} showed a transfer${sale.transaction ? ` in ${sale.transaction}` : ''} that the chain does not show at its final block. It is not counted in earnings`);
   }
 
-  // The endpoint must be of the configured chain before anything is offered.
+  // The endpoint must be of the configured chain before anything is offered. After a try that failed, the
+  // next is at least two seconds later, counted from when the try ended: one that hangs takes longer than that.
   let ready = false;
-  let lastTry = 0;
+  let lastFailed = 0;
   let trying: Promise<boolean> | undefined;
   const becomeReady = (): Promise<boolean> => {
     if (ready) return Promise.resolve(true);
     if (trying) return trying;
-    if (Date.now() - lastTry < 2000 && lastTry !== 0) return Promise.resolve(false);
-    lastTry = Date.now();
+    if (options.closed() || (lastFailed !== 0 && Date.now() - lastFailed < 2000)) return Promise.resolve(false);
     trying = (async () => {
       try {
         const chainId = await withTimeout(reader.chainId(), sendMs);
@@ -237,10 +249,16 @@ export function startMppSide(options: MppSideOptions): MppSide {
       } catch (error) {
         log(`anchor seller: the Tempo endpoint for ${network.name} did not answer (${errorName(error)}); no MPP payment is taken until it does`);
       }
+      if (!ready) lastFailed = Date.now();
       trying = undefined;
       return ready;
     })();
     return trying;
+  };
+  /** Whether MPP payments can be taken now, without waiting: when they cannot, the endpoint is tried again behind the request that asked. */
+  const readyNow = (): boolean => {
+    if (!ready) void becomeReady();
+    return ready;
   };
 
   const termsFor = (route: SellerRoute, realm: string, body: Buffer): MppTerms => ({
@@ -248,6 +266,7 @@ export function startMppSide(options: MppSideOptions): MppSide {
     payTo,
     amount: route.mppAmount!,
     realm,
+    route: `${route.method} ${route.path}`,
     ...(body.length > 0 ? { digest: bodyDigest(body) } : {}),
   });
   const challenge = (route: SellerRoute, realm: string, body: Buffer): string => challengeHeader(challengeFor(secret, termsFor(route, realm, body), now()));
@@ -576,6 +595,7 @@ export function startMppSide(options: MppSideOptions): MppSide {
   return {
     network,
     ready: becomeReady,
+    readyNow,
     isReady: () => ready,
     challenge,
     sell,

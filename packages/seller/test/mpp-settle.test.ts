@@ -15,7 +15,8 @@ import { after, before, beforeEach, test } from 'node:test';
 import { checkSaleLedger, type Sale } from '@withanchor/core';
 import { PROBLEM_BASE } from '../src/index.ts';
 import { challengeOf, GET_ROUTE, linesOf, MPP_PAY_TO, mppWorld, payOverMpp, POST_ROUTE, type MppWorld } from './mpp-kit.ts';
-import { offeredIn, OUSD, TEMPO, TempoBuyer, transferInput, type PayOptions, type SendMode } from './mpp-world.ts';
+import { RpcRefused, tempoRpcReader, type TempoReader } from '../src/tempo-rpc.ts';
+import { offeredIn, serveTempo, TEMPO, TempoBuyer, type SendMode } from './mpp-world.ts';
 import { setSignEntropy } from 'viem/accounts';
 import { until } from './world.ts';
 
@@ -241,6 +242,49 @@ test('a transfer the chain says would fail is refused: nothing sent, the API not
   assert.deepEqual(linesOf(w.saleOf(buyer)), ['received', 'refused']);
   await settleAll();
   assert.deepEqual(linesOf(w.saleOf(buyer)), ['received', 'refused', 'expired_unused']);
+});
+
+test('an endpoint\'s error when asked whether the transfer would succeed is no answer: cancelled with a 503, not refused as a transfer that would fail', async () => {
+  // This proxy reads the chain over HTTP with the reader a seller runs, so that an error is what an endpoint really sends.
+  let overHttp: TempoReader | undefined;
+  const world = await mppWorld({
+    limits: { sendMs: 2000, receiptMs: 400 },
+    reader: (honest) => new Proxy(honest, { get: (direct, name: keyof TempoReader) => (overHttp ?? direct)[name] }),
+  });
+  const methods: Record<string, (params: unknown[]) => unknown> = {};
+  const endpoint = await serveTempo(world.tempo, methods);
+  overHttp = tempoRpcReader(endpoint.url, { timeoutMs: 2000 });
+  try {
+    for (const [code, message] of [[-32005, 'rate limit exceeded'], [-32603, 'internal error']] as Array<[number, string]>) {
+      methods.eth_call = () => {
+        throw new RpcRefused(code, message);
+      };
+      const buyer = new TempoBuyer();
+      const { response } = await payOverMpp(world, buyer);
+      assert.equal(response.status, 503, message);
+      assert.equal(response.headers.get('retry-after'), '10');
+      assert.equal(response.headers.get('www-authenticate'), null, 'no fresh challenge: the transaction it has is still good');
+      assert.match(((await response.json()) as { error: string }).error, /Nothing was charged/);
+      assert.deepEqual(linesOf(world.saleOf(buyer)), ['received', 'cancelled'], message);
+      assert.doesNotMatch(world.saleOf(buyer).history.at(-1)!.note ?? '', /would fail/);
+    }
+    assert.equal(world.tempo.sends, 0);
+    assert.equal(world.api.requests.length, 0);
+    // The endpoint ran the call and it reverted: that is an answer, and the buyer is told.
+    methods.eth_call = () => {
+      throw new RpcRefused(3, 'execution reverted');
+    };
+    const poor = new TempoBuyer();
+    const refused = await payOverMpp(world, poor);
+    assert.equal(await problemOf(refused.response), 'verification-failed');
+    assert.deepEqual(linesOf(world.saleOf(poor)), ['received', 'refused']);
+    // And with the endpoint answering, the same proxy sells.
+    delete methods.eth_call;
+    assert.equal((await payOverMpp(world, new TempoBuyer())).response.status, 200);
+  } finally {
+    await endpoint.close();
+    await world.close();
+  }
 });
 
 test('the endpoint does not answer before the send: cancelled, 503, nothing sent, the API not called', async () => {
@@ -481,20 +525,7 @@ test('one signed transaction under two signatures is one payment: the second is 
   assert.equal(w.tempo.sends, sends);
   assert.equal(w.api.requests.length, 1);
   assert.equal(w.sales().filter((sale) => sale.request.payer === buyer.address).length, 1);
-  // Under a fresh challenge too. A plain transfer names no challenge, so only what was signed ties the two together.
-  const plain: PayOptions = { nonce: 987_656n, now: at, byHand: (honest) => ({ ...honest, calls: [[OUSD, '0x', transferInput(MPP_PAY_TO, 10_000n)]] }) };
-  const walker = new TempoBuyer();
-  const one = await walker.pay(await challengeOf(w), plain);
-  const two = await walker.pay(await challengeOf(w), plain);
-  assert.equal(two.signedHash, one.signedHash);
-  assert.notEqual(two.hash, one.hash);
-  assert.equal((await fetch(w.seller.url + GET_ROUTE.path, { headers: { authorization: one.authorization } })).status, 200);
-  const calls = w.api.requests.length;
-  const afterOne = w.tempo.sends;
-  assert.equal(await problemOf(await fetch(w.seller.url + GET_ROUTE.path, { headers: { authorization: two.authorization } })), 'invalid-challenge');
-  assert.equal(w.tempo.sends, afterOne, 'the second signature is never sent');
-  assert.equal(w.api.requests.length, calls, 'and the API is not called for it');
-  assert.equal(w.sales().filter((sale) => sale.request.payer === walker.address).length, 1);
+  // After a restart the proxy no longer knows the challenge was used: mpp-restart.test.ts shows the ledger still refuses it.
   // And at the same moment, with a third signature and a fresh pair: one sale, one send.
   const pair = new TempoBuyer();
   const fresh = await challengeOf(w);
@@ -502,6 +533,6 @@ test('one signed transaction under two signatures is one payment: the second is 
   assert.notEqual(a.hash, b.hash);
   const both = await Promise.all([a, b].map((one) => fetch(w.seller.url + GET_ROUTE.path, { headers: { authorization: one.authorization } })));
   assert.deepEqual(both.map((one) => one.status).sort(), [200, 402]);
-  assert.equal(w.tempo.sends, afterOne + 1);
+  assert.equal(w.tempo.sends, sends + 1);
   assert.equal(w.sales().filter((sale) => sale.request.payer === pair.address).length, 1);
 });

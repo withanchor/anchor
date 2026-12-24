@@ -28,14 +28,27 @@ type Hex = `0x${string}`;
 const SOMEONE = privateKeyToAccount(generatePrivateKey()).address.toLowerCase() as Hex;
 /** Another TIP-20 token on the same chain: pathUSD. */
 const OTHER_TOKEN = '0x20c0000000000000000000000000000000000000' as Hex;
+const LOOKUP = '/v1/lookup';
+const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+/** Another spelling of a challenge's id: the same 32 bytes to a reader that is not strict. */
+const twinOf = (id: string) => `${id.slice(0, -1)}${ALPHABET[ALPHABET.indexOf(id.at(-1)!) ^ 1]}`;
 
 let w: MppWorld;
-/** A second seller, with its own secret, its own ledger and its own address, in front of the same chain. */
+/** A second seller with its own secret, its own ledger and its own Tempo endpoint, paid at the same address and asking the same prices. */
 let other: MppWorld;
 let skew = 0;
 const clock = () => Math.floor(Date.now() / 1000) + skew;
 before(async () => {
-  w = await mppWorld({ extra: { now: clock }, limits: { sendMs: 400, receiptMs: 400 } });
+  w = await mppWorld({
+    extra: { now: clock },
+    limits: { sendMs: 400, receiptMs: 400 },
+    // Two more routes at the cheap route's price: another path, and the cheap path under another method.
+    edit: (file) => {
+      file.routes.push({ method: 'GET', path: LOOKUP, price: GET_ROUTE.price }, { method: 'POST', path: GET_ROUTE.path, price: GET_ROUTE.price });
+      // This file sends more than 120 requests a minute from one address, and is not about that limit (see protect.test.ts and mpp-start.test.ts).
+      file.limits = { perSource: false };
+    },
+  });
   other = await mppWorld();
 });
 after(async () => {
@@ -174,11 +187,33 @@ test('a memo bound to another challenge: one transaction cannot answer two chall
   const elsewhere = await challengeOf(w);
   await lie('another challenge\'s memo', 'verification-failed', { transfer: { memo: attributionMemo(elsewhere.realm!, elsewhere.id!) } });
   await lie('a memo for this id under another realm', 'verification-failed', (offered) => ({ transfer: { memo: attributionMemo('evil.example', offered.id!) } }));
+  // A transaction that names no challenge at all could answer any challenge of any seller paid at this address.
+  await lie('a plain transfer, with no memo', 'verification-failed', { byHand: (honest) => ({ ...honest, calls: [[OUSD, '0x', transferInput(MPP_PAY_TO, 10_000n)]] }) });
+  await lie('a memo of the buyer\'s own', 'verification-failed', { byHand: (honest) => ({ ...honest, calls: [[OUSD, '0x', transferWithMemoInput(MPP_PAY_TO, 10_000n, `0x${'11'.repeat(32)}`)]] }) });
+});
+
+test('a challenge from one route is not paid on another route at the same price, nor under another method', async () => {
+  const elsewhere = await challengeOf(w);
+  await lie('the search route\'s challenge on the lookup route', 'invalid-challenge', { echo: () => elsewhere, transfer: { memo: attributionMemo(elsewhere.realm!, elsewhere.id!) } }, LOOKUP);
+  const got = await challengeOf(w);
+  await lie('a GET challenge under POST on the same path', 'invalid-challenge', { echo: () => got, transfer: { memo: attributionMemo(got.realm!, got.id!) } }, GET_ROUTE.path, { method: 'POST' });
+  // Each route's own challenge is paid on it.
+  for (const [path, init] of [[LOOKUP, {}], [GET_ROUTE.path, { method: 'POST' }]] as Array<[string, RequestInit]>) {
+    const buyer = new TempoBuyer();
+    const paid = await buyer.pay(await challengeOf(w, path, init), { now: clock() });
+    assert.equal((await fetch(w.seller.url + path, { ...init, headers: { authorization: paid.authorization } })).status, 200, path);
+  }
 });
 
 test('a signature that is not the payer\'s own word: its other form, a named payer who did not sign, and bytes that are no transaction', async () => {
   await lie('the signature\'s other form', 'verification-failed', { highS: true });
   await lie('a source that is someone else', 'verification-failed', { source: `did:pkh:eip155:${TEMPO.chainId}:${SOMEONE}` });
+  // The payer's own signature with its last byte written as 0 or 1 in place of 27 or 28: the same payer, other bytes, another hash.
+  const { body: parity } = await lie('the signature\'s last byte as 0 or 1', 'verification-failed', async (offered, buyer) => {
+    const honest = (await buyer.pay(offered, { now: clock() })).raw;
+    return { payload: { type: 'transaction', signature: `${honest.slice(0, -2)}${honest.endsWith('1b') ? '00' : '01'}` } };
+  });
+  assert.match(parity.detail, /27 or 28/);
   await lie('a hash in place of the transaction', 'invalid-payload', { payload: { type: 'hash', hash: `0x${'ab'.repeat(32)}` } });
   // A payload that says it is a hash, or a proof, and carries an honest signed transaction all the same: the kind decides.
   for (const type of ['hash', 'proof']) {
@@ -203,21 +238,19 @@ test('what is not a credential at all is refused without a word to the chain', a
   assert.equal(w.api.requests.length, 0);
 });
 
-test('replayed: the same credential, the same transaction under a new challenge, and the same transaction at another seller', async () => {
+test('replayed: the same credential, a second transaction under a used challenge, and the same transaction under a new challenge or a second signature', async () => {
   const buyer = new TempoBuyer();
   const offered = await challengeOf(w);
-  // A plain transfer with no memo, so that nothing in the transaction names the challenge it was made for.
-  const at = clock();
-  const options: PayOptions = { now: at, nonce: 424_242n, byHand: (honest) => ({ ...honest, calls: [[OUSD, '0x', transferInput(MPP_PAY_TO, 10_000n)]] }) };
+  const options: PayOptions = { now: clock(), nonce: 424_242n };
   const paid = await buyer.pay(offered, options);
   assert.equal((await fetch(w.seller.url + GET_ROUTE.path, { headers: { authorization: paid.authorization } })).status, 200);
   assert.equal(w.api.requests.length, 1);
   const sends = w.tempo.sends;
   const asked = w.tempo.asked.length;
-  const refused = async (authorization: string, what: string) => {
+  const refused = async (authorization: string, what: string, problem: MppProblem = 'invalid-challenge') => {
     const response = await fetch(w.seller.url + GET_ROUTE.path, { headers: { authorization } });
     assert.equal(response.status, 402, what);
-    assert.equal(((await response.json()) as { type: string }).type, `${PROBLEM_BASE}invalid-challenge`, what);
+    assert.equal(((await response.json()) as { type: string }).type, `${PROBLEM_BASE}${problem}`, what);
     assert.equal(w.tempo.sends, sends, what);
     assert.equal(w.tempo.asked.length, asked, `${what}: the proxy knows it without asking the chain`);
     assert.equal(w.api.requests.length, 1, `${what}: delivered once only`);
@@ -227,19 +260,23 @@ test('replayed: the same credential, the same transaction under a new challenge,
   const second = await buyer.pay(offered, { ...options, nonce: 424_243n });
   assert.notEqual(second.raw, paid.raw);
   await refused(second.authorization, 'a second transaction under the used challenge');
-  // The same signed bytes under a fresh challenge of this seller.
+  // The used challenge with its id spelled another way, and a transaction whose memo names that spelling.
+  for (const [spelled, nonce] of [[twinOf(offered.id!), 424_244n], [`${offered.id!}=`, 424_245n], [`${offered.id!} `, 424_246n]] as Array<[string, bigint]>) {
+    const respelled = await buyer.pay(offered, { ...options, nonce, echo: (c) => ({ ...c, id: spelled }), transfer: { memo: attributionMemo(offered.realm!, spelled) } });
+    await refused(respelled.authorization, `the used challenge with its id spelled ${JSON.stringify(spelled)}`);
+  }
+  // The same signed bytes under a fresh challenge of this seller: known by its hash, before anything is checked.
   const fresh = await challengeOf(w);
-  const rewrapped = await buyer.pay(fresh, options);
-  assert.equal(rewrapped.raw, paid.raw);
-  await refused(rewrapped.authorization, 'the same transaction under a new challenge');
+  await refused(credentialHeader({ challenge: fresh, payload: { type: 'transaction', signature: paid.raw } }), 'the same transaction under a new challenge');
   await refused(credentialHeader({ challenge: fresh, payload: { type: 'transaction', signature: paid.raw.toUpperCase().replace('0X', '0x') } }), 'the same transaction in other letter case');
-  // The same transaction signed a second time: other bytes and another hash, and the same payment.
-  // Tempo would include it once; under a fresh challenge it must not buy a second answer.
+  // The same transaction signed a second time: other bytes and another hash, and the same payment. Tempo would include it once.
   setSignEntropy(true);
-  const resigned = await buyer.pay(await challengeOf(w), options);
+  const resigned = await buyer.pay(offered, options);
   assert.equal(resigned.signedHash, paid.signedHash);
   assert.notEqual(resigned.raw, paid.raw);
   await refused(resigned.authorization, 'the same transaction under a second signature');
+  // And that second signature under a fresh challenge: what was signed names the challenge it was made for, and that is not this one.
+  await refused(credentialHeader({ challenge: await challengeOf(w), payload: { type: 'transaction', signature: resigned.raw } }), 'a second signature under a new challenge', 'verification-failed');
   assert.equal(w.sales().filter((sale) => sale.request.payer === buyer.address).length, 1);
   assert.deepEqual(linesOf(w.saleOf(buyer)), ['received', 'verified', 'settling', 'claimed', 'seen', 'delivered']);
 });
@@ -316,16 +353,23 @@ test('a wallet that cannot pay: the chain says the transfer would fail, so the A
   assert.deepEqual(linesOf(w.saleOf(buyer)), ['received', 'refused']);
 });
 
-test('a transfer with a memo of the buyer\'s own, and a plain transfer, are honest and are sold to', async () => {
+test('one transaction, two proxies with one address: a transfer that names no challenge is taken by neither', async () => {
+  // Both sellers are paid at one address and ask one price for this route, and each has its own Tempo endpoint,
+  // so the second would not know the first had sent the transaction.
   for (const calls of [
     [[OUSD, '0x', transferInput(MPP_PAY_TO, 10_000n)]],
     [[OUSD, '0x', transferWithMemoInput(MPP_PAY_TO, 10_000n, `0x${'11'.repeat(32)}`)]],
   ] as Array<Array<[Hex, Hex, Hex]>>) {
     const buyer = new TempoBuyer();
-    const paid = await buyer.pay(await challengeOf(w), { now: clock(), byHand: (honest) => ({ ...honest, calls }) });
-    w.api.requests.length = 0;
-    const response = await fetch(w.seller.url + GET_ROUTE.path, { headers: { authorization: paid.authorization } });
-    assert.equal(response.status, 200);
-    assert.equal(w.saleOf(buyer).delivered, true);
+    const signed = (await buyer.pay(await challengeOf(w), { now: clock(), byHand: (honest) => ({ ...honest, calls }) })).raw;
+    other.api.requests.length = 0;
+    const before = { mine: w.tempo.sends, theirs: other.tempo.sends, sales: w.sales().length + other.sales().length };
+    for (const seller of [w, other]) {
+      const response = await fetch(seller.seller.url + GET_ROUTE.path, { headers: { authorization: credentialHeader({ challenge: await challengeOf(seller), payload: { type: 'transaction', signature: signed } }) } });
+      assert.equal(response.status, 402);
+      assert.equal(((await response.json()) as { type: string }).type, `${PROBLEM_BASE}verification-failed`);
+    }
+    assert.deepEqual({ mine: w.tempo.sends, theirs: other.tempo.sends, sales: w.sales().length + other.sales().length }, before, 'sent by neither, and no sale at either');
+    assert.equal(w.api.requests.length + other.api.requests.length, 0, 'and delivered by neither');
   }
 });

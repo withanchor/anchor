@@ -35,7 +35,7 @@ const reader = (timeoutMs = 2000) => tempoRpcReader(endpoint.url, { timeoutMs })
 /** A signed transfer of 0.01 OUSD to PAY_TO, as a buyer would send it. */
 const signed = async () => {
   const buyer = new TempoBuyer();
-  const challenge = challengeFor(Buffer.alloc(32, 7), { network: TEMPO, payTo: PAY_TO, amount: '10000', realm: 'api.example.com' }, Math.floor(Date.now() / 1000));
+  const challenge = challengeFor(Buffer.alloc(32, 7), { network: TEMPO, payTo: PAY_TO, amount: '10000', realm: 'api.example.com', route: 'GET /v1/search' }, Math.floor(Date.now() / 1000));
   const paid = await buyer.pay(challenge as unknown as Record<string, string>);
   return { buyer, ...paid };
 };
@@ -108,6 +108,23 @@ test('whether a call would succeed: the endpoint ran it and it failed is an answ
     throw new RpcUnreachable('gone');
   };
   await assert.rejects(reader().wouldSucceed(buyer.address, OUSD, '0xa9059cbb'), RpcUnreachable);
+  // The code alone says it, whatever words come with it.
+  methods.eth_call = () => {
+    throw new RpcRefused(3, '');
+  };
+  assert.equal(await reader().wouldSucceed(buyer.address, OUSD, '0xa9059cbb'), false);
+  // A revert under the general code, as some endpoints report it, is the same answer.
+  methods.eth_call = () => {
+    throw new RpcRefused(-32000, 'execution reverted: InsufficientBalance');
+  };
+  assert.equal(await reader().wouldSucceed(buyer.address, OUSD, '0xa9059cbb'), false);
+  // An error that is not a revert says nothing of the transfer: a rate limit, a fault inside the endpoint, a block it does not have.
+  for (const [code, message] of [[-32005, 'rate limit exceeded'], [429, 'Too Many Requests'], [-32603, 'internal error'], [-32000, 'header not found'], [-32601, 'the method eth_call does not exist'], [0, '']] as Array<[number, string]>) {
+    methods.eth_call = () => {
+      throw new RpcRefused(code, message);
+    };
+    await assert.rejects(reader().wouldSucceed(buyer.address, OUSD, '0xa9059cbb'), (error: unknown) => error instanceof RpcUnreachable && /not a revert/.test(error.message), `${code} ${message}`);
+  }
 });
 
 test('an endpoint\'s error keeps its code and a short, cleaned piece of its message', async () => {

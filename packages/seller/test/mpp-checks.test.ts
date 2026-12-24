@@ -17,7 +17,7 @@ import { OUSD, TEMPO, TempoBuyer, transferInput, transferWithMemoInput, type Off
 const SECRET = randomBytes(32);
 const PAY_TO = '0x2222222222222222222222222222222222222222';
 const NOW = 1_800_000_000;
-const terms = (more: Partial<MppTerms> = {}): MppTerms => ({ network: TEMPO, payTo: PAY_TO, amount: '10000', realm: 'api.example.com', ...more });
+const terms = (more: Partial<MppTerms> = {}): MppTerms => ({ network: TEMPO, payTo: PAY_TO, amount: '10000', realm: 'api.example.com', route: 'GET /v1/search', ...more });
 /** A challenge as the proxy hands it out, read back as a buyer reads it. */
 const offer = (t: MppTerms = terms(), now = NOW, secret = SECRET): Offered => parseChallenges(challengeHeader(challengeFor(secret, t, now)))[0]!;
 const NEED = MPP_SETTLE_VALIDITY_SECONDS;
@@ -107,7 +107,27 @@ test('no two challenges are the same, even for the same terms in the same second
   assert.notEqual(a.id, b.id);
   assert.notEqual(a.opaque, b.opaque);
   assert.equal(a.expires, b.expires);
-  assert.deepEqual(Object.keys(JSON.parse(Buffer.from(a.opaque!, 'base64url').toString())), ['nonce']);
+  // The opaque value is a flat object of strings in canonical JSON, as the specification asks: the random value, and the route.
+  const held = JSON.parse(Buffer.from(a.opaque!, 'base64url').toString());
+  assert.deepEqual(Object.keys(held), ['nonce', 'route']);
+  assert.equal(held.route, 'GET /v1/search');
+  assert.equal(a.opaque, Buffer.from(JSON.stringify(held)).toString('base64url'));
+});
+
+test('the echoed id is this challenge\'s id to the letter: another spelling of the same bytes is not it', async () => {
+  const offered = offer();
+  const id = offered.id!;
+  assert.match(id, /^[A-Za-z0-9_-]{43}$/);
+  // 43 characters hold 258 bits and the id is 256: a reader that is not strict ignores the last two.
+  const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  const twin = `${id.slice(0, -1)}${ALPHABET[ALPHABET.indexOf(id.at(-1)!) ^ 1]}`;
+  assert.notEqual(twin, id);
+  assert.deepEqual(Buffer.from(twin, 'base64url'), Buffer.from(id, 'base64url'), 'the same 32 bytes to a reader that is not strict');
+  for (const spelled of [twin, `${id}=`, `${id}==`, `${id} `, `${id}\n`, ` ${id}`, `${id}A`]) {
+    // The buyer's memo names the id as it is echoed, so nothing but the id's spelling is wrong.
+    await refused('invalid-challenge', /not one this seller handed out/, { echo: (c) => ({ ...c, id: spelled }), transfer: { memo: attributionMemo(offered.realm!, spelled) } }, { offered });
+  }
+  assert.ok((await check({}, { offered })).result.ok, 'and the id as it was handed out is taken');
 });
 
 test('a challenge for another method or intent, or one that echoes a header, or leaves out or changes the opaque value, is refused', async () => {
@@ -160,6 +180,17 @@ test('a challenge issued for another request body is refused', async () => {
   await refused('invalid-challenge', /another request body/, {}, { offered: offer(terms()), terms: forBody });
   const { result } = await check({}, { offered: offer(forBody), terms: forBody });
   assert.ok(result.ok);
+});
+
+test('a challenge issued for another route, or for another method on the same path, is refused at the same price', async () => {
+  const search = terms({ route: 'GET /v1/search' });
+  await refused('invalid-challenge', /another route/, {}, { offered: offer(terms({ route: 'GET /v1/lookup' })), terms: search });
+  await refused('invalid-challenge', /another route/, {}, { offered: offer(terms({ route: 'POST /v1/search' })), terms: search });
+  await refused('invalid-challenge', /another route/, {}, { offered: offer(terms({ route: 'GET /v1/search/' })), terms: search });
+  assert.ok((await check({}, { offered: offer(search), terms: search })).result.ok);
+  // A route's name is the seller's own text and may hold anything a path can.
+  const odd = terms({ route: 'GET /v1/sök/"a"|b\\c' });
+  assert.ok((await check({}, { offered: offer(odd), terms: odd })).result.ok);
 });
 
 // ---- 5. the payload -------------------------------------------------------------------
@@ -250,14 +281,15 @@ test('a transaction with too little time left is refused, and told how much is n
   await refused('verification-failed', /12 seconds/, { now: NOW - 50, validity: 60 });
 });
 
-test('the memo: this challenge\'s is taken, another challenge\'s is refused, and one that is not MPP\'s is the buyer\'s own', async () => {
+test('the memo: this challenge\'s is taken; another challenge\'s, one that is not MPP\'s and none at all are refused', async () => {
   const offered = offer();
   assert.ok((await check({}, { offered })).result.ok, 'the attribution memo of this challenge');
   await refused('verification-failed', /another challenge/, { transfer: { memo: attributionMemo('api.example.com', 'some-other-id') } });
   await refused('verification-failed', /another challenge/, { transfer: { memo: attributionMemo('other.example.com', offered.id!) } }, { offered });
-  assert.ok((await check({ transfer: { memo: `0x${'00'.repeat(32)}` } })).result.ok, 'a memo that is not in MPP\'s format');
-  assert.ok((await check({ transfer: { memo: `0x${'ab'.repeat(32)}` } })).result.ok);
-  assert.ok((await check({ byHand: (h) => ({ ...h, calls: [[OUSD, '0x', transferInput(PAY_TO, 10_000n)]] }) })).result.ok, 'a plain transfer, with no memo');
+  // A transaction that does not name the challenge it answers could answer any challenge of any seller paid at this address.
+  await refused('verification-failed', /does not name this challenge/, { transfer: { memo: `0x${'00'.repeat(32)}` } });
+  await refused('verification-failed', /does not name this challenge/, { transfer: { memo: `0x${'ab'.repeat(32)}` } });
+  await refused('verification-failed', /does not name this challenge/, { byHand: (h) => ({ ...h, calls: [[OUSD, '0x', transferInput(PAY_TO, 10_000n)]] }) });
   // A client that names itself: its ten bytes are its own and are not compared.
   const named = `${attributionMemo('api.example.com', offered.id!).slice(0, 32)}${'cd'.repeat(10)}${attributionMemo('api.example.com', offered.id!).slice(52)}` as `0x${string}`;
   assert.ok((await check({ transfer: { memo: named } }, { offered })).result.ok);
@@ -268,6 +300,26 @@ test('the memo: this challenge\'s is taken, another challenge\'s is refused, and
 
 test('a signature in its other form is refused: one transaction has one signature', async () => {
   await refused('verification-failed', /canonical/, { highS: true });
+});
+
+test('a signature whose last byte is not 27 or 28 is refused: the chain could know the transaction under another hash', async () => {
+  const buyer = new TempoBuyer();
+  const offered = offer();
+  const paid = await buyer.pay(offered, { now: NOW });
+  const last = paid.raw.slice(-2);
+  assert.match(last, /^1[bc]$/, 'an honest signature ends in 27 or 28');
+  const withLast = (byte: string) =>
+    checkCredential(credentialHeader({ challenge: offered, payload: { type: 'transaction', signature: `${paid.raw.slice(0, -2)}${byte}` }, source: `did:pkh:eip155:${TEMPO.chainId}:${buyer.address}` }), terms(), SECRET, NOW, NEED);
+  // The same signature with its recovery value written as 0 or 1: it recovers the same payer, and its bytes hash to another transaction hash.
+  const parity = last === '1b' ? '00' : '01';
+  for (const byte of [parity, parity === '00' ? '01' : '00', '02', '1a', '1d', '23', 'ff']) {
+    const result = await withLast(byte);
+    assert.equal(result.ok, false, `a last byte of ${byte}`);
+    if (!result.ok) assert.equal(result.problem, 'verification-failed', byte);
+  }
+  const same = await withLast(parity);
+  assert.match(same.ok ? '' : same.detail, /27 or 28/);
+  assert.ok((await withLast(last)).ok, 'and the signature as it was signed is taken');
 });
 
 test('a credential that names another payer than the one who signed is refused', async () => {

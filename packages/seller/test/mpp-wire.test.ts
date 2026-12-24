@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { keccak256, toBytes } from 'viem';
 import {
-  bodyDigest, canonicalJson, challengeHeader, challengeId, challengeNonce, credentialHeader, encodeChargeRequest, isPaymentAuthorization, MAX_CREDENTIAL_CHARS, memoFor,
+  bodyDigest, canonicalJson, challengeHeader, challengeId, challengeNonce, credentialHeader, encodeChargeRequest, isPaymentAuthorization, MAX_CREDENTIAL_CHARS, memoFor, opaqueValue,
   parseChallenges, parseCredential, parseReceipt, problemDetails, receiptHeader, verifyChallenge, type Challenge,
 } from '../src/mpp-wire.ts';
 
@@ -127,6 +127,36 @@ test('a receipt says the method, the transaction, success and when', () => {
 
 test('a problem is Problem Details with the specification\'s type', () => {
   assert.deepEqual(problemDetails('verification-failed', 'why'), { type: 'https://paymentauth.org/problems/verification-failed', title: 'Verification Failed', status: 402, detail: 'why' });
+});
+
+test('the opaque value holds the random bytes and what the proxy binds beside them, and gives back only text it holds', () => {
+  const opaque = challengeNonce({ route: 'GET /v1/search' });
+  assert.match(opaque, /^[A-Za-z0-9_-]+$/);
+  assert.deepEqual(Object.keys(JSON.parse(Buffer.from(opaque, 'base64url').toString())), ['nonce', 'route'], 'keys in canonical order');
+  assert.equal(opaqueValue(opaque, 'route'), 'GET /v1/search');
+  assert.match(opaqueValue(opaque, 'nonce')!, /^[A-Za-z0-9_-]{22}$/);
+  assert.equal(opaqueValue(opaque, 'other'), undefined);
+  assert.equal(opaqueValue(opaque, 'constructor'), undefined);
+  assert.equal(opaqueValue(opaque, 'toString'), undefined);
+  assert.equal(opaqueValue(undefined, 'route'), undefined);
+  const encoded = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  for (const bad of ['', 'not base64url!', encoded('GET /v1/search'), encoded(['GET /v1/search']), encoded(null), encoded({ route: 7 }), encoded({ route: { path: '/v1/search' } }), Buffer.from('{"route":').toString('base64url')]) {
+    assert.equal(opaqueValue(bad, 'route'), undefined, bad);
+  }
+  assert.equal(opaqueValue(challengeNonce(), 'route'), undefined, 'a challenge of before the route was bound names none');
+});
+
+test('the id is compared as text: another spelling of the same bytes does not verify', () => {
+  const terms = { realm: 'api.example.com', method: 'tempo', intent: 'charge', request: 'e30', expires: '2030-01-01T00:00:00.000Z', opaque: challengeNonce({ route: 'GET /v1/search' }) };
+  const id = challengeId(SECRET, terms);
+  assert.equal(verifyChallenge(SECRET, { ...terms, id }), true);
+  const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  const twin = `${id.slice(0, -1)}${ALPHABET[ALPHABET.indexOf(id.at(-1)!) ^ 1]}`;
+  assert.deepEqual(Buffer.from(twin, 'base64url'), Buffer.from(id, 'base64url'));
+  for (const spelled of [twin, `${id}=`, `${id} `, `${id}\n`, `\t${id}`, `${id}A`, id.slice(0, -1), '', id.toLowerCase()]) {
+    assert.equal(verifyChallenge(SECRET, { ...terms, id: spelled }), false, JSON.stringify(spelled));
+  }
+  assert.equal(verifyChallenge(SECRET, { ...terms, id: 7 as unknown as string }), false);
 });
 
 test('an attribution memo is told apart: none, this challenge\'s, or another\'s', () => {

@@ -7,7 +7,8 @@
  *                 or at the finalised one
  *   blockTime     the time of the latest or the finalised block
  *   wouldSucceed  whether one call from the payer would succeed now. A
- *                 claim: it delivers nothing
+ *                 claim: it delivers nothing. Only a revert means "no";
+ *                 any other error from the endpoint is no answer
  *   send          `eth_sendRawTransaction` of the bytes the buyer signed,
  *                 exactly as they came. The proxy builds no transaction and
  *                 signs nothing
@@ -68,13 +69,20 @@ export interface TempoReader {
   receipt(transaction: Hex, tag: BlockTag): Promise<TempoReceipt | 'no_receipt'>;
   /** The time of the block at `tag`, in seconds. */
   blockTime(tag: BlockTag): Promise<number>;
-  /** Whether `data` sent to `to` by `from` would succeed at the latest block. */
+  /**
+   * Whether `data` sent to `to` by `from` would succeed at the latest
+   * block. False only when the endpoint ran the call and it reverted. It
+   * throws when the endpoint gave no answer, and an error that is not a
+   * revert is no answer.
+   */
   wouldSucceed(from: Hex, to: Hex, data: Hex): Promise<boolean>;
   /** Send signed bytes once. Returns the hash the endpoint names. Throws `RpcRefused` or `RpcUnreachable`. */
   send(raw: Hex): Promise<string>;
 }
 
 const HASH = /^0x[0-9a-fA-F]{64}$/;
+/** The JSON-RPC error code an Ethereum endpoint gives a call that reverted. */
+const REVERTED = 3;
 const QUANTITY = /^0x[0-9a-fA-F]{1,64}$/;
 
 /** A reader over one JSON-RPC endpoint. `timeoutMs` bounds each call. */
@@ -139,8 +147,12 @@ export function tempoRpcReader(url: string, options: { timeoutMs?: number; fetch
         await call('eth_call', [{ from, to, data }, 'latest']);
         return true;
       } catch (error) {
-        // The endpoint ran it and it failed: that is the answer. Anything else is no answer.
-        if (error instanceof RpcRefused) return false;
+        // The endpoint ran it and it reverted: that is the answer. Any other error it sends (a rate limit, a
+        // fault of its own, a block it does not have) says nothing of the transfer, and is no answer.
+        if (error instanceof RpcRefused) {
+          if (error.code === REVERTED || /revert/i.test(error.message)) return false;
+          throw new RpcUnreachable(`eth_call: the endpoint answered an error that is not a revert (code ${error.code})`);
+        }
         throw error;
       }
     },

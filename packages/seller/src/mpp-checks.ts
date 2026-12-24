@@ -12,16 +12,18 @@
  *   1  the credential is base64url JSON with a challenge and a payload
  *   2  the challenge is this proxy's: its method and intent, the random
  *      value every one of its challenges carries, nothing it never hands
- *      out, and an `id` that is the HMAC of its terms
+ *      out, and an `id` that is, to the letter, the HMAC of its terms
  *   3  it has not expired
  *   4  its terms are, byte for byte, what this route asks now, for this
- *      request body
+ *      request body, and it was handed out for this route and this method
  *   5  the payload is a signed transaction
  *   6  the transaction is the one transfer: one call, to the token, of
- *      exactly the price, to the seller's address, paying its own fee, good
- *      now and for long enough, and handing out nothing else
- *   7  the signature is a plain one in canonical form; whoever it recovers
- *      is the payer, and a `source` in the credential must name the same
+ *      exactly the price, to the seller's address, with MPP's memo naming
+ *      this challenge, paying its own fee, good now and for long enough,
+ *      and handing out nothing else
+ *   7  the signature is a plain one in its one form: `s` in the lower
+ *      half, the last byte 27 or 28; whoever it recovers is the payer, and
+ *      a `source` in the credential must name the same
  *
  * The proxy never believes a term because a credential echoes it. The HMAC
  * shows the challenge was handed out here; check 4 then compares it with
@@ -34,7 +36,7 @@
  */
 import { NotATempoTransfer, readSignedTransfer, type MppNetwork } from '@withanchor/mpp';
 import { keccak256, stringToHex } from 'viem';
-import { challengeId, challengeNonce, encodeChargeRequest, memoFor, MPP_INTENT, MPP_METHOD, parseCredential, verifyChallenge, type Challenge, type MppProblem } from './mpp-wire.ts';
+import { challengeId, challengeNonce, encodeChargeRequest, memoFor, MPP_INTENT, MPP_METHOD, opaqueValue, parseCredential, verifyChallenge, type Challenge, type MppProblem } from './mpp-wire.ts';
 
 type Hex = `0x${string}`;
 
@@ -60,6 +62,8 @@ export interface MppTerms {
   amount: string;
   /** Who is asking: the request's host. */
   realm: string;
+  /** The route asked for, as the configuration names it: its method, a space, its path. */
+  route: string;
   /** The request body's digest (RFC 9530), when the request has a body. */
   digest?: string;
 }
@@ -85,7 +89,9 @@ export const requestOf = (terms: MppTerms): string =>
  * A fresh challenge for these terms, good for `CHALLENGE_SECONDS` from
  * `now` (in seconds). No two are the same: each carries a random value in
  * `opaque`, bound into its `id`, so one challenge is one payment even when
- * two buyers ask for the same route in the same second.
+ * two buyers ask for the same route in the same second. The route is in
+ * `opaque` beside it, so a challenge is good on the route it was handed
+ * out for and on no other, whatever the two cost.
  */
 export function challengeFor(secret: Buffer, terms: MppTerms, now: number): Challenge {
   const bound = {
@@ -95,7 +101,7 @@ export function challengeFor(secret: Buffer, terms: MppTerms, now: number): Chal
     request: requestOf(terms),
     expires: new Date((now + CHALLENGE_SECONDS) * 1000).toISOString(),
     ...(terms.digest === undefined ? {} : { digest: terms.digest }),
-    opaque: challengeNonce(),
+    opaque: challengeNonce({ route: terms.route }),
   };
   return { id: challengeId(secret, bound), ...bound };
 }
@@ -169,6 +175,8 @@ export async function checkCredential(authorization: string, terms: MppTerms, se
 
   // 4. The route's terms, as they stand now.
   if (challenge.request !== requestOf(terms)) return no('invalid-challenge', 'the challenge was not handed out for the terms this route asks now');
+  // The id was verified above, so what `opaque` names is what this proxy wrote there.
+  if (opaqueValue(challenge.opaque, 'route') !== terms.route) return no('invalid-challenge', 'the challenge was handed out for another route, or for another method, than this request\'s');
   if (challenge.digest !== terms.digest) return no('invalid-challenge', 'the challenge was handed out for another request body');
 
   // 5. The payload.
@@ -187,17 +195,25 @@ export async function checkCredential(authorization: string, terms: MppTerms, se
   if (transfer.feeToken === undefined) return no('verification-failed', 'the transaction names no fee token, so it does not say how its fee is paid');
   if (transfer.to !== terms.payTo.toLowerCase()) return no('verification-failed', 'the transfer is not to this seller\'s address: the wrong recipient');
   if (transfer.value !== BigInt(terms.amount)) return no('verification-failed', `the transfer's amount is not the price, ${terms.amount}: it must be exactly that`);
-  if (transfer.memo !== undefined && memoFor(Buffer.from(transfer.memo.slice(2), 'hex'), challenge, keccak) === 'other') {
-    return no('verification-failed', 'the transfer\'s memo is MPP\'s attribution memo for another challenge or another seller');
-  }
+  // The transaction must name the challenge it answers. One that names none could be offered under any
+  // challenge of any proxy paid at this address, and each would take it for a sale of its own.
+  const names = transfer.memo === undefined ? 'none' : memoFor(Buffer.from(transfer.memo.slice(2), 'hex'), challenge, keccak);
+  if (names === 'other') return no('verification-failed', 'the transfer\'s memo is MPP\'s attribution memo for another challenge or another seller');
+  if (names !== 'this') return no('verification-failed', 'the transfer does not name this challenge: it must be a transferWithMemo that carries MPP\'s attribution memo for it. Nothing was charged');
   if (transfer.validAfter !== undefined && transfer.validAfter > now) return no('verification-failed', 'the transaction is not valid yet');
   if (transfer.validBefore > expires) return no('verification-failed', 'the transaction is good until later than the challenge it answers');
   const left = transfer.validBefore - now;
   if (left < needSeconds) return no('verification-failed', `the transaction is good for ${Math.max(0, left)} more seconds, and this seller needs ${needSeconds} seconds to deliver and be paid. Nothing was charged; sign one that lasts longer`);
 
   // 7. The signature. `readSignedTransfer` took only a plain 65-byte one and recovered its signer.
+  // It is the transaction's last field, so the transaction's last 65 bytes.
   const raw = payload.signature as Hex;
   if (BigInt(`0x${raw.slice(-66, -2)}`) > HALF_N) return no('verification-failed', 'the signature is not in canonical form');
+  // The recovery value is written 27 or 28. Written 0 or 1 it recovers the same signer from other bytes, and
+  // the chain may know the transaction under the hash of the usual form: a sale kept under the hash of
+  // these bytes would then never find its receipt.
+  const last = raw.slice(-2).toLowerCase();
+  if (last !== '1b' && last !== '1c') return no('verification-failed', 'the signature\'s last byte is not 27 or 28: this seller takes a transaction in that one form only');
   const payer = transfer.from;
   if (source !== undefined) {
     const named = /^did:pkh:eip155:(\d{1,20}):(0x[0-9a-fA-F]{40})$/.exec(source);

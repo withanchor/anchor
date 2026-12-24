@@ -239,6 +239,15 @@ Not published yet: what the next beta will hold.
   `@withanchor/mpp` pays an `mppx` server, both offline. `mppx` is a
   development dependency pinned to that one version; nothing published
   imports it.
+- **The seller's MPP checks are stricter, after a review.** A transfer must
+  carry MPP's attribution memo for the challenge it answers: a plain
+  transfer, which could be offered to two proxies paid at one address, is
+  refused. A challenge is good on the route and the method it was handed
+  out for and on no other at the same price. Its `id` is compared as text,
+  so another spelling of the same bytes is not a second challenge. A
+  signature must end in 27 or 28. An x402 payment and an unpaid request no
+  longer wait on a Tempo endpoint that hangs. An endpoint's error that is
+  not a revert is answered 503, not "the transfer would fail".
 
 ## 0.2.0-beta.0 (2026-12-18), beta
 

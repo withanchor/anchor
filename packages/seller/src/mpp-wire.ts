@@ -15,10 +15,12 @@
  *   realm|method|intent|request|expires|digest|opaque
  *
  * with the proxy's own secret (mpp-secret.ts). A credential echoes those
- * terms; `verifyChallenge` works the `id` out again and compares the two in
- * constant time. `opaque` is where the proxy puts a random value, so that
- * no two challenges share an `id`, even two for the same route in the same
- * second. The proxy never issues `header`.
+ * terms; `verifyChallenge` works the `id` out again and compares the two,
+ * as text, in constant time. `opaque` is where the proxy puts a random
+ * value, so that no two challenges share an `id`, even two for the same
+ * route in the same second, and the route the challenge was handed out
+ * for, which the specification's own terms do not name. The proxy never
+ * issues `header`.
  */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
@@ -102,9 +104,31 @@ export function encodeChargeRequest(charge: ChargeRequest): string {
   return base64url(canonicalJson({ amount: charge.amount, currency: charge.currency, recipient: charge.recipient, methodDetails: { chainId: charge.chainId, supportedModes: ['pull'] } }));
 }
 
-/** A value for a challenge's `opaque`: 16 random bytes under the name `nonce`, as canonical JSON in base64url. */
-export function challengeNonce(): string {
-  return base64url(canonicalJson({ nonce: randomBytes(16).toString('base64url') }));
+/**
+ * A value for a challenge's `opaque`: 16 random bytes under the name
+ * `nonce`, with whatever else the proxy binds beside them, as canonical
+ * JSON in base64url. A flat object of strings, as the specification asks.
+ */
+export function challengeNonce(bound: Record<string, string> = {}): string {
+  return base64url(canonicalJson({ ...bound, nonce: randomBytes(16).toString('base64url') }));
+}
+
+/**
+ * The text under `name` in an `opaque` value, or undefined when there is
+ * none. Call it only on a challenge whose `id` was verified: until then
+ * the value is the buyer's.
+ */
+export function opaqueValue(opaque: string | undefined, name: string): string | undefined {
+  if (opaque === undefined) return undefined;
+  try {
+    const held: unknown = JSON.parse(Buffer.from(opaque, 'base64url').toString('utf8'));
+    if (typeof held !== 'object' || held === null || Array.isArray(held)) return undefined;
+    // Only text is an answer, so a name the object does not hold itself gives none either.
+    const value = (held as Record<string, unknown>)[name];
+    return typeof value === 'string' ? value : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The digest of a request body as RFC 9530 writes it: `sha-256=:<base64>:`. */
@@ -123,15 +147,17 @@ export function challengeId(secret: Buffer, terms: ChallengeTerms): string {
   return base64url(binding(secret, terms));
 }
 
-/** Whether `id` is the one this secret gives these terms. Compared in constant time. */
+/**
+ * Whether `id` is the one this secret gives these terms. The two are
+ * compared as text, in constant time, and never as decoded bytes: a reader
+ * of base64url that is not strict takes more than one spelling for the same
+ * bytes (a changed last character, padding, white space), and each spelling
+ * would be another challenge to whatever keeps count of used ones.
+ */
 export function verifyChallenge(secret: Buffer, challenge: Challenge): boolean {
-  const expected = binding(secret, challenge);
-  let given: Buffer;
-  try {
-    given = Buffer.from(challenge.id, 'base64url');
-  } catch {
-    return false;
-  }
+  if (typeof challenge.id !== 'string') return false;
+  const expected = Buffer.from(challengeId(secret, challenge), 'utf8');
+  const given = Buffer.from(challenge.id, 'utf8');
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
