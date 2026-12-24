@@ -4,7 +4,9 @@
  *   ANCHOR_NETWORK          the network to pay on, by name: `base-sepolia` (the
  *                           default), or one with real funds: `base-mainnet`,
  *                           `arbitrum-one`, `optimism`, `avalanche`, `polygon`,
- *                           `ethereum`. Anything else is refused.
+ *                           `ethereum`. Or `tempo-moderato`, Tempo's test network,
+ *                           where sellers are paid over MPP in place of x402.
+ *                           Anything else is refused.
  *   ANCHOR_SIGNER_URL       where the separate signer listens (default
  *                           http://127.0.0.1:4025). It is on this machine, at
  *                           that address; anything else is refused.
@@ -56,6 +58,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, posix, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MPP_NETWORKS, type MppNetwork } from '@withanchor/mpp';
 import { networkNamed, UnknownNetwork, UntestedNetwork, usableNetwork, type X402Network } from '@withanchor/x402';
 import { DEFAULT_SIGNER_URL, signerOrigin } from '@withanchor/signer/client';
 import { alertWebhookProblem } from './alerts.ts';
@@ -91,9 +94,24 @@ export const RESPONSES_FOLDER = join('.anchor', 'responses');
 /** The variables a wallet key is kept in, for the test scripts and for the wallet script. Neither is a setting of this server. */
 const WALLET_VARIABLES = ['EVM_PRIVATE_KEY', 'EVM_PRIVATE_KEY_MAINNET'];
 
+/** A network this server can pay on: one of the x402 list, or one of the MPP list. Two fixed lists, and no name is on both. */
+export type ServerNetwork = X402Network | MppNetwork;
+
+/** How sellers are paid on a network. */
+export type Protocol = 'x402' | 'mpp';
+
+/**
+ * How sellers are paid on a network: over MPP on one of the MPP list, over
+ * x402 on any other. It is not a setting: the list a network is on decides,
+ * and the network must be the listed object itself, not a copy of one.
+ */
+export function protocolOf(network: ServerNetwork): Protocol {
+  return Object.values(MPP_NETWORKS).some((listed) => listed === network) ? 'mpp' : 'x402';
+}
+
 export interface ServerConfig {
-  /** The network's setting, from the fixed list. It carries the chain ID and the token. */
-  network: X402Network;
+  /** The network's setting, from one of the two fixed lists. It carries the chain ID and the token. `protocolOf` says how sellers are paid on it. */
+  network: ServerNetwork;
   policyFile: string;
   publicKeyFile: string;
   ledgerPath: string;
@@ -113,6 +131,21 @@ export interface ServerConfig {
 
 /** The server was configured wrongly. The message is safe to print: it never quotes a value that could be a key. */
 export class ConfigError extends Error {}
+
+/**
+ * A Tempo network, if this server pays on it. The guards of a network with
+ * real funds (the ledger registry, the one total under its lock, the
+ * endpoint check at a finalised block) are written for the x402 list. Until
+ * they cover the MPP list too, a Tempo network is paid on only where
+ * nothing is real, whatever that list comes to hold. Throws `ConfigError`
+ * for any other.
+ */
+export function servedOverMpp(network: MppNetwork): MppNetwork {
+  if (network.realFunds || network.support !== 'test') {
+    throw new ConfigError(`${network.name} is a network with real funds, and this server does not pay over MPP where funds are real (ANCHOR_NETWORK)`);
+  }
+  return network;
+}
 
 type Env = Record<string, string | undefined>;
 
@@ -150,15 +183,26 @@ export function loadConfig(env: Env, home: string = HOME): ServerConfig {
   // Before anything else: a key here is the mistake to report, whatever else is wrong.
   refuseWalletKey(env);
 
-  let network: X402Network;
-  try {
-    // A network with real funds is used only once a real payment through the
-    // signer is on record for it, or when the person says so.
-    network = usableNetwork(networkNamed(env.ANCHOR_NETWORK || DEFAULT_NETWORK), env);
-  } catch (error) {
-    if (error instanceof UnknownNetwork) throw new ConfigError(`${error.message} (ANCHOR_NETWORK)`);
-    if (error instanceof UntestedNetwork) throw new ConfigError(error.message);
-    throw error;
+  const named = env.ANCHOR_NETWORK || DEFAULT_NETWORK;
+  let network: ServerNetwork;
+  // The network, when its funds are real. Only one of the x402 list can be.
+  let withRealFunds: X402Network | undefined;
+  const tempo = Object.hasOwn(MPP_NETWORKS, named) ? MPP_NETWORKS[named] : undefined;
+  if (tempo) {
+    network = servedOverMpp(tempo);
+  } else {
+    try {
+      // A network with real funds is used only once a real payment through the
+      // signer is on record for it, or when the person says so.
+      const listed = usableNetwork(networkNamed(named), env);
+      network = listed;
+      if (listed.realFunds) withRealFunds = listed;
+    } catch (error) {
+      // The list in the message is the x402 one. The Tempo networks are named after it.
+      if (error instanceof UnknownNetwork) throw new ConfigError(`${error.message}, ${Object.keys(MPP_NETWORKS).sort().join(', ')} (ANCHOR_NETWORK)`);
+      if (error instanceof UntestedNetwork) throw new ConfigError(error.message);
+      throw error;
+    }
   }
 
 
@@ -171,14 +215,14 @@ export function loadConfig(env: Env, home: string = HOME): ServerConfig {
   }
 
   let ledgerPath: string;
-  if (network.realFunds) {
+  if (withRealFunds) {
     if (env.LEDGER_PATH) {
       throw new ConfigError(
-        `LEDGER_PATH is set. On ${network.name} the ledger is not a setting: it is always ${ledgerNameFor(network)} in ${home}, ` +
+        `LEDGER_PATH is set. On ${network.name} the ledger is not a setting: it is always ${ledgerNameFor(withRealFunds)} in ${home}, ` +
           'so that the total the hard caps count cannot start again in a new file',
       );
     }
-    ledgerPath = join(home, ledgerNameFor(network));
+    ledgerPath = join(home, ledgerNameFor(withRealFunds));
   } else {
     ledgerPath = env.LEDGER_PATH || 'mcp.ledger.jsonl';
     const name = basename(ledgerPath).toLowerCase();
@@ -208,7 +252,7 @@ export function loadConfig(env: Env, home: string = HOME): ServerConfig {
     recoverEveryMs: wholeNumber(env, 'RECOVER_EVERY_SECONDS', 15, 1, 3600) * 1000,
     maxContentBytes: wholeNumber(env, 'MAX_CONTENT_BYTES', DEFAULT_INLINE_BYTES, 1, 1024 * 1024),
     maxResponseBytes: wholeNumber(env, 'MAX_RESPONSE_BYTES', DEFAULT_CEILING_BYTES, 1, 1024 * 1024 * 1024),
-    responsesDir: network.realFunds ? join(home, RESPONSES_FOLDER) : RESPONSES_FOLDER,
+    responsesDir: withRealFunds ? join(home, RESPONSES_FOLDER) : RESPONSES_FOLDER,
     ...(alertWebhook === undefined ? {} : { alertWebhook }),
   };
 }

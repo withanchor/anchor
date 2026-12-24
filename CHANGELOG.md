@@ -219,9 +219,24 @@ Not published yet: what the next beta will hold.
   a split amount, a transaction the buyer broadcasts, an amount of zero.
   The tests run against a seller and a chain that are fakes, and a chaos
   run with kills (`npm run bench:mpp`) counts no duplicate transfer.
-  Nothing is wired to it yet: the payment server, the fetch wrapper and the
-  CLI still pay over x402 only, and nothing has been paid through it on a
-  real network.
+  Nothing has been paid through it on a real network.
+- **The payment server, the fetch wrapper and the CLI can pay over MPP, on
+  Tempo's test network only.** `ANCHOR_NETWORK=tempo-moderato` makes a
+  server, `openAnchor` or `withanchor fetch` pay sellers over MPP, in OUSD,
+  in place of x402. One server pays on one network, so over one of the two.
+  The three tools are the same, and so are the rule, the ledger, the
+  signer and recovery. A price over MPP carries `"protocol": "mpp"` and no
+  `x402_version`. The rule's asset must be OUSD: a rule for USDC does not
+  start a server on Tempo, and one rule cannot cover both, because a rule
+  names one asset. `withanchor quote --network tempo-moderato` reads a
+  price over MPP, and `status` and `receipt` read a Tempo ledger.
+  `withanchor send`, `receipt --ask-seller` and `receipt --refund` are
+  built for x402 and say so on a Tempo network. No Tempo network with real
+  funds is listed, and the server would refuse one: its guards for real
+  funds are written for the x402 networks. Tested against a seller and a
+  chain that are fakes; nothing has been paid this way on a real network.
+  The packages `@withanchor/mcp`, `@withanchor/fetch` and `@withanchor/cli`
+  now depend on `@withanchor/mpp`.
 
 ## 0.2.0-beta.0 (2026-12-18), beta
 

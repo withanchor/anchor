@@ -45,8 +45,8 @@
 import { existsSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { decimalFromUnits, Ledger, LedgerLocked, NEEDS_RECOVERY, type Payment, type RefundRecord, type Sale } from '@withanchor/core';
-import { assertLedgersAsRecorded, ConfigError, HOME, LedgerNotAsRecorded, loadConfig, registerAtStart } from '@withanchor/mcp';
-import { askSaleStatus, chainReaderFor, checkRefund, fetchOnNewConnection, isTransferResource, type ChainReader, type SaleStatus } from '@withanchor/x402';
+import { assertLedgersAsRecorded, ConfigError, HOME, LedgerNotAsRecorded, loadConfig, protocolOf, registerAtStart } from '@withanchor/mcp';
+import { askSaleStatus, chainReaderFor, checkRefund, fetchOnNewConnection, isTransferResource, type ChainReader, type SaleStatus, type X402Network } from '@withanchor/x402';
 import { madeAt, plain, startedRefundText, wasDelivered, type StartedRefund } from './earnings.ts';
 import type { Io } from './policy.ts';
 import { findSettings, SettingsNotFound, SettingsRefused } from './settings.ts';
@@ -362,6 +362,12 @@ export async function runReceipt(args: string[], io: ReceiptIo): Promise<number>
   // By itself, and for a payment that has no receipt: only what the ledger says. Nobody is asked, and the chain is not read.
   if ((!askSeller && namedRefund === undefined) || 'refused' in plainReceipt) return printReceipt(plainReceipt, io, 'receipt');
 
+  // Asking a seller about a sale, and checking a refund on the chain, are built for sellers paid over x402.
+  if (protocolOf(config.network) === 'mpp') {
+    io.err(`receipt: ${network.name} is paid on over MPP, and --ask-seller and --refund are built for payments made over x402. The receipt itself is: npx @withanchor/cli receipt ${plain(asked, 80)}`);
+    return 2;
+  }
+  const listed = network as X402Network;
   const payment = findPayment(payments, asked)!;
   const { token } = network;
   const say = (first: string, more: string[] = []) => {
@@ -425,7 +431,7 @@ export async function runReceipt(args: string[], io: ReceiptIo): Promise<number>
 
   // --- The chain, read here: the seller's word and the person's are both only pointers ----------------------------
   if (network.realFunds && io.reach !== undefined && io.fundsHome === undefined) throw new Error('receipt: a test on a network with real funds must name its own folder for the ledgers');
-  const chain = io.reach?.chain ?? chainReaderFor(network, config.rpcUrl);
+  const chain = io.reach?.chain ?? chainReaderFor(listed, config.rpcUrl);
   /** What to say and how to end when the check does not show a refund to record. `receipt`: as the ledger has it then. */
   const unless = (checked: Awaited<ReturnType<typeof checkRefund>>, receipt: ReceiptResult): number | undefined => {
     if (checked.outcome === 'shown') return undefined;
@@ -453,7 +459,7 @@ export async function runReceipt(args: string[], io: ReceiptIo): Promise<number>
     // Where funds are real, as every writer does before it opens a ledger: each registered ledger is there and as long as it was.
     if (network.realFunds) assertLedgersAsRecorded(home);
     ledger = new Ledger(ledgerPath, network);
-    if (network.realFunds) registerAtStart(network, home);
+    if (network.realFunds) registerAtStart(listed, home);
     // As the ledger is now, under its lock: it may have gained lines since it was read. What it says now decides.
     const now = ledger.all();
     const again = await checkRefund(chain, token.address, ledger.get(payment.id) ?? payment, now, transaction!);

@@ -35,7 +35,7 @@ export interface ToolResult {
 export class InvalidInput extends Error {}
 
 export function toolDefinitions(service: ToolService): ToolDefinition[] {
-  const { label } = service.unit;
+  const { label, protocol } = service.unit;
   const url = { type: 'string', description: 'The http or https URL of the paid resource.' };
   const call = {
     method: { type: 'string', description: 'Optional. "GET", the default, or "POST". Use the method the seller says the URL is called with.' },
@@ -51,8 +51,10 @@ export function toolDefinitions(service: ToolService): ToolDefinition[] {
     {
       name: 'quote',
       description:
-        `Ask what a paid URL costs. Returns the price in ${label}, who would be paid, the network, the x402 protocol version ` +
-        'and whether the seller declares the payment-identifier extension. It pays nothing and signs nothing. ' +
+        (protocol === 'mpp'
+          ? `Ask what a paid URL costs. Returns the price in ${label}, who would be paid and the network. The URL is one that charges over MPP on Tempo. It pays nothing and signs nothing. `
+          : `Ask what a paid URL costs. Returns the price in ${label}, who would be paid, the network, the x402 protocol version ` +
+            'and whether the seller declares the payment-identifier extension. It pays nothing and signs nothing. ') +
         'The URL is called with GET, or with POST and the body given: quote with the same method and body that pay will be called with, ' +
         'since a seller may price a POST and not a GET, or one body and not another.',
       inputSchema: { type: 'object', properties: { url, ...call }, required: ['url'], additionalProperties: false },

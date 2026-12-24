@@ -59,7 +59,7 @@ export class StandbyService implements ToolService {
     this.log = options.log ?? ((line) => console.error(line));
   }
 
-  get unit(): { label: string; decimals: number } {
+  get unit(): { label: string; decimals: number; protocol: 'x402' | 'mpp' } {
     return (this.live ?? this.view()).unit;
   }
 

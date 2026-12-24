@@ -17,8 +17,9 @@
  */
 import type { KeyObject } from 'node:crypto';
 import type { SignedPolicy } from '@withanchor/core';
+import type { MppNetwork } from '@withanchor/mpp';
 import type { X402Network } from '@withanchor/x402';
-import { fingerprintOf, remoteSigner, SignerUnreachable, type RemoteSigner } from '@withanchor/signer/client';
+import { fingerprintOf, remoteSigner, remoteTempoSigner, SignerUnreachable, type RemoteSigner, type RemoteTempoSigner, type SignerInfo } from '@withanchor/signer/client';
 
 export interface SignerLinkOptions {
   /** `http://127.0.0.1:<port>`. */
@@ -64,19 +65,45 @@ export const reasonOf = (why: string | NotReady): string => (typeof why === 'str
 const short = (fingerprint: string) => `${fingerprint.slice(0, 16)}…`;
 
 export function signerLink(options: SignerLinkOptions): SignerLink {
-  const { network } = options;
   const signer = remoteSigner({
     url: options.url,
-    network: network.id,
+    network: options.network.id,
     rule: options.signedPolicy,
     ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
     ...(options.fetch ? { fetch: options.fetch } : {}),
   });
+  return { signer, ready: readiness(signer, options) };
+}
+
+/** The link to the separate signer of a server that pays on Tempo: what the MPP adapter takes as its signer, and the same question before every payment. */
+export interface TempoSignerLink {
+  signer: RemoteTempoSigner;
+  /** As `SignerLink.ready`. A signer that cannot sign a Tempo transfer is one that "does not sign on" the network. */
+  ready(): Promise<string | NotReady | undefined>;
+}
+
+export function tempoSignerLink(options: Omit<SignerLinkOptions, 'network'> & { network: MppNetwork }): TempoSignerLink {
+  const signer = remoteTempoSigner({
+    url: options.url,
+    rule: options.signedPolicy,
+    ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
+    ...(options.signal ? { signal: options.signal } : {}),
+    ...(options.fetch ? { fetch: options.fetch } : {}),
+  });
+  return { signer, ready: readiness(signer, options) };
+}
+
+/** Whether the signer asked through `signer` can sign a payment on the network now. The same for both protocols. */
+function readiness(
+  signer: { info(): Promise<SignerInfo> },
+  options: Pick<SignerLinkOptions, 'url' | 'publicKey' | 'onWallet'> & { network: { id: string; name: string; realFunds: boolean } },
+): () => Promise<string | NotReady | undefined> {
+  const { network } = options;
   const expected = fingerprintOf(options.publicKey);
   let wallet: string | undefined;
 
-  async function ready(): Promise<string | NotReady | undefined> {
+  return async function ready(): Promise<string | NotReady | undefined> {
     let info;
     try {
       info = await signer.info();
@@ -112,7 +139,5 @@ export function signerLink(options: SignerLinkOptions): SignerLink {
     }
     if (!info.networks.includes(network.id)) return `the signer at ${options.url} does not sign on ${network.name}`;
     return undefined;
-  }
-
-  return { signer, ready };
+  };
 }
