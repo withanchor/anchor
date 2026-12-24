@@ -1233,7 +1233,10 @@ Cache-Control: no-store
 - Nothing is written for an unpaid request, as today.
 
 The body of the 402 stays the JSON it is today, with the Problem Details
-fields the MPP specification asks for added to it.
+fields the MPP specification asks for added to it (`type`, `title`,
+`status`, `detail`). Its content type stays `application/json`, as x402
+clients get it today. Only when the route is on offer over MPP alone, with
+the facilitator not answering, is the 402 `application/problem+json`.
 
 **The credential.** A request with `Authorization: Payment …` on a priced
 route is an MPP payment. A request that carries both that and
@@ -1359,9 +1362,19 @@ every 402. Open point 5.
 `mppx` client sends the same credential again. Its signed hash is held, so
 check 8 refuses it, and nothing is written. While that sale is `settling`
 or `unknown` the answer is the same one: `payment-outcome-unknown`, no
-challenge. In any other state the answer is `invalid-challenge` with a
-fresh challenge, and the `mppx` client stops there. Nothing is delivered
-for a credential sent again, whatever the sale's state: see "What is out".
+challenge. The answer is the same while another request is still working
+on that sale, whatever its state: two requests with one credential at the
+same moment make one sale, one send and one delivery, and the other
+request is told to wait, because the first may yet send the transaction.
+In any other state the answer is `invalid-challenge` with a fresh
+challenge, and the `mppx` client stops there. When the sale was paid and
+nothing was delivered, the answer says so, and that the seller owes it
+back. Nothing is delivered for a credential sent again, whatever the
+sale's state: see "What is out".
+
+A failure inside the proxy after `settling` is on disk, such as a ledger
+that can no longer be written, is answered `payment-outcome-unknown` too,
+never with the proxy's usual "nothing was charged".
 
 ### What never reaches the API, and what never leaves it
 
@@ -1380,9 +1393,18 @@ request; selecting `Payment-Authorization` in the challenge is left out.
 ### The confirmer, for an MPP sale
 
 The same loop, a second ledger, a second reader. It reads Tempo at the
-`finalized` tag. Every decision is from the receipt of the sale's own
-transaction hash, which is in the sale's key from its first line. Nothing
-is searched for.
+`finalized` tag: a receipt counts only when its block is no later than
+the block the endpoint calls `finalized`. Tempo's public test endpoint
+answers that tag, and there it is the newest block (asked on 24 December
+2026), so a sale is confirmed on the confirmer's next pass. Every decision
+is from the receipt of the sale's own transaction hash, which is in the
+sale's key from its first line. Nothing is searched for. The time of the
+finalised block is read before the receipt, so a transaction is called
+never included only by a read made after its deadline.
+
+A `transferWithMemo` writes a plain `Transfer` log as well as its
+`TransferWithMemo` one (read from a transaction on Moderato on the same
+day), so the confirmer and the proxy's own read look for the `Transfer`.
 
 | The sale is | The finalised read shows | Then |
 |---|---|---|

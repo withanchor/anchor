@@ -33,6 +33,16 @@
  * from the network and the receiving address, which is what the ledger is
  * bound to for ever.
  *
+ * A seller whose configuration has `mpp` also sells over MPP, in OUSD on
+ * Tempo (docs/seller.md section 11). Those sales have a sales ledger of
+ * their own, because a sales ledger belongs to one network: beside the
+ * configuration on a test network, named for the network
+ * (`sales-tempo-moderato.ledger.jsonl`), and in the `funds` folder where
+ * funds are real. The secret that binds MPP challenges is kept beside the
+ * configuration; the proxy makes it, and it is not a wallet key. `earnings`
+ * reports each ledger apart and never adds one token to another, `receipt`
+ * looks in both, and `refund` is for x402 sales only.
+ *
  * `sell init` writes Base Sepolia, and never real funds: a seller on a
  * network with real funds writes `"realFunds": true` in the file by hand.
  * The facilitator is Base Sepolia's default, x402.org's, unless the seller
@@ -45,10 +55,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, posix, resolve, win32 } from 'node:path';
 import { stateDir } from '@withanchor/signer';
+import type { TempoReader } from '@withanchor/seller';
 import type { ChainReader } from '@withanchor/x402';
 import { earningsReport, plain, type StartedRefund } from './earnings.ts';
 import type { PolicyIo } from './policy.ts';
-import { printReceipt, saleReceipt } from './receipt.ts';
+import { findSale, printReceipt, saleReceipt } from './receipt.ts';
 import { refundArgs, refundNeedsPerson, RefundUsage, runRefund, type RefundArgs } from './refund.ts';
 import type { SendIo } from './send.ts';
 import { profileProblem } from './settings.ts';
@@ -73,6 +84,8 @@ export interface SellIo extends PolicyIo, SendIo {
     finalised?: Pick<ChainReader, 'transferIn' | 'transferTo' | 'authorizationUsed' | 'findAuthorizationUse' | 'latestBlockTime'>;
     confirmEveryMs?: number;
     port?: number;
+    /** What reads Tempo and sends to it, for a seller with `mpp`. */
+    mpp?: { reader?: TempoReader };
   };
 }
 
@@ -134,6 +147,23 @@ export function salesLedgerFor(
   if (!seller.network.realFunds) return join(dirname(configFile), SALES_LEDGER);
   const path = platform === 'win32' ? win32 : posix;
   return path.join(path.dirname(stateDir(env, platform, home)), FUNDS_FOLDER, `sales-${seller.network.name}-${seller.payTo.toLowerCase()}.ledger.jsonl`);
+}
+
+/**
+ * Where a seller's MPP sales are kept: a ledger of their own, because a
+ * sales ledger belongs to one network. Beside the configuration on a test
+ * network, named for the network; in the `funds` folder where funds are
+ * real, named for the network and the receiving address, as the other is.
+ */
+export function mppSalesLedgerFor(
+  configFile: string,
+  mpp: { network: { name: string; realFunds: boolean }; payTo: string },
+  env: Record<string, string | undefined>,
+  platform: string = process.platform,
+  home: string = homedir(),
+): string {
+  if (!mpp.network.realFunds) return join(dirname(configFile), `sales-${mpp.network.name}.ledger.jsonl`);
+  return salesLedgerFor(configFile, mpp, env, platform, home);
 }
 
 /** A seller's folder. The name is checked by the caller. */
@@ -214,6 +244,11 @@ docs/seller.md.
 
 earnings, receipt and refund only read the sales ledger, and can run while the
 proxy does.
+
+A configuration with "mpp" also sells over MPP, in OUSD on Tempo. Those
+sales are kept in a sales ledger of their own. earnings reports them apart
+and never adds one token to another, receipt finds a sale in either ledger,
+and refund is for x402 sales only.
 To move what you earned to a safer wallet: docs/earnings.md.
 
 --seller   another seller's configuration, kept beside the default one
@@ -281,6 +316,15 @@ export async function runSell(args: string[], io: SellIo): Promise<number> {
       // A person at a terminal, before anything is read.
       if (refundNeedsPerson(io)) return 2;
       const { config, ledger, sales } = await salesOf(path, io);
+      // An MPP sale is paid on Tempo, where this command sends nothing: say so, and do nothing.
+      const mpp = findSale(sales, argument!) ? undefined : await mppSalesOf(path, config, io);
+      const mppSale = mpp ? findSale(mpp.sales, argument!) : undefined;
+      if (mpp && mppSale) {
+        throw new Stop(
+          `sale ${mppSale.id} was paid over MPP, in ${mpp.network.token.label} on ${mpp.network.name}. This command sends refunds for x402 sales only. ` +
+            `Pay the buyer, ${plain(mppSale.request.payer, 60)}, back from a wallet of your own on ${mpp.network.name}; nothing records it in the sales ledger in this release. Nothing was done`,
+        );
+      }
       const named = options.rest.findIndex((arg) => arg === '--seller' || arg === '--config');
       const naming = named < 0 ? '' : ` ${options.rest[named]} ${options.rest[named + 1]}`;
       return await runRefund(argument!, options, { config, ledger, sales, npx: npxCommand(), naming, seller: await loadSeller() }, io);
@@ -387,7 +431,7 @@ async function init(path: string, io: SellIo): Promise<number> {
 
 async function start(path: string, io: SellIo): Promise<number> {
   if (!existsSync(path)) throw new Stop(`there is no seller configuration at ${path}. Make one with "${npxCommand()} sell init", or name a file with --config`);
-  const { loadSellerConfig, SellerConfigError, SellerStartRefused, startSeller } = await loadSeller();
+  const { loadSellerConfig, MPP_SECRET_FILE, SellerConfigError, SellerStartRefused, startSeller } = await loadSeller();
   const { decimalFromUnits } = await import('@withanchor/core');
   let config: ReturnType<typeof loadSellerConfig>;
   try {
@@ -398,21 +442,33 @@ async function start(path: string, io: SellIo): Promise<number> {
   }
   const ledger = salesLedgerFor(path, config, io.env);
   mkdirSync(dirname(ledger), { recursive: true });
+  // MPP sales have a ledger of their own, and the secret that binds their challenges is kept beside the configuration.
+  const mpp = config.mpp ? { ledger: mppSalesLedgerFor(path, config.mpp, io.env), secret: join(dirname(path), MPP_SECRET_FILE) } : undefined;
+  if (mpp) mkdirSync(dirname(mpp.ledger), { recursive: true });
   let seller: Awaited<ReturnType<typeof startSeller>>;
   try {
-    const { port, ...reach } = io.sellerReach ?? {};
-    seller = await startSeller(port === undefined ? config : { ...config, listen: { ...config.listen, port } }, { env: io.env, ledger, log: (line) => io.err(line), ...reach });
+    const { port, mpp: mppReach, ...reach } = io.sellerReach ?? {};
+    seller = await startSeller(port === undefined ? config : { ...config, listen: { ...config.listen, port } }, {
+      env: io.env,
+      ledger,
+      log: (line) => io.err(line),
+      ...reach,
+      ...(mpp ? { mpp: { ...mpp, ...mppReach } } : {}),
+    });
   } catch (error) {
     if (error instanceof SellerStartRefused) throw new Stop(error.message);
     throw error;
   }
   io.out(`Selling ${config.upstream.url} on ${config.network.name}${config.realFunds ? ' (REAL FUNDS)' : ''}, paid to ${config.payTo}, through ${config.facilitator.use}${config.facilitator.use === 'other' ? ` at ${config.facilitator.url} (not one of the three facilitators Anchor tests against)` : ''}`);
+  if (config.mpp) io.out(`Also over MPP on ${config.mpp.network.name}${config.mpp.network.realFunds ? ' (REAL FUNDS)' : ''}, paid in ${config.mpp.network.token.label} to ${config.mpp.payTo}.`);
   io.out(`Listening on ${seller.url}. Delivery: ${config.delivery}. Any path not listed is answered 404.`);
   io.out(`Sales are recorded in ${ledger}, and counted as paid once the chain shows them at its finalised block.`);
+  if (mpp) io.out(`MPP sales are recorded apart, in ${mpp.ledger}: a sales ledger belongs to one network. They are delivered once the proxy has read the transfer from Tempo itself.`);
   const width = Math.max(...config.routes.map((route) => `${route.method} ${route.path}`.length));
   for (const route of config.routes) {
     const name = `${route.method} ${route.path}`.padEnd(width);
-    io.out(`  ${name}  ${route.free ? 'free' : `${decimalFromUnits(route.amount!, config.network.token.decimals)} ${config.token}${route.flow === 'upfront' ? ', settled before the API is called' : ''}`}`);
+    const overMpp = config.mpp && route.mppAmount !== undefined ? `, or ${decimalFromUnits(route.mppAmount, config.mpp.network.token.decimals)} ${config.mpp.network.token.label} over MPP` : '';
+    io.out(`  ${name}  ${route.free ? 'free' : `${decimalFromUnits(route.amount!, config.network.token.decimals)} ${config.token}${overMpp}${route.flow === 'upfront' ? ', settled before the API is called' : ''}`}`);
   }
   const { limits, upstream } = config;
   const rate = (rule: false | { requests: number; seconds: number }, per: string) => (rule === false ? `no limit per ${per}` : `${rule.requests} per ${per} in ${rule.seconds} s`);
@@ -420,7 +476,8 @@ async function start(path: string, io: SellIo): Promise<number> {
     `Limits: ${rate(limits.perSource, 'source')}, ${rate(limits.perBuyer, 'buyer')}, ${limits.blockedBuyers.length} buyer${limits.blockedBuyers.length === 1 ? '' : 's'} blocked; ` +
       `requests up to ${upstream.maxRequestBytes} bytes, the API ${upstream.timeoutSeconds} s and ${upstream.maxResponseBytes} bytes.`,
   );
-  if (!seller.ready()) io.out('The facilitator is not answering yet: priced routes answer 503 until it does.');
+  if (!seller.ready()) io.out(`The facilitator is not answering yet: priced routes ${config.mpp && seller.mppReady() ? 'are on offer over MPP alone' : 'answer 503'} until it does.`);
+  if (config.mpp && !seller.mppReady()) io.out('The Tempo endpoint is not answering yet, or answers for another chain: no MPP payment is taken until it answers for the right one.');
   io.out('Stop it with Ctrl-C.');
   await (io.stopSeller ?? untilStopped)(seller);
   await seller.close();
@@ -459,6 +516,19 @@ async function salesOf(path: string, io: SellIo) {
   const { SaleLedger } = await import('@withanchor/core');
   try {
     return { config, ledger, sales: SaleLedger.read(ledger, { network: config.network, payTo: config.payTo }) };
+  } catch (error) {
+    throw new Stop(`the sales ledger ${ledger} cannot be read (${plain((error as Error).message)}). Check it with: ${npxCommand()} ledger check ${ledger}`);
+  }
+}
+
+/** The seller's MPP sales, for a configuration with `mpp`, read the same way from their own ledger. Undefined without `mpp`. */
+async function mppSalesOf(path: string, config: Awaited<ReturnType<typeof configForReading>>, io: SellIo) {
+  if (!config.mpp) return undefined;
+  const { network, payTo } = config.mpp;
+  const ledger = mppSalesLedgerFor(path, config.mpp, io.env);
+  const { SaleLedger } = await import('@withanchor/core');
+  try {
+    return { network, payTo, ledger, sales: SaleLedger.read(ledger, { network: { id: network.id, realFunds: network.realFunds }, payTo }) };
   } catch (error) {
     throw new Stop(`the sales ledger ${ledger} cannot be read (${plain((error as Error).message)}). Check it with: ${npxCommand()} ledger check ${ledger}`);
   }
@@ -567,11 +637,27 @@ async function earnings(path: string, io: SellIo): Promise<number> {
   const { config, ledger, sales } = await salesOf(path, io);
   const facts = { payTo: config.payTo, network: { name: config.network.name, id: config.network.id, realFunds: config.realFunds }, token: config.network.token };
   for (const line of earningsReport(sales, facts, ledger, await startedRefunds(ledger, sales))) io.out(line);
+  // MPP sales: another token on another network, from another ledger. Reported apart, and never added to the above.
+  const mpp = await mppSalesOf(path, config, io);
+  if (mpp) {
+    io.out('');
+    io.out(`over MPP, in ${mpp.network.token.label}: another token on another network, counted apart and never added to the above`);
+    for (const line of earningsReport(mpp.sales, { payTo: mpp.payTo, network: { name: mpp.network.name, id: mpp.network.id, realFunds: mpp.network.realFunds }, token: mpp.network.token }, mpp.ledger)) io.out(line);
+    if (mpp.sales.length > 0) io.out(`What is owed back for an MPP sale is paid back from a wallet of your own: "${npxCommand()} sell refund" sends refunds for x402 sales only.`);
+  }
   return 0;
 }
 async function receipt(path: string, asked: string, io: SellIo): Promise<number> {
   const { config, ledger, sales } = await salesOf(path, io);
   const seller = { payTo: config.payTo, network: config.network, token: config.network.token, refunds: config.refunds, ...(config.listing ? { listing: config.listing } : {}) };
+  // A sale the x402 ledger does not hold may be an MPP sale: those are in their own ledger.
+  const mpp = findSale(sales, asked) ? undefined : await mppSalesOf(path, config, io);
+  if (mpp) {
+    if (findSale(mpp.sales, asked)) {
+      return printReceipt(saleReceipt(mpp.sales, asked, { ...seller, payTo: mpp.payTo, network: mpp.network, token: mpp.network.token }, mpp.ledger), io, 'sell receipt');
+    }
+    return printReceipt({ refused: `no receipt: neither sales ledger, ${ledger} nor ${mpp.ledger}, holds a sale ${plain(asked, 80)}. A receipt is made only from a sale a ledger holds`, code: 1 }, io, 'sell receipt');
+  }
   return printReceipt(saleReceipt(sales, asked, seller, ledger, await startedRefunds(ledger, sales)), io, 'sell receipt');
 }
 

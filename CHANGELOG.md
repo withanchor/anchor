@@ -212,6 +212,23 @@ Not published yet: what the next beta will hold.
   take a credential yet. One thing changes for every seller now: an
   `Authorization` header of the `Payment` scheme, which holds a signed
   transaction, is never passed to the API. `docs/seller.md`, section 11.
+- **The seller's proxy sells over MPP, in OUSD on Tempo's test network,
+  beside x402 and from the same file. Shown offline only: no sale has been
+  made on a network yet.** With `mpp` in the seller's file, a 402 carries
+  x402's terms and an MPP challenge, or whichever of the two can be settled
+  at that moment. The proxy sends the buyer's signed transaction to Tempo
+  itself, once, exactly as it came; it builds nothing, signs nothing and
+  holds no key. It delivers only after its own read of the receipt shows
+  the transfer, and a timeout or an error after the send is `unknown`,
+  with no fresh challenge to pay a second time under. MPP sales are kept in
+  a sales ledger of their own (`sales-tempo-moderato.ledger.jsonl`), and
+  the confirmer decides each from the chain at its finalised block. A
+  restart at any point of a sale never sends the transaction again and
+  never delivers twice. `sell earnings` reports the two ledgers apart and
+  never adds USDC to OUSD, `sell receipt` finds a sale in either, and
+  `sell refund` is for x402 sales only. Refunds and a lost answer sent
+  again are not there for MPP sales, and nothing with real funds is
+  listed.
 
 ## 0.2.0-beta.0 (2026-12-18), beta
 

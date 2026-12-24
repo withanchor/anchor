@@ -114,6 +114,16 @@
  * `unknown` goes to the confirmer, and a confirmed sale with nothing
  * delivered gets `delivery_failed`.
  *
+ * MPP (docs/seller.md section 11). A configuration with `mpp` offers each
+ * priced route over both protocols: a 402 then carries x402's terms and an
+ * MPP challenge, or whichever of the two can be settled at that moment, and
+ * 503 only when neither can. A request with an `Authorization: Payment`
+ * credential is an MPP sale, and all of it is in mpp-sale.ts: its own
+ * checks, its own sales ledger for the Tempo network, its own confirmer
+ * pass. A request with both that and a PAYMENT-SIGNATURE is refused: one
+ * request, one payment. A sale that ends unconfirmed on either ledger, or
+ * a ledger that cannot be written, stops priced routes on both protocols.
+ *
  * The proxy holds no key and refuses to start beside one. It never logs a
  * header, a query, a body or a credential: only methods, paths, statuses
  * and sale ids.
@@ -136,7 +146,12 @@ import { checkPayment } from './checks.ts';
 import { BUYER_VALIDITY_SECONDS, HEADERS_SECONDS, RECEIPT_SECONDS, REQUEST_SECONDS, routeFor, SETTLE_SECONDS, SETTLE_VALIDITY_SECONDS, WALLET_VARIABLES, type SellerConfig, type SellerRoute } from './config.ts';
 import { BodyTooLarge, callAndHold, callAndStream, headersForApi, headersFromApi, readRequestBody } from './forward.ts';
 import { RateLimit, schemeOf, sourceOf } from './limits.ts';
+import { realmOf } from './mpp-checks.ts';
+import { MppStartRefused, startMppSide, type MppSide } from './mpp-sale.ts';
+import { isPaymentAuthorization, problemDetails } from './mpp-wire.ts';
+import { errorName, fingerprint, json, TimedOut, withTimeout } from './proxy-kit.ts';
 import { hasRefundFile, readRefundFile, refundFileSales, refundsFolderFor, refundTransactionProblem, refundTransferProblem, saleReceived } from './refunds.ts';
+import { tempoRpcReader, type TempoReader } from './tempo-rpc.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 type Hex = `0x${string}`;
@@ -261,6 +276,20 @@ export interface StartOptions {
   now?: () => number;
   /** For tests: shorter limits for settling, for the receipt read and for a request to arrive, in milliseconds. */
   limits?: { settleMs?: number; receiptMs?: number; requestMs?: number };
+  /**
+   * For a configuration with `mpp`, and required by one: where the MPP side
+   * keeps what is its own (docs/seller.md section 11).
+   *
+   *   ledger  the sales ledger of the Tempo network. Another file than
+   *           `ledger`: a sales ledger belongs to one network (S5)
+   *   secret  the file of the secret that binds challenges. The proxy makes
+   *           it at its first start and never prints it
+   *   reader  for tests: what reads Tempo and sends to it. Default: the
+   *           network's public endpoint
+   *   limits  for tests: shorter limits for the send and the receipt read,
+   *           in milliseconds
+   */
+  mpp?: { ledger: string; secret: string; reader?: TempoReader; limits?: { sendMs?: number; receiptMs?: number } };
 }
 
 export interface RunningSeller {
@@ -269,6 +298,8 @@ export interface RunningSeller {
   server: Server;
   /** Whether the facilitator has answered and priced routes are open. */
   ready(): boolean;
+  /** Whether the Tempo endpoint has answered for the configured chain, so that MPP payments are taken. False without `mpp`. */
+  mppReady(): boolean;
   /** Why priced routes are stopped, if they are: a sale ended unconfirmed, or the ledger could not be written. Until a person starts the proxy again. */
   stopped(): string | undefined;
   /** Run the confirmer once, now, and wait for it. Runs after any pass already under way. */
@@ -288,12 +319,6 @@ function unsafePath(path: string): boolean {
   if (!path.startsWith('/') || path.includes('\\') || path.includes('//')) return true;
   if (/%(2e|2f|5c|00)/i.test(path)) return true;
   return path.split('/').some((segment) => segment === '.' || segment === '..');
-}
-
-function json(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
-  const text = JSON.stringify(body);
-  res.writeHead(status, { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(text)), ...headers });
-  res.end(text);
 }
 
 /**
@@ -332,29 +357,6 @@ function withoutWildcardWarning<T>(work: () => T): T {
   if (result instanceof Promise) return result.finally(restore) as T;
   restore();
   return result;
-}
-
-/** `withTimeout`'s refusal: the time ran out before the answer came. */
-class TimedOut extends Error {}
-
-const withTimeout = <T>(promise: Promise<T>, ms: number): Promise<T> =>
-  new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new TimedOut('timed out')), ms);
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error) => {
-        clearTimeout(timer);
-        reject(error);
-      },
-    );
-  });
-
-/** What a buyer paid for, as the ledger records it: never the body, only a hash over the request. */
-function fingerprint(method: string, target: string, body: Buffer): string {
-  return `sha256:${createHash('sha256').update(`${method}\n${target}\n`).update(body).digest('hex')}`;
 }
 
 /** The nonce in a sale's key: network, token, payer, nonce (`saleKey` in the x402 package). */
@@ -591,7 +593,14 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
         request: `${route.method} ${route.path}`,
         ...(route.description ? { description: route.description } : {}),
         refunds: refundText,
-        howToPay: `This route is paid for with x402, version 2: one signed ${config.token} authorisation, and nothing by hand. The exact terms are in the PAYMENT-REQUIRED header sent with this, as base64 JSON. An x402 client reads them, signs, and sends the same request again with a PAYMENT-SIGNATURE header.${anchorSaid(route)}`,
+        howToPay:
+          `This route is paid for with x402, version 2: one signed ${config.token} authorisation, and nothing by hand. The exact terms are in the PAYMENT-REQUIRED header sent with this, as base64 JSON. An x402 client reads them, signs, and sends the same request again with a PAYMENT-SIGNATURE header.${anchorSaid(route)}` +
+          (config.mpp
+            ? ` It can also be paid for over MPP, in ${config.mpp.network.token.label} on ${config.mpp.network.name}: when that is on offer, its terms are the Payment challenge in the WWW-Authenticate header, and an MPP client answers it with one signed Tempo transaction in an Authorization header.`
+            : ''),
+        ...(config.mpp
+          ? { mpp: { price: `${route.price} ${config.mpp.network.token.label}`, network: `${config.mpp.network.name} (${config.mpp.network.id})${config.mpp.network.realFunds ? '' : ', a test network'}`, payTo: config.mpp.payTo } }
+          : {}),
       },
     ]),
   );
@@ -855,6 +864,7 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
   const onePass = async (): Promise<void> => {
     try {
       await confirmOnce();
+      await mppSide?.confirmOnce();
       await settleRefunds();
     } finally {
       if (!closed) sweepAnswers();
@@ -867,6 +877,32 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
   const perSource = limits.perSource === false ? undefined : new RateLimit(limits.perSource);
   const perBuyer = limits.perBuyer === false ? undefined : new RateLimit(limits.perBuyer);
   const blocked = new Set(limits.blockedBuyers);
+
+  // The MPP side: its own secret, its own ledger, and what a restart finds in that ledger.
+  let mppSide: MppSide | undefined;
+  if (config.mpp) {
+    try {
+      if (!options.mpp) throw new MppStartRefused('the configuration has "mpp", and the proxy was not told where the sales ledger for it and the secret that binds its challenges are kept');
+      mppSide = startMppSide({
+        config: config as SellerConfig & { mpp: NonNullable<SellerConfig['mpp']> },
+        ledger: options.mpp.ledger,
+        secret: options.mpp.secret,
+        reader: options.mpp.reader ?? tempoRpcReader(config.mpp.network.rpcUrl),
+        log,
+        now,
+        stop,
+        closed: () => closed,
+        perBuyer,
+        blocked,
+        ...(options.mpp.limits?.sendMs === undefined ? {} : { sendMs: options.mpp.limits.sendMs }),
+        ...(options.mpp.limits?.receiptMs === undefined ? {} : { receiptMs: options.mpp.limits.receiptMs }),
+      });
+    } catch (error) {
+      ledger.close();
+      if (error instanceof MppStartRefused) throw new SellerStartRefused(error.message);
+      throw error;
+    }
+  }
 
   const server = createServer({
     // A request, and its headers, must arrive within these, or the connection is closed (408).
@@ -929,14 +965,63 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
       log(`anchor seller: ${method} ${path} 503 (stopped taking payments)`);
       return json(res, 503, { error: PAYMENTS_STOPPED });
     }
-    if (!(await initialise())) {
-      log(`anchor seller: ${method} ${path} 503 (the facilitator is not answering)`);
+    const header = typeof req.headers['payment-signature'] === 'string' ? req.headers['payment-signature'] : undefined;
+    // An MPP credential, when this seller takes MPP. Without `mpp` the header is nobody's: it is not a payment here, and never reaches the API.
+    const sentAuthorization = typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined;
+    const credential = mppSide !== undefined && isPaymentAuthorization(sentAuthorization) ? sentAuthorization : undefined;
+    if (credential !== undefined && header !== undefined) {
+      log(`anchor seller: ${method} ${path} 400 (an x402 payment and an MPP credential in one request)`);
+      return json(res, 400, { error: 'one request carries one payment: this one has both a PAYMENT-SIGNATURE header and an Authorization: Payment credential. Nothing was charged, and neither was used' });
+    }
+    /**
+     * Whether the buyer's connection has closed, so that nothing more can be
+     * sent on it. Behind a front server this is the front's connection: the
+     * proxy sees a buyer leave only if the front closes its own when the
+     * buyer does.
+     */
+    const buyerGone = () => res.destroyed || req.socket.destroyed;
+    // Each protocol is open while what settles it answers: the facilitator for x402, the Tempo endpoint for MPP.
+    const [x402Ready, mppReady] = await Promise.all([initialise(), mppSide ? mppSide.ready() : Promise.resolve(false)]);
+    if (!x402Ready && !mppReady) {
+      log(`anchor seller: ${method} ${path} 503 (${mppSide ? 'neither the facilitator nor the Tempo endpoint is answering' : 'the facilitator is not answering'})`);
       return json(res, 503, { error: PAYMENT_UNAVAILABLE }, { 'retry-after': '10' });
+    }
+    const realm = realmOf(typeof req.headers.host === 'string' ? req.headers.host : undefined, `${config.listen.host}:${config.listen.port}`);
+    if (credential !== undefined) {
+      if (!mppReady) {
+        log(`anchor seller: ${method} ${path} 503 (the Tempo endpoint is not answering)`);
+        return json(res, 503, { error: 'payment unavailable: the Tempo endpoint is not answering. Nothing was charged, the transaction was not sent, and the API was not called' }, { 'retry-after': '10' });
+      }
+      return mppSide!.sell({
+        res,
+        route,
+        method,
+        target,
+        path,
+        body,
+        authorization: credential,
+        realm,
+        callApi: (extra, timeoutMs) => callAndHold({ ...call(extra), timeoutMs, maxBytes: config.upstream.maxResponseBytes }),
+        buyerGone,
+      });
+    }
+    /** The MPP challenge for this request, while MPP payments can be settled. */
+    const mppOffer: Record<string, string> = mppReady ? { 'www-authenticate': mppSide!.challenge(route, realm, body) } : {};
+    if (!x402Ready) {
+      if (header !== undefined) {
+        log(`anchor seller: ${method} ${path} 503 (the facilitator is not answering)`);
+        return json(res, 503, { error: PAYMENT_UNAVAILABLE }, { 'retry-after': '10' });
+      }
+      // The facilitator is not answering and the Tempo endpoint is: the route is on offer over MPP alone.
+      const text = JSON.stringify({ ...problemDetails('payment-required', 'payment is required for this route'), ...said.get(route) });
+      res.writeHead(402, { 'content-type': 'application/problem+json', 'content-length': String(Buffer.byteLength(text)), 'cache-control': 'no-store', ...mppOffer });
+      res.end(text);
+      log(`anchor seller: ${method} ${path} 402 (no payment; MPP only, the facilitator is not answering)`);
+      return;
     }
     // What this request is told about kept answers, decided once, as it arrives.
     const declared = routeConfig(route, promising());
     const httpServer = httpServers.get(route)![PAYMENT_IDENTIFIER in declared.extensions! ? 'promising' : 'plain'];
-    const header = typeof req.headers['payment-signature'] === 'string' ? req.headers['payment-signature'] : undefined;
     const proto = req.headers['x-forwarded-proto'];
     const scheme = schemeOf(req.socket.remoteAddress ?? '', Array.isArray(proto) ? proto.join(', ') : proto, limits.forwardedFrom);
     const adapter: HTTPAdapter = {
@@ -954,20 +1039,15 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
       getUserAgent: () => String(req.headers['user-agent'] ?? ''),
     };
     const context: HTTPRequestContext = { adapter, path, method };
-    /**
-     * Whether the buyer's connection has closed, so that nothing more can be
-     * sent on it. Behind a front server this is the front's connection: the
-     * proxy sees a buyer leave only if the front closes its own when the
-     * buyer does.
-     */
-    const buyerGone = () => res.destroyed || req.socket.destroyed;
 
     if (header === undefined) {
       const result = await httpServer.processHTTPRequest(context);
       if (result.type !== 'payment-error') throw new Error(`the package did not ask for payment on a priced route (${result.type})`);
       const { status, headers, body: answer, isHtml } = result.response;
-      const text = isHtml ? String(answer) : JSON.stringify({ error: 'payment required', ...said.get(route) });
-      res.writeHead(status, { ...headers, 'content-length': String(Buffer.byteLength(text)) });
+      // With an MPP challenge beside it, the body also carries the Problem Details fields an MPP client looks for.
+      const problem = mppReady ? problemDetails('payment-required', 'payment is required for this route') : {};
+      const text = isHtml ? String(answer) : JSON.stringify({ ...problem, error: 'payment required', ...said.get(route) });
+      res.writeHead(status, { ...headers, ...mppOffer, 'content-length': String(Buffer.byteLength(text)) });
       res.end(text);
       log(`anchor seller: ${method} ${path} ${status} (no payment)`);
       return;
@@ -1349,6 +1429,7 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
   }
 
   await initialise();
+  await mppSide?.ready();
   server.listen(config.listen.port, config.listen.host);
   try {
     await new Promise<void>((resolve, reject) => {
@@ -1357,11 +1438,15 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
     });
   } catch (error) {
     ledger.close();
+    mppSide?.close();
     throw error;
   }
   const address = server.address() as AddressInfo;
   const url = `http://${address.family === 'IPv6' ? `[${address.address}]` : address.address}:${address.port}`;
-  log(`anchor seller: listening on ${url}, in front of the API, on ${config.network.name}, paid to ${config.payTo}, through ${config.facilitator.use}${options.facilitatorUrl ? ' (address replaced for a test)' : ''}`);
+  log(
+    `anchor seller: listening on ${url}, in front of the API, on ${config.network.name}, paid to ${config.payTo}, through ${config.facilitator.use}${options.facilitatorUrl ? ' (address replaced for a test)' : ''}` +
+      (config.mpp ? `; and over MPP on ${config.mpp.network.name}, paid in ${config.mpp.network.token.label} to ${config.mpp.payTo}` : ''),
+  );
 
   // The confirmer: once now, for whatever a restart left open, then on its
   // timer. With 0 it runs only when confirm() is called, start included.
@@ -1374,6 +1459,7 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
     url,
     server,
     ready: () => ready,
+    mppReady: () => mppSide?.isReady() ?? false,
     stopped: () => stoppedBecause,
     confirm,
     close: async () => {
@@ -1387,11 +1473,7 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
       await pass.catch(() => {});
       // A request still at work writes nothing more: every write after this throws, and the work stops there.
       ledger.close();
+      mppSide?.close();
     },
   };
-}
-
-/** A name for an error, safe to log: its class, never its message. */
-function errorName(error: unknown): string {
-  return error instanceof Error ? error.constructor.name : 'unknown error';
 }
