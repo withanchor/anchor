@@ -155,6 +155,14 @@ export function madeUpCdpKey(): { id: string; secret: string; publicKey: KeyObje
   return { id: `made-up-key-${randomBytes(4).toString('hex')}`, secret: Buffer.concat([seed, raw]).toString('base64'), publicKey };
 }
 
+/** An answer a test's facilitator gives by hand. `text` is sent as it is, so it need not be JSON; `hangUp` closes the connection with no answer. */
+export interface OwnAnswer {
+  status?: number;
+  json?: unknown;
+  text?: string;
+  hangUp?: boolean;
+}
+
 export interface FacilitatorRequest {
   method: string;
   path: string;
@@ -200,6 +208,13 @@ export async function startFacilitator(options: { cdpKey?: { id: string; publicK
     settleDelayMs: 0,
     /** Set to hold /verify open for this long before answering. */
     verifyDelayMs: 0,
+    /**
+     * Set to answer /verify or /settle by hand, as a facilitator that is faulty
+     * in a way the switches above do not cover. Return what to send, or
+     * undefined to go on as usual. It may move money on the chain itself first.
+     */
+    verifyAnswer: undefined as undefined | ((body: any) => OwnAnswer | undefined),
+    settleAnswer: undefined as undefined | ((body: any) => OwnAnswer | undefined),
     /** Called with each call's path and body as it arrives, before it is answered. */
     onRequest: undefined as undefined | ((path: string, body: any) => void),
     authFailures: 0,
@@ -209,6 +224,11 @@ export async function startFacilitator(options: { cdpKey?: { id: string; publicK
   const json = (res: import('node:http').ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { 'content-type': 'application/json' });
     res.end(JSON.stringify(body));
+  };
+  const own = (res: import('node:http').ServerResponse, answer: OwnAnswer) => {
+    if (answer.hangUp) return void res.destroy();
+    res.writeHead(answer.status ?? 200, { 'content-type': 'application/json' });
+    res.end(answer.text ?? JSON.stringify(answer.json));
   };
   const host = () => new URL(handle.url).host;
   const authorised = (req: import('node:http').IncomingMessage, path: string): boolean => {
@@ -251,6 +271,11 @@ export async function startFacilitator(options: { cdpKey?: { id: string; publicK
     if (req.method === 'GET' && path === '/supported') return json(res, 200, await facilitator.getSupported());
     if (req.method === 'POST' && path === '/verify') {
       if (handle.verifyDelayMs) await new Promise((resolve) => setTimeout(resolve, handle.verifyDelayMs));
+      const said = handle.verifyAnswer?.(body);
+      if (said) {
+        facilitator.verifyCalls += 1;
+        return own(res, said);
+      }
       if (handle.lenient) {
         facilitator.verifyCalls += 1;
         return json(res, 200, { isValid: true, payer: body.paymentPayload.payload.authorization.from });
@@ -260,6 +285,8 @@ export async function startFacilitator(options: { cdpKey?: { id: string; publicK
     if (req.method === 'POST' && path === '/settle') {
       facilitator.settleCalls += 1;
       if (handle.settleDelayMs) await new Promise((resolve) => setTimeout(resolve, handle.settleDelayMs));
+      const said = handle.settleAnswer?.(body);
+      if (said) return own(res, said);
       const auth: Auth = body.paymentPayload.payload.authorization;
       if (handle.claimTransaction) return json(res, 200, { success: true, transaction: handle.claimTransaction, network: NETWORK.id, payer: auth.from });
       if (handle.settleFails) return json(res, 200, { success: false, errorReason: 'insufficient_funds', transaction: '', network: NETWORK.id, payer: auth.from });
