@@ -197,6 +197,18 @@ Not published yet: what the next beta will hold.
   that says who signed a transfer and refuses anything that is not one
   transfer. No adapter, no signer support and no command use it yet, and no
   network with real funds is listed.
+- **The signer can sign one Tempo transaction, and only one kind.** A second
+  request, `POST /v1/sign/tempo`, takes the values of one transfer (the
+  recipient, the amount, a memo, a nonce and two times) and a signed rule.
+  The signer makes the same checks as for an x402 authorisation, counts the
+  signature in its journal first, and builds the transaction itself: one
+  `transferWithMemo` of OUSD on Tempo's test network, in the form that is
+  no transaction until the seller adds its own signature and pays the fee.
+  The request has no field for a call, call data, gas, a fee token or an
+  access key, and the keystore signs no hash it is handed. `/v1/info` lists
+  `tempo:42431` for a test keystore. A rule for USDC does not cover OUSD:
+  paying on Tempo takes a rule whose asset is OUSD. Nothing asks for this
+  signature yet.
 
 ## 0.2.0-beta.0 (2026-12-18), beta
 

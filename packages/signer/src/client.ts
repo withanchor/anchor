@@ -18,6 +18,7 @@
  * open a sealed file, hold a wallet key or sign.
  */
 import type { SignedPolicy } from '@withanchor/core';
+import type { TempoSigner } from '@withanchor/mpp';
 import type { TypedDataSigner } from '@withanchor/x402';
 import { DEFAULT_SIGNER_PORT, SIGNER_HOST } from './http.ts';
 import type { Pause, SignedResume } from './pause.ts';
@@ -211,6 +212,95 @@ export function remoteSigner(options: RemoteSignerOptions): RemoteSigner {
       if (address.toLowerCase() !== message.from.toLowerCase() || (known && address.toLowerCase() !== known.toLowerCase())) {
         throw new SignerRefused('the signer signed as another wallet than this payment is from');
       }
+      return signature as Hex;
+    },
+  };
+}
+
+export interface RemoteTempoSignerOptions {
+  /** Where the signer listens. Default `http://127.0.0.1:4025`. Any host but 127.0.0.1 is refused. */
+  url?: string;
+  /** The signed rule sent with every request. */
+  rule: SignedPolicy;
+  /** Give up on the signer after this long. Default 5 seconds. */
+  timeoutMs?: number;
+  /** Give up on the signer when this aborts, as well: for a caller that is closing down. */
+  signal?: AbortSignal;
+  fetch?: typeof fetch;
+}
+
+export interface RemoteTempoSigner extends TempoSigner {
+  /**
+   * The wallet the signer signs as. Known once `info()` has answered; until
+   * then reading it throws `SignerUnreachable`.
+   */
+  readonly address: Hex;
+  /** Ask the signer what it is. Also how to find out whether it is there. */
+  info(): Promise<SignerInfo>;
+}
+
+/**
+ * What a payment server holds in place of a wallet key when it pays on
+ * Tempo: an object the MPP adapter takes as its signer, which asks the
+ * separate signer for the one signature a payment has.
+ *
+ * It sends the values of the transfer and never a transaction: the signer
+ * builds the bytes from its own list of networks. As with `remoteSigner`,
+ * everything that goes wrong here is a certain "nothing was sent".
+ */
+export function remoteTempoSigner(options: RemoteTempoSignerOptions): RemoteTempoSigner {
+  const origin = signerOrigin(options.url ?? DEFAULT_SIGNER_URL);
+  const timeoutMs = options.timeoutMs ?? 5000;
+  const call = caller(origin, timeoutMs, options.fetch ?? fetch, options.signal);
+  let known: Hex | undefined;
+  const wallet = (): Hex => {
+    if (!known) throw new SignerUnreachable(`the signer at ${origin} has not been reached yet, so the wallet it signs as is not known`);
+    return known;
+  };
+
+  return {
+    get address(): Hex {
+      return wallet();
+    },
+
+    async info(): Promise<SignerInfo> {
+      const info = await infoFrom(call, origin);
+      known = info.address;
+      return info;
+    },
+
+    async signTempoTransfer(transfer, along): Promise<Hex> {
+      const from = wallet();
+      // The one form the signer is asked for: the seller pays the fee, so nothing but the amount can leave the wallet.
+      if (transfer.form !== 'sponsored') throw new SignerRefused('signer refused: only the form the seller pays the fee of is signed');
+      const { status, body } = await call('/v1/sign/tempo', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          network: transfer.network.id,
+          transfer: {
+            from,
+            to: transfer.to,
+            value: transfer.value.toString(),
+            memo: transfer.memo,
+            nonce: transfer.nonce.toString(),
+            validAfter: String(transfer.validAfter),
+            validBefore: String(transfer.validBefore),
+          },
+          rule: options.rule,
+          ...(along?.approval === undefined ? {} : { approval: along.approval }),
+        }),
+      });
+      if (status !== 200) {
+        const reason = typeof body.refused === 'string' ? body.refused.slice(0, 300) : `HTTP ${status}`;
+        throw new SignerRefused(`signer refused: ${reason}`);
+      }
+      const { signature, address } = body;
+      if (typeof signature !== 'string' || !/^0x[0-9a-fA-F]{130}$/.test(signature) || typeof address !== 'string') {
+        throw new SignerUnreachable(`the signer at ${origin} does not answer as a signer does`);
+      }
+      // A signer that was started again with another keystore signs as another wallet.
+      if (address.toLowerCase() !== from.toLowerCase()) throw new SignerRefused('the signer signed as another wallet than this payment is from');
       return signature as Hex;
     },
   };

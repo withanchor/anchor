@@ -11,6 +11,7 @@
   "exports": { ".": "./src/index.ts", "./client": "./src/client.ts" },
   "dependencies": {
     "@withanchor/core": "0.2.0-beta.0",
+    "@withanchor/mpp": "0.2.0-beta.0",
     "@withanchor/x402": "0.2.0-beta.0",
     "viem": "^2.0.0"
   }

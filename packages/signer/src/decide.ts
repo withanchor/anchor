@@ -13,10 +13,18 @@
  * The request names no signing domain and no type. The one thing that can
  * be signed is a transfer authorisation on the token of a network in the
  * fixed list, and the domain is that list's.
+ *
+ * There is a second request, for a network paid on with a transaction of
+ * its own (Tempo, for an MPP charge), and a second decision for it,
+ * `decideTempo`. It makes the same checks in the same order. What it allows
+ * is as narrow: one transfer of the listed token, which the signer builds.
+ * That request has no field for a call, call data, gas, a fee token, an
+ * access list or an access key.
  */
 import type { KeyObject } from 'node:crypto';
 import { getAddress } from 'viem';
 import { checkHardCaps, evaluate, verifyPolicy, type Payment, type PaymentRequest, type SignedApproval, type SignedPolicy } from '@withanchor/core';
+import { isMemo, MAX_NONCE, mppNetworkWithId, type MppNetwork, type TempoTransfer } from '@withanchor/mpp';
 import { networkWithId, untestedRefusal, type X402Network } from '@withanchor/x402';
 import type { JournalEntry, NewEntry } from './journal.ts';
 
@@ -95,6 +103,26 @@ export function parseRequest(body: unknown): SignRequest | { problem: string } {
   }
   if (typeof auth.nonce !== 'string' || !NONCE.test(auth.nonce)) return problem('authorization.nonce is not 32 bytes');
 
+  const wrong = ruleProblem(rule, approval);
+  if (wrong) return problem(wrong);
+
+  return {
+    network: network as string,
+    authorization: {
+      from: auth.from,
+      to: auth.to,
+      value: auth.value as string,
+      validAfter: auth.validAfter as string,
+      validBefore: auth.validBefore as string,
+      nonce: auth.nonce.toLowerCase(),
+    },
+    rule: rule as SignedPolicy,
+    ...(approval === undefined ? {} : { approval: approval as SignedApproval }),
+  };
+}
+
+/** What is wrong with the rule and the approval of a request, in a few words, or undefined when each is what it should be. */
+function ruleProblem(rule: unknown, approval: unknown): string | undefined {
   // The same shape a policy file must have. See `readSignedPolicy` in the core.
   const file = rule as { policy?: Record<string, unknown>; signature?: unknown } | null;
   const policy = typeof file === 'object' && file !== null ? file.policy : undefined;
@@ -114,28 +142,15 @@ export function parseRequest(body: unknown): SignRequest | { problem: string } {
     policy.allowedDestinations.every(isText) &&
     isText(policy.notBefore) &&
     isText(policy.expiresAt);
-  if (!wellFormed) return problem('rule is not a signed rule');
+  if (!wellFormed) return 'rule is not a signed rule';
   // What an approval says is checked with the payment, by the same check the engine uses. Here: that it is one at all.
   if (approval !== undefined) {
     const given = approval as { approval?: unknown; signature?: unknown } | null;
     if (typeof given !== 'object' || given === null || typeof given.approval !== 'object' || given.approval === null || Array.isArray(given.approval) || typeof given.signature !== 'string') {
-      return problem('approval is not a signed approval');
+      return 'approval is not a signed approval';
     }
   }
-
-  return {
-    network: network as string,
-    authorization: {
-      from: auth.from,
-      to: auth.to,
-      value: auth.value as string,
-      validAfter: auth.validAfter as string,
-      validBefore: auth.validBefore as string,
-      nonce: auth.nonce.toLowerCase(),
-    },
-    rule: rule as SignedPolicy,
-    ...(approval === undefined ? {} : { approval: approval as SignedApproval }),
-  };
+  return undefined;
 }
 
 /** A journal entry in the shape the core's checks count: a payment that may have moved money. */
@@ -233,6 +248,162 @@ export function decide(request: SignRequest, context: DecideContext): SignDecisi
       value: asked.amount,
       validBefore: Number(validBefore),
       nonce: auth.nonce.toLowerCase(),
+      policyId: policy.id,
+      policyVersion: policy.version,
+      ...(within.approvalId === undefined ? {} : { approvalId: within.approvalId }),
+    },
+  };
+}
+
+// ---- The second request: one Tempo transaction -----------------------------------------
+
+/**
+ * The longest a Tempo transaction may stay usable, in seconds, counted from
+ * the signer's clock. Tempo itself includes an expiring transaction only
+ * while its deadline is at most this far ahead, so a longer one would be
+ * a signature that cannot be used yet and can be held.
+ */
+export const MAX_TEMPO_SECONDS = 300;
+
+export interface TempoSignRequest {
+  /** The network's id, for example `tempo:42431`. */
+  network: string;
+  /** The values of the one transfer. Numbers are whole numbers written as text. */
+  transfer: { from: string; to: string; value: string; memo: string; nonce: string; validAfter: string; validBefore: string };
+  rule: SignedPolicy;
+  approval?: SignedApproval;
+}
+
+/** What is to be signed, once allowed: the transfer the signer builds its transaction from, and the line to count first. */
+export interface TempoAllowed {
+  allowed: true;
+  network: MppNetwork;
+  transfer: TempoTransfer;
+  entry: NewEntry;
+}
+
+export type TempoDecision = TempoAllowed | { allowed: false; reason: string };
+
+/** A time in seconds since 1970: at least 1, and no later than the year 5138. */
+const SECONDS = /^[1-9]\d{0,10}$/;
+
+/**
+ * Read the body of a request for a Tempo transaction. Returns what is wrong
+ * with it, in a few words, if it is not one. As with `parseRequest`, fields
+ * it does not know are ignored, and so reach nothing: only the seven values
+ * named here are read from `transfer`.
+ */
+export function parseTempoRequest(body: unknown): TempoSignRequest | { problem: string } {
+  const problem = (what: string) => ({ problem: what });
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return problem('the request is not an object');
+  const { network, transfer, rule, approval } = body as Record<string, unknown>;
+  if (!isText(network)) return problem('network is missing');
+
+  if (typeof transfer !== 'object' || transfer === null || Array.isArray(transfer)) return problem('transfer is missing');
+  const given = transfer as Record<string, unknown>;
+  if (typeof given.from !== 'string' || !ADDRESS.test(given.from)) return problem('transfer.from is not an address');
+  if (typeof given.to !== 'string' || !ADDRESS.test(given.to)) return problem('transfer.to is not an address');
+  if (typeof given.value !== 'string' || !UINT.test(given.value)) return problem('transfer.value is not a whole number written as text');
+  if (!isMemo(given.memo)) return problem('transfer.memo is not 32 bytes');
+  if (typeof given.nonce !== 'string' || !UINT.test(given.nonce) || BigInt(given.nonce) > MAX_NONCE) return problem('transfer.nonce is not a whole number from 0 to 2^53 - 1, written as text');
+  for (const name of ['validAfter', 'validBefore'] as const) {
+    if (typeof given[name] !== 'string' || !SECONDS.test(given[name])) return problem(`transfer.${name} is not a time in whole seconds, written as text`);
+  }
+
+  const wrong = ruleProblem(rule, approval);
+  if (wrong) return problem(wrong);
+
+  return {
+    network: network as string,
+    transfer: {
+      from: given.from,
+      to: given.to,
+      value: given.value,
+      memo: given.memo.toLowerCase(),
+      nonce: given.nonce,
+      validAfter: given.validAfter as string,
+      validBefore: given.validBefore as string,
+    },
+    rule: rule as SignedPolicy,
+    ...(approval === undefined ? {} : { approval: approval as SignedApproval }),
+  };
+}
+
+/** A Tempo nonce as the journal holds one: 32 bytes, so that "this nonce has been signed before" means for it what it means for any other. */
+const journalNonce = (nonce: bigint) => `0x${nonce.toString(16).padStart(64, '0')}`;
+
+/** Every check, in order, as `decide` makes them. The first that fails is the reason. */
+export function decideTempo(request: TempoSignRequest, context: DecideContext): TempoDecision {
+  const no = (reason: string): TempoDecision => ({ allowed: false, reason });
+  const { transfer: asked, rule } = request;
+  const { policy } = rule;
+
+  // The network: one on the fixed list of networks paid on over MPP, and of this keystore's kind.
+  const network = mppNetworkWithId(request.network);
+  if (!network) return no(`network ${request.network.slice(0, 40).replace(/[^\x21-\x7e]/g, '?')} is not one this signer signs a Tempo transaction on`);
+  if (network.realFunds && !context.realFunds) return no(`${network.name} has real funds, and this keystore is for test networks`);
+  if (!network.realFunds && context.realFunds) return no(`${network.name} is a test network, and this keystore is for real funds`);
+  if (network.support === 'untested' && !context.allowUntested) {
+    return no(`${network.name} is configured but untested: no real payment through the separate signer has been recorded on it. To use it anyway, set ALLOW_UNTESTED_NETWORKS=1 where this process starts`);
+  }
+
+  if (asked.from.toLowerCase() !== context.address.toLowerCase()) return no('the transfer is from another wallet than this signer holds');
+
+  // The rule: signed by the pinned key, not older than one already used, and in its time.
+  let highest = 0;
+  for (const entry of context.entries) if (entry.policyId === policy.id && entry.policyVersion > highest) highest = entry.policyVersion;
+  const valid = verifyPolicy(rule, context.pinned, context.now, highest);
+  if (!valid.allowed) return no(valid.reason);
+  if (policy.asset !== network.token.label) return no(`the rule is for the asset ${policy.asset.slice(0, 20)}, and ${network.name} pays in ${network.token.label}`);
+
+  // How long the signature could be held.
+  const now = Math.floor(context.now.getTime() / 1000);
+  const validBefore = Number(asked.validBefore);
+  const validAfter = Number(asked.validAfter);
+  if (validBefore <= now) return no('the transaction has already expired');
+  if (validBefore > now + MAX_TEMPO_SECONDS) return no(`the transaction would be valid for longer than ${MAX_TEMPO_SECONDS} seconds`);
+  if (validAfter >= validBefore) return no('the transaction must become valid before it stops being valid');
+
+  // One nonce, one signature.
+  const nonce = BigInt(asked.nonce);
+  if (nonce > MAX_NONCE) return no('the nonce is larger than 2^53 - 1');
+  const counted32 = journalNonce(nonce);
+  if (context.entries.some((entry) => entry.nonce.toLowerCase() === counted32)) return no('this nonce has been signed before');
+
+  // The amount and the recipient, as the engine would check them, against what this signer has counted.
+  const value = BigInt(asked.value);
+  if (value === 0n) return no('a transfer of nothing is not signed');
+  const to = getAddress(asked.to.toLowerCase());
+  const approval = request.approval;
+  const stated = (approval as { approval?: { resource?: unknown } } | undefined)?.approval?.resource;
+  const payment: PaymentRequest = {
+    idempotencyKey: counted32,
+    agentId: policy.agentId,
+    destination: to,
+    amount: value.toString(),
+    asset: policy.asset,
+    ...(approval === undefined ? {} : { approval, ...(typeof stated === 'string' ? { resource: stated } : {}) }),
+  };
+  const others = context.entries.map(counted);
+  const capped = checkHardCaps(network, payment, others);
+  if (!capped.allowed) return no(capped.reason);
+  const within = evaluate(policy, payment, others, { developerPublicKey: context.pinned, now: context.now, network: network.id });
+  if (!within.allowed) return no(within.reason);
+
+  return {
+    allowed: true,
+    network,
+    // The seller pays the fee: signed in the form that is no transaction until a fee payer signs too.
+    transfer: { network, form: 'sponsored', to, value, memo: asked.memo as Hex, nonce, validBefore, validAfter },
+    entry: {
+      network: network.id,
+      realFunds: network.realFunds,
+      asset: policy.asset,
+      payer: getAddress(context.address.toLowerCase()),
+      to,
+      value: payment.amount,
+      validBefore,
+      nonce: counted32,
       policyId: policy.id,
       policyVersion: policy.version,
       ...(within.approvalId === undefined ? {} : { approvalId: within.approvalId }),

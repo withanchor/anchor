@@ -11,11 +11,16 @@
  *
  * Before any of that: a signer that is paused signs nothing at all. See
  * pause.ts for who can pause it and who can lift that.
+ *
+ * It signs two things, each built here from values it has checked: a
+ * transfer authorisation (`sign`), and one Tempo transaction that is one
+ * transfer (`signTempo`).
  */
 import type { KeyObject } from 'node:crypto';
 import { decimalFromUnits } from '@withanchor/core';
+import { MPP_NETWORKS, type TempoTransfer } from '@withanchor/mpp';
 import { AUTHORIZATION_TYPES, NETWORKS, type TypedDataSigner } from '@withanchor/x402';
-import { decide, parseRequest } from './decide.ts';
+import { decide, decideTempo, parseRequest, parseTempoRequest } from './decide.ts';
 import { JournalError, type Journal } from './journal.ts';
 import { fingerprintOf } from './fingerprint.ts';
 import { PauseSwitch, type Pause, type ResumeAnswer } from './pause.ts';
@@ -27,6 +32,12 @@ export interface SignerParts {
   address: Hex;
   /** Signs as the wallet. The key stays behind it. */
   signTypedData: TypedDataSigner['signTypedData'];
+  /**
+   * Signs, as the wallet, the one Tempo transaction a transfer makes. It is
+   * handed the checked values and builds the bytes itself; it is never
+   * handed bytes or a hash. Left out: this signer signs no Tempo transaction.
+   */
+  signTempoTransfer?: (transfer: TempoTransfer) => Promise<Hex>;
   /** The public key rules must be signed by. Fixed for the life of this signer. */
   pinned: KeyObject;
   realFunds: boolean;
@@ -94,7 +105,7 @@ export class Signer {
   info(): SignerInfo {
     return {
       address: this.parts.address,
-      networks: Object.values(NETWORKS)
+      networks: [...Object.values(NETWORKS), ...(this.parts.signTempoTransfer ? Object.values(MPP_NETWORKS) : [])]
         .filter((network) => network.realFunds === this.parts.realFunds && (network.support !== 'untested' || this.parts.allowUntested === true))
         .map((network) => network.id),
       ruleKey: this.ruleKey,
@@ -159,5 +170,68 @@ export class Signer {
     const shown = `${decimalFromUnits(decision.entry.value, network.token.decimals)} ${network.token.label}`;
     this.log(`signed: ${shown} to ${decision.entry.to} on ${network.name} under ${rule.policy.id} v${rule.policy.version}, nonce ${auth.nonce.slice(0, 10)}${decision.entry.approvalId ? `, on a person's approval ${decision.entry.approvalId.slice(0, 60)}` : ''}`);
     return { outcome: 'signed', signature, address: this.parts.address };
+  }
+
+  /**
+   * Answer one request for a Tempo transaction: the same steps as `sign`, in
+   * the same order. Never throws, and never puts into an answer or a log
+   * line anything it was not meant to say.
+   */
+  async signTempo(body: unknown): Promise<SignAnswer> {
+    const request = parseTempoRequest(body);
+    if ('problem' in request) {
+      this.log(`refused: not a request for a Tempo transaction (${request.problem})`);
+      return { outcome: 'malformed', reason: request.problem };
+    }
+
+    const paused = this.switch.current;
+    if (paused) {
+      this.log(`refused: paused since ${paused.at}`);
+      return { outcome: 'refused', reason: `the signer is paused, since ${paused.at}: nothing is signed until a person resumes it with: npx @withanchor/cli resume` };
+    }
+
+    const { transfer: asked, rule } = request;
+    const about = `${asked.value} to ${asked.to} under ${rule.policy.id.slice(0, 60)} v${String(rule.policy.version).slice(0, 12)}, Tempo nonce ${asked.nonce}`;
+    // Before anything is counted: a signature this signer has no way to make is not counted as given.
+    const signTempoTransfer = this.parts.signTempoTransfer;
+    if (!signTempoTransfer) {
+      this.log(`refused: ${about}: this signer cannot sign a Tempo transaction`);
+      return { outcome: 'refused', reason: 'this signer cannot sign a Tempo transaction' };
+    }
+
+    // ---- One step: decide and count. Nothing is waited for until the line is on disk.
+    const decision = decideTempo(request, {
+      address: this.parts.address,
+      pinned: this.parts.pinned,
+      realFunds: this.parts.realFunds,
+      allowUntested: this.parts.allowUntested === true,
+      now: this.now(),
+      entries: this.parts.journal.entries,
+    });
+    if (!decision.allowed) {
+      this.log(`refused: ${about}: ${decision.reason}`);
+      return { outcome: 'refused', reason: decision.reason };
+    }
+    try {
+      this.parts.journal.append(decision.entry, this.now());
+    } catch (error) {
+      const why = error instanceof JournalError ? error.message : 'the count could not be written';
+      this.log(`refused: ${about}: ${why}`);
+      return { outcome: 'refused', reason: `nothing is signed without the count: ${why}` };
+    }
+
+    // ---- The key is used here, over a transaction built from the values just decided on and from nothing else.
+    const { network } = decision;
+    let signature: Hex;
+    try {
+      signature = await signTempoTransfer(decision.transfer);
+      if (typeof signature !== 'string' || !/^0x[0-9a-fA-F]{130}$/.test(signature)) throw new Error('not a signature');
+    } catch {
+      this.log(`counted, and then the signature could not be made: ${about}`);
+      return { outcome: 'error', reason: 'the signature could not be made' };
+    }
+    const shown = `${decimalFromUnits(decision.entry.value, network.token.decimals)} ${network.token.label}`;
+    this.log(`signed: ${shown} to ${decision.entry.to} on ${network.name} under ${rule.policy.id} v${rule.policy.version}, Tempo nonce ${asked.nonce}${decision.entry.approvalId ? `, on a person's approval ${decision.entry.approvalId.slice(0, 60)}` : ''}`);
+    return { outcome: 'signed', signature: signature.toLowerCase() as Hex, address: this.parts.address };
   }
 }

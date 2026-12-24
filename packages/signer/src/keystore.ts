@@ -16,10 +16,14 @@
  * was made, and changing it takes the passphrase.
  *
  * The wallet key never leaves this file's closures. An opened keystore
- * offers a function that signs, and no way to read the key.
+ * offers two functions that sign, and no way to read the key. Each signs
+ * something it builds itself from values it is given: a transfer
+ * authorisation as typed data, and one Tempo transaction that is one
+ * transfer. Neither signs a hash or bytes it is handed.
  */
 import { createPrivateKey, createPublicKey, randomBytes, randomUUID, type KeyObject } from 'node:crypto';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
+import { signingHash, type TempoSigner } from '@withanchor/mpp';
 import type { TypedDataSigner } from '@withanchor/x402';
 import { fingerprintOf } from './fingerprint.ts';
 import { seal, SealError, unseal, type Sealed } from './seal.ts';
@@ -85,6 +89,12 @@ export interface OpenKeystore {
   journalKey: Buffer;
   realFunds: boolean;
   signTypedData: TypedDataSigner['signTypedData'];
+  /**
+   * Sign the one Tempo transaction these values make. The bytes are built
+   * here, by `@withanchor/mpp`, which can build one transfer of a listed
+   * token and nothing else; what it refuses to build is not signed.
+   */
+  signTempoTransfer: (transfer: Parameters<TempoSigner['signTempoTransfer']>[0]) => Promise<Hex>;
 }
 
 /** Open a wallet keystore. Throws `SealError` on a wrong passphrase, a changed file, or a sealed file of another kind. */
@@ -114,6 +124,7 @@ export function openKeystore(sealed: unknown, passphrase: string): OpenKeystore 
     journalKey,
     realFunds: inside.realFunds,
     signTypedData: (args) => account.signTypedData(args),
+    signTempoTransfer: async (transfer) => account.sign({ hash: signingHash(transfer) }),
   };
 }
 
