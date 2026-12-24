@@ -16,7 +16,7 @@
  */
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
-import { appendFileSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -76,6 +76,18 @@ before(async () => {
     { path: '/a-third-report', price: '$0.01', payTo: seller, body: { report: 'the answer is 42' } },
     { path: '/a-fourth-report', price: '$0.01', payTo: seller, body: { report: 'the answer is 42' } },
     { path: '/pays-a-stranger', price: '$0.01', payTo: stranger, body: {} },
+    // A POST, answered with the body it was sent.
+    {
+      path: '/ask',
+      method: 'POST',
+      price: '$0.01',
+      payTo: seller,
+      body: {},
+      respond: (res, received) => {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ asked: received?.body.toString('utf8'), type: received?.contentType }));
+      },
+    },
   ]);
 
   // What the docs say a person does first: init, a rule, the signer.
@@ -251,7 +263,7 @@ test('the code block in the docs is the example client, and the example client r
   assert.equal(shown.replace(/\r\n/g, '\n'), code, 'docs/mcp-clients.md and examples/mcp-client.ts have drifted apart');
   // It is a generic client: the official library, and nothing of any one client.
   const imports = [...code.matchAll(/from '([^']+)'/g)].map((match) => match[1]);
-  assert.deepEqual(imports, ['node:url', '@modelcontextprotocol/sdk/client/index.js', '@modelcontextprotocol/sdk/client/stdio.js']);
+  assert.deepEqual(imports, ['node:fs', 'node:url', '@modelcontextprotocol/sdk/client/index.js', '@modelcontextprotocol/sdk/client/stdio.js']);
 
   const before = { signed: counted(), moved: chain.transfers };
   // Not waited for in one piece: the signer and the seller it needs live in this process.
@@ -273,6 +285,49 @@ test('the code block in the docs is the example client, and the example client r
   const bare = spawnSync(process.execPath, [EXAMPLE], { encoding: 'utf8' });
   assert.equal(bare.status, 2);
   assert.match(bare.stderr, /usage:/);
+});
+
+test('the example client pays for a POST with the body in a file, once, however often it is run under one name', async () => {
+  const question = '{"query":"what is the answer","numResults":1}';
+  const bodyFile = join(project, 'question.json');
+  writeFileSync(bodyFile, question);
+  const run = (...extra: string[]) =>
+    new Promise<{ status: number; stdout: string; stderr: string }>((done) => {
+      execFile(process.execPath, [EXAMPLE, envFile, `${shop.origin}/ask`, '0.01', ...extra], { encoding: 'utf8', cwd: tmpdir(), timeout: 60_000 }, (error, stdout, stderr) =>
+        done({ status: error ? 1 : 0, stdout, stderr }),
+      );
+    });
+  const said = (stdout: string, tool: 'quote' | 'pay') => {
+    const from = stdout.indexOf(`${tool}: `) + tool.length + 2;
+    const to = tool === 'quote' ? stdout.indexOf('\npay: ') : stdout.length;
+    return JSON.parse(stdout.slice(from, to)) as Record<string, any>;
+  };
+
+  const before = { signed: counted(), moved: chain.transfers };
+  const first = await run('ask-1', bodyFile);
+  assert.equal(first.status, 0, first.stderr);
+  // The price was asked with the POST and the body that was then paid for.
+  assert.equal(said(first.stdout, 'quote').status, 'priced', first.stdout);
+  const paid = said(first.stdout, 'pay');
+  assert.equal(paid.state, 'submitted', first.stdout);
+  assert.equal(paid.delivered, true);
+  // The seller was sent the file's bytes, as JSON.
+  assert.deepEqual(JSON.parse(paid.content), { asked: question, type: 'application/json' });
+  assert.equal(counted(), before.signed + 1);
+  assert.equal(chain.transfers, before.moved + 1);
+
+  // The same name again: nothing more is signed and nothing more moves.
+  const again = await run('ask-1', bodyFile);
+  assert.equal(again.status, 0, again.stderr);
+  assert.equal(counted(), before.signed + 1, again.stdout);
+  assert.equal(chain.transfers, before.moved + 1);
+
+  // Without a body file the same URL is called with GET, which this seller does not price: nothing is paid.
+  const get = await run('ask-as-get');
+  assert.equal(get.status, 0, get.stderr);
+  assert.notEqual(said(get.stdout, 'quote').status, 'priced', get.stdout);
+  assert.equal(counted(), before.signed + 1);
+  assert.equal(chain.transfers, before.moved + 1);
 });
 
 /** Names of models, of their makers and of clients. A sample, not a proof: what matters is that none is needed. */
@@ -317,10 +372,10 @@ test('what those clients paid is in the project\'s ledger, and the settings file
   const ledger = new Ledger(join(project, 'anchor.ledger.jsonl'), networkNamed('base-sepolia'));
   const states = ledger.all().map((payment) => payment.state);
   ledger.close();
-  // Four payments went through: the JSON block, the command line, the command line tool and the example. Three were refused.
-  assert.equal(states.filter((state) => state === 'submitted' || state === 'completed').length, 4, states.join(' '));
+  // Five payments went through: the JSON block, the command line, the command line tool, the example and the example's POST. Three were refused.
+  assert.equal(states.filter((state) => state === 'submitted' || state === 'completed').length, 5, states.join(' '));
   assert.equal(states.filter((state) => state === 'rejected').length, 3, states.join(' '));
-  assert.equal(chain.transfers, 4);
-  assert.equal(counted(), 4);
+  assert.equal(chain.transfers, 5);
+  assert.equal(counted(), 5);
   assert.doesNotMatch(readFileSync(envFile, 'utf8'), /^[^#\n]*PRIVATE_KEY|[0-9a-fA-F]{64}/m);
 });

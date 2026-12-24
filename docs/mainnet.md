@@ -159,8 +159,13 @@ Start the payment server from an MCP client: an agent tool
 example client:
 
 ```bash
-node examples/mcp-client.ts /whole/path/to/project/.env.base-mainnet https://seller.example/report 0.01
+node examples/mcp-client.ts /whole/path/to/project/.env.base-mainnet https://seller.example/report 0.01 report-1
 ```
+
+`report-1` is your name for this purchase: run the line again with the same
+name and nothing is paid twice. For a URL that is called with POST, add a
+file that holds the body: `... 0.01 report-1 body.json`. `fetch` is not a
+way to do this: it pays on a test network only.
 
 The answer of `pay` has a `state`:
 
