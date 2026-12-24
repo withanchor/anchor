@@ -22,6 +22,7 @@
     "bench": "node bench/run.ts",
     "bench:sellers": "node bench/run-sellers.ts",
     "bench:both": "node bench/run.ts --seller anchor",
+    "bench:mpp": "node bench/mpp.ts",
     "bench:live": "node --env-file=.env bench/live.ts",
     "bench:kills": "node bench/live-kills.ts",
     "find": "node examples/live/find.ts",

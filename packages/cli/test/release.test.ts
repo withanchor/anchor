@@ -35,8 +35,8 @@ const PACKAGES = readdirSync(join(REPO, 'packages'))
   .sort()
   .map((name) => ({ name, dir: join(REPO, 'packages', name), manifest: manifestOf(join(REPO, 'packages', name)) }));
 
-/** What each package may ship besides its `src` folder. One file: the fakes `@withanchor/x402/testing` exports. */
-const BESIDES_SRC: Record<string, string[]> = { x402: ['test/fakes.ts'] };
+/** What each package may ship besides its `src` folder. One file: the fakes `@withanchor/x402/testing` and `@withanchor/mpp/testing` export. */
+const BESIDES_SRC: Record<string, string[]> = { x402: ['test/fakes.ts'], mpp: ['test/fakes.ts'] };
 
 /** A name that must never be in a tarball, whatever else is: settings, ledgers, the notebook, anything a key is kept in. */
 const NEVER = /(^|\/)\.env|\.jsonl(\.torn)?$|NOTES|\.keystore\.json$|\.sealed\.json$|signing-key|\.pem$|(^|\/)\.anchor\/|(^|\/)real-funds\./i;

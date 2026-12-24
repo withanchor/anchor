@@ -187,16 +187,15 @@ Not published yet: what the next beta will hold.
   server holds the ledger, the receipt shows the refund and says it was not
   recorded.
   Partial refunds are a later decision. `docs/seller.md`, "A refund".
-- **A new package, `@withanchor/mpp`, which pays nothing yet.** It is the
-  ground for paying an MPP seller on Tempo. It holds Tempo's test network,
+- **A new package, `@withanchor/mpp`.** It is the ground for paying an MPP
+  seller on Tempo. It holds Tempo's test network,
   Moderato, paid in OUSD; the nonce and the two times of a payment, worked
   out from its reference and the time its intent was recorded; the
   attribution memo of a challenge; the one transaction a payment is made
   with, a single `transferWithMemo` built from checked values, in a form the
   seller pays the fee of and a form the wallet pays the fee of; and a reader
   that says who signed a transfer and refuses anything that is not one
-  transfer. No adapter, no signer support and no command use it yet, and no
-  network with real funds is listed.
+  transfer. No network with real funds is listed.
 - **The signer can sign one Tempo transaction, and only one kind.** A second
   request, `POST /v1/sign/tempo`, takes the values of one transfer (the
   recipient, the amount, a memo, a nonce and two times) and a signed rule.
@@ -207,8 +206,22 @@ Not published yet: what the next beta will hold.
   The request has no field for a call, call data, gas, a fee token or an
   access key, and the keystore signs no hash it is handed. `/v1/info` lists
   `tempo:42431` for a test keystore. A rule for USDC does not cover OUSD:
-  paying on Tempo takes a rule whose asset is OUSD. Nothing asks for this
-  signature yet.
+  paying on Tempo takes a rule whose asset is OUSD.
+- **An MPP adapter, tested offline only.** `MppAdapter` in `@withanchor/mpp`
+  pays a Tempo charge (`method="tempo"`, `intent="charge"`) whose fee the
+  seller pays: it reads the challenge, has the signer sign one transfer,
+  sends it as a credential, and afterwards finds the payment on the chain
+  by the nonce its transaction carries. A receipt is recorded as what the
+  seller said and decides nothing. After the credential is sent, any answer
+  but a receipt leaves the payment `unknown`, and it is `failed` only once
+  the chain's own time is past the transaction's deadline. A challenge it
+  does not pay is refused before anything is signed: a fee the buyer pays,
+  a split amount, a transaction the buyer broadcasts, an amount of zero.
+  The tests run against a seller and a chain that are fakes, and a chaos
+  run with kills (`npm run bench:mpp`) counts no duplicate transfer.
+  Nothing is wired to it yet: the payment server, the fetch wrapper and the
+  CLI still pay over x402 only, and nothing has been paid through it on a
+  real network.
 
 ## 0.2.0-beta.0 (2026-12-18), beta
 

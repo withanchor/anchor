@@ -1,14 +1,17 @@
 # @withanchor/mpp
 
-For paying an MPP seller on Tempo (the Machine Payments Protocol, `method="tempo"`, `intent="charge"`). So far it holds what every part of a payment shares:
+Pays an MPP seller on Tempo (the Machine Payments Protocol, `method="tempo"`, `intent="charge"`), as an adapter for Anchor's engine. Tested offline only so far: against a seller and a chain that are fakes, and by a chaos run with kills. One payment by hand on Tempo's test network checked the transaction's layout. Nothing has been paid through this adapter on a real network yet.
 
-- the fixed list of networks: Tempo's test network, Moderato, paid in OUSD;
+What is in it:
+
+- `MppAdapter`: reads a seller's challenge, has one transfer signed, sends it as a credential, and afterwards finds out from the chain alone whether the money moved. It pays a challenge whose fee the seller pays, and refuses any other before signing: a fee the buyer pays, a split amount, a transaction the buyer broadcasts, an amount of zero;
+- the fixed list of networks: Tempo's test network, Moderato, paid in OUSD. No network with real funds is listed;
 - the values of a payment that are worked out and never chosen: the nonce, from the payment's reference, and the two times, from when its intent was recorded;
-- the attribution memo of a challenge, as the Tempo charge specification lays it out;
-- the one transaction a payment is made with: one `transferWithMemo` of the listed token, in a form the seller pays the fee of and a form the wallet pays the fee of, built from checked values only;
-- a reader for a signed transfer, which says who signed it and refuses anything that is not one transfer.
+- the one transaction a payment is made with, built from checked values only, and a reader for a signed transfer, which says who signed it and refuses anything that is not one transfer;
+- the three headers, read and written by this package's own code: the challenge, the credential and the receipt;
+- a chain reader over JSON-RPC, which finds a payment among the wallet's own transfers by the nonce it carries.
 
-It pays nothing yet: the adapter that asks a seller, and the signer's part, are not in this package's first version. No network with real funds is listed.
+A receipt is the seller's claim and decides nothing. After a credential is sent, any answer but a receipt leaves the payment unknown until the chain shows the transfer, or the chain's own time passes the transaction's deadline.
 
 Part of Anchor, the open-source payments engine: https://withanchor.dev
 
