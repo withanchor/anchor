@@ -1,0 +1,264 @@
+{
+  "about": "A paid answer lost on its way to the buyer and sent again, free, on a live network: the one such purchase so far. The buyer is `withanchor fetch` through the separate signer; the seller is Anchor's seller proxy, which keeps paid answers; the loss is made by a relay between them (examples/live/lose-answer.ts) that reads the seller's whole answer to the paid request and cuts the buyer's connection in place of sending it. A test network, in test USDC.",
+  "date": "2026-12-24",
+  "network": {
+    "name": "base-sepolia",
+    "id": "eip155:84532",
+    "realFunds": false,
+    "token": "USDC",
+    "tokenAddress": "0x036CbD53842c5426634e7929541eC2318f3dCF7e"
+  },
+  "result": "Done once. The answer to the paid request was lost; before the command ended the buyer asked the chain, which showed the payment, and asked the seller again, free; the seller sent the answer it had kept; `fetch` printed it and ended with exit code 0. One transfer on the chain, of 0.01 USDC, and the API was called once. Not shown: an answer handed over while the buyer's chain has not shown the payment (the chain showed this one 0.3 seconds after the loss), the later tries of the schedule, the payment server asking again, a refund, more than one purchase, and any facilitator but x402.org's.",
+  "code": "branch plan4/fetch-lost-answer at e790b63 (pull request 34), which is plan4/delivered-for-certain at 1732675 with the fix that makes fetch print an answer it recovered",
+  "setup": {
+    "api": "examples/sample-api (node examples/sample-api/main.ts), http://127.0.0.1:4030, unchanged",
+    "seller": "withanchor sell start --config <file>, http://127.0.0.1:4021: GET /v1/fact for 0.01 USDC, paid to 0xA3b74f01364e8456e4a5128707AC76cc16F6393F, delivery included, answers kept for 24 hours and sent again at most 5 times",
+    "facilitator": "https://x402.org/facilitator (facilitator.use x402org)",
+    "relay": "node examples/live/lose-answer.ts, http://127.0.0.1:4046 in front of the seller, set to lose one paid answer",
+    "buyer": "withanchor fetch, with settings that name a ledger and a rule of this run's own and hold no key",
+    "signer": "the owner's own signer, started by the owner at a terminal: wallet 0x465732187592a200227A02e75d2220d98d496657, Base Sepolia only, not for real funds (GET /v1/info)",
+    "rule": "pol_redelivery version 1, signed by the owner at a terminal: 0.01 USDC a payment, 0.50 in total, to 0xA3b74f01364e8456e4a5128707AC76cc16F6393F only, 7 days",
+    "payToNote": "the owner's own wallet, as in docs/evidence/sales.json. The seller holds no key"
+  },
+  "preflight": {
+    "at": "2026-12-24T06:35Z",
+    "x402org": "GET https://x402.org/facilitator/supported answered 200 and listed exact on eip155:84532",
+    "seller": "an unpaid request through the relay was answered 402: 10000 units to the address above, the resource named at the relay's address, and the redelivery terms (kept 24 hours, limit 5)",
+    "balances": "the buyer held 19.92 USDC and the recipient 0.13"
+  },
+  "beforeTheRun": [
+    {
+      "at": "2026-12-24T06:38:14Z",
+      "what": "the relay was first on port 4045, which fetch refuses as a bad port. Nothing was sent and nothing was paid. The relay was moved to 4046"
+    },
+    {
+      "at": "2026-12-24T06:38:36Z",
+      "what": "with a rule signed as pol_agent version 1, the signer refused to sign: it had already signed under pol_agent version 2, and refuses an older version of a rule it has used. No signature was made and no money moved. The owner signed the rule again as pol_redelivery",
+      "payment": "cd9249c2-bd9f-4d8e-922a-e55f6f7cce6b",
+      "buyerLedger": [
+        {
+          "seq": 2,
+          "at": "2026-12-24T06:38:35.406Z",
+          "from": null,
+          "to": "created",
+          "source": "reported"
+        },
+        {
+          "seq": 3,
+          "at": "2026-12-24T06:38:35.413Z",
+          "from": "created",
+          "to": "authorized",
+          "source": "reported",
+          "policyId": "pol_agent",
+          "policyVersion": 1
+        },
+        {
+          "seq": 4,
+          "at": "2026-12-24T06:38:35.417Z",
+          "from": "authorized",
+          "to": "submitting",
+          "source": "reported"
+        },
+        {
+          "seq": 5,
+          "at": "2026-12-24T06:38:35.975Z",
+          "from": "submitting",
+          "to": "failed",
+          "source": "reported",
+          "note": "could not sign the authorisation: signer refused: policy version 1 is older than version 2 already used"
+        }
+      ]
+    }
+  ],
+  "run": {
+    "command": "withanchor fetch \"http://127.0.0.1:4046/v1/fact?topic=base\" --max 0.01 --env <settings file>",
+    "intent": "none given: the purchase is the URL at its price, which is the case where a second run after completion would buy again",
+    "started": "2026-12-24T06:39:24Z",
+    "ended": "2026-12-24T06:39:31Z",
+    "exitCode": 0,
+    "standardOutput": "{\"topic\":\"base\",\"fact\":\"Base is an Ethereum layer-2 network; Base Sepolia is its test network.\"}",
+    "standardError": [
+      "fetch: paid 0.01 USDC to 0xA3b74f01364e8456e4a5128707AC76cc16F6393F. Its response did not arrive at first; the seller was asked for it again, free, and sent it",
+      "       payment ebd1096c-a6c9-4f61-8888-c506db6f31ff (completed), attempt 2, transaction 0xac12ad676c6b5376cbdeedf7dd68c0af2783c1dd7e19a61bb0af62d0c1615777",
+      "       the response is kept in <run folder>\\.anchor\\responses\\ebd1096c-a6c9-4f61-8888-c506db6f31ff.json",
+      "       Paid, and confirmed on the chain. Asking again for the same URL buys it again."
+    ],
+    "payment": "ebd1096c-a6c9-4f61-8888-c506db6f31ff",
+    "attempt": "2: attempt 1 of this purchase is the payment the signer refused, above",
+    "intentId": "derived",
+    "relay": [
+      "2026-12-24T06:39:25.472Z  GET /v1/fact?topic=base  unpaid  seller answered 402, 28 bytes: passed on",
+      "2026-12-24T06:39:25.502Z  GET /v1/fact?topic=base  unpaid  seller answered 402, 28 bytes: passed on",
+      "2026-12-24T06:39:25.530Z  GET /v1/fact?topic=base  unpaid  seller answered 402, 28 bytes: passed on",
+      "2026-12-24T06:39:28.620Z  GET /v1/fact?topic=base  paid  seller answered 200, 96 bytes: LOST, the buyer's connection is cut",
+      "2026-12-24T06:39:31.156Z  GET /v1/fact?topic=base  unpaid  seller answered 402, 28 bytes: passed on",
+      "2026-12-24T06:39:31.166Z  GET /v1/fact?topic=base  asks again  seller answered 200, 96 bytes: passed on"
+    ],
+    "buyerLedger": [
+      {
+        "seq": 6,
+        "at": "2026-12-24T06:39:25.514Z",
+        "from": null,
+        "to": "created",
+        "source": "reported"
+      },
+      {
+        "seq": 7,
+        "at": "2026-12-24T06:39:25.518Z",
+        "from": "created",
+        "to": "authorized",
+        "source": "reported",
+        "policyId": "pol_redelivery",
+        "policyVersion": 1
+      },
+      {
+        "seq": 8,
+        "at": "2026-12-24T06:39:25.522Z",
+        "from": "authorized",
+        "to": "submitting",
+        "source": "reported"
+      },
+      {
+        "seq": 9,
+        "at": "2026-12-24T06:39:28.624Z",
+        "from": "submitting",
+        "to": "unknown",
+        "source": "reported",
+        "note": "fetch failed"
+      },
+      {
+        "seq": 10,
+        "at": "2026-12-24T06:39:28.885Z",
+        "from": "unknown",
+        "to": "completed",
+        "source": "verified",
+        "providerRef": "eip3009:0xc98f030d54f16d23ec9c299e21baa87d42fc5de877ffe352f55c02b9598583be"
+      },
+      {
+        "seq": 11,
+        "at": "2026-12-24T06:39:31.146Z",
+        "from": "completed",
+        "to": "completed",
+        "source": "verified",
+        "kind": "reference",
+        "providerRef": "0xac12ad676c6b5376cbdeedf7dd68c0af2783c1dd7e19a61bb0af62d0c1615777"
+      },
+      {
+        "seq": 12,
+        "at": "2026-12-24T06:39:31.175Z",
+        "from": "completed",
+        "to": "completed",
+        "source": "reported",
+        "kind": "delivery",
+        "delivery": {
+          "bytes": 96,
+          "sha256": "90d50aeda9f77bad7c2ce8594b51f9c2a86aa4b63c06d7a01923083513c0fad5",
+          "complete": true
+        }
+      }
+    ],
+    "sale": "sale_20ba4d0b58d23eac28d3c3f1fef051b1",
+    "salesLedger": [
+      {
+        "seq": 2,
+        "at": "2026-12-24T06:39:26.149Z",
+        "from": null,
+        "to": "received",
+        "source": "proxy"
+      },
+      {
+        "seq": 3,
+        "at": "2026-12-24T06:39:27.003Z",
+        "from": "received",
+        "to": "verified",
+        "source": "facilitator"
+      },
+      {
+        "seq": 4,
+        "at": "2026-12-24T06:39:27.047Z",
+        "from": "verified",
+        "to": "settling",
+        "source": "proxy"
+      },
+      {
+        "seq": 5,
+        "at": "2026-12-24T06:39:27.775Z",
+        "from": "settling",
+        "to": "claimed",
+        "source": "facilitator",
+        "transaction": "0xac12ad676c6b5376cbdeedf7dd68c0af2783c1dd7e19a61bb0af62d0c1615777"
+      },
+      {
+        "seq": 6,
+        "at": "2026-12-24T06:39:28.601Z",
+        "from": "claimed",
+        "to": "claimed",
+        "source": "chain",
+        "kind": "seen",
+        "transaction": "0xac12ad676c6b5376cbdeedf7dd68c0af2783c1dd7e19a61bb0af62d0c1615777",
+        "block": 75862495,
+        "finalised": false
+      },
+      {
+        "seq": 7,
+        "at": "2026-12-24T06:39:28.615Z",
+        "from": "claimed",
+        "to": "claimed",
+        "source": "proxy",
+        "kind": "delivered",
+        "status": 200,
+        "delivery": {
+          "bytes": 96,
+          "sha256": "90d50aeda9f77bad7c2ce8594b51f9c2a86aa4b63c06d7a01923083513c0fad5",
+          "complete": true
+        }
+      },
+      {
+        "seq": 8,
+        "at": "2026-12-24T06:39:31.161Z",
+        "from": "claimed",
+        "to": "claimed",
+        "source": "proxy",
+        "kind": "redelivered",
+        "status": 200,
+        "delivery": {
+          "bytes": 96,
+          "sha256": "90d50aeda9f77bad7c2ce8594b51f9c2a86aa4b63c06d7a01923083513c0fad5",
+          "complete": true
+        }
+      },
+      {
+        "seq": 9,
+        "at": "2026-12-24T06:58:52.367Z",
+        "from": "claimed",
+        "to": "confirmed",
+        "source": "chain",
+        "transaction": "0xac12ad676c6b5376cbdeedf7dd68c0af2783c1dd7e19a61bb0af62d0c1615777",
+        "logIndex": 9,
+        "block": 75862495,
+        "finalised": true,
+        "settled": "10000"
+      }
+    ],
+    "sameAnswer": "the buyer recorded the whole answer, 96 bytes, with the SHA-256 the seller recorded for what it delivered and for what it sent again"
+  },
+  "chain": {
+    "transactionHash": "0xac12ad676c6b5376cbdeedf7dd68c0af2783c1dd7e19a61bb0af62d0c1615777",
+    "block": 75862495,
+    "blockTime": "2026-12-24T06:39:27Z",
+    "submittedBy": "0xd407e409E34E0b9afb99EcCeb609bDbcD5e7f1bf, the facilitator's sender: the wallet paid no network fee",
+    "from": "0x465732187592a200227A02e75d2220d98d496657",
+    "to": "0xA3b74f01364e8456e4a5128707AC76cc16F6393F",
+    "amountUnits": "10000",
+    "transfers": "the receipt succeeded and holds exactly one USDC transfer, of 10000 units from the wallet to the recipient",
+    "balanceChange": "the buyer held 19.92 USDC before and 19.91 after; the recipient 0.13 before and 0.14 after",
+    "finalisedRead": {
+      "at": "2026-12-24T06:58:52.367Z",
+      "result": "the seller's confirmer read the transfer at a finalised block and recorded the sale confirmed",
+      "block": 75862495,
+      "logIndex": 9,
+      "settled": "10000"
+    }
+  },
+  "leftOut": "The buyer's delivery secret, the payment identifier made from it, and the request's key and fingerprint are in the two ledgers and are not copied here."
+}

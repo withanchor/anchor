@@ -41,8 +41,11 @@ Not published yet: what the next beta will hold.
   comes this way before the command ends, and ends with exit 0, saying
   whether the chain has confirmed the payment; it ends with exit 3 only
   when the content is not here. In code, `anchor.kept(reference)` hands
-  over the answer to a payment `fetch` threw about, once it has come. None
-  of this has been run against a real seller or facilitator.
+  over the answer to a payment `fetch` threw about, once it has come. Run
+  live once, on Base Sepolia through x402.org's facilitator: one purchase
+  whose answer was cut off on its way (`docs/evidence/redelivery.json`).
+  The payment server's own asking again, and the later tries of the
+  schedule, have only run offline.
 - **A buyer that has stopped waiting is not charged, and the buyer waits
   longer.** Before it asks for settlement, the seller's proxy cancels a
   sale whose buyer has closed the connection, and, on an `authorization`

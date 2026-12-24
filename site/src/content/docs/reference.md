@@ -88,10 +88,14 @@ the payment stands: confirmed on the chain, or sent and not confirmed yet.
 An answer does not settle a payment the chain has not shown. If the answer
 does not come, the command prints no content and ends with exit 3. Do not
 pay again: run the same command again with the same `--intent`, and it
-pays nothing and prints the content once it is here. This is tested
-offline, against Anchor's own seller, and has not been run on a real
-network. Sellers that keep answers are described under
-[a lost answer](/docs/sell-redelivery/).
+pays nothing and prints the content once it is here. This has run once on
+a real network: one purchase on Base Sepolia, a test network, against
+Anchor's own seller through x402.org's facilitator, with the answer cut off
+on its way
+([the record](https://github.com/withanchor/anchor/blob/main/docs/evidence/redelivery.json)).
+The chain showed that payment at once; an answer handed over while the
+chain has not shown the payment is tested offline only. Sellers that keep
+answers are described under [a lost answer](/docs/sell-redelivery/).
 
 `withanchor receipt <payment>` prints a receipt for one payment the chain
 confirmed, named by its id or its transaction: who was paid, what was
