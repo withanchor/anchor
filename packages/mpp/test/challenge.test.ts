@@ -64,6 +64,8 @@ test('a challenge that is missing a required parameter, or says one twice, is no
     assert.deepEqual(parseChallenges(write(without)), [], `without ${name}`);
   }
   assert.deepEqual(parseChallenges(write({ ...full, id: '' })), [], 'an empty id');
+  // An empty realm is no realm: the memo that ties a transfer to its challenge is made from it.
+  for (const name of Object.keys(full)) assert.deepEqual(parseChallenges(write({ ...full, [name]: '' })), [], `an empty ${name}`);
   assert.deepEqual(parseChallenges(`${write(full)}, id="b"`), [], 'an id given twice');
   assert.deepEqual(parseChallenges(write({ ...full, method: 'Tempo Two' })), [], 'a method that is not a lower-case name');
   // One broken challenge does not hide a good one beside it.

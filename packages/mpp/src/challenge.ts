@@ -38,8 +38,8 @@ const TOKEN = /[!#$%&'*+\-.^_`|~0-9A-Za-z]/;
  * Every `Payment` challenge in a `WWW-Authenticate` value, in order. The
  * value may hold challenges of other schemes too, and several headers
  * joined by commas; those are passed over. A challenge that is missing a
- * required parameter, has an empty `id`, or gives a parameter twice is not
- * a challenge and is left out. Parameters the specification does not name
+ * required parameter, gives one with nothing in it (an empty `realm`, say),
+ * or gives a parameter twice is not a challenge and is left out. Parameters the specification does not name
  * are ignored, as it requires.
  */
 export function parseChallenges(header: string): PaymentChallenge[] {
@@ -50,7 +50,7 @@ export function parseChallenges(header: string): PaymentChallenge[] {
   const finish = () => {
     if (!current || current.broken) return;
     const { params } = current;
-    if (REQUIRED.some((name) => !params.has(name)) || params.get('id') === '' || !/^[a-z0-9:_-]{1,64}$/.test(params.get('method')!)) return;
+    if (REQUIRED.some((name) => !params.has(name) || params.get(name) === '') || !/^[a-z0-9:_-]{1,64}$/.test(params.get('method')!)) return;
     const challenge = {} as Record<string, string>;
     for (const name of [...REQUIRED, ...OPTIONAL]) if (params.has(name)) challenge[name] = params.get(name)!;
     if (found.length < MAX_CHALLENGES) found.push(challenge as unknown as PaymentChallenge);

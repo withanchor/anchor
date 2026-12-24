@@ -62,6 +62,8 @@ const mine = intentId === undefined ? undefined : intentStatus(ledger.all(), int
 const chain: TempoChainReader = {
   findTransfer: (token, sender, nonce, ...rest) => (pauseAt === 'recovery' && mine !== undefined && nonce === tempoNonceFor(mine) ? pause('recovery') : reader.findTransfer(token, sender, nonce, ...rest)),
   transferIn: (...lookup) => reader.transferIn(...lookup),
+  // What "failed" rests on: the window's blocks, read whole.
+  searchBlocks: (...lookup) => reader.searchBlocks(...lookup),
 };
 
 // The key stays in this process, as a test wallet's does: the signer here is the account itself.

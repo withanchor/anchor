@@ -26,6 +26,7 @@ beforeEach(() => {
   chain.receipts.clear();
   chain.chainId = MODERATO.chainId;
   chain.maxLogSpan = MODERATO.logRange;
+  chain.honest();
 });
 
 const reader = () => tempoChainReaderFor(MODERATO, chain.url);
@@ -224,4 +225,129 @@ test('whether the payment\'s transaction went through is read from its receipt, 
 test('what a wallet holds', async () => {
   chain.balances.set(other.address.toLowerCase(), 4321n);
   assert.equal(await reader().balanceOf!(OUSD, other.address), 4321n);
+});
+
+// ---- "Not there", for certain -------------------------------------------------------------
+//
+// A log search that finds nothing proves nothing: the newest block and the
+// logs are separate calls, and a node that is behind the payment's block, or
+// has let go of its logs, answers a search with an empty list and no error.
+// So "not there" is said only after every block of the window was read whole.
+
+/** The blocks the fake chain stamps in a window that reaches the head: two a second. */
+const blocksIn = (fromTime: number) => (chain.now - fromTime + 1) * 2;
+
+test('a log search that comes back empty is not proof: reading the blocks whole finds the payment the logs left out', async () => {
+  const { transfer, included } = await pay();
+  const lookup = [OUSD, buyer.address, transfer.nonce, transfer.validAfter, transfer.validAfter, transfer.validBefore] as const;
+  chain.silentLogs = true;
+  assert.deepEqual(await reader().findTransfer(...lookup), { chainTime: chain.now }, 'the logs say nothing, and that is all they say');
+  const searches = chain.count('eth_getLogs');
+  assert.deepEqual(await reader().searchBlocks(...lookup), { transaction: included.hash, chainTime: chain.now });
+  assert.equal(chain.count('eth_getLogs'), searches, 'the blocks were read, not the logs');
+});
+
+test('"not there" from the blocks means every block of the window was read, and none is read twice', async () => {
+  const mine = await pay();
+  const another = privateKeyToAccount(generatePrivateKey());
+  await pay(another, { nonce: mine.transfer.nonce }); // another wallet, the same nonce
+  const from = chain.now - 600;
+  const one = reader();
+  chain.requests.length = 0;
+  assert.deepEqual(await one.searchBlocks(OUSD, buyer.address, mine.transfer.nonce + 1n, from, from, chain.now + 60), { chainTime: chain.now });
+  assert.equal(chain.wholeBlocksRead, blocksIn(from), 'each block stamped in the window, once');
+  // Asked again, about this payment or another of the same minutes: what was read is not read again.
+  assert.deepEqual(await one.searchBlocks(OUSD, buyer.address, mine.transfer.nonce + 2n, from, from, chain.now + 60), { chainTime: chain.now });
+  assert.equal((await one.searchBlocks(OUSD, buyer.address, mine.transfer.nonce, from, from, chain.now + 60)).transaction, mine.included.hash);
+  assert.equal(chain.wholeBlocksRead, blocksIn(from));
+  // Another wallet's payment is another question, and is answered from the chain.
+  assert.equal((await one.searchBlocks(OUSD, another.address, mine.transfer.nonce + 1n, from, from, chain.now + 60)).transaction, undefined);
+  assert.equal(chain.wholeBlocksRead, 2 * blocksIn(from));
+
+  // A window the chain has not reached holds no block: nothing is read, and the time says why.
+  chain.requests.length = 0;
+  assert.deepEqual(await reader().searchBlocks(OUSD, buyer.address, 1n, chain.now + 500, chain.now + 500, chain.now + 560), { chainTime: chain.now });
+  assert.equal(chain.wholeBlocksRead, 0);
+});
+
+test('a node that cannot show every block of the window, as one chain, gives no answer', async () => {
+  const { transfer, included } = await pay();
+  const lookup = [OUSD, buyer.address, transfer.nonce + 1n, transfer.validAfter, transfer.validAfter, transfer.validBefore] as const;
+  const refused = (what: string, words: RegExp) =>
+    assert.rejects(reader().searchBlocks(...lookup), (error: Error) => error instanceof ChainUnreadable && words.test(error.message) && !error.message.includes(chain.url), what);
+
+  chain.wholeBlocksTo = chain.head - 40; // behind the node that gave the newest block
+  await refused('a node that is behind', /does not have/);
+  chain.honest();
+  chain.hollow = true; // the block's own header says it holds transactions
+  await refused('a block with its transactions left out', /left out/);
+  chain.honest();
+  chain.hashesOnly = true;
+  await refused('transactions given as hashes', /whole/);
+  chain.honest();
+  chain.strays.add(included.block - 20);
+  await refused('a block of another chain', /one chain/);
+  chain.honest();
+  chain.unreadableBlocks.add(included.block - 20);
+  await refused('a block that fails', /refused|did not answer/);
+  chain.honest();
+  chain.millis = true;
+  await refused('times that are not seconds', /seconds/);
+  await assert.rejects(reader().findTransfer(...lookup), (error: Error) => error instanceof ChainUnreadable && /seconds/.test(error.message), 'and the log search does not take them either');
+  chain.honest();
+  // More blocks than are read whole is no answer either.
+  await assert.rejects(tempoChainReaderFor(MODERATO, chain.url, { maxWindowBlocks: 100 }).searchBlocks(...lookup), (error: Error) => error instanceof ChainUnreadable && /more blocks/.test(error.message));
+
+  // The same question to a node that is right.
+  assert.deepEqual(await reader().searchBlocks(...lookup), { chainTime: chain.now });
+});
+
+test('what was read before a block failed is kept, and an endpoint that takes one call at a time is read that way', async () => {
+  await pay();
+  const from = chain.now - 600;
+  const lookup = [OUSD, buyer.address, 77n, from, from, chain.now + 60] as const;
+  const one = reader();
+  const stuck = chain.head - 300;
+  chain.unreadableBlocks.add(stuck);
+  chain.requests.length = 0;
+  await assert.rejects(one.searchBlocks(...lookup), ChainUnreadable);
+  const before = chain.wholeBlocksRead;
+  assert.ok(before >= blocksIn(from) - 300 && before < blocksIn(from), `${before} blocks read before the one that failed`);
+  chain.honest();
+  assert.deepEqual(await one.searchBlocks(...lookup), { chainTime: chain.now });
+  assert.ok(chain.wholeBlocksRead - before <= 350, `${chain.wholeBlocksRead - before} blocks read to finish`);
+
+  // An endpoint that refuses several calls in one request.
+  chain.noBatches = true;
+  chain.requests.length = 0;
+  assert.deepEqual(await reader().searchBlocks(...lookup), { chainTime: chain.now });
+  assert.equal(chain.wholeBlocksRead, blocksIn(from));
+});
+
+test('in the blocks too, only a transaction that went through is the payment', async () => {
+  const { transfer, included } = await pay(buyer, { form: 'self-paid' });
+  const lookup = [OUSD, buyer.address, transfer.nonce, transfer.validAfter, transfer.validAfter, transfer.validBefore] as const;
+  assert.equal((await reader().searchBlocks(...lookup)).transaction, included.hash);
+  chain.receipts.set(included.hash, '0x0'); // it reverted: the fee was taken and nobody was paid
+  assert.deepEqual(await reader().searchBlocks(...lookup), { chainTime: chain.now });
+  chain.receipts.set(included.hash, null); // the block holds it and the node has no receipt for it
+  await assert.rejects(reader().searchBlocks(...lookup), ChainUnreadable);
+});
+
+test('in the blocks, the payment is the wallet\'s own transaction with the nonce and the start time, in a block of the window', async () => {
+  const { transfer, included } = await pay();
+  const search = (sender: Hex, nonce: bigint, validAfter: number) => reader().searchBlocks(OUSD, sender, nonce, validAfter, transfer.validAfter, transfer.validBefore);
+  assert.equal((await search(buyer.address, transfer.nonce, transfer.validAfter)).transaction, included.hash);
+  assert.equal((await search(buyer.address, transfer.nonce + 1n, transfer.validAfter)).transaction, undefined, 'another nonce');
+  assert.equal((await search(buyer.address, transfer.nonce, transfer.validAfter + 1)).transaction, undefined, 'another start time');
+  assert.equal((await search(other.address, transfer.nonce, transfer.validAfter)).transaction, undefined, 'another wallet');
+
+  // A transaction that moved the wallet's tokens and was sent by someone else is not the wallet's payment, whatever it carries.
+  included.sentBy = other.address;
+  assert.equal((await search(buyer.address, transfer.nonce, transfer.validAfter)).transaction, undefined);
+  included.sentBy = undefined;
+
+  // A block that comes whole with another time than the one the window was found by: the endpoint disagrees with itself.
+  chain.lateBlocks.add(included.block);
+  await assert.rejects(search(buyer.address, transfer.nonce, transfer.validAfter), (error: Error) => error instanceof ChainUnreadable && /one chain/.test(error.message));
 });

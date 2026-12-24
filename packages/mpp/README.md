@@ -9,9 +9,9 @@ What is in it:
 - the values of a payment that are worked out and never chosen: the nonce, from the payment's reference, and the two times, from when its intent was recorded;
 - the one transaction a payment is made with, built from checked values only, and a reader for a signed transfer, which says who signed it and refuses anything that is not one transfer;
 - the three headers, read and written by this package's own code: the challenge, the credential and the receipt;
-- a chain reader over JSON-RPC, which finds a payment among the wallet's own transfers by the nonce it carries.
+- a chain reader over JSON-RPC, which finds a payment among the wallet's own transfers by the nonce it carries. A log search that names no transaction is not taken as proof that there is none: for that, every block of the payment's window is read whole.
 
-A receipt is the seller's claim and decides nothing. After a credential is sent, any answer but a receipt leaves the payment unknown until the chain shows the transfer, or the chain's own time passes the transaction's deadline.
+A receipt is the seller's claim and decides nothing. After a credential is sent, any answer but a receipt leaves the payment unknown until the chain shows the transfer, or the chain's own time passes the transaction's deadline and every block the transaction could be in was read and does not hold it.
 
 Part of Anchor, the open-source payments engine: https://withanchor.dev
 

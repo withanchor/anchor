@@ -93,6 +93,10 @@ before(async () => {
     route('/card-first', { before: ['Payment id="c1", realm="shop.anchor.test", method="card", intent="charge", request="e30"'] }),
     route('/card-only', { rawChallenge: 'Payment id="c1", realm="shop.anchor.test", method="card", intent="charge", request="e30"' }),
     route('/bearer', { rawChallenge: 'Bearer realm="shop"' }),
+    // A challenge that is right in every value but its realm, which is empty.
+    route('/empty-realm', {
+      rawChallenge: `Payment id="e1", realm="", method="tempo", intent="charge", request="${Buffer.from(JSON.stringify({ amount: PRICE, currency: OUSD, recipient: seller, methodDetails: { chainId: MODERATO.chainId, feePayer: true } })).toString('base64url')}"`,
+    }),
     route('/garbled', { rawChallenge: 'Payment id="g1", realm="shop.anchor.test", method="tempo", intent="charge", request="bm90IGpzb24"' }),
   ]);
   url = `${shop.origin}/report`;
@@ -112,6 +116,7 @@ beforeEach(() => {
   shop.lastCredential = undefined;
   chain.now = Math.floor(Date.now() / 1000);
   chain.failing.clear();
+  chain.honest();
   chain.requests.length = 0;
   chain.balances.clear();
   httpCalls = 0;
@@ -340,6 +345,72 @@ test('a timeout before the seller broadcast: unknown until the chain\'s own time
   assert.deepEqual([shop.credentials, asked.length, chain.included.filter((entry) => entry.transfer.nonce === tempoNonceFor(payment.id)).length], [1, 1, 0]);
 });
 
+test('a payment that landed is not called failed because a node\'s logs came back empty', async () => {
+  const { engine } = setup(undefined, IMPATIENT);
+  shop.mode = 'hang_after_broadcast';
+  const { payment } = await engine.pay(request(), policy());
+  assert.equal(payment.state, 'unknown');
+  const landed = chain.included.at(-1)!;
+  assert.equal(landed.transfer.nonce, tempoNonceFor(payment.id), 'the transfer is on the chain');
+  // The node that answers the log search is behind the payment's block, or
+  // keeps no logs: an empty list, and no error. The newest block is far past the deadline.
+  chain.silentLogs = true;
+  chain.now = intentOf(payment) + VALIDITY + MARGIN + 400;
+  await engine.recover();
+  assert.equal(payment.state, 'completed', 'the blocks of the window hold it');
+  assert.deepEqual([payment.verifiedRef, payment.history.at(-1)!.source], [landed.hash, 'verified']);
+});
+
+test('"failed" rests on every block of the window, read whole; a node that cannot show them decides nothing', async () => {
+  const { engine } = setup(undefined, IMPATIENT);
+  await engine.pay(request(), policy()); // another payment, so that the window holds a block with a transaction
+  shop.mode = 'hang_before_broadcast';
+  const { payment } = await engine.pay(request(), policy());
+  assert.equal(payment.state, 'unknown');
+  const from = intentOf(payment) - CLOCK_SKEW_SECONDS;
+  const deadline = intentOf(payment) + VALIDITY;
+
+  // Before the deadline has passed by the chain's time, no block is read whole: the log search is the quick way to find a payment.
+  chain.requests.length = 0;
+  await engine.recover();
+  assert.deepEqual([payment.state, chain.wholeBlocksRead], ['unknown', 0]);
+
+  chain.now = deadline + MARGIN + 1;
+  // What the reader has read whole it keeps, so each of these is about blocks it has not read yet.
+  const sick: Array<[string, () => void]> = [
+    ['a node that is behind for whole blocks', () => (chain.wholeBlocksTo = chain.head - 500)],
+    ['a block that cannot be read', () => chain.unreadableBlocks.add(chain.head - 400)],
+    ['a block of another chain', () => chain.strays.add(chain.head - 300)],
+    ['transactions given as hashes only', () => (chain.hashesOnly = true)],
+    ['block times in milliseconds', () => (chain.millis = true)],
+  ];
+  for (const [what, make] of sick) {
+    chain.honest();
+    make();
+    await engine.recover();
+    assert.equal(payment.state, 'unknown', what);
+  }
+  chain.honest();
+  chain.requests.length = 0;
+  await engine.recover();
+  assert.equal(payment.state, 'failed');
+  assert.deepEqual([payment.history.at(-1)!.source, /expired/.test(payment.history.at(-1)!.note!)], ['verified', true]);
+  // Every block stamped from the start of the window to its deadline, two a second, was read at some point; none after it.
+  const read = new Set(chain.requests.filter((r) => r.method === 'eth_getBlockByNumber' && r.params[1] === true).map((r) => Number(BigInt(String(r.params[0])))));
+  assert.ok([...read].every((number) => chain.timeOf(number) >= from && chain.timeOf(number) <= deadline), 'only blocks of the window');
+});
+
+test('a chain reader that cannot read blocks whole never has a payment called failed', async () => {
+  const whole = tempoChainReaderFor(MODERATO, chain.url);
+  const logsOnly = { findTransfer: whole.findTransfer, transferIn: whole.transferIn };
+  const { engine } = setup(undefined, { ...IMPATIENT, chain: logsOnly });
+  shop.mode = 'hang_before_broadcast';
+  const { payment } = await engine.pay(request(), policy());
+  chain.now = intentOf(payment) + VALIDITY + MARGIN + 400;
+  await engine.recover();
+  assert.equal(payment.state, 'unknown');
+});
+
 test('the local clock decides nothing: a payment is failed only on the chain\'s time', async () => {
   const { engine } = setup(undefined, IMPATIENT);
   shop.mode = 'hang_before_broadcast';
@@ -370,6 +441,59 @@ test('a payment that landed just before its deadline is found, not failed, howev
   await engine.recover();
   assert.equal(payment.state, 'completed');
   assert.equal(payment.verifiedRef, chain.included.at(-1)!.hash);
+});
+
+test('nothing that goes wrong before the signer is asked is "unknown": no money can have moved, so it is declined', async () => {
+  // Not a price that could be quoted and then not paid for.
+  const { adapter } = setup();
+  assert.equal((await adapter.quote(`${shop.origin}/empty-realm`)).status, 'unavailable');
+
+  // Whatever throws while the payment is being prepared, the answer is a
+  // certain "no": here a reference no nonce can be derived from, and a chain
+  // reader that throws where it should answer.
+  const submitted = (over: Partial<Parameters<MppAdapter['submit']>[0]>, using = adapter) =>
+    using.submit({ ...request(), reference: 'pay_before_signing', intentAt: new Date().toISOString(), context: using.recoveryContext(), markDelivered: () => {}, ...over });
+  const noNonce = await submitted({ reference: '' });
+  assert.equal(noNonce.outcome, 'declined');
+  assert.match((noNonce as { reason: string }).reason, /nothing was signed or sent/);
+  const whole = tempoChainReaderFor(MODERATO, chain.url);
+  const throwing = {
+    findTransfer: whole.findTransfer,
+    transferIn: whole.transferIn,
+    get balanceOf(): never {
+      throw new Error('the reader broke');
+    },
+  };
+  const broken = await submitted({}, setup(undefined, { chain: throwing }).adapter);
+  assert.deepEqual([broken.outcome, /the reader broke/.test((broken as { reason: string }).reason)], ['declined', true]);
+  assert.deepEqual([asked.length, shop.credentials], [0, 0], 'the signer was never asked, and no credential was sent');
+
+  // The same call, with nothing wrong, pays: the test's own values are not what was refused.
+  assert.equal((await submitted({})).outcome, 'accepted');
+});
+
+test('a seller cannot keep the buyer reading: a body that never ends is let go of, and its connection closed', async () => {
+  const closedSoon = async () => {
+    for (let waited = 0; waited < 3000 && !shop.pourClosed; waited += 25) await new Promise((resolve) => setTimeout(resolve, 25));
+    return shop.pourClosed;
+  };
+  // The payment is signed for a minute, and the paid request may wait that long. Reading a refusal's reason may not.
+  for (const mode of ['flood', 'trickle', 'flood_with_receipt'] as const) {
+    const { engine } = setup();
+    shop.mode = mode;
+    const began = Date.now();
+    const { payment } = await engine.pay(request(), policy());
+    assert.equal(payment.state, mode === 'flood_with_receipt' ? 'submitted' : 'unknown', mode);
+    assert.ok(Date.now() - began < 5000, `${mode}: answered after ${Date.now() - began} ms`);
+    assert.equal(await closedSoon(), true, `${mode}: the connection was closed, not left to be read until the payment expires`);
+    assert.ok(shop.poured < 16 * 1024 * 1024, `${mode}: the seller got to write ${shop.poured} bytes`);
+    if (mode !== 'flood_with_receipt') assert.match(payment.history.at(-1)!.note ?? '', /HTTP 402 without a receipt/);
+  }
+  // What a seller's reason may be is still read: a short problem document, as before.
+  const { engine } = setup();
+  shop.mode = 'refuse';
+  const { payment } = await engine.pay(request(), policy());
+  assert.match(payment.history.at(-1)!.note ?? '', /seller's reason: .*the seller refuses this payment/);
 });
 
 test('every answer but success, after the credential was sent, leaves the payment unknown; none is paid again', async () => {
@@ -556,6 +680,7 @@ test('a challenge this adapter will not pay is refused before anything is signed
     ['/card-only', /tempo/i],
     ['/bearer', /Payment challenge/],
     ['/garbled', /request/],
+    ['/empty-realm', /Payment challenge/],
     ['/nowhere', /did not ask for payment \(HTTP 404\)/],
   ];
   for (const [path, reason] of cases) {

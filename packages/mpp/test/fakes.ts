@@ -31,6 +31,8 @@ const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523
 const TRANSFER_WITH_MEMO = keccak256(new TextEncoder().encode('TransferWithMemo(address,address,uint256,bytes32)'));
 const topic = (address: string) => pad(address.toLowerCase() as Hex, { size: 32 });
 const hex = (value: number | bigint) => `0x${value.toString(16)}`;
+/** The root of a block that holds no transaction. */
+const EMPTY_ROOT = '0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421';
 
 /** One transaction the chain included. */
 export interface Included {
@@ -74,7 +76,30 @@ export class FakeTempo {
   readonly missing = new Set<string>();
   /** What the node says of a transaction's receipt, when a test wants it wrong: `null` for no receipt at all, or a status that is neither of the two. */
   readonly receipts = new Map<string, string | null>();
-  /** When set, the endpoint answers for this chain ID. */
+  /**
+   * The ways a node can be wrong about what is on the chain without saying
+   * so. Each is set by a test.
+   *
+   *   silentLogs   every log search is answered with an empty list, as a node
+   *                does that is behind the block asked about, or has let go of its logs
+   *   wholeBlocksTo  whole blocks above this number are answered as not there (`null`)
+   *   hollow       whole blocks come with no transactions, under the root of the ones they had
+   *   hashesOnly   whole blocks come with the hashes of their transactions only
+   *   millis       block times are given in milliseconds
+   *   noBatches    a batch of calls is refused
+   */
+  silentLogs = false;
+  wholeBlocksTo: number | undefined;
+  hollow = false;
+  hashesOnly = false;
+  millis = false;
+  noBatches = false;
+  /** Whole blocks that fail to be read, by number. */
+  readonly unreadableBlocks = new Set<number>();
+  /** Blocks that name a parent other than the block before them, by number: a node on another chain. */
+  readonly strays = new Set<number>();
+  /** Blocks that come, when read whole, with a later time than the one their header alone is given with, by number. */
+  readonly lateBlocks = new Set<number>();
   readonly requests: Array<{ method: string; params: unknown[] }> = [];
   /** Sender-signed bytes already included, as the replay set holds them. */
   private readonly seen = new Set<string>();
@@ -91,6 +116,41 @@ export class FakeTempo {
 
   count(method: string): number {
     return this.requests.filter((request) => request.method === method).length;
+  }
+
+  /** How many blocks were read whole, with their transactions. */
+  get wholeBlocksRead(): number {
+    return this.requests.filter((request) => request.method === 'eth_getBlockByNumber' && request.params[1] === true).length;
+  }
+
+  /** Every knob for a node that is wrong, back to a node that is right. */
+  honest(): void {
+    this.silentLogs = false;
+    this.wholeBlocksTo = undefined;
+    this.hollow = false;
+    this.hashesOnly = false;
+    this.millis = false;
+    this.noBatches = false;
+    this.unreadableBlocks.clear();
+    this.strays.clear();
+    this.lateBlocks.clear();
+  }
+
+  /** A transaction as the node gives it, by its hash or in its block. */
+  private shown(entry: Included): Record<string, unknown> {
+    const { transfer } = entry;
+    return {
+      hash: entry.hash,
+      type: '0x76',
+      blockNumber: hex(entry.block),
+      from: (entry.sentBy ?? transfer.from).toLowerCase(),
+      nonceKey: hex(EXPIRING_NONCE_KEY),
+      nonce: hex(transfer.nonce),
+      validBefore: hex(transfer.validBefore),
+      validAfter: transfer.validAfter === undefined ? null : hex(transfer.validAfter),
+      feeToken: transfer.feeToken ?? null,
+      calls: [{ to: OUSD, value: '0x0', input: '0x' }],
+    };
   }
 
   held(wallet: string): bigint {
@@ -161,7 +221,20 @@ export class FakeTempo {
       case 'eth_getBlockByNumber': {
         const number = this.blockOf(params[0]);
         if (number === undefined) return null;
-        return { number: hex(number), timestamp: hex(this.timeOf(number)), hash: keccak256(hex(number) as Hex) };
+        const header = {
+          number: hex(number),
+          timestamp: hex((this.timeOf(number) + (params[1] === true && this.lateBlocks.has(number) ? 86_400 : 0)) * (this.millis ? 1000 : 1)),
+          hash: keccak256(hex(number) as Hex),
+          parentHash: keccak256(hex(this.strays.has(number) ? number + 7 : Math.max(number - 1, 0)) as Hex),
+        };
+        if (params[1] !== true) return header;
+        // The whole block, with its transactions.
+        if (this.unreadableBlocks.has(number)) throw new Error('the node is unwell');
+        if (this.wholeBlocksTo !== undefined && number > this.wholeBlocksTo) return null;
+        const held = this.included.filter((entry) => entry.block === number);
+        const transactionsRoot = held.length === 0 ? EMPTY_ROOT : keccak256(`0x${held.map((entry) => entry.hash.slice(2)).join('')}` as Hex);
+        const transactions = this.hollow ? [] : this.hashesOnly ? held.map((entry) => entry.hash) : held.map((entry) => this.shown(entry));
+        return { ...header, transactionsRoot, transactions };
       }
       case 'eth_getLogs': {
         const filter = params[0] as { address?: string; topics?: Array<string | null>; fromBlock: string; toBlock: string };
@@ -169,6 +242,7 @@ export class FakeTempo {
         const to = Number(BigInt(filter.toBlock));
         if (to - from + 1 > this.maxLogSpan) throw new Error('query exceeds max block range');
         if (to > this.head) throw new Error('block range extends beyond current head block');
+        if (this.silentLogs) return [];
         const found: unknown[] = [];
         for (const entry of this.included) {
           if (entry.block < from || entry.block > to) continue;
@@ -182,20 +256,7 @@ export class FakeTempo {
       }
       case 'eth_getTransactionByHash': {
         const entry = this.transaction(params[0]);
-        if (!entry) return null;
-        const { transfer } = entry;
-        return {
-          hash: entry.hash,
-          type: '0x76',
-          blockNumber: hex(entry.block),
-          from: (entry.sentBy ?? transfer.from).toLowerCase(),
-          nonceKey: hex(EXPIRING_NONCE_KEY),
-          nonce: hex(transfer.nonce),
-          validBefore: hex(transfer.validBefore),
-          validAfter: transfer.validAfter === undefined ? null : hex(transfer.validAfter),
-          feeToken: transfer.feeToken ?? null,
-          calls: [{ to: OUSD, value: '0x0', input: '0x' }],
-        };
+        return entry ? this.shown(entry) : null;
       }
       case 'eth_getTransactionReceipt': {
         const entry = this.transaction(params[0]);
@@ -227,15 +288,19 @@ export class FakeTempo {
       const chunks: Buffer[] = [];
       request.on('data', (chunk: Buffer) => chunks.push(chunk));
       request.on('end', () => {
-        const { id, method, params } = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { id: number; method: string; params: unknown[] };
-        this.requests.push({ method, params });
-        let body: unknown;
-        try {
-          if (this.failing.has(method)) throw new Error('the node is unwell');
-          body = { jsonrpc: '2.0', id, result: this.answer(method, params ?? []) };
-        } catch (error) {
-          body = { jsonrpc: '2.0', id, error: { code: -32000, message: (error as Error).message } };
-        }
+        type Call = { id: number; method: string; params: unknown[] };
+        const one = ({ id, method, params }: Call): unknown => {
+          this.requests.push({ method, params });
+          try {
+            if (this.failing.has(method)) throw new Error('the node is unwell');
+            return { jsonrpc: '2.0', id, result: this.answer(method, params ?? []) };
+          } catch (error) {
+            return { jsonrpc: '2.0', id, error: { code: -32000, message: (error as Error).message } };
+          }
+        };
+        const asked = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Call | Call[];
+        // Several calls in one request are answered in one, unless this node takes none.
+        const body = !Array.isArray(asked) ? one(asked) : this.noBatches ? { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'batch requests are not supported' } } : asked.map(one);
         response.writeHead(200, { 'content-type': 'application/json' });
         response.end(JSON.stringify(body));
       });
@@ -268,8 +333,11 @@ const b64url = (value: string | Uint8Array) => Buffer.from(value).toString('base
  *   error_after            includes the transfer and answers 500
  *   no_receipt             includes the transfer and answers 200 with no receipt
  *   lie                    answers 200 with a receipt for a transaction that does not exist
+ *   flood                  answers 402 with a problem document that never ends, as fast as it is read
+ *   trickle                answers 402 with a problem document that never ends, a few bytes at a time
+ *   flood_with_receipt     includes the transfer and answers 500 with a receipt and a body that never ends
  */
-export type SellerMode = 'ok' | 'hang_after_broadcast' | 'hang_before_broadcast' | 'drop_after_broadcast' | 'refuse' | 'unknown_after' | 'error_after' | 'no_receipt' | 'lie';
+export type SellerMode = 'ok' | 'hang_after_broadcast' | 'hang_before_broadcast' | 'drop_after_broadcast' | 'refuse' | 'unknown_after' | 'error_after' | 'no_receipt' | 'lie' | 'flood' | 'trickle' | 'flood_with_receipt';
 
 export interface PaidRoute {
   path: string;
@@ -316,6 +384,9 @@ export interface MppSeller {
   credentials: number;
   /** Transfers this seller had included. */
   broadcasts: number;
+  /** For the answers that never end: the bytes written so far, and whether the buyer has closed the connection. */
+  poured: number;
+  pourClosed: boolean;
   /** Why the last credential was refused before any broadcast. */
   lastRefusal?: string;
   /** The last credential, decoded. */
@@ -383,6 +454,8 @@ export async function startMppSeller(chain: FakeTempo, routes: PaidRoute[], real
     realm,
     feePayer,
     mode: 'ok',
+    poured: 0,
+    pourClosed: false,
     challenges: 0,
     credentials: 0,
     broadcasts: 0,
@@ -392,6 +465,27 @@ export async function startMppSeller(chain: FakeTempo, routes: PaidRoute[], real
       server.closeAllConnections();
       server.close();
     },
+  };
+
+  /** A body that goes on for as long as the other side reads it. */
+  const pour = (response: ServerResponse, status: number, headers: Record<string, string>, slowly: boolean) => {
+    seller.poured = 0;
+    seller.pourClosed = false;
+    response.writeHead(status, headers);
+    const chunk = Buffer.alloc(slowly ? 16 : 256 * 1024, 0x20);
+    let timer: NodeJS.Timeout | undefined;
+    const more = () => {
+      while (!seller.pourClosed) {
+        seller.poured += chunk.length;
+        if (slowly) return void (timer = setTimeout(() => response.write(chunk, more), 50));
+        if (!response.write(chunk)) return void response.once('drain', more);
+      }
+    };
+    response.on('close', () => {
+      seller.pourClosed = true;
+      clearTimeout(timer);
+    });
+    more();
   };
 
   const problem = (response: ServerResponse, route: PaidRoute, body: Buffer, status: number, type: string, detail: string) => {
@@ -457,6 +551,7 @@ export async function startMppSeller(chain: FakeTempo, routes: PaidRoute[], real
     const mode = seller.beforeBroadcast?.() ?? seller.mode;
     if (mode === 'refuse') return refuse('the seller refuses this payment');
     if (mode === 'hang_before_broadcast') return void hanging.add(response);
+    if (mode === 'flood' || mode === 'trickle') return pour(response, 402, { 'content-type': 'application/problem+json' }, mode === 'trickle');
     if (mode === 'lie') {
       const receipt = { method: 'tempo', status: 'success', timestamp: new Date(chain.now * 1000).toISOString(), reference: `0x${'ab'.repeat(32)}` };
       response.writeHead(200, { 'content-type': 'application/json', 'payment-receipt': b64url(JSON.stringify(receipt)) });
@@ -475,6 +570,10 @@ export async function startMppSeller(chain: FakeTempo, routes: PaidRoute[], real
     if (mode === 'drop_after_broadcast') return void response.destroy();
     if (mode === 'unknown_after') return problem(response, route, body, 402, 'payment-outcome-unknown', 'the outcome is not known; send the same credential again');
     if (mode === 'error_after') return problem(response, route, body, 500, 'internal-payment-error', 'something went wrong');
+    if (mode === 'flood_with_receipt') {
+      const told = { method: 'tempo', status: 'success', timestamp: new Date(included.time * 1000).toISOString(), reference: included.hash };
+      return pour(response, 500, { 'content-type': 'text/plain', 'payment-receipt': b64url(JSON.stringify(told)) }, false);
+    }
     // One field the specification does not list, as the reference seller sends one.
     const receipt = { method: 'tempo', status: 'success', timestamp: new Date(included.time * 1000).toISOString(), reference: included.hash, fundingCurrency: OUSD };
     response.writeHead(200, { 'content-type': 'application/json', ...(mode === 'no_receipt' ? {} : { 'payment-receipt': b64url(JSON.stringify(receipt)) }) });

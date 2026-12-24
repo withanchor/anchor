@@ -252,6 +252,25 @@ Not published yet: what the next beta will hold.
   funds is listed, and the server would refuse one: its guards for real
   funds are written for the x402 networks. Tested against a seller and a
   chain that are fakes; nothing has been paid this way on a real network.
+- **Over MPP, a payment is `failed` only after every block it could be in
+  was read.** A log search that names no transaction is not proof: a node
+  that is behind the payment's block, or that keeps no logs, answers one
+  with an empty list and no error. So once the chain's time is past a
+  payment's deadline, the adapter reads every block of the payment's
+  window whole, by its number, and looks for the payment's transaction in
+  them. The blocks must follow one another as one chain, and a block whose
+  header says it holds transactions must come with them. If any of that
+  cannot be read, the payment stays open. A payment the logs left out and
+  the blocks hold is `completed`. A block time that is not in seconds is
+  refused. On Tempo's test network a window is about 1,200 to 1,600 blocks,
+  read 50 to a request in about 20 seconds; blocks that were read are kept
+  in memory, so a read that was cut short is finished by the next one.
+  Three smaller things: a seller's refusal is read for at most 4 KB and one
+  second and its connection is then closed, so a body that never ends
+  cannot fill the payment server's memory; a challenge with an empty
+  `realm`, or any required value left empty, is not a challenge; and
+  whatever goes wrong before a payment's credential is sent is a refusal,
+  never `unknown`, since nothing can have moved.
   The packages `@withanchor/mcp`, `@withanchor/fetch` and `@withanchor/cli`
   now depend on `@withanchor/mpp`.
 

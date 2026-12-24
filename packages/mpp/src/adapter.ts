@@ -47,7 +47,7 @@
  */
 import { decimalFromUnits, type DeliveryRecord, type ProviderAdapter, type ProviderCapabilities, type RecoveryContext, type ResourceCall, type StatusResult, type SubmitRequest, type SubmitResult } from '@withanchor/core';
 import { getAddress, type Hex } from 'viem';
-import type { TempoChainReader } from './chain.ts';
+import type { TempoChainReader, TransferSearch } from './chain.ts';
 import { bodyDigest, credentialFor, parseChallenges, readChargeRequest, readReceipt, type PaymentChallenge, type TempoCharge } from './challenge.ts';
 import { fetchOnNewConnection } from './connection.ts';
 import { CLOCK_SKEW_SECONDS, DEFAULT_VALIDITY_SECONDS, MAX_VALIDITY_SECONDS, tempoNonceFor, windowFor } from './derive.ts';
@@ -266,7 +266,7 @@ async function readChallenge(url: string, network: MppNetwork, options: { fetch:
     return unreadable('error', `could not read the payment challenge: ${why}`);
   }
   // Only the status and one header are needed. Let go of the body.
-  void probe.body?.cancel().catch(() => {});
+  letGo(probe);
   if (probe.status !== 402) {
     const moved = call !== undefined && call.method !== 'GET' && probe.status >= 300 && probe.status < 400;
     return unreadable('not_payable', `resource did not ask for payment (HTTP ${probe.status})${moved ? `: a redirect is not followed for a ${call.method}` : ''}`);
@@ -358,10 +358,45 @@ export async function quoteMpp(url: string, options: MppQuoteOptions, call?: Res
   };
 }
 
+/** The most of a seller's refusal that is read, and the longest it is read for. A problem document is a few hundred bytes. */
+const PROBLEM_BYTES = 4096;
+const PROBLEM_MS = 1000;
+
+/** Let go of a body nobody will read, so the seller's connection is closed and nothing more of it is taken in. */
+const letGo = (response: Response): void => void response.body?.cancel().catch(() => {});
+
+/**
+ * The start of a seller's body: at most `most` bytes, read for at most
+ * `ms`. The rest is let go of, whichever limit ended the reading. A body is
+ * the seller's to make as long and as slow as it likes, and the request it
+ * answers may wait a minute or more for its answer, so a read with no end
+ * of its own would take in whatever the seller sent for all that time.
+ */
+async function startOf(response: Response, most: number, ms: number): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) return '';
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  // Cancelling ends a read that is waiting, as one that found the body's end.
+  const timer = setTimeout(() => void reader.cancel().catch(() => {}), ms);
+  try {
+    while (size < most) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parts.push(value);
+      size += value.byteLength;
+    }
+  } finally {
+    clearTimeout(timer);
+    void reader.cancel().catch(() => {});
+  }
+  return new TextDecoder().decode(Buffer.concat(parts).subarray(0, most));
+}
+
 /** Why the seller says it did not take the payment, if it says: the type and detail of its problem document, cut short. */
 async function problemOf(response: Response): Promise<string | undefined> {
   try {
-    const text = (await within(response.text(), 1000)).slice(0, 4000);
+    const text = await startOf(response, PROBLEM_BYTES, PROBLEM_MS);
     const { type, detail } = JSON.parse(text) as { type?: unknown; detail?: unknown };
     if (typeof type !== 'string') return undefined;
     const kind = quoted(type.split('/').pop(), 60);
@@ -369,6 +404,15 @@ async function problemOf(response: Response): Promise<string | undefined> {
   } catch {
     return undefined;
   }
+}
+
+/** A payment that is signed and ready to be sent: the challenge it answers, the transfer, and the credential that carries it. */
+interface Ready {
+  /** The URL that is paid for. */
+  resource: string;
+  challenge: PaymentChallenge;
+  transfer: TempoTransfer;
+  credential: string;
 }
 
 export class MppAdapter implements ProviderAdapter {
@@ -476,6 +520,21 @@ export class MppAdapter implements ProviderAdapter {
   }
 
   async submit(request: SubmitRequest): Promise<SubmitResult> {
+    // Until the credential is sent, nothing has left this machine, so nothing
+    // that goes wrong can have moved money: it is a certain "no", whatever it
+    // is, and must never reach the engine as a throw, which it records as
+    // "unknown". After it is sent, the opposite holds, and `send` throws.
+    let ready: Ready | SubmitResult;
+    try {
+      ready = await this.prepare(request);
+    } catch (error) {
+      return declined(`the payment could not be prepared, so nothing was signed or sent: ${quoted((error as Error)?.message ?? String(error))}`);
+    }
+    return 'outcome' in ready ? ready : this.send(request, ready);
+  }
+
+  /** Phases 1 and 2: read the challenge, check it against what was authorised, sign, and write the credential. Sends nothing but the unpaid request. */
+  private async prepare(request: SubmitRequest): Promise<Ready | SubmitResult> {
     if (!request.resource) return declined('MPP needs the URL of the paid resource');
     // Never sign as a wallet other than the one the ledger recorded: recovery
     // would then watch a wallet that did not pay. Nothing has been sent yet.
@@ -555,8 +614,11 @@ export class MppAdapter implements ProviderAdapter {
     } catch (error) {
       return declined(`the signed transaction could not be read back, so it was not sent: ${(error as Error).message}`);
     }
-    const credential = credentialFor(challenge, serialized, wallet, this.network.chainId);
+    return { resource: request.resource, challenge, transfer, credential: credentialFor(challenge, serialized, wallet, this.network.chainId) };
+  }
 
+  /** Phase 3: send the credential, once, and say what came back. */
+  private async send(request: SubmitRequest, { resource, challenge, transfer, credential }: Ready): Promise<SubmitResult> {
     // ---- Phase 3: send. From here on, anything short of a receipt naming a
     // ---- transaction is "we do not know", and is thrown so the engine records
     // ---- `unknown`. A new challenge is not paid, and the credential is not sent
@@ -565,7 +627,7 @@ export class MppAdapter implements ProviderAdapter {
     // How long to wait for the answer: as long as what was just signed can be
     // included. A caller's own limit, if it gave one, stands.
     const untilExpiryMs = transfer.validBefore * 1000 - Date.now();
-    const response = await this.fetch(request.resource, {
+    const response = await this.fetch(resource, {
       ...sending(request.call, { [challenge.header ?? 'Authorization']: `Payment ${credential}` }),
       signal: AbortSignal.timeout(this.paidTimeoutMs ?? Math.max(LAST_WAIT_MS, untilExpiryMs)),
     });
@@ -586,8 +648,12 @@ export class MppAdapter implements ProviderAdapter {
         handled = false;
       }
       if (handled) request.markDelivered(arrived);
+      // A body no handler took, or one a handler gave up on, is not left to be read.
+      if (!this.onDelivered || !handled) letGo(response);
     } else if (reference === undefined) {
       reason = await problemOf(response);
+    } else {
+      letGo(response);
     }
     // The receipt is the seller's claim that a transaction was broadcast. The
     // chain confirms it during recovery; the seller's word is only `reported`.
@@ -605,14 +671,26 @@ export class MppAdapter implements ProviderAdapter {
 
   async getStatus(reference: string, intentAt: string, context?: RecoveryContext): Promise<StatusResult> {
     const { payer, nonce, validAfter, deadline } = this.lookup(reference, intentAt, context);
+    const window = [this.asset, payer, nonce, validAfter, validAfter, deadline] as const;
     // One search of the whole window. It reads the chain's time first and the
     // logs after, so a transfer that landed just before the deadline cannot
     // be missed between the two.
-    const found = await this.chain.findTransfer(this.asset, payer, nonce, validAfter, validAfter, deadline);
+    const found = await this.chain.findTransfer(...window);
     if (found.transaction !== undefined) return { status: 'completed', providerRef: found.transaction };
     // Could it still be included? Only chain time counts, and only past the
     // latest deadline this payment could have been signed with, plus a margin.
-    if (found.chainTime <= deadline + this.expiryMarginSeconds) return { status: 'not_found' };
+    const past = (search: TransferSearch) => search.chainTime > deadline + this.expiryMarginSeconds;
+    if (!past(found)) return { status: 'not_found' };
+    // Past its deadline, and the logs name no transaction. That is not yet
+    // "failed", which is final and frees the money for a second payment: a
+    // node that is behind, or keeps no logs, answers a log search with an
+    // empty list. Only the window's blocks, read whole, show that the
+    // payment is in none of them. If they cannot be read the read throws,
+    // and the payment stays open. So it does with a reader that cannot read them.
+    if (this.chain.searchBlocks === undefined) return { status: 'not_found' };
+    const read = await this.chain.searchBlocks(...window);
+    if (read.transaction !== undefined) return { status: 'completed', providerRef: read.transaction };
+    if (!past(read)) return { status: 'not_found' };
     return { status: 'failed', reason: 'the transaction expired without being included' };
   }
 
@@ -621,7 +699,9 @@ export class MppAdapter implements ProviderAdapter {
    * never the answer. It is used in one way: the hash that was reported
    * says which transaction to read first, and that hash is returned only if
    * the chain shows it is this payment's. That costs two reads and no log
-   * search. Otherwise the window is searched as `getStatus` searches it.
+   * search. Otherwise the window is searched as `getStatus` searches it:
+   * the logs first, and the blocks themselves if the logs name nothing,
+   * since this is asked about a payment the chain already showed.
    */
   async findSettlement(reference: string, intentAt: string, context?: RecoveryContext, reported?: string): Promise<string | undefined> {
     const { payer, nonce, validAfter, deadline } = this.lookup(reference, intentAt, context);
@@ -633,6 +713,9 @@ export class MppAdapter implements ProviderAdapter {
         // It could not be read. The search below does not depend on it.
       }
     }
-    return (await this.chain.findTransfer(this.asset, payer, nonce, validAfter, validAfter, deadline)).transaction;
+    const window = [this.asset, payer, nonce, validAfter, validAfter, deadline] as const;
+    const listed = (await this.chain.findTransfer(...window)).transaction;
+    if (listed !== undefined || this.chain.searchBlocks === undefined) return listed;
+    return (await this.chain.searchBlocks(...window)).transaction;
   }
 }
