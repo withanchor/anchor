@@ -1211,7 +1211,7 @@ with the x402 answer as today and, beside it:
 
 ```
 WWW-Authenticate: Payment id="…", realm="api.example.com", method="tempo",
-    intent="charge", request="…", expires="2026-12-24T22:05:00Z"
+    intent="charge", request="…", expires="2026-12-24T22:05:00Z", opaque="…"
 Cache-Control: no-store
 ```
 
@@ -1224,6 +1224,10 @@ Cache-Control: no-store
 - `expires` is five minutes ahead.
 - `digest` is added for a request with a body, as the SHA-256 of that body
   (RFC 9530), and is bound into the `id`.
+- `opaque` is 16 random bytes, made for each challenge. Without it two
+  challenges for one route in the same second would be the same
+  challenge, and one buyer's payment would use up another's. A credential
+  echoes it as it is.
 - `id` is the specification's HMAC-SHA256 over
   `realm|method|intent|request|expires|digest|opaque`, in base64url.
 - Nothing is written for an unpaid request, as today.

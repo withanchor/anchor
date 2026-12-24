@@ -16,10 +16,11 @@
  *
  * with the proxy's own secret (mpp-secret.ts). A credential echoes those
  * terms; `verifyChallenge` works the `id` out again and compares the two in
- * constant time. The proxy never issues `header` or `opaque`, so a
- * credential that echoes either is not one of its own.
+ * constant time. `opaque` is where the proxy puts a random value, so that
+ * no two challenges share an `id`, even two for the same route in the same
+ * second. The proxy never issues `header`.
  */
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 /** The one method and intent this seller offers. */
 export const MPP_METHOD = 'tempo';
@@ -58,6 +59,8 @@ export interface ChallengeTerms {
   expires: string;
   /** RFC 9530, for a request with a body. */
   digest?: string;
+  /** The seller's own value, echoed as it is. Base64url. */
+  opaque?: string;
 }
 
 export interface Challenge extends ChallengeTerms {
@@ -99,14 +102,19 @@ export function encodeChargeRequest(charge: ChargeRequest): string {
   return base64url(canonicalJson({ amount: charge.amount, currency: charge.currency, recipient: charge.recipient, methodDetails: { chainId: charge.chainId, supportedModes: ['pull'] } }));
 }
 
+/** A value for a challenge's `opaque`: 16 random bytes under the name `nonce`, as canonical JSON in base64url. */
+export function challengeNonce(): string {
+  return base64url(canonicalJson({ nonce: randomBytes(16).toString('base64url') }));
+}
+
 /** The digest of a request body as RFC 9530 writes it: `sha-256=:<base64>:`. */
 export function bodyDigest(body: Buffer): string {
   return `sha-256=:${createHash('sha256').update(body).digest('base64')}:`;
 }
 
-/** The specification's HMAC-SHA256 binding, as bytes. `header` and `opaque` are never issued here, so their slots are as the specification leaves them when absent. */
+/** The specification's HMAC-SHA256 binding, as bytes. `header` is never issued here, so it has no slot, as the specification says of an absent one. */
 function binding(secret: Buffer, terms: ChallengeTerms): Buffer {
-  const input = [terms.realm, terms.method, terms.intent, terms.request, terms.expires ?? '', terms.digest ?? '', ''].join('|');
+  const input = [terms.realm, terms.method, terms.intent, terms.request, terms.expires ?? '', terms.digest ?? '', terms.opaque ?? ''].join('|');
   return createHmac('sha256', secret).update(input, 'utf8').digest();
 }
 
@@ -144,6 +152,7 @@ export function challengeHeader(challenge: Challenge): string {
     ['expires', challenge.expires],
   ];
   if (challenge.digest !== undefined) params.push(['digest', challenge.digest]);
+  if (challenge.opaque !== undefined) params.push(['opaque', challenge.opaque]);
   return `Payment ${params.map(([name, value]) => `${name}=${quoted(value)}`).join(', ')}`;
 }
 
@@ -195,7 +204,7 @@ export function parseChallenges(value: string): Array<Record<string, string>> {
 
 /** What a credential holds, once it has the specification's shape. Nothing in it is believed yet. */
 export interface Credential {
-  challenge: Challenge & { header?: string; opaque?: string; description?: string };
+  challenge: Challenge & { header?: string; description?: string };
   payload: Record<string, unknown>;
   source?: string;
 }

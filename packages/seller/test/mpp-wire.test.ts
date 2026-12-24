@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { keccak256, toBytes } from 'viem';
 import {
-  bodyDigest, canonicalJson, challengeHeader, challengeId, credentialHeader, encodeChargeRequest, isPaymentAuthorization, MAX_CREDENTIAL_CHARS, memoFor,
+  bodyDigest, canonicalJson, challengeHeader, challengeId, challengeNonce, credentialHeader, encodeChargeRequest, isPaymentAuthorization, MAX_CREDENTIAL_CHARS, memoFor,
   parseChallenges, parseCredential, parseReceipt, problemDetails, receiptHeader, verifyChallenge, type Challenge,
 } from '../src/mpp-wire.ts';
 
@@ -57,6 +57,15 @@ test('a challenge is one WWW-Authenticate value that reads back as it was writte
   const header = challengeHeader(challenge);
   assert.match(header, /^Payment id="[A-Za-z0-9_-]+", realm="api\.example\.com", method="tempo", intent="charge", request="[A-Za-z0-9_-]+", expires="2026-12-24T22:05:00Z", digest="sha-256=:[^"]+:"$/);
   assert.deepEqual(parseChallenges(header), [{ ...challenge }]);
+  // With the seller's own value: written last, bound into the id, and read back.
+  const withOpaque = { ...terms, opaque: challengeNonce() };
+  const bound: Challenge = { ...withOpaque, id: challengeId(SECRET, withOpaque) };
+  assert.match(challengeHeader(bound), /, opaque="[A-Za-z0-9_-]+"$/);
+  assert.deepEqual(parseChallenges(challengeHeader(bound)), [{ ...bound }]);
+  assert.notEqual(bound.id, challenge.id);
+  assert.equal(verifyChallenge(SECRET, bound), true);
+  assert.equal(verifyChallenge(SECRET, { ...bound, opaque: challengeNonce() }), false);
+  assert.notEqual(challengeNonce(), challengeNonce());
   // Beside another scheme, with tokens for values and odd spacing, as RFC 9110 allows.
   const several = `Bearer realm="x", Payment id=abc ,realm = "a \\"b\\"", method=tempo, intent=charge, request=e30, Payment id="def", realm="r", method="tempo", intent="session", request="e30"`;
   assert.deepEqual(parseChallenges(several), [

@@ -10,8 +10,9 @@
  * is within its limit are the proxy's to say (check 8), where the ledger is.
  *
  *   1  the credential is base64url JSON with a challenge and a payload
- *   2  the challenge is this proxy's: its method and intent, nothing the
- *      proxy never hands out, and an `id` that is the HMAC of its terms
+ *   2  the challenge is this proxy's: its method and intent, the random
+ *      value every one of its challenges carries, nothing it never hands
+ *      out, and an `id` that is the HMAC of its terms
  *   3  it has not expired
  *   4  its terms are, byte for byte, what this route asks now, for this
  *      request body
@@ -33,7 +34,7 @@
  */
 import { NotATempoTransfer, readSignedTransfer, type MppNetwork } from '@withanchor/mpp';
 import { keccak256, stringToHex } from 'viem';
-import { challengeId, encodeChargeRequest, memoFor, MPP_INTENT, MPP_METHOD, parseCredential, verifyChallenge, type Challenge, type MppProblem } from './mpp-wire.ts';
+import { challengeId, challengeNonce, encodeChargeRequest, memoFor, MPP_INTENT, MPP_METHOD, parseCredential, verifyChallenge, type Challenge, type MppProblem } from './mpp-wire.ts';
 
 type Hex = `0x${string}`;
 
@@ -80,7 +81,12 @@ export function realmOf(host: string | undefined, fallback: string): string {
 export const requestOf = (terms: MppTerms): string =>
   encodeChargeRequest({ amount: terms.amount, currency: terms.network.token.address.toLowerCase(), recipient: terms.payTo, chainId: terms.network.chainId });
 
-/** A fresh challenge for these terms, good for `CHALLENGE_SECONDS` from `now` (in seconds). */
+/**
+ * A fresh challenge for these terms, good for `CHALLENGE_SECONDS` from
+ * `now` (in seconds). No two are the same: each carries a random value in
+ * `opaque`, bound into its `id`, so one challenge is one payment even when
+ * two buyers ask for the same route in the same second.
+ */
 export function challengeFor(secret: Buffer, terms: MppTerms, now: number): Challenge {
   const bound = {
     realm: terms.realm,
@@ -89,6 +95,7 @@ export function challengeFor(secret: Buffer, terms: MppTerms, now: number): Chal
     request: requestOf(terms),
     expires: new Date((now + CHALLENGE_SECONDS) * 1000).toISOString(),
     ...(terms.digest === undefined ? {} : { digest: terms.digest }),
+    opaque: challengeNonce(),
   };
   return { id: challengeId(secret, bound), ...bound };
 }
@@ -150,7 +157,8 @@ export async function checkCredential(authorization: string, terms: MppTerms, se
 
   // 2. This proxy's own challenge.
   if (challenge.method !== MPP_METHOD || challenge.intent !== MPP_INTENT) return no('invalid-challenge', 'this seller takes a tempo charge and nothing else over MPP');
-  if (challenge.header !== undefined || challenge.opaque !== undefined) return no('invalid-challenge', 'the challenge echoes a value this seller never hands out');
+  if (challenge.header !== undefined) return no('invalid-challenge', 'the challenge echoes a value this seller never hands out');
+  if (challenge.opaque === undefined) return no('invalid-challenge', 'the challenge does not echo the opaque value this seller hands out with every one');
   if (!verifyChallenge(secret, challenge)) return no('invalid-challenge', 'the challenge is not one this seller handed out, or was changed since');
   if (challenge.realm !== terms.realm) return no('invalid-challenge', 'the challenge was handed out under another host than this request\'s');
 
@@ -201,7 +209,7 @@ export async function checkCredential(authorization: string, terms: MppTerms, se
   const data = (transfer.memo === undefined ? `0xa9059cbb${args}` : `0x95777d59${args}${transfer.memo.slice(2)}`) as Hex;
   return {
     ok: true,
-    challenge: { id: challenge.id, realm: challenge.realm, method: challenge.method, intent: challenge.intent, request: challenge.request, expires: challenge.expires, ...(challenge.digest === undefined ? {} : { digest: challenge.digest }) },
+    challenge: { id: challenge.id, realm: challenge.realm, method: challenge.method, intent: challenge.intent, request: challenge.request, expires: challenge.expires, ...(challenge.digest === undefined ? {} : { digest: challenge.digest }), opaque: challenge.opaque },
     payer,
     raw,
     signedHash: transfer.signingHash,

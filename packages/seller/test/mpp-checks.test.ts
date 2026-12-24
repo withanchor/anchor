@@ -101,10 +101,20 @@ test('a term changed after the challenge was issued breaks its id', async () => 
   for (const echo of changes) await refused('invalid-challenge', /not one this seller handed out/, { echo });
 });
 
-test('a challenge for another method or intent, or one that echoes a header or an opaque value, is refused', async () => {
+test('no two challenges are the same, even for the same terms in the same second', () => {
+  const a = challengeFor(SECRET, terms(), NOW);
+  const b = challengeFor(SECRET, terms(), NOW);
+  assert.notEqual(a.id, b.id);
+  assert.notEqual(a.opaque, b.opaque);
+  assert.equal(a.expires, b.expires);
+  assert.deepEqual(Object.keys(JSON.parse(Buffer.from(a.opaque!, 'base64url').toString())), ['nonce']);
+});
+
+test('a challenge for another method or intent, or one that echoes a header, or leaves out or changes the opaque value, is refused', async () => {
   await refused('invalid-challenge', /tempo charge/, { echo: (c) => ({ ...c, method: 'stripe' }) });
   await refused('invalid-challenge', /tempo charge/, { echo: (c) => ({ ...c, intent: 'session' }) });
-  await refused('invalid-challenge', /never hands out/, { echo: (c) => ({ ...c, opaque: 'e30' }) });
+  await refused('invalid-challenge', /not one this seller handed out/, { echo: (c) => ({ ...c, opaque: 'e30' }) });
+  await refused('invalid-challenge', /does not echo the opaque value/, { echo: ({ opaque: _gone, ...c }) => c });
   await refused('invalid-challenge', /never hands out/, { echo: (c) => ({ ...c, header: 'Payment-Authorization' }) });
 });
 
@@ -127,7 +137,7 @@ test('a challenge with no expiry, or one that is not a time, is refused even whe
   const { challengeId } = await import('../src/mpp-wire.ts');
   const base = offer();
   for (const expires of ['', 'tomorrow']) {
-    const forged = { ...base, expires, id: challengeId(SECRET, { realm: base.realm!, method: 'tempo', intent: 'charge', request: base.request!, expires }) };
+    const forged = { ...base, expires, id: challengeId(SECRET, { realm: base.realm!, method: 'tempo', intent: 'charge', request: base.request!, expires, opaque: base.opaque! }) };
     const buyer = new TempoBuyer();
     const paid = await buyer.pay(base, { now: NOW, echo: () => (expires === '' ? (({ expires: _gone, ...rest }) => rest)(forged) : forged) });
     const result = await checkCredential(paid.authorization, terms(), SECRET, NOW, NEED);
