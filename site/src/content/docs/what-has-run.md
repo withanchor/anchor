@@ -34,6 +34,15 @@ description: "How few live payments are behind this so far, and on what."
   payment on Base. Nothing was interrupted in any of those runs, and
   everything else about the signer is tested offline, with the person stood
   in for.
+- **Thirty live purchases with a process killed in them, both sides
+  Anchor's.** On Base Sepolia, once: `withanchor fetch` through the signer
+  against Anchor's seller, with the buyer's process or the seller's killed
+  at a random moment after the payment was on disk. 18 processes were
+  killed; 12 purchases had ended first. The count from the chain: thirty transfers on
+  the chain and no duplicate, and every purchase ended with its content, 5
+  of them only after the seller's finalised read
+  ([the record](https://github.com/withanchor/anchor/blob/main/docs/evidence/delivery-kills.json)).
+  One seed, one facilitator, one purchase at a time.
 - **Nothing can be paid where funds are real** until a person makes a
   keystore for real funds, at a terminal, with a passphrase of their own.
   See [Real funds have their own files](/docs/real-funds-files/).

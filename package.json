@@ -23,6 +23,7 @@
     "bench:sellers": "node bench/run-sellers.ts",
     "bench:both": "node bench/run.ts --seller anchor",
     "bench:live": "node --env-file=.env bench/live.ts",
+    "bench:kills": "node bench/live-kills.ts",
     "find": "node examples/live/find.ts",
     "wallet:mainnet": "node examples/live/new-mainnet-wallet.ts",
     "withanchor": "node packages/cli/src/main.ts",

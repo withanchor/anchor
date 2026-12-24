@@ -94,6 +94,15 @@ If nothing was sent the first time, the ledger records the kept answer as
 in the ledger, so a restart does not reset it, and `sell receipt` says how
 often a sale's answer was sent again.
 
+A proxy that is stopped after it asked for settlement, and before it sent
+the answer, still has the answer on disk. Started again, it does not send
+it at once: a sale it had not yet seen on the chain is answered
+503 `sale_in_progress` until the confirmer has read it at a finalised
+block. In a live run on Base Sepolia that took 17 to 22 minutes
+([the record](https://github.com/withanchor/anchor/blob/main/docs/evidence/delivery-kills.json)).
+Until then the buyer is told the purchase is paid and the content has not
+arrived, and pays nothing more.
+
 ## Asking only what became of a sale
 
 A buyer may ask what became of a sale without asking for its answer: the

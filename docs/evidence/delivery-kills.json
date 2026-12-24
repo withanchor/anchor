@@ -1,0 +1,917 @@
+{
+  "about": "Thirty purchases on a live network with a real process kill in them, both sides being Anchor's (PLAN-4 task 4.7.6): `withanchor fetch` through the separate signer, and Anchor's seller proxy in front of the sample API. For each purchase the harness (bench/live-kills.ts) waits until the payment is on the buyer's disk as `submitting`, then kills the buyer's process or the seller's outright at a moment chosen by the seed, starts the seller again if it was the one killed, and runs the same command with the same `--intent` until the content is here. Nothing else recovers anything. The counts are taken from the chain: the token contract's logs for the buyer's wallet, put down to purchases by nonce. A test network, in test USDC.",
+  "date": "2026-12-24",
+  "network": {
+    "name": "base-sepolia",
+    "id": "eip155:84532",
+    "realFunds": false,
+    "token": "USDC",
+    "tokenAddress": "0x036CbD53842c5426634e7929541eC2318f3dCF7e"
+  },
+  "result": "Thirty purchases, thirty transfers of 0.01 USDC on the chain, no duplicate, and no other transfer out of the wallet. Every purchase ended with its content: 25 within minutes, and 5 only after the seller's confirmer had read the sale at a finalised block, 17 to 22 minutes after settlement. Those 5 are seller kills that landed after the seller had asked for settlement and before it had sent the answer. Nothing was lost, phantom or left unresolved in the buyer's ledger, and the seller's ledger confirmed thirty sales and cancelled three. Not all thirty were kills: 18 processes were killed, and 12 purchases had ended before their moment came and are controls.",
+  "code": "branch plan4/3.6-live-kills, on plan4/fetch-lost-answer at c8b7074 (pull request 34)",
+  "setup": {
+    "command": "node bench/live-kills.ts --env <buyer settings> --seller-config <seller.json> --url \"http://127.0.0.1:4023/v1/fact?topic=x402\" --n 30 --seed 1",
+    "seed": 1,
+    "latestMomentMs": 4000,
+    "api": "examples/sample-api, http://127.0.0.1:4030, unchanged",
+    "seller": "withanchor sell start --config <file>, http://127.0.0.1:4023: GET /v1/fact for 0.01 USDC, delivery included, answers kept for 24 hours. Started 9 times in the run: once, and again after each kill",
+    "facilitator": "https://x402.org/facilitator",
+    "buyer": "0x465732187592a200227A02e75d2220d98d496657",
+    "payTo": "0xA3b74f01364e8456e4a5128707AC76cc16F6393F",
+    "signer": "the owner's own signer, started by the owner at a terminal: Base Sepolia only, not for real funds. It was not killed",
+    "rule": "pol_redelivery version 1, signed by the owner at a terminal: 0.01 USDC a payment, 0.50 in total, to the seller's address only, 7 days"
+  },
+  "started": "2026-12-24T07:03:50.567Z",
+  "afterBlock": 75869799,
+  "kills": {
+    "buyer": 10,
+    "seller": 8,
+    "controls": 12,
+    "note": "The plan was fifteen of each, at a moment up to 4000 ms after the payment was on disk. A purchase takes about 2.5 seconds, so a later moment found it ended, and nothing was killed."
+  },
+  "atTheChainsHead": {
+    "at": "2026-12-24T07:18:59.273Z",
+    "block": 75874329,
+    "verdicts": {
+      "purchases": 30,
+      "paid": 30,
+      "notPaid": 0,
+      "duplicates": 0,
+      "lost": 0,
+      "phantom": 0,
+      "unresolved": 0,
+      "delivered": 25,
+      "paidNotDelivered": 5,
+      "deliveredNotPaid": 0,
+      "extraTransfers": 0
+    },
+    "transfersToSeller": 30,
+    "buyerBalanceFellBy": "300000",
+    "recipientBalanceRoseBy": "300000",
+    "seller": {
+      "sales": 33,
+      "byState": {
+        "claimed": 28,
+        "cancelled": 3,
+        "settling": 2
+      },
+      "confirmed": 0,
+      "delivered": 25,
+      "redelivered": 0,
+      "deliveredNotOnChain": 0
+    }
+  },
+  "atAFinalisedBlock": {
+    "at": "2026-12-24T07:38:39.465Z",
+    "block": 75875122,
+    "verdicts": {
+      "purchases": 30,
+      "paid": 30,
+      "notPaid": 0,
+      "duplicates": 0,
+      "lost": 0,
+      "phantom": 0,
+      "unresolved": 0,
+      "delivered": 30,
+      "paidNotDelivered": 0,
+      "deliveredNotPaid": 0,
+      "extraTransfers": 0
+    },
+    "transfersToSeller": 30,
+    "buyerBalanceFellBy": "300000",
+    "recipientBalanceRoseBy": "300000",
+    "seller": {
+      "sales": 33,
+      "byState": {
+        "confirmed": 30,
+        "cancelled": 3
+      },
+      "confirmed": 30,
+      "delivered": 30,
+      "redelivered": 0,
+      "deliveredNotOnChain": 0
+    }
+  },
+  "howPurchasesWent": {
+    "endedWithTheContentAtOnce": 13,
+    "paidOnASecondPayment": 5,
+    "paidOnASecondPaymentNote": "The kill came before the payment reached the seller or before the seller asked for settlement. The first payment stayed unknown until its authorisation expired, was marked failed from the chain, and the next run of the command made a second payment, which paid. One transfer each.",
+    "deliveredLate": 5,
+    "secondsFromSettlementToConfirmed": [
+      1020,
+      1188,
+      1226,
+      1258,
+      1309
+    ],
+    "deliveredLateNote": "The seller was killed after it had asked the facilitator to settle, and before it had seen the transfer on the chain or sent the answer: its ledger said settling or claimed, and the money moved. The answer was on its disk, kept before it asked for settlement. After the restart it answered each re-ask 503 sale_in_progress until its confirmer read the sale at a finalised block, and sent the kept answer the next time it was asked after that. The harness asked again only once every sale of the run was confirmed, so answerSentAt is later than it had to be: confirmedAt is when the answer could first be had. Until then the buyer's command said the purchase was paid and the content had not arrived, with exit code 3, and paid nothing more."
+  },
+  "whatTheCommandSaid": [
+    {
+      "said": "fetch: a payment for this is still in progress, and the payment's outcome is not known yet (unknown): interrupted before the provider answered. Do not",
+      "runs": 21
+    },
+    {
+      "said": "fetch: paid, and the content did not arrive. Paying again would pay twice",
+      "runs": 15
+    },
+    {
+      "said": "fetch: a payment for this is still in progress, and the payment's outcome is not known yet (unknown): fetch failed. Do not pay again for this",
+      "runs": 12
+    },
+    {
+      "said": "fetch: the payment's outcome is not known yet (unknown): outcome unknown: fetch failed. Do not pay again for this",
+      "runs": 7
+    }
+  ],
+  "purchases": [
+    {
+      "n": 1,
+      "intent": "kills-20261224-070348-1",
+      "kill": "seller",
+      "momentMs": 2184,
+      "runs": [
+        3,
+        3,
+        3,
+        3,
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:03:50.567Z",
+      "lastRunAt": "2026-12-24T07:38:27.054Z",
+      "payments": [
+        {
+          "payment": "0837689a-45f9-41f0-b6fe-0d50b4705391",
+          "state": "completed",
+          "nonce": "0x855bda48a9000d8e6160905bdb087d536c9c76aee543e6740b9b24f74bc813f6"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0xea0d4b7458e7b960a6b4e966d030e53d02206b8e7f881566f730345f923438f2",
+      "sale": "sale_47ed47acc6f8a160783c2aa2419a4668",
+      "delivered": true,
+      "deliveredLate": {
+        "settlementAskedOrDoneAt": "2026-12-24T07:03:53.878Z",
+        "sellerStateWhenKilled": "claimed",
+        "confirmedAt": "2026-12-24T07:23:41.583Z",
+        "answerSentAt": "2026-12-24T07:38:28.822Z",
+        "secondsFromSettlementToConfirmed": 1188
+      }
+    },
+    {
+      "n": 2,
+      "intent": "kills-20261224-070348-2",
+      "kill": "none: a control",
+      "momentMs": 3034,
+      "runs": [
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:04:34.781Z",
+      "lastRunAt": "2026-12-24T07:04:34.781Z",
+      "payments": [
+        {
+          "payment": "386b00fa-c64e-480c-84c7-c38b7bb2cf00",
+          "state": "completed",
+          "nonce": "0xa826beb1890bb1a989e798f058093f9a03d1883ac29e639ba8d44cd7dbc9ff66"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0xced44fece74576cb1c672e258fee7e76dbb47610413d528b230dfc33fcf7e29f",
+      "sale": "sale_6de12d10d4460598223dab9e7a280a4c",
+      "delivered": true
+    },
+    {
+      "n": 3,
+      "intent": "kills-20261224-070348-3",
+      "kill": "buyer",
+      "momentMs": 771,
+      "runs": [
+        "killed",
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:04:39.292Z",
+      "lastRunAt": "2026-12-24T07:06:19.341Z",
+      "payments": [
+        {
+          "payment": "9efab531-6b3d-47a7-a36c-ea6b9c2be6ef",
+          "state": "failed",
+          "nonce": "0x9d4e8335bf2ec3deb10b7e2eee3025c97eecb3775aece3e205a34a794d1a867b"
+        },
+        {
+          "payment": "d5a2aa8a-3931-40e3-b54b-52e1ae2c72a3",
+          "state": "completed",
+          "nonce": "0x449d014343ad63e0f8059e807e7b03d647d19dc8bf4fd0c89d4d9e2cdee9303f"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0xb78e92f5927771d7507680a7f74f31514e4bd6d442622aa7c4d35654ee537125",
+      "sale": "sale_581180ebe40d4240a26afbda6b1cbcbc",
+      "delivered": true
+    },
+    {
+      "n": 4,
+      "intent": "kills-20261224-070348-4",
+      "kill": "buyer",
+      "momentMs": 2884,
+      "runs": [
+        "killed",
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:06:24.408Z",
+      "lastRunAt": "2026-12-24T07:06:38.734Z",
+      "payments": [
+        {
+          "payment": "3978c33e-d546-4b50-81de-bbb468b9949f",
+          "state": "completed",
+          "nonce": "0x8214094630a89ed09ac921bac90ceee8e34d7acb88e98e567ce5684bab1cb1b5"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0xe5d3b5d8c882e9afcf99b3559341e8e5a96a4ad825527497feb4490bb78c1bc3",
+      "sale": "sale_074bdc703c371cf7d7a883eaf5939e12",
+      "delivered": true
+    },
+    {
+      "n": 5,
+      "intent": "kills-20261224-070348-5",
+      "kill": "seller",
+      "momentMs": 1816,
+      "runs": [
+        3,
+        3,
+        3,
+        3,
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:06:41.150Z",
+      "lastRunAt": "2026-12-24T07:38:28.949Z",
+      "payments": [
+        {
+          "payment": "131ee29b-763c-46db-bfb6-786336a1b771",
+          "state": "completed",
+          "nonce": "0xf819a95b17a4f1c66237bbb187c3ca6c7009462732ac7d0f72301d6fb76a0079"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0xb0c866ca75e392e3ec2d24b95435155e80c029d3e43eb3446870d8b629311ea2",
+      "sale": "sale_4430800ad683077db7e81b9ca32df742",
+      "delivered": true,
+      "deliveredLate": {
+        "settlementAskedOrDoneAt": "2026-12-24T07:06:44.213Z",
+        "sellerStateWhenKilled": "claimed",
+        "confirmedAt": "2026-12-24T07:23:44.207Z",
+        "answerSentAt": "2026-12-24T07:38:28.848Z",
+        "secondsFromSettlementToConfirmed": 1020
+      }
+    },
+    {
+      "n": 6,
+      "intent": "kills-20261224-070348-6",
+      "kill": "none: a control",
+      "momentMs": 3082,
+      "runs": [
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:07:23.933Z",
+      "lastRunAt": "2026-12-24T07:07:23.933Z",
+      "payments": [
+        {
+          "payment": "56f133ea-8090-45b1-bc82-680b7301d21c",
+          "state": "completed",
+          "nonce": "0x2e10cc86b1e7b6ad3391b165fff8d414a3b5f506fd982ace8b44e78b87caf3cd"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0xf7dc85b521f9b5e8b25901f551a9b47684d0a30fe1621ed82f9dd1b1e3cb60df",
+      "sale": "sale_54fd9e881c56d6bb2cae4a0030849e2a",
+      "delivered": true
+    },
+    {
+      "n": 7,
+      "intent": "kills-20261224-070348-7",
+      "kill": "none: a control",
+      "momentMs": 3979,
+      "runs": [
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:07:28.437Z",
+      "lastRunAt": "2026-12-24T07:07:28.437Z",
+      "payments": [
+        {
+          "payment": "4fbdbd13-0abb-4a38-8f23-63424373a853",
+          "state": "completed",
+          "nonce": "0x156e5a8b91468dd59c91529b3a81417a166e04bca653355f8d391311326e7e72"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0xe4cf5547aa57cb4db2d00b6be3c44f3f4c4ed82f7e972413f9104e2b301ea1b4",
+      "sale": "sale_5f5b7fae3f6adccfde48f21bf4d0de8b",
+      "delivered": true
+    },
+    {
+      "n": 8,
+      "intent": "kills-20261224-070348-8",
+      "kill": "buyer",
+      "momentMs": 957,
+      "runs": [
+        "killed",
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:07:34.026Z",
+      "lastRunAt": "2026-12-24T07:07:46.403Z",
+      "payments": [
+        {
+          "payment": "60fa0ff1-c2b2-4cd3-80fb-3e909bcc10e0",
+          "state": "completed",
+          "nonce": "0xdd38ff50e3ae8e276d7d06dbdbacaf0653f81fabfb5de1f400ec4391ae46ee25"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0x309184edb3c252d6593a78215bbabab6f205807a5f1f8b82dfe2b32dbc8f7a29",
+      "sale": "sale_420d7253df5bfffbd0155989e6f2c8dc",
+      "delivered": true
+    },
+    {
+      "n": 9,
+      "intent": "kills-20261224-070348-9",
+      "kill": "none: a control",
+      "momentMs": 3028,
+      "runs": [
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:07:50.633Z",
+      "lastRunAt": "2026-12-24T07:07:50.633Z",
+      "payments": [
+        {
+          "payment": "0bd651c4-ec82-4d7d-a32b-b03ccb733bed",
+          "state": "completed",
+          "nonce": "0x0e53257359a3dbb2abc2e7885ad194c784d97e70f6d3aabb45756f886a640296"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0x5a067d51667bd74ec2f648d65db9beddebfe694285d282ff293cb162743bd583",
+      "sale": "sale_91a2ad3656355e5226b9e6558966a63a",
+      "delivered": true
+    },
+    {
+      "n": 10,
+      "intent": "kills-20261224-070348-10",
+      "kill": "seller",
+      "momentMs": 613,
+      "runs": [
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:07:55.137Z",
+      "lastRunAt": "2026-12-24T07:09:25.365Z",
+      "payments": [
+        {
+          "payment": "b66631cd-b669-42c6-aed4-e918609e2fcd",
+          "state": "failed",
+          "nonce": "0x0190ecb69f7b14c76e07631bc93c4ad55a698e8bf0dcdf2c428bc647a39d7487"
+        },
+        {
+          "payment": "c5a63bcb-fd83-45ed-b0a0-448a3b86f025",
+          "state": "completed",
+          "nonce": "0x6d1d3ddc2bb44c3036e88390d1e1f71c716f4f3b4911ac02c3497c4db010aea2"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0x7d1f08b24738e43eab617104b8c373726e4d09d7cc3e9be56bab91f8a8265eab",
+      "sale": "sale_0c5ee8b1167501d2d021ba614ebe0f3d",
+      "delivered": true
+    },
+    {
+      "n": 11,
+      "intent": "kills-20261224-070348-11",
+      "kill": "buyer",
+      "momentMs": 1293,
+      "runs": [
+        "killed",
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:09:30.224Z",
+      "lastRunAt": "2026-12-24T07:09:42.977Z",
+      "payments": [
+        {
+          "payment": "e5538aea-c95a-491a-9819-9d0897636973",
+          "state": "completed",
+          "nonce": "0xa8f4c7af92f4d79d7c9a96ffd1235f6b5dc3a3d3d988d66cbde9f3ffa1604913"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0x9dffefe475ea04f6d734f40680377256533a3abe239dabe75c37e8bf445cb25a",
+      "sale": "sale_e66126ded89954523b959a7891251074",
+      "delivered": true
+    },
+    {
+      "n": 12,
+      "intent": "kills-20261224-070348-12",
+      "kill": "buyer",
+      "momentMs": 1653,
+      "runs": [
+        "killed",
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:09:47.064Z",
+      "lastRunAt": "2026-12-24T07:10:00.178Z",
+      "payments": [
+        {
+          "payment": "4f18ca3b-6c6e-4354-9aa9-4c35111976fd",
+          "state": "completed",
+          "nonce": "0x8d1ca3b08aa6f216275610944fa3614b201a4017b2a1bc981bb9d6ffd77d4831"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0xee3b5b8aa4294c95c7e4a4af06bd5d6bb9eec9ce8599141e9a95480b5dd57bb1",
+      "sale": "sale_f058eec5a0a246d0b4410aa0409992df",
+      "delivered": true
+    },
+    {
+      "n": 13,
+      "intent": "kills-20261224-070348-13",
+      "kill": "buyer",
+      "momentMs": 997,
+      "runs": [
+        "killed",
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:10:04.416Z",
+      "lastRunAt": "2026-12-24T07:10:16.864Z",
+      "payments": [
+        {
+          "payment": "0cf4f7e8-1308-4fab-b274-86403e632b61",
+          "state": "completed",
+          "nonce": "0x0396d3773c6160e22a2bbb1c1fee0608a8e54e11ff53a4a6b9a39265891e3645"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0x9caf248d7e8df51490fae9e201c2a56d352858301757fab85e1bfea2c80ca2a3",
+      "sale": "sale_53114ed80904559106da36c3e19e5e4c",
+      "delivered": true
+    },
+    {
+      "n": 14,
+      "intent": "kills-20261224-070348-14",
+      "kill": "buyer",
+      "momentMs": 608,
+      "runs": [
+        "killed",
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:10:21.070Z",
+      "lastRunAt": "2026-12-24T07:12:00.753Z",
+      "payments": [
+        {
+          "payment": "6079fd22-57f0-4535-85ac-d79eee43065a",
+          "state": "failed",
+          "nonce": "0x31753ef18dc7db521fb3885548dde16a197b3049bf991ad21de0be8b1b8fbf47"
+        },
+        {
+          "payment": "7590fc2b-9cbf-4329-8526-dd4de285ff16",
+          "state": "completed",
+          "nonce": "0x4c7b734b291f5d09f47bd42ab046c6f503659072badbe13693e28f0d7acc6143"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0x148e315c6fe664e304f629a80024799622f2b02f5dbdf8111c624a11f6730dbf",
+      "sale": "sale_ca3513aa11657214ca6be6530ebcf3d6",
+      "delivered": true
+    },
+    {
+      "n": 15,
+      "intent": "kills-20261224-070348-15",
+      "kill": "none: a control",
+      "momentMs": 2905,
+      "runs": [
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:12:05.601Z",
+      "lastRunAt": "2026-12-24T07:12:05.601Z",
+      "payments": [
+        {
+          "payment": "95a83ff9-6f47-4084-9d6d-a23505560711",
+          "state": "completed",
+          "nonce": "0xf97e1d81be1bb0177274963d96129b155e6b63ead4d1f4ce7ef20262962311ed"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0xccc8b03cef9f07c13c6e1dd6a98f09e2d718676a05c5f5074e2f93c95e10da8e",
+      "sale": "sale_4af7467454eac39e0b5b9f9a9b63018e",
+      "delivered": true
+    },
+    {
+      "n": 16,
+      "intent": "kills-20261224-070348-16",
+      "kill": "seller",
+      "momentMs": 2305,
+      "runs": [
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:12:09.817Z",
+      "lastRunAt": "2026-12-24T07:12:09.817Z",
+      "payments": [
+        {
+          "payment": "8b49b2db-d661-421c-ac9d-fb1b4b29682a",
+          "state": "completed",
+          "nonce": "0xeb9eb9e0fd4d5e260c37d7b2212a6b29a491ded54ee8f5c935421d52e465dee8"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0xd26a14c654176d82bcfa485530d0be7f060c176dada221f43d26d4bf465d2042",
+      "sale": "sale_f4f9880367ae9289f57b0ca5ee406797",
+      "delivered": true
+    },
+    {
+      "n": 17,
+      "intent": "kills-20261224-070348-17",
+      "kill": "buyer",
+      "momentMs": 508,
+      "runs": [
+        "killed",
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:12:15.702Z",
+      "lastRunAt": "2026-12-24T07:13:55.962Z",
+      "payments": [
+        {
+          "payment": "2f180b69-6564-43a4-81bc-9955c6d1bc6a",
+          "state": "failed",
+          "nonce": "0xc47f2247ae85038bf929b68ceb3711394eb0facca5ff92ba093cbf3cf690d251"
+        },
+        {
+          "payment": "881f0fa4-5018-4210-a741-238485f02f3a",
+          "state": "completed",
+          "nonce": "0x772fd6c453dbaca13ed316a399d4f3da751345ce33a48d6aeac82be30ac78a23"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0x7f9aefdde3c812501b798af3a82d893c0aad7c8da8a42d2d0d56462f732b53b2",
+      "sale": "sale_ecf33a73ded68a929d7ee648c9b1d85e",
+      "delivered": true
+    },
+    {
+      "n": 18,
+      "intent": "kills-20261224-070348-18",
+      "kill": "buyer",
+      "momentMs": 1058,
+      "runs": [
+        "killed",
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:14:01.108Z",
+      "lastRunAt": "2026-12-24T07:14:13.620Z",
+      "payments": [
+        {
+          "payment": "e3e43fe8-3c17-4ddb-972e-8adca6644b47",
+          "state": "completed",
+          "nonce": "0xd90726e80d77162d4dc7f44b8d503ec8a46c3c6db7ef417e3f4ea7fedae5ab8c"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0x5b01a082aa44449e580b746151743a9251a44ef6cec1a5f2d8b727ac12df1b9f",
+      "sale": "sale_426d5437b2ffbbade836e6cf27f4ace3",
+      "delivered": true
+    },
+    {
+      "n": 19,
+      "intent": "kills-20261224-070348-19",
+      "kill": "seller",
+      "momentMs": 194,
+      "runs": [
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:14:17.859Z",
+      "lastRunAt": "2026-12-24T07:15:47.940Z",
+      "payments": [
+        {
+          "payment": "3303c92b-fa3c-422d-af22-916ac1f95fd1",
+          "state": "failed",
+          "nonce": "0x395b0a3cc99d8062475d020ec8f402993cec32b404d252db31222b9c6cd4b096"
+        },
+        {
+          "payment": "2f405a99-ea26-4af8-97a7-fc9cc3f9b3b8",
+          "state": "completed",
+          "nonce": "0x6ab0363a6d147715ed4d291716f16ab3847ff7c2e9f4cd025bab5d08534b8c01"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0xe89ae1a473a5ef8986e312e3de8933d381d167e506327a742dbe3c6d9d91a170",
+      "sale": "sale_6279a6f968e1e131815d8e114890942c",
+      "delivered": true
+    },
+    {
+      "n": 20,
+      "intent": "kills-20261224-070348-20",
+      "kill": "none: a control",
+      "momentMs": 2489,
+      "runs": [
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:15:52.973Z",
+      "lastRunAt": "2026-12-24T07:15:52.973Z",
+      "payments": [
+        {
+          "payment": "feb0f577-bc45-421c-bbc4-38724a4f21cb",
+          "state": "completed",
+          "nonce": "0xd35a52e3001ac0545ae1e3a145fd901d61e108bd8fecf52b78bcfe5593ce28f6"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0xe7b56edc5cbc64b3c0e332215493bb8d696f67faafe1c5e854e8e993cc9fb3ce",
+      "sale": "sale_ee789fd206c34404099d21cac26bbaa2",
+      "delivered": true
+    },
+    {
+      "n": 21,
+      "intent": "kills-20261224-070348-21",
+      "kill": "none: a control",
+      "momentMs": 3463,
+      "runs": [
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:15:56.929Z",
+      "lastRunAt": "2026-12-24T07:15:56.929Z",
+      "payments": [
+        {
+          "payment": "73614828-1e9f-40c0-9fdf-9d838dd79f3e",
+          "state": "completed",
+          "nonce": "0xc01d0c84823f6a52807ba34bcecbbfaebe2c848292a0cebc55257e0a53379a07"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0x9ab289238a38748185969720a9efecf6a6842c488aeb86cea2c3bd2f7a635d35",
+      "sale": "sale_83459f48473b4bf00422811897b0bf1d",
+      "delivered": true
+    },
+    {
+      "n": 22,
+      "intent": "kills-20261224-070348-22",
+      "kill": "seller",
+      "momentMs": 954,
+      "runs": [
+        3,
+        3,
+        3,
+        3,
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:16:01.720Z",
+      "lastRunAt": "2026-12-24T07:38:30.208Z",
+      "payments": [
+        {
+          "payment": "c944e561-41d5-4aad-9526-352567572f4d",
+          "state": "completed",
+          "nonce": "0x7dd1eccc9974aaaeb0d5c76a570f0106aa079eec02421f1cb4a8e3535c61c08c"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0x0c46f3652c3d7e0ebfa3dd882699460f09911be93c0d76c7656cf5bda2f4033b",
+      "sale": "sale_880497fe283092bf60b6cb38fd7f6d15",
+      "delivered": true,
+      "deliveredLate": {
+        "settlementAskedOrDoneAt": "2026-12-24T07:16:04.074Z",
+        "sellerStateWhenKilled": "settling",
+        "confirmedAt": "2026-12-24T07:37:52.730Z",
+        "answerSentAt": "2026-12-24T07:38:28.869Z",
+        "secondsFromSettlementToConfirmed": 1309
+      }
+    },
+    {
+      "n": 23,
+      "intent": "kills-20261224-070348-23",
+      "kill": "none: a control",
+      "momentMs": 3958,
+      "runs": [
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:16:43.766Z",
+      "lastRunAt": "2026-12-24T07:16:43.766Z",
+      "payments": [
+        {
+          "payment": "c07f56cf-7789-488f-abbb-5517547156ab",
+          "state": "completed",
+          "nonce": "0x932f77bd6973e26bbed43c17b6775cb2c29f65124a56d049e9a321cc520c8f70"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0x25e62119b0b5eff2554675904f22672babb03b90714ed564daafac1a2e86ec68",
+      "sale": "sale_3d825ab87fe0ab79374f0ebf342e533c",
+      "delivered": true
+    },
+    {
+      "n": 24,
+      "intent": "kills-20261224-070348-24",
+      "kill": "none: a control",
+      "momentMs": 2873,
+      "runs": [
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:16:49.126Z",
+      "lastRunAt": "2026-12-24T07:16:49.126Z",
+      "payments": [
+        {
+          "payment": "15084e4b-cc93-4950-96c1-ed47826ee1b6",
+          "state": "completed",
+          "nonce": "0x5cec136d70c00c04933c309bc0d2aae02cefc9366f6231d92d3456c6603f05bb"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0xa17c15e3aa6b76e3bd7f620bcf77c2f08c139fd0f5ea825965798248d3ff23ea",
+      "sale": "sale_21b1247f5dbdc690e05e5794a3f18dd2",
+      "delivered": true
+    },
+    {
+      "n": 25,
+      "intent": "kills-20261224-070348-25",
+      "kill": "seller",
+      "momentMs": 1609,
+      "runs": [
+        3,
+        3,
+        3,
+        3,
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:16:53.396Z",
+      "lastRunAt": "2026-12-24T07:38:31.506Z",
+      "payments": [
+        {
+          "payment": "a445f921-04bf-4139-a80d-caf954493e59",
+          "state": "completed",
+          "nonce": "0x719f056913e1fdf6fe2f4d7c565d0136441749cb11f60d88f1d111707654c26a"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0x1d4445e54c659912a2c042dc7a20de8a673abac259926f921463be48da51b8e2",
+      "sale": "sale_c30ac83bbd236ded4b3831149d72558e",
+      "delivered": true,
+      "deliveredLate": {
+        "settlementAskedOrDoneAt": "2026-12-24T07:16:56.386Z",
+        "sellerStateWhenKilled": "claimed",
+        "confirmedAt": "2026-12-24T07:37:54.418Z",
+        "answerSentAt": "2026-12-24T07:38:28.889Z",
+        "secondsFromSettlementToConfirmed": 1258
+      }
+    },
+    {
+      "n": 26,
+      "intent": "kills-20261224-070348-26",
+      "kill": "seller",
+      "momentMs": 1209,
+      "runs": [
+        3,
+        3,
+        3,
+        3,
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:17:35.696Z",
+      "lastRunAt": "2026-12-24T07:38:33.028Z",
+      "payments": [
+        {
+          "payment": "c2590fec-5fb1-445a-9fbd-1969b1316bc8",
+          "state": "completed",
+          "nonce": "0xaa86ab6d70949193e45905a5eb56e954f8166ea547e79890b4daa8174cd49fd3"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0x530f2e2e5a0c07734e3f1a2c4c047682b02f98c17d361cca45b07d38477a3915",
+      "sale": "sale_a7a910ed8a319ac5e80a7fdfd66af14d",
+      "delivered": true,
+      "deliveredLate": {
+        "settlementAskedOrDoneAt": "2026-12-24T07:17:38.177Z",
+        "sellerStateWhenKilled": "settling",
+        "confirmedAt": "2026-12-24T07:38:04.325Z",
+        "answerSentAt": "2026-12-24T07:38:28.911Z",
+        "secondsFromSettlementToConfirmed": 1226
+      }
+    },
+    {
+      "n": 27,
+      "intent": "kills-20261224-070348-27",
+      "kill": "buyer",
+      "momentMs": 2709,
+      "runs": [
+        "killed",
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:18:18.695Z",
+      "lastRunAt": "2026-12-24T07:18:33.038Z",
+      "payments": [
+        {
+          "payment": "97e12a20-0add-4d84-b86b-7f3ce82fe367",
+          "state": "completed",
+          "nonce": "0xc51593563d567b6b564b74d79b8d9e44a24d88b5ba259ffd7d3793bce226c0d0"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0xf8b7e075ac67abe3322c12be591b79bdf02f384e67297f93211d53c23ec2682a",
+      "sale": "sale_998c2adc354e8bd651d82429be3b0228",
+      "delivered": true
+    },
+    {
+      "n": 28,
+      "intent": "kills-20261224-070348-28",
+      "kill": "none: a control",
+      "momentMs": 3811,
+      "runs": [
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:18:35.135Z",
+      "lastRunAt": "2026-12-24T07:18:35.135Z",
+      "payments": [
+        {
+          "payment": "324ea23e-e202-4322-8ee4-44317f52c249",
+          "state": "completed",
+          "nonce": "0x9ff3f2713929423cfae8d60c0fddc5b61cf635806adbd9293a6427de8e4ed36c"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0x31f683f375e6cae80078415653072613636aeed0bf7cf895036eba6b9079d63e",
+      "sale": "sale_55f564eb9f35f6a67991989eb5ce0fad",
+      "delivered": true
+    },
+    {
+      "n": 29,
+      "intent": "kills-20261224-070348-29",
+      "kill": "none: a control",
+      "momentMs": 3694,
+      "runs": [
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:18:40.459Z",
+      "lastRunAt": "2026-12-24T07:18:40.459Z",
+      "payments": [
+        {
+          "payment": "5028289a-9b3a-4dfc-9064-0f9408b8b61d",
+          "state": "completed",
+          "nonce": "0xf49126194d36419a1d7d187f711e0175bcae0fe34048842d4b17b910b9ae5c81"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0x950b2b18c3c6ad14ac4f58ecf7366ed3e3eb39cbf094ab7dd3b1ef78745e99d1",
+      "sale": "sale_4f7d6dae404192fca2ef48a67ed5d941",
+      "delivered": true
+    },
+    {
+      "n": 30,
+      "intent": "kills-20261224-070348-30",
+      "kill": "none: a control",
+      "momentMs": 2771,
+      "runs": [
+        0
+      ],
+      "firstRunAt": "2026-12-24T07:18:45.691Z",
+      "lastRunAt": "2026-12-24T07:18:45.691Z",
+      "payments": [
+        {
+          "payment": "cbc40650-4558-4249-94ba-fc5cf0a71f93",
+          "state": "completed",
+          "nonce": "0xc32ddf8f06a5f1c47d96d77299e3eba46df59cde39d71356a846ad688235dc89"
+        }
+      ],
+      "transfersOnChain": 1,
+      "transaction": "0xc6b64cfcc5655836eb7dc24bef4d4ae881765504b6d1264ddf81403cf6cc5de8",
+      "sale": "sale_f342697245ac7a491516906fae283b0e",
+      "delivered": true
+    }
+  ],
+  "leftOut": "The buyer's delivery secrets, the payment identifiers made from them, and the requests' keys and fingerprints are in the two ledgers and are not copied here.",
+  "limits": "One run, one seed, one facilitator, one public RPC endpoint, one purchase at a time. The signer was not killed. No answer was lost on the way in this run (docs/evidence/redelivery.json has that), and no refund was made."
+}

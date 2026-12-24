@@ -46,6 +46,14 @@ Not published yet: what the next beta will hold.
   whose answer was cut off on its way (`docs/evidence/redelivery.json`).
   The payment server's own asking again, and the later tries of the
   schedule, have only run offline.
+- **Thirty live purchases with process kills.** `npm run bench:kills`
+  (`bench/live-kills.ts`) buys with `withanchor fetch` from Anchor's seller
+  on Base Sepolia and kills the buyer's process or the seller's at a seeded
+  moment, then counts from the chain. Run once: thirty transfers for thirty
+  purchases, no duplicate, every purchase delivered
+  (`docs/evidence/delivery-kills.json`). A seller killed after it asked
+  for settlement sends the kept answer only once its confirmer has read
+  the sale at a finalised block, 17 to 22 minutes later in that run.
 - **A buyer that has stopped waiting is not charged, and the buyer waits
   longer.** Before it asks for settlement, the seller's proxy cancels a
   sale whose buyer has closed the connection, and, on an `authorization`
