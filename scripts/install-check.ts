@@ -6,7 +6,7 @@
  *
  * 1. `npm run build`, then `npm pack` each released package.
  * 2. In an empty folder under the system's temporary folder, `npm install`
- *    the seven tarballs. Their dependencies (viem, undici, and the x402 and
+ *    the eight tarballs. Their dependencies (viem, undici, and the x402 and
  *    Coinbase libraries the seller uses) come from the npm registry, so this
  *    needs the network.
  * 3. Run the installed command as a process: `withanchor --help`,
@@ -76,7 +76,7 @@ function quickstartLines(): string[] {
 
 /**
  * `origin: 'registry'` (`npm run install-check -- --registry`) skips the build
- * and installs this version of the seven packages from the npm registry
+ * and installs this version of the eight packages from the npm registry
  * instead: the check after publishing, of what anyone would get.
  */
 export async function installCheck(origin: 'tarballs' | 'registry' = 'tarballs'): Promise<void> {

@@ -62,7 +62,7 @@ const npmRuns = wouldPack(PACKAGES[0].dir) !== undefined;
 
 test('nothing can be published by accident: every package is private, and so is the root', () => {
   assert.equal(ROOT.private, true, 'the root');
-  assert.deepEqual(PACKAGES.map((pkg) => pkg.name), ['cli', 'core', 'fetch', 'mcp', 'seller', 'signer', 'x402'], 'a new package needs a line here and a look at what it ships');
+  assert.deepEqual(PACKAGES.map((pkg) => pkg.name), ['cli', 'core', 'fetch', 'mcp', 'mpp', 'seller', 'signer', 'x402'], 'a new package needs a line here and a look at what it ships');
   for (const { name, manifest } of PACKAGES) {
     assert.equal(manifest.private, true, name);
     assert.equal(manifest.name, `@withanchor/${name}`);
@@ -144,9 +144,9 @@ test('a path is inside a folder only when it is under it, on another drive inclu
 });
 const built = build(join(mkdtempSync(join(tmpdir(), 'release-')), 'release'), () => {});
 
-test('the build makes the seven released packages, each a public package at the release version, pointing at JavaScript', () => {
-  assert.deepEqual(Object.keys(built), ['core', 'x402', 'signer', 'mcp', 'fetch', 'seller', 'cli']);
-  assert.deepEqual([...RELEASED], ['core', 'x402', 'signer', 'mcp', 'fetch', 'seller', 'cli'], 'each after everything it imports');
+test('the build makes the eight released packages, each a public package at the release version, pointing at JavaScript', () => {
+  assert.deepEqual(Object.keys(built), ['core', 'x402', 'mpp', 'signer', 'mcp', 'fetch', 'seller', 'cli']);
+  assert.deepEqual([...RELEASED], ['core', 'x402', 'mpp', 'signer', 'mcp', 'fetch', 'seller', 'cli'], 'each after everything it imports');
   for (const [name, dir] of Object.entries(built)) {
     const manifest = manifestOf(dir) as Manifest & Record<string, unknown>;
     assert.equal(manifest.name, `@withanchor/${name}`);

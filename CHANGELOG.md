@@ -187,6 +187,16 @@ Not published yet: what the next beta will hold.
   server holds the ledger, the receipt shows the refund and says it was not
   recorded.
   Partial refunds are a later decision. `docs/seller.md`, "A refund".
+- **A new package, `@withanchor/mpp`, which pays nothing yet.** It is the
+  ground for paying an MPP seller on Tempo. It holds Tempo's test network,
+  Moderato, paid in OUSD; the nonce and the two times of a payment, worked
+  out from its reference and the time its intent was recorded; the
+  attribution memo of a challenge; the one transaction a payment is made
+  with, a single `transferWithMemo` built from checked values, in a form the
+  seller pays the fee of and a form the wallet pays the fee of; and a reader
+  that says who signed a transfer and refuses anything that is not one
+  transfer. No adapter, no signer support and no command use it yet, and no
+  network with real funds is listed.
 
 ## 0.2.0-beta.0 (2026-12-18), beta
 

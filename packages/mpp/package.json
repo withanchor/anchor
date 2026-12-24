@@ -1,0 +1,16 @@
+{
+  "name": "@withanchor/mpp",
+  "version": "0.2.0-beta.0",
+  "private": true,
+  "type": "module",
+  "description": "Anchor MPP adapter: the Tempo networks and the one transaction an MPP charge is paid with.",
+  "license": "Apache-2.0",
+  "keywords": ["payments", "mpp", "tempo", "idempotency", "recovery", "agents", "ousd"],
+  "engines": { "node": ">=22.18" },
+  "files": ["src"],
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": {
+    "@withanchor/core": "0.2.0-beta.0",
+    "viem": "^2.0.0"
+  }
+}
