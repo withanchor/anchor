@@ -29,8 +29,12 @@
  * it bought, read from the file it was kept in and checked against the hash
  * the ledger recorded. After a payment that failed, the call is the retry, up
  * to three attempts. An `intentId` belongs to the request it paid for: given
- * with another URL, or for a payment the ledger records as a POST, it throws,
- * unpaid.
+ * with another URL, another method or another body, it throws, unpaid.
+ *
+ * A URL is fetched with GET, or with POST and a body when the options say
+ * so. The body is part of the purchase: the same URL with another body is
+ * another purchase. It is sent as given, never logged and never saved; the
+ * ledger records its SHA-256. A redirect is not followed for a POST.
  *
  * A paid response that did not arrive is asked for again, free, where the
  * seller keeps paid answers: by itself while this Anchor is open, and at
@@ -39,7 +43,8 @@
  * asks for that response first. If it comes, it is returned and nothing is
  * paid: `payment.earlierPayment` is true, and `payment.reference` and
  * `payment.paidAt` are that payment's. It is what the seller kept then, so
- * it may be up to 24 hours old.
+ * it may be up to 24 hours old. For a POST the body is not kept, so its
+ * response is asked for again only by a call that gives the same body.
  *
  * When `fetch` throws for a payment whose money moved or may have
  * (`PaymentError`, `paid: true`), its response may still come: asked for
@@ -51,8 +56,8 @@
  * that file: its status is 200 and its content type is the one it was saved
  * as. Other headers of the seller's answer are not kept.
  *
- * Only GET, and only on a test network. Where funds are real, payments are
- * made by the payment server and by nothing else.
+ * Only on a test network. Where funds are real, payments are made by the
+ * payment server and by nothing else.
  */
 import { createHash } from 'node:crypto';
 import { openAsBlob, readFileSync } from 'node:fs';
@@ -61,12 +66,14 @@ import { intentStatus, Ledger, loadPolicyForStart, unitsFromDecimal, type AskAga
 import {
   approvalsDir,
   ConfigError,
-  getOf,
+  callProblem,
   intentIdProblem,
   keptFileFor,
   loadConfig,
   mediaTypeOfKept,
   otherRequest,
+  requestFor,
+  type CallOptions,
   PaymentService,
   readApprovals,
   RESPONSES_FOLDER,
@@ -104,12 +111,22 @@ export interface FetchOptions {
    * no `#`. A call with the same one never pays twice: while its payment
    * is open it throws, saying the outcome is not known yet; once paid it
    * returns what was bought and pays nothing; after a failed payment it is
-   * the retry, up to three attempts. One `intentId` is for one URL. Left
-   * out, the purchase is named by the URL, the recipient and the price: a
-   * call while a payment for the same is open pays nothing, and a call after
-   * it completed buys it again.
+   * the retry, up to three attempts. One `intentId` is for one request: one
+   * URL, one method, one body. Left out, the purchase is named by the
+   * request, the recipient and the price: a call while a payment for the
+   * same is open pays nothing, and a call after it completed buys it again.
    */
   intentId?: string;
+  /** `GET`, the default, or `POST`. */
+  method?: 'GET' | 'POST';
+  /**
+   * The body of a POST: text, sent as UTF-8, or bytes, sent as they are. At
+   * most 65,536 bytes. It is part of the purchase, and is not parsed: for a
+   * JSON API, give `JSON.stringify(...)`.
+   */
+  body?: string | Uint8Array;
+  /** The body's media type. `application/json` unless given. */
+  contentType?: string;
 }
 
 /** What was paid for a response. */
@@ -203,7 +220,7 @@ export class PaymentError extends Error {
 }
 
 export interface Anchor {
-  /** Fetch a URL with GET, paying for it under the rule if it asks, at most `maxAmount`. */
+  /** Fetch a URL, with GET or as the options say, paying for it under the rule if it asks, at most `maxAmount`. */
   fetch(url: string, options: FetchOptions): Promise<PaidResponse>;
   /** Ask the chain once more about anything still open, then let go of the ledger. */
   close(): Promise<void>;
@@ -235,7 +252,9 @@ export interface Anchor {
 /** States in which the money has moved or may have: not to be paid for again. */
 const MAY_HAVE_PAID = new Set<PayAnswer['state']>(['authorized', 'submitting', 'unknown', 'submitted', 'completed']);
 
-function checked(url: unknown, options: unknown): { url: string; maxAmount: string; intentId?: string } {
+const OPTIONS = ['maxAmount', 'intentId', 'method', 'body', 'contentType'];
+
+function checked(url: unknown, options: unknown): { url: string; maxAmount: string; intentId?: string; call: CallOptions } {
   if (typeof url !== 'string' || url.length > 2048) throw new TypeError('anchor.fetch: the URL must be a string');
   let parsed: URL | undefined;
   try {
@@ -245,17 +264,27 @@ function checked(url: unknown, options: unknown): { url: string; maxAmount: stri
   }
   if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) throw new TypeError('anchor.fetch: the URL must be an http or https URL');
   if (typeof options !== 'object' || options === null) throw new TypeError('anchor.fetch: give { maxAmount }, the most to pay, as a decimal string such as "0.05"');
-  const extra = Object.keys(options).filter((key) => key !== 'maxAmount' && key !== 'intentId');
-  // A method, a body or headers would be dropped without a word otherwise.
-  if (extra.length > 0) throw new TypeError(`anchor.fetch: takes only maxAmount and intentId, not ${extra.slice(0, 3).join(', ')}. It makes GET requests`);
-  const { maxAmount, intentId } = options as Record<string, unknown>;
+  const extra = Object.keys(options).filter((key) => !OPTIONS.includes(key));
+  // Headers, or anything else, would be dropped without a word otherwise.
+  if (extra.length > 0) throw new TypeError(`anchor.fetch: takes only maxAmount, intentId, method, body and contentType, not ${extra.slice(0, 3).join(', ')}`);
+  const { maxAmount, intentId, method, body, contentType } = options as Record<string, unknown>;
   // A number is refused even when it looks harmless: amounts never pass through a float.
   if (typeof maxAmount !== 'string' || maxAmount.length > 60 || !/^\d+(\.\d+)?$/.test(maxAmount)) {
     throw new TypeError('anchor.fetch: maxAmount must be a decimal number written as a string, such as "0.05"');
   }
   const problem = intentId === undefined ? undefined : intentIdProblem(intentId);
   if (problem !== undefined) throw new TypeError(`anchor.fetch: intentId: ${problem}`);
-  return { url, maxAmount, ...(intentId === undefined ? {} : { intentId: intentId as string }) };
+  if (body !== undefined && typeof body !== 'string' && !(body instanceof Uint8Array)) throw new TypeError('anchor.fetch: the body is a string or a Uint8Array');
+  // A string far over the limit is not encoded just to be counted.
+  if (typeof body === 'string' && body.length > 65_536) throw new TypeError('anchor.fetch: a body is at most 65,536 bytes');
+  const call = {
+    ...(method === undefined ? {} : { method }),
+    ...(body === undefined ? {} : { body: typeof body === 'string' ? new TextEncoder().encode(body) : body }),
+    ...(contentType === undefined ? {} : { contentType }),
+  } as CallOptions;
+  const unsendable = callProblem(call);
+  if (unsendable !== undefined) throw new TypeError(`anchor.fetch: ${unsendable}`);
+  return { url, maxAmount, ...(intentId === undefined ? {} : { intentId: intentId as string }), call };
 }
 
 /**
@@ -400,17 +429,25 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
       // The amount must be one the token can express, before anything is asked of anyone.
       if ((given.maxAmount.split('.')[1] ?? '').length > token.decimals) throw new TypeError(`anchor.fetch: maxAmount has more than ${token.decimals} decimal places`);
       if (BigInt(unitsFromDecimal(given.maxAmount, token.decimals)) <= 0n) throw new TypeError('anchor.fetch: maxAmount must be above zero');
-      const intent = given.intentId === undefined ? {} : { intentId: given.intentId };
+      // The request, with the body copied: what is compared, asked and paid for is one and the same.
+      const asked = requestFor(given.url, given.call);
+      const intent = { ...asked.fields, ...(given.intentId === undefined ? {} : { intentId: given.intentId }) };
 
       // A purchase that has payments is answered from them, or refused for another request. The seller is not asked anything first.
       if (given.intentId !== undefined && intentStatus(ledger.all(), given.intentId).payments.length > 0) {
         const next = intentStatus(ledger.all(), given.intentId).next;
-        const elsewhere = intentStatus(ledger.all(), given.intentId).payments.some((payment) => otherRequest(payment, getOf(given.url)));
+        const elsewhere = intentStatus(ledger.all(), given.intentId).payments.some((payment) => otherRequest(payment, asked.key));
         if (elsewhere || (next !== 'pay' && next !== 'retry')) return respond(await service.pay(given.url, given.maxAmount, intent));
       }
 
       // Ask, unpaid. Whatever is not a request for payment is the answer.
-      const first = await doFetch(given.url, { signal: AbortSignal.timeout(httpTimeoutMs) });
+      const first = await doFetch(given.url, {
+        // A POST is sent as it will be paid for, and no redirect is followed for it: that would send the body somewhere else, or drop it.
+        ...(asked.call === undefined
+          ? {}
+          : { method: 'POST', redirect: 'manual' as const, ...(asked.call.body === undefined ? {} : { body: asked.call.body as BodyInit, headers: { 'content-type': asked.call.contentType! } }) }),
+        signal: AbortSignal.timeout(httpTimeoutMs),
+      });
       if (first.status !== 402) return first;
       void first.body?.cancel().catch(() => {});
 

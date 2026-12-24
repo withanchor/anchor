@@ -143,6 +143,7 @@ async function world(options: { sellerEdit?: (file: any) => void; over?: Partial
     routes: [
       { method: 'GET', path: '/v1/search', price: '0.01' },
       { method: 'GET', path: '/v1/large', price: '0.01' },
+      { method: 'POST', path: '/v1/ask', price: '0.01' },
     ],
     refunds: REFUNDS,
     limits: { perSource: false, perBuyer: false },
@@ -512,6 +513,90 @@ test('pay without an intent id fetches the lost answer of an earlier payment fir
   assert.notEqual(second.reference, earlier.id);
   assert.equal(w.ledger.all().length, 2);
   assert.equal(w.signatures(), 2);
+});
+
+// A POST's body is never kept, only its hash. So the answer to a POST is asked
+// for again when a caller gives the same request again, and at no other time.
+const QUESTION = new TextEncoder().encode('{"query":"the weather in Addis Ababa"}');
+const OTHER_QUESTION = new TextEncoder().encode('{"query":"something else"}');
+const ask = (body: Uint8Array, intentId?: string) => ({ method: 'POST' as const, body, ...(intentId === undefined ? {} : { intentId }) });
+
+/** Pay for a POST and lose the whole answer on the way back. Nothing asks again by itself: the body is not here to ask with. */
+async function postAndLose(w: World, intentId?: string) {
+  w.net.loseNext = 'all';
+  const answer = await w.service.pay(w.url('/v1/ask'), '0.02', ask(QUESTION, intentId));
+  await until(() => sales(w).some((sale) => sale.delivered));
+  await w.service.recover();
+  return answer;
+}
+
+test('the lost answer to a POST: nothing asks by itself, and pay with the same body fetches it, free, where another body is another purchase', async () => {
+  const w = await world();
+  const lost = await postAndLose(w);
+  assert.equal(lost.delivered, false);
+  assert.match(lost.note, /calling pay again with the same method and the same body asks it for this one again, free/);
+  const earlier = only(w);
+  assert.equal(earlier.state, 'completed');
+  assert.equal(earlier.request.method, 'POST');
+
+  // The passes of this server's own send nothing for it, however long it runs: not a POST without its body, and never a GET in its place.
+  w.clock.ahead = 2 * HOUR;
+  await w.service.redeliverLost();
+  assert.equal(askedAgain(w), 0);
+  // And read, which has the seller asked at once for a GET, says only that nothing is kept.
+  const read = w.service.readResponse(earlier.id, 0);
+  assert.ok('refused' in read);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(askedAgain(w), 0);
+
+  // Another body is another purchase: it is paid for, and the lost answer stays lost.
+  const other = await w.service.pay(w.url('/v1/ask'), '0.02', ask(OTHER_QUESTION));
+  assert.equal(other.delivered, true);
+  assert.equal(other.earlier_payment, undefined);
+  assert.notEqual(other.reference, earlier.id);
+  assert.equal(w.signatures(), 2);
+  assert.equal(askedAgain(w), 0);
+  const before = asked(w);
+
+  // The same request again, body and all: the seller is asked for the answer first, and sends it.
+  const answer = await w.service.pay(w.url('/v1/ask'), '0.02', ask(QUESTION));
+  assert.equal(answer.delivered, true, answer.note);
+  assert.equal(answer.content, SMALL);
+  assert.equal(answer.earlier_payment, true);
+  assert.equal(answer.reference, earlier.id);
+  assert.match(answer.note, /an earlier payment for the same request \(URL, method and body\), recipient and price/);
+  assert.equal(askedAgain(w), 1);
+  assert.deepEqual(asked(w), before, 'nothing was signed, verified, settled or moved, and the API was not called again');
+  assert.equal(w.ledger.all().length, 2);
+  const sale = sales(w).find((s) => s.facts.includes('redelivered'))!;
+  assert.equal(facts(sale, 'redelivered'), 1, 'the seller sent that sale\'s answer again once');
+  assert.equal(w.ledger.get(earlier.id)!.delivered, true);
+  // No line the buyer logged repeats the body.
+  assert.ok(!w.lines.join('\n').includes('Addis Ababa'));
+});
+
+test('the same with an intent id: the same body is handed the lost answer, another body is refused, and nothing is paid twice', async () => {
+  const w = await world();
+  await postAndLose(w, 'question-1');
+  const earlier = only(w);
+  const before = asked(w);
+
+  const wrong = await w.service.pay(w.url('/v1/ask'), '0.02', ask(OTHER_QUESTION, 'question-1'));
+  assert.equal(wrong.state, 'not_paid');
+  assert.match(wrong.reason!, /another request to this URL: another method or another body/);
+  assert.equal(wrong.delivered, false);
+  assert.equal(askedAgain(w), 0, 'the seller is not asked for one body\'s answer with another body');
+
+  const answer = await w.service.pay(w.url('/v1/ask'), '0.02', ask(QUESTION, 'question-1'));
+  assert.equal(answer.delivered, true, answer.note);
+  assert.equal(answer.content, SMALL);
+  assert.equal(answer.reference, earlier.id);
+  assert.equal(answer.replayed, true);
+  assert.match(answer.note, /the seller was asked for it again, free, and sent it/);
+  assert.equal(askedAgain(w), 1);
+  assert.deepEqual(asked(w), before);
+  assert.equal(w.ledger.all().length, 1);
+  assert.equal(w.signatures(), 1);
 });
 
 test('when the lost answer cannot be had, pay goes on as it does today', async () => {

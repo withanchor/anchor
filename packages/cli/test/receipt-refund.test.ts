@@ -30,6 +30,7 @@
  * signers are started in this process, and every passphrase is made up here.
  */
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -295,4 +296,22 @@ test('a ledger that changes while the chain is read: the transfer is checked aga
   assert.equal(paymentNow(second.id).refund, undefined);
   assert.equal(paymentNow(first.id).refund!.transaction, transaction);
   assert.equal(w.bought().filter((payment) => payment.refund?.transaction === transaction).length, 1, 'one transfer, one payment\'s refund');
+});
+
+test('a payment for a POST: the seller is not asked for its status, because the body is not kept', async () => {
+  // A payment for a POST, as the engine records one: the method and the body's hash, never the body.
+  const ledger = new Ledger(ledgerPath, TESTNET);
+  const id = randomUUID();
+  // A port nothing listens on: if the seller were asked, the answer would be "could not be asked now", exit 3.
+  ledger.create(id, { idempotencyKey: 'question-1', agentId: 'agent', destination: w.payTo, amount: PRICE, asset: 'USDC', resource: 'http://127.0.0.1:9/v1/ask', maxAmount: PRICE, intentId: 'question-1', method: 'POST', bodySha256: 'ab'.repeat(32) });
+  ledger.transition(id, 'authorized', 'reported', { policyId: 'pol_test', policyVersion: 1 });
+  ledger.transition(id, 'submitting', 'reported', { provider: 'x402', providerContext: { maxValiditySeconds: 60, payer: stranger, deliverySecret: 'cd'.repeat(32) } });
+  ledger.transition(id, 'submitted', 'reported', { providerRef: `0x${'ab'.repeat(32)}` });
+  ledger.transition(id, 'completed', 'verified', { providerRef: `0x${'ab'.repeat(32)}` });
+  ledger.close();
+
+  const asked = await w.buy(['receipt', id, '--ask-seller']);
+  assert.equal(asked.code, 1, asked.all);
+  assert.match(asked.err, /the seller was not asked: this payment was for a POST, and its body is not kept/);
+  assert.match(asked.err, /--refund <transaction>/);
 });

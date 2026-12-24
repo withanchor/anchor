@@ -1,0 +1,44 @@
+{
+  "about": "What Anchor was run against from outside its own tests, for x402 compatibility. A quote reads a price: nothing is signed, nothing is paid, nothing is written to a ledger.",
+  "entries": [
+    {
+      "date": "2026-12-24",
+      "at": "2026-12-24T13:40:12Z",
+      "kind": "quote",
+      "paid": false,
+      "seller": "Exa, search (x402 version 2, exact)",
+      "url": "https://api.exa.ai/search",
+      "command": "withanchor quote https://api.exa.ai/search --network base-mainnet --data '{\"query\":\"x402 payments\",\"numResults\":1}'",
+      "network": "eip155:8453",
+      "networkName": "base-mainnet",
+      "asGet": {
+        "status": "unavailable",
+        "cause": "not_payable",
+        "reason": "resource did not ask for payment (HTTP 404)"
+      },
+      "asPost": {
+        "status": "priced",
+        "method": "POST",
+        "contentType": "application/json",
+        "bodyBytes": 40,
+        "price": "0.007",
+        "amountUnits": "7000",
+        "asset": "USDC",
+        "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "recipient": "0x6d6E695b09861467c7d462f5AAF31cF3540B9192",
+        "x402Version": 2,
+        "paymentIdentifier": false
+      },
+      "sellerDeclares": {
+        "extensions": ["bazaar", "agentkit"],
+        "method": "POST",
+        "bodyType": "json"
+      },
+      "notes": [
+        "The seller's 402 answer lists three ways to pay in USDC on Base, to two recipients. Anchor reads the first that matches the network and the token, which names the recipient above; a rule must allow that address.",
+        "The seller does not declare the payment-identifier extension, so a paid answer that is lost cannot be asked for again.",
+        "No payment was made. A paid search needs the owner's go-ahead for that one payment and a rule the owner signs."
+      ]
+    }
+  ]
+}

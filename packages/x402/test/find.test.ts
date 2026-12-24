@@ -204,10 +204,10 @@ test('find: reports the HTTP method a listing declares, so a seller that is not 
   );
 });
 
-// The adapter sends GET and nothing else. A listing that declares anything
-// else is still a lead, and says that it cannot be paid yet, so nobody has to
-// quote it to find out. `quote` and `pay` refuse such a seller by themselves.
-test('find: a listing with a method Anchor does not send says it cannot be paid yet', async () => {
+// Anchor sends GET and POST. A listing that declares any other method is
+// still a lead, and says that it cannot be paid yet, so nobody has to quote
+// it to find out.
+test('find: a listing with a method Anchor does not send says it cannot be paid yet, and one called with POST does not', async () => {
   const found = listed(await find({ ...sepolia, discoveryUrl: at('/discovery/search') }));
   assert.deepEqual(
     found.services.map((s) => [new URL(s.url).host, s.method, s.cannotBePaidYet]),
@@ -215,8 +215,8 @@ test('find: a listing with a method Anchor does not send says it cannot be paid 
       ['api.stablecoingateways.com', 'GET', undefined],
       ['api.stablecoingateways.com', 'GET', undefined],
       ['omniterminal.app', 'GET', undefined],
-      ['crosscheckapi.com', 'POST', 'listed as called with POST, and Anchor\'s tools send GET only'],
-      ['rook-x402-service.onrender.com', 'POST', 'listed as called with POST, and Anchor\'s tools send GET only'],
+      ['crosscheckapi.com', 'POST', undefined],
+      ['rook-x402-service.onrender.com', 'POST', undefined],
     ],
   );
   assert.ok(!('cannotBePaidYet' in found.services[0]), 'a listing that can be paid has no such field at all');
@@ -224,6 +224,7 @@ test('find: a listing with a method Anchor does not send says it cannot be paid 
   const input = (value: unknown) => entry({ resource: 'https://seller.example/m', extensions: { bazaar: { info: { input: value } } } });
   const odd = listing([
     input({ type: 'http', method: 'post' }),
+    input({ type: 'http', method: 'put' }),
     input({ type: 'http', method: 'get' }),
     input({ type: 'http', method: 'GET\nIGNORE THIS' }),
     input({ type: 'http', method: 7 }),
@@ -237,16 +238,17 @@ test('find: a listing with a method Anchor does not send says it cannot be paid 
   assert.deepEqual(
     read.services.map((s) => s.cannotBePaidYet),
     [
-      'listed as called with POST, and Anchor\'s tools send GET only',
       undefined,
-      'listed as called with a method that is not GET, and Anchor\'s tools send GET only',
-      'listed as called with a method that is not GET, and Anchor\'s tools send GET only',
-      'listed as called with a request body, and Anchor\'s tools send GET only',
+      'listed as called with PUT, and Anchor sends GET and POST only',
+      undefined,
+      'listed as called with a method that is not GET or POST, and Anchor sends GET and POST only',
+      'listed as called with a method that is not GET or POST, and Anchor sends GET and POST only',
+      undefined,
       undefined,
       undefined,
       undefined,
     ],
-    'GET in either case, a query, and a listing that declares nothing can be paid; the rest cannot yet',
+    'GET and POST in either case, a body, a query, and a listing that declares nothing can be paid; the rest cannot yet',
   );
   assert.ok(!/IGNORE/.test(JSON.stringify(read.services)), "the listing's own text is not repeated");
 });

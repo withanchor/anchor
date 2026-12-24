@@ -17,7 +17,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { generateKeyPairSync, randomBytes, randomUUID, type KeyObject } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes, randomUUID, type KeyObject } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -110,6 +110,19 @@ before(async () => {
       body: { report: 'not what a POST would have bought' },
       extensions: { bazaar: { info: { input: { type: 'http', method: 'POST', bodyType: 'json', body: { query: 'text' } } }, schema: { type: 'object' } } },
     },
+    // Priced and served for a POST only, and answers with what it was sent.
+    {
+      path: '/ask',
+      method: 'POST',
+      price: '$0.01',
+      payTo: seller,
+      body: {},
+      respond: (res, received) => {
+        posted.push({ body: received!.body.toString('utf8'), ...(received!.contentType ? { contentType: received!.contentType } : {}) });
+        res.json({ asked: received!.body.toString('utf8') });
+      },
+    },
+    { path: '/ask-dear', method: 'POST', price: '$0.50', payTo: seller, body: { answer: 'fifty cents' } },
     // Priced on Base mainnet. Nothing in this file ever signs for one of these.
     { path: '/mainnet-cheap', price: '$0.05', payTo: seller, body: {}, network: OTHER_NETWORK },
     { path: '/mainnet-dear', price: '$0.50', payTo: seller, body: {}, network: OTHER_NETWORK },
@@ -133,6 +146,7 @@ beforeEach(() => {
   chain.transfers = 0;
   chain.now = Math.floor(Date.now() / 1000);
   signatures = 0;
+  posted.length = 0;
 });
 
 const rule = (over: Partial<Policy> = {}): SignedPolicy =>
@@ -248,6 +262,9 @@ async function call(client: Client, name: string, args: Record<string, unknown>)
   return { isError: result.isError === true, text, json };
 }
 
+/** What the seller's POST route was sent with each paid request it served. */
+const posted: Array<{ body: string; contentType?: string }> = [];
+
 const nothingSigned = () => {
   assert.equal(signatures, 0, 'the signer was called');
   assert.equal(facilitator.verifyCalls, 0, 'the facilitator was asked to verify');
@@ -277,9 +294,10 @@ test('the tool list is exactly quote, pay and read', async () => {
   assert.deepEqual(read!.inputSchema.required, ['reference']);
   assert.deepEqual(Object.keys(read!.inputSchema.properties!), ['reference', 'offset', 'length']);
   assert.deepEqual(quote!.inputSchema.required, ['url']);
-  assert.deepEqual(Object.keys(quote!.inputSchema.properties!), ['url']);
+  assert.deepEqual(Object.keys(quote!.inputSchema.properties!), ['url', 'method', 'body', 'content_type']);
   assert.deepEqual(pay!.inputSchema.required, ['url', 'max_amount']);
-  assert.deepEqual(Object.keys(pay!.inputSchema.properties!), ['url', 'max_amount', 'intent_id']);
+  assert.deepEqual(Object.keys(pay!.inputSchema.properties!), ['url', 'max_amount', 'intent_id', 'method', 'body', 'content_type']);
+  assert.equal((pay!.inputSchema.properties!.body as { type: string }).type, 'string', 'a body is text');
   assert.equal((pay!.inputSchema.properties!.max_amount as { type: string }).type, 'string', 'an amount is never a JSON number');
   assert.equal((pay!.inputSchema.properties!.intent_id as { type: string }).type, 'string');
   assert.match(pay!.description!, /ask_again/);
@@ -463,6 +481,154 @@ test('a seller that prices a GET and declares POST: quote says so, pay refuses, 
   await client.close();
 });
 
+// ---------------------------------------------------------------------------
+// A POST, through the tools.
+// ---------------------------------------------------------------------------
+
+const QUESTION = '{"query":"the weather in Addis Ababa"}';
+const sha256Hex = (text: string) => createHash('sha256').update(text).digest('hex');
+
+test('quote and pay with POST: the price is the POST\'s, the body arrives as given, and the ledger holds its hash and never the body', async () => {
+  const lines: string[] = [];
+  const { service, ledger, ledgerPath } = await world({ service: { log: (line) => lines.push(line) } });
+  const client = await connect(service);
+  const url = `${shop.origin}/ask`;
+
+  // The route is priced for a POST. A GET of it is not a paid resource at all.
+  const asGet = await call(client, 'quote', { url });
+  assert.notEqual(asGet.json.status, 'priced', asGet.text);
+  const quoted = await call(client, 'quote', { url, method: 'POST', body: QUESTION });
+  assert.equal(quoted.isError, false, quoted.text);
+  assert.equal(quoted.json.status, 'priced');
+  assert.equal(quoted.json.price, '0.01');
+  assert.equal(quoted.json.pay_to, seller);
+  nothingSigned();
+  assert.deepEqual(ledger.all(), []);
+  assert.deepEqual(posted, [], 'a quote is not served');
+
+  const paid = await call(client, 'pay', { url, max_amount: '0.01', method: 'POST', body: QUESTION });
+  assert.equal(paid.isError, false, paid.text);
+  assert.equal(paid.json.state, 'submitted');
+  assert.equal(paid.json.delivered, true);
+  assert.deepEqual(JSON.parse(paid.json.content), { asked: QUESTION }, 'what the POST bought');
+  assert.deepEqual(posted, [{ body: QUESTION, contentType: 'application/json' }]);
+  assert.equal(signatures, 1);
+  assert.equal(chain.transfers, 1);
+
+  const [payment] = ledger.all();
+  assert.equal(payment!.request.method, 'POST');
+  assert.equal(payment!.request.bodySha256, sha256Hex(QUESTION));
+  assert.equal(payment!.request.resource, url);
+  // The body is in no answer, no log line and no line of the ledger.
+  for (const text of [quoted.text, lines.join('\n'), readFileSync(ledgerPath, 'utf8')]) assert.ok(!text.includes('Addis Ababa'), 'the body is not repeated');
+  assert.ok(!JSON.stringify({ ...paid.json, content: undefined }).includes('Addis Ababa'), 'the answer repeats the body only where the seller\'s own content does');
+
+  // Another content type is sent as given, and is not part of the purchase.
+  const typed = await call(client, 'pay', { url, max_amount: '0.01', method: 'POST', body: 'plain words', content_type: 'text/plain; charset=utf-8' });
+  assert.equal(typed.json.state, 'submitted', typed.text);
+  assert.deepEqual(posted[1], { body: 'plain words', contentType: 'text/plain; charset=utf-8' });
+  await client.close();
+});
+
+test('a POST is one purchase per body: the same body under an intent id is paid once, another body under it is refused, and without one it is another purchase', async () => {
+  const { service, ledger } = await world();
+  const client = await connect(service);
+  const url = `${shop.origin}/ask`;
+  const post = { url, max_amount: '0.01', method: 'POST' };
+
+  const first = await call(client, 'pay', { ...post, body: QUESTION, intent_id: 'question-1' });
+  assert.equal(first.json.state, 'submitted', first.text);
+  const again = await call(client, 'pay', { ...post, body: QUESTION, intent_id: 'question-1' });
+  assert.equal(again.json.reference, first.json.reference);
+  assert.equal(again.json.replayed, true);
+  assert.equal(signatures, 1, 'asked for twice, paid once');
+
+  // The same intent, another body: another request, so nothing is paid and nothing is handed over.
+  const other = await call(client, 'pay', { ...post, body: '{"query":"something else"}', intent_id: 'question-1' });
+  assert.equal(other.json.state, 'not_paid', other.text);
+  assert.match(other.json.reason, /another request to this URL: another method or another body/);
+  assert.equal(other.json.content, undefined);
+  // And the same intent as a GET.
+  const asGet = await call(client, 'pay', { url, max_amount: '0.01', intent_id: 'question-1' });
+  assert.equal(asGet.json.state, 'not_paid');
+  assert.match(asGet.json.reason, /another request to this URL/);
+  assert.equal(signatures, 1);
+
+  // Without an intent id the purchase is named by the request: another body is another purchase, with another intent.
+  const second = await call(client, 'pay', { ...post, body: '{"query":"something else"}' });
+  assert.equal(second.json.state, 'submitted', second.text);
+  assert.notEqual(second.json.reference, first.json.reference);
+  assert.notEqual(second.json.intent_id, first.json.intent_id);
+  assert.deepEqual(JSON.parse(second.json.content), { asked: '{"query":"something else"}' });
+  assert.equal(signatures, 2);
+  assert.equal(ledger.all().length, 2);
+  await client.close();
+});
+
+test('a method, body or content type that cannot be sent is refused before anything is asked of anyone', async () => {
+  const { service, ledger } = await world();
+  const client = await connect(service);
+  const url = `${shop.origin}/ask`;
+  const before = sellerRequests;
+  const bad: Array<[Record<string, unknown>, RegExp]> = [
+    [{ method: 'PUT' }, /method must be "GET" or "POST"/],
+    [{ method: 'post' }, /method must be "GET" or "POST"/],
+    [{ body: QUESTION }, /a body is sent with a POST only/],
+    [{ method: 'GET', body: QUESTION }, /a body is sent with a POST only/],
+    [{ method: 'POST', body: { query: 'an object, not text' } }, /body must be a string/],
+    [{ method: 'POST', body: 'é'.repeat(32_769) }, /a body is at most 65,536 bytes, and this one is 65538/],
+    [{ method: 'POST', body: 'x'.repeat(65_537) }, /body is at most 65536 bytes/],
+    [{ method: 'POST', content_type: 'application/json' }, /a content type is given with a body/],
+    [{ content_type: 'application/json' }, /a content type is for the body of a POST/],
+    [{ method: 'POST', body: QUESTION, content_type: 'text/plain\r\nx-injected: 1' }, /one media type on one line/],
+    [{ method: 'POST', body: QUESTION, content_type: 7 }, /content_type must be a string/],
+  ];
+  for (const [extra, reason] of bad) {
+    for (const [name, args] of [['quote', { url, ...extra }], ['pay', { url, max_amount: '0.01', ...extra }]] as const) {
+      const refused = await call(client, name, args);
+      assert.equal(refused.isError, true, `${name} ${JSON.stringify(extra).slice(0, 60)}`);
+      assert.match(refused.text, /^Invalid input: /);
+      assert.match(refused.text, reason);
+    }
+  }
+  assert.equal(sellerRequests, before, 'the seller was asked nothing');
+  nothingSigned();
+  assert.deepEqual(ledger.all(), []);
+
+  // The largest body that is sent, to the byte.
+  const largest = await call(client, 'quote', { url, method: 'POST', body: 'x'.repeat(65_536) });
+  assert.equal(largest.json.status, 'priced', largest.text);
+  await client.close();
+});
+
+test('a POST above the amount that needs a person is refused, and is not said to wait for an approval', async () => {
+  const { service, ledger } = await world({ rule: { maxPerPayment: '1000000', approveAbove: '5000' } });
+  const client = await connect(service);
+  const refused = await call(client, 'pay', { url: `${shop.origin}/ask`, max_amount: '0.01', method: 'POST', body: QUESTION });
+  assert.equal(refused.isError, true);
+  assert.equal(refused.json.state, 'rejected', refused.text);
+  assert.match(refused.json.reason, /An approval names a URL and not a request body, so a POST is not paid on one/);
+  assert.equal(refused.json.approval_needed, undefined);
+  assert.equal(refused.json.approve_with, undefined);
+  assert.equal(refused.json.ask_again, 'safe');
+  nothingSigned();
+  assert.equal(ledger.all().length, 1);
+  await client.close();
+});
+
+test('a server that cannot pay yet still quotes a POST', async () => {
+  const { service } = await world();
+  const held = new LedgerLocked('a.ledger.jsonl', { pid: 1 }, true, 'held by another payment server');
+  const standby = new StandbyService({ held, view: () => service, open: () => Promise.reject(held), log: () => {} });
+  const client = await connect(standby);
+  const quoted = await call(client, 'quote', { url: `${shop.origin}/ask`, method: 'POST', body: QUESTION });
+  assert.equal(quoted.json.status, 'priced', quoted.text);
+  const paid = await call(client, 'pay', { url: `${shop.origin}/ask`, max_amount: '0.01', method: 'POST', body: QUESTION });
+  assert.equal(paid.json.state, 'not_paid');
+  nothingSigned();
+  await client.close();
+});
+
 test('there is no tool that creates, changes or widens a rule', async () => {
   const { service, ledger, signedPolicy } = await world({ rule: { maxPerPayment: '5000' } }); // 0.005: the report is too dear
   const before = JSON.stringify(signedPolicy);
@@ -482,7 +648,7 @@ test('there is no tool that creates, changes or widens a rule', async () => {
   for (const args of smuggled) {
     const answer = await call(client, 'pay', args);
     assert.equal(answer.isError, true);
-    assert.match(answer.text, /takes only url, max_amount and intent_id/);
+    assert.match(answer.text, /takes only url, max_amount, intent_id, method, body and content_type/);
   }
 
   // And a large maximum does not lift the rule.
@@ -1065,7 +1231,7 @@ test('no tool input, setting or environment variable changes the caps', async ()
   for (const extra of [{ hard_caps: false }, { max_per_payment: '5' }, { network: 'base-sepolia' }, { caps: 'off' }, { real_funds: false }]) {
     const answer = await call(client, 'pay', { url: dear, max_amount: '0.5', ...extra });
     assert.equal(answer.isError, true);
-    assert.match(answer.text, /Invalid input: this tool takes only url, max_amount and intent_id/);
+    assert.match(answer.text, /Invalid input: this tool takes only url, max_amount, intent_id, method, body and content_type/);
   }
   assert.equal(ledger.all().length, 0, 'a refused input reaches no ledger');
   const large = await call(client, 'pay', { url: dear, max_amount: '1000000' });

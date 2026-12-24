@@ -7,8 +7,14 @@
  * it is the step before a rule is signed: the rule names the recipient this
  * prints. Reading a price on a network with real funds is allowed whether or
  * not that network is proven; paying there is another matter.
+ *
+ * The URL is asked with GET, or with POST and a body (`--method`, `--data`,
+ * `--data-file`, `--content-type`: see call.ts). A seller may price a POST
+ * and not a GET, so the price is read with the request that will be paid for.
  */
 import { decimalFromUnits } from '@withanchor/core';
+import { requestFor } from '@withanchor/mcp';
+import { CALL_OPTIONS, CALL_USAGE, callFrom, CallRefused, callSaid } from './call.ts';
 import { networkNamed, quote, UnknownNetwork, type X402Network } from '@withanchor/x402';
 
 export interface QuoteIo {
@@ -21,11 +27,13 @@ export interface QuoteIo {
 /** The network read when none is named. Never one with real funds. */
 export const QUOTE_NETWORK = 'base-sepolia';
 
-const USAGE = `usage: withanchor quote <url> [--network <name>]
+const USAGE = `usage: withanchor quote <url> [--network <name>] [--method POST] [--data <text> | --data-file <path>] [--content-type <type>]
 
 Reads the price of a paid URL, in USDC, and who would be paid. Pays nothing,
 signs nothing and writes nothing. --network is the network to read the
 price for, by name (default ${QUOTE_NETWORK}).
+
+${CALL_USAGE}
 
 Exit codes: 0 priced, 1 the URL cannot be paid this way, 2 bad input.`;
 
@@ -35,9 +43,11 @@ class Usage extends Error {}
 export async function runQuote(args: string[], io: QuoteIo): Promise<number> {
   let url: string;
   let network: X402Network;
+  let call: ReturnType<typeof callFrom>;
   try {
     const positional: string[] = [];
     let named: string | undefined;
+    const how = new Map<string, string>();
     for (let i = 0; i < args.length; i++) {
       const arg = args[i]!;
       if (!arg.startsWith('--')) {
@@ -46,10 +56,11 @@ export async function runQuote(args: string[], io: QuoteIo): Promise<number> {
       }
       const equals = arg.indexOf('=');
       const name = equals < 0 ? arg : arg.slice(0, equals);
-      if (name !== '--network') throw new Usage(`unknown option ${name.slice(0, 30)}`);
+      if (name !== '--network' && !CALL_OPTIONS.includes(name)) throw new Usage(`unknown option ${name.slice(0, 30)}`);
       const value = equals < 0 ? args[++i] : arg.slice(equals + 1);
       if (value === undefined || value === '') throw new Usage(`${name} needs a value`);
-      named = value;
+      if (name === '--network') named = value;
+      else how.set(name, value);
     }
     if (positional.length !== 1) throw new Usage(positional.length === 0 ? 'missing the URL' : `one URL at a time, got ${positional.length}`);
     url = positional[0]!;
@@ -66,6 +77,12 @@ export async function runQuote(args: string[], io: QuoteIo): Promise<number> {
       if (error instanceof UnknownNetwork) throw new Usage(error.message);
       throw error;
     }
+    try {
+      call = callFrom(how, process.cwd());
+    } catch (error) {
+      if (error instanceof CallRefused) throw new Usage(error.message);
+      throw error;
+    }
   } catch (error) {
     if (!(error instanceof Usage)) throw error;
     io.err(`quote: ${error.message}`);
@@ -74,12 +91,16 @@ export async function runQuote(args: string[], io: QuoteIo): Promise<number> {
   }
 
   const { token } = network;
-  const priced = await quote(url, {
-    network: network.id,
-    asset: token.address,
-    ...(io.reach?.fetch ? { fetch: io.reach.fetch } : {}),
-    ...(io.reach?.httpTimeoutMs !== undefined ? { httpTimeoutMs: io.reach.httpTimeoutMs } : {}),
-  });
+  const priced = await quote(
+    url,
+    {
+      network: network.id,
+      asset: token.address,
+      ...(io.reach?.fetch ? { fetch: io.reach.fetch } : {}),
+      ...(io.reach?.httpTimeoutMs !== undefined ? { httpTimeoutMs: io.reach.httpTimeoutMs } : {}),
+    },
+    requestFor(url, call).call,
+  );
   if (priced.status !== 'priced') {
     io.err(`quote: ${priced.reason}`);
     io.err('Nothing was paid.');
@@ -89,6 +110,9 @@ export async function runQuote(args: string[], io: QuoteIo): Promise<number> {
   io.out(`pay to     ${priced.destination}`);
   io.out(`network    ${network.name} (${network.id})${network.realFunds ? '  REAL FUNDS' : '  test network'}`);
   io.out(`token      ${token.address}`);
+  // How it was asked, without the body: the price is the price of this request.
+  const called = callSaid(call);
+  if (called) io.out(`called     ${called}`);
   if (network.support === 'untested') io.out(`untested   no real payment through a signer is recorded on ${network.name}: paying there needs ALLOW_UNTESTED_NETWORKS=1`);
   io.out('Nothing was paid.');
   return 0;

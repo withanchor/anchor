@@ -8,15 +8,15 @@ it gets three tools and nothing else:
 
 | Tool | Input | What it does |
 |---|---|---|
-| `quote` | `url` | Reads the price of a paid URL. Pays nothing, signs nothing, records nothing |
+| `quote` | `url`; `method`, `body`, `content_type` for a POST | Reads the price of a paid URL. Pays nothing, signs nothing, records nothing |
 | `read` | `reference`, and `offset` and `length` if wanted | Returns one piece of the response kept for a payment of this ledger, by the reference its `pay` answer gave: text as UTF-8, anything else as base64, with the size and sha256 of the whole and where the next piece starts. Pays nothing and signs nothing. For a payment whose response did not arrive, it has the seller asked for it again, free |
-| `pay` | `url`, `max_amount`, and `intent_id` if wanted | Reads the price, and pays only if it is at most `max_amount` and the signed rule allows the recipient and the amount. Returns the payment's state, its reference, the content that was paid for, the intent and attempt, and whether asking again is safe |
+| `pay` | `url`, `max_amount`, `intent_id` if wanted; the same three for a POST | Reads the price, and pays only if it is at most `max_amount` and the signed rule allows the recipient and the amount. Returns the payment's state, its reference, the content that was paid for, the intent and attempt, and whether asking again is safe |
 
 `max_amount` is in whole tokens, as a decimal string such as `"0.05"`. A JSON
 number is refused: an amount never passes through a float. The tools answer
 in JSON text. `intent_id` names the purchase, as described in [One purchase,
 many attempts](/docs/attempts/): 1 to 100 printable characters, no spaces, no `#`. One
-`intent_id` is for one URL; given with another, nothing is paid.
+`intent_id` is for one request ([a POST](/docs/attempts/)); given with another, nothing is paid.
 
 The server holds the signed rule and no key. The wallet key is held by a
 separate signer (see [The signer](/docs/signer/)), and the server asks it for each

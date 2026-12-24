@@ -75,6 +75,8 @@ withanchor fetch https://x402.org/protected --max 0.01   # pay for it, inside th
 Before you pay, put test USDC on the address `init` prints, at
 https://faucet.circle.com (network Base Sepolia). Each of `init`,
 `policy create` and `signer` asks for a passphrase you choose.
+`quote` and `fetch` send a GET. For a seller that is called with POST, add
+`--data '<the request body>'` to both.
 
 `@beta` installs 0.2.0-beta.0, the version this quickstart is written for.
 Without it npm installs 0.1.0, which keeps its settings in the folder you

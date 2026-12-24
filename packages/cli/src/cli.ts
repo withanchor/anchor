@@ -57,7 +57,8 @@ export const CLI_USAGE = `usage: withanchor <command> ...
   quote <url> [--network <name>]
                        what a paid URL costs, and who would be paid. Pays nothing
   fetch <url> --max <amount>
-                       get a URL, paying for it under the rule if it asks
+                       get a URL, paying for it under the rule if it asks.
+                       Both send GET, or POST with --data <text>
   send <address> <amount>
                        send tokens to an address on the rule's list. Buys nothing
   approve <payment id> approve one payment that the rule asks a person about

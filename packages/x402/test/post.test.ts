@@ -21,7 +21,7 @@ import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { Engine, intentIdFor, Ledger, signPolicy, type IntentPaymentRequest, type Payment, type SubmitRequest } from '@withanchor/core';
-import { nonceFor, quote, X402Adapter, type TypedDataSigner, type X402Options } from '../src/index.ts';
+import { askSaleStatus, nonceFor, paymentIdentifierFor, quote, redeliver, X402Adapter, type TypedDataSigner, type X402Options } from '../src/index.ts';
 import { FakeChain, FakeFacilitator, IMPATIENT, NETWORK, PATIENT, startSeller, USDC, type Seller } from './fakes.ts';
 
 const PRICE = '10000'; // 0.01 USDC
@@ -413,4 +413,75 @@ test('post: a method this adapter does not send is declined with nothing sent or
   assert.equal(result.outcome, 'declined');
   assert.equal(sent.length, 0);
   assert.equal(signatures, 0);
+});
+
+// ---------------------------------------------------------------------------
+// Asking again for the answer to a POST.
+// ---------------------------------------------------------------------------
+
+test('post: asking again for a paid answer is the same POST with the same body, an empty payment and the identifier', async () => {
+  // A seller that keeps paid answers, as an Anchor seller declares it, on a route called with POST.
+  const required = Buffer.from(
+    JSON.stringify({
+      x402Version: 2,
+      resource: { url: 'http://seller.example/ask' },
+      accepts: [{ scheme: 'exact', network: NETWORK, amount: PRICE, asset: USDC, payTo: seller, maxTimeoutSeconds: 300, extra: { name: 'USDC', version: '2' } }],
+      extensions: {
+        'payment-identifier': { info: { required: false }, schema: { type: 'object', properties: { required: { type: 'boolean' } }, required: ['required'] } },
+        anchor: { info: { redelivery: { keptHours: 24 } } },
+        ...bazaar({ type: 'http', method: 'POST', bodyType: 'json', body: {} }),
+      },
+    }),
+  ).toString('base64');
+  const arrived: Array<{ method: string; body: string; contentType?: string; payment?: any }> = [];
+  const keeper = createServer((req, res) => {
+    const pieces: Buffer[] = [];
+    req.on('data', (piece) => pieces.push(piece));
+    req.on('end', () => {
+      const header = req.headers['payment-signature'];
+      const payment = typeof header === 'string' ? JSON.parse(Buffer.from(header, 'base64').toString('utf8')) : undefined;
+      arrived.push({ method: req.method!, body: Buffer.concat(pieces).toString('utf8'), ...(req.headers['content-type'] ? { contentType: req.headers['content-type'] } : {}), ...(payment ? { payment } : {}) });
+      // Only a POST is priced here. Anything else is not a paid route at all.
+      if (req.method !== 'POST') return void res.writeHead(404).end();
+      if (!payment) return void res.writeHead(402, { 'PAYMENT-REQUIRED': required }).end('{}');
+      res.writeHead(200, { 'content-type': 'application/json' }).end('{"answer":"kept"}');
+    });
+  });
+  keeper.listen(0);
+  await new Promise((resolve) => keeper.once('listening', resolve));
+  const kept = `http://127.0.0.1:${(keeper.address() as AddressInfo).port}/ask`;
+  try {
+    const reference = randomUUID();
+    const context = { maxValiditySeconds: 60, payer: buyer.address, deliverySecret: 'ef'.repeat(32) };
+    const call = { method: 'POST' as const, body: QUESTION, contentType: 'application/json' };
+    const reading = { network: NETWORK, asset: USDC, ...PATIENT, reference, context };
+
+    const again = await redeliver(kept, { ...reading, call });
+    assert.equal(again.outcome, 'answer');
+    assert.equal(again.outcome === 'answer' && (await again.response.text()), '{"answer":"kept"}');
+    assert.equal(arrived.length, 2);
+    for (const request of arrived) {
+      assert.deepEqual({ method: request.method, body: request.body, contentType: request.contentType }, { method: 'POST', body: '{"query":"the weather in Addis Ababa"}', contentType: 'application/json' });
+    }
+    assert.equal(arrived[0]!.payment, undefined);
+    assert.deepEqual(arrived[1]!.payment.payload, {}, 'what is sent pays nothing');
+    assert.equal(arrived[1]!.payment.extensions['payment-identifier'].info.id, paymentIdentifierFor(reference, context.deliverySecret));
+
+    // The sale's status is asked the same way.
+    arrived.length = 0;
+    const status = await askSaleStatus(kept, { ...reading, call });
+    assert.equal(status.outcome, 'none');
+    assert.deepEqual(arrived.map((request) => request.method), ['POST', 'POST']);
+    assert.equal(arrived[1]!.payment.extensions.anchor.info.ask, 'status');
+
+    // Without the body in hand the request cannot be made again: a GET reaches no paid route, and nothing more is sent.
+    arrived.length = 0;
+    const plain = await redeliver(kept, reading);
+    assert.equal(plain.outcome, 'cannot');
+    assert.deepEqual(arrived.map((request) => request.method), ['GET']);
+    assert.equal(signatures, 0);
+  } finally {
+    keeper.closeAllConnections();
+    keeper.close();
+  }
 });

@@ -593,6 +593,13 @@ export interface RedeliverOptions extends QuoteOptions {
    * asset's smallest unit. Left out, it is asked whatever it asks now.
    */
   expect?: { destination: string; amount: string };
+  /**
+   * How the paid request was made, when it was not a plain GET: asking again
+   * is that request again, with no payment in it. A POST's body is never
+   * kept, so only a caller that has the same body in hand can give it. Left
+   * out, a GET is sent.
+   */
+  call?: ResourceCall;
 }
 
 /**
@@ -727,8 +734,10 @@ async function reask(url: string, options: RedeliverOptions, statusOnly: boolean
   const doFetch = options.fetch ?? fetchOnNewConnection;
   const httpTimeoutMs = options.httpTimeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS;
 
+  const cannot = cannotSend(options.call);
+  if (cannot !== undefined) return { outcome: 'cannot', reason: cannot };
   // Not `readToPay`: what is sent below pays nothing, whatever method the seller declares.
-  const read = await readRequirements(url, { network: options.network, asset: options.asset, fetch: doFetch, httpTimeoutMs });
+  const read = await readRequirements(url, { network: options.network, asset: options.asset, fetch: doFetch, httpTimeoutMs }, options.call);
   if (!read.ok) return read.cause === 'error' ? { outcome: 'later', reason: read.reason } : { outcome: 'cannot', reason: read.reason };
   const { required, choice } = read;
   const kept = keptHoursIn(required.extensions);
@@ -748,7 +757,7 @@ async function reask(url: string, options: RedeliverOptions, statusOnly: boolean
   const asked = { x402Version: 2, resource: required.resource, accepted: choice, payload: {}, extensions: statusOnly ? { ...extensions, anchor: { info: { ask: 'status' } } } : extensions };
   let response: Response;
   try {
-    response = await doFetch(url, { headers: { 'PAYMENT-SIGNATURE': b64encode(asked) }, signal: AbortSignal.timeout(httpTimeoutMs) });
+    response = await doFetch(url, { ...sending(options.call, { 'PAYMENT-SIGNATURE': b64encode(asked) }), signal: AbortSignal.timeout(httpTimeoutMs) });
   } catch (error) {
     const name = (error as Error).name;
     return { outcome: 'later', reason: name === 'TimeoutError' || name === 'AbortError' ? `no answer within ${httpTimeoutMs} ms` : 'the seller could not be reached', ...more };

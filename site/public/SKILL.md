@@ -239,6 +239,9 @@ only after they say yes to that payment, and ask again before the next one.
 
 - **Quote first.** Call `quote` before `pay`, and tell the person the price
   when it is the first payment to a service.
+- **A seller that is called with POST.** Give `quote` and `pay` the same
+  `"method": "POST"` and the same `body`, the request body as text. The
+  body is part of the purchase: another body is another purchase.
 - **Name the purchase.** Give `pay` an `intent_id` of your own, such as
   `order-17`. Calls with the same `intent_id` are one purchase, and it is
   never paid twice.

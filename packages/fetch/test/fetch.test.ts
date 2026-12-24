@@ -7,7 +7,7 @@
  * network is touched and every key is made for the run.
  */
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, randomBytes, randomUUID, type KeyObject } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes, randomUUID, type KeyObject } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -51,6 +51,15 @@ before(async () => {
     { path: '/big', price: '$0.01', payTo: seller, body: { filler: BIG } },
     { path: '/text', price: '$0.01', payTo: seller, body: null, respond: (res) => res.type('text/plain').send('plain words, paid for') },
     { path: '/three-seconds', price: '$0.01', payTo: seller, body: { report: 'late' }, maxTimeoutSeconds: 3 },
+    // Priced and served for a POST only, and answers with what it was sent.
+    {
+      path: '/ask',
+      method: 'POST',
+      price: '$0.01',
+      payTo: seller,
+      body: {},
+      respond: (res, received) => res.json({ asked: received!.body.toString('utf8'), type: received!.contentType }),
+    },
   ]);
   shop.server.on('request', () => (sellerRequests += 1));
 
@@ -58,6 +67,12 @@ before(async () => {
   plain = createServer((req, res) => {
     plainRequests += 1;
     if (req.url === '/free') res.writeHead(200, { 'content-type': 'text/plain', 'x-from': 'the free server' }).end('free words');
+    else if (req.url === '/echo') {
+      // Says how it was called. Nothing here asks to be paid.
+      const pieces: Buffer[] = [];
+      req.on('data', (piece) => pieces.push(piece));
+      req.on('end', () => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ method: req.method, type: req.headers['content-type'], body: Buffer.concat(pieces).toString('utf8') })));
+    } else if (req.url === '/moved') res.writeHead(307, { location: '/echo' }).end();
     else res.writeHead(404, { 'content-type': 'text/plain' }).end('nothing here');
   }).listen(0);
   await new Promise((resolve) => plain.once('listening', resolve));
@@ -684,8 +699,16 @@ test('what it is given is checked before anything is asked of anyone', async () 
     [url, { maxAmount: '0.0000001' }],
     [url, {}],
     [url, undefined],
-    [url, { maxAmount: '0.05', method: 'POST', body: 'x' }],
     [url, { maxAmount: '0.05', headers: { authorization: 'x' } }],
+    [url, { maxAmount: '0.05', method: 'PUT' }],
+    [url, { maxAmount: '0.05', method: 'post' }],
+    [url, { maxAmount: '0.05', body: 'a body with no method' }],
+    [url, { maxAmount: '0.05', method: 'GET', body: 'x' }],
+    [url, { maxAmount: '0.05', method: 'POST', body: { query: 'an object' } }],
+    [url, { maxAmount: '0.05', method: 'POST', body: 'x'.repeat(65_537) }],
+    [url, { maxAmount: '0.05', method: 'POST', body: new Uint8Array(65_537) }],
+    [url, { maxAmount: '0.05', method: 'POST', contentType: 'application/json' }],
+    [url, { maxAmount: '0.05', method: 'POST', body: 'x', contentType: 'text/plain\r\nx-injected: 1' }],
     [url, { maxAmount: '0.05', intentId: '' }],
     [url, { maxAmount: '0.05', intentId: 'has a space' }],
     [url, { maxAmount: '0.05', intentId: 7 }],
@@ -708,11 +731,71 @@ test('what it is given is checked before anything is asked of anyone', async () 
   await w.anchor.close(); // twice is once
 });
 
+// ---------------------------------------------------------------------------
+// A POST.
+// ---------------------------------------------------------------------------
+
+test('a POST is paid once and its answer comes back: the body arrives as given, and the ledger holds its hash', async () => {
+  const w = await world();
+  const url = `${shop.origin}/ask`;
+  const question = JSON.stringify({ query: 'the weather in Addis Ababa' });
+
+  const response = await w.anchor.fetch(url, { maxAmount: '0.05', method: 'POST', body: question });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { asked: question, type: 'application/json' });
+  assert.equal(signatures, 1);
+  assert.equal(chain.transfers, 1);
+  const [payment] = w.payments();
+  assert.equal(payment!.request.method, 'POST');
+  assert.equal(payment!.request.bodySha256, createHash('sha256').update(question).digest('hex'));
+  assert.ok(!readFileSync(w.ledgerPath, 'utf8').includes('Addis Ababa'), 'the body is not in the ledger');
+
+  // Bytes are sent as they are, with the content type given. Another body is another purchase.
+  const bytes = await w.anchor.fetch(url, { maxAmount: '0.05', method: 'POST', body: new Uint8Array([0, 255, 10, 13]), contentType: 'application/octet-stream' });
+  assert.deepEqual(await bytes.json(), { asked: Buffer.from([0, 255, 10, 13]).toString('utf8'), type: 'application/octet-stream' });
+  assert.equal(w.payments().length, 2);
+  assert.notEqual(bytes.payment!.reference, response.payment!.reference);
+
+  // One intent is one request: paid once, handed back for the same body, refused for another.
+  const first = await w.anchor.fetch(url, { maxAmount: '0.05', method: 'POST', body: question, intentId: 'question-1' });
+  const again = await w.anchor.fetch(url, { maxAmount: '0.05', method: 'POST', body: question, intentId: 'question-1' });
+  assert.equal(again.payment!.reference, first.payment!.reference);
+  assert.deepEqual(await again.json(), { asked: question, type: 'application/json' });
+  assert.equal(signatures, 3);
+  const before = sellerRequests;
+  for (const other of [{ method: 'POST' as const, body: '{"query":"something else"}' }, {}]) {
+    await rejects(w.anchor.fetch(url, { maxAmount: '0.05', intentId: 'question-1', ...other }), (error) => {
+      assert.equal(error.paid, false);
+      assert.match(error.message, /another request to this URL/);
+    });
+  }
+  assert.equal(sellerRequests, before, 'the seller was not asked anything');
+  assert.equal(signatures, 3);
+});
+
+test('a POST that asks for no payment is sent once, with its body, and comes back as it is; a redirect is not followed for it', async () => {
+  const w = await world();
+  const free = await w.anchor.fetch(`${plainOrigin}/echo`, { maxAmount: '0.05', method: 'POST', body: 'plain words', contentType: 'text/plain' });
+  assert.deepEqual(await free.json(), { method: 'POST', type: 'text/plain', body: 'plain words' });
+  assert.equal(free.payment, undefined);
+  assert.equal(plainRequests, 1);
+
+  // Followed, the body would go to an address the caller never named.
+  const moved = await w.anchor.fetch(`${plainOrigin}/moved`, { maxAmount: '0.05', method: 'POST', body: 'plain words' });
+  assert.equal(moved.status, 307);
+  assert.equal(plainRequests, 2, 'the redirect was not followed');
+  // For a GET it is, as before.
+  const got = await w.anchor.fetch(`${plainOrigin}/moved`, { maxAmount: '0.05' });
+  assert.deepEqual(await got.json(), { method: 'GET', body: '' });
+  assert.equal(signatures, 0);
+  assert.deepEqual(w.payments(), []);
+});
+
 test('an intent that paid for a POST is not used for a GET of the same URL: it throws, unpaid, and the seller is not asked', async () => {
   const at = project();
   const url = `${shop.origin}/report`;
   // A program that uses the engine on this ledger paid for a POST to this URL, and that payment failed.
-  // The wrapper does not send a POST yet; the ledger can hold one all the same.
+  // Its body was not the one this call gives: this call gives none.
   const ledger = new Ledger(at.ledgerPath, networkNamed('base-sepolia'));
   const id = randomUUID();
   ledger.create(id, { idempotencyKey: 'order-post', agentId: 'script', destination: seller, amount: '10000', asset: 'USDC', resource: url, maxAmount: '10000', intentId: 'order-post', method: 'POST', bodySha256: 'ab'.repeat(32) });

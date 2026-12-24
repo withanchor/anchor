@@ -386,6 +386,12 @@ export async function runReceipt(args: string[], io: ReceiptIo): Promise<number>
   if (askSeller) {
     const { resource } = payment.request;
     if (resource === undefined || isTransferResource(resource)) return without(1, 'a transfer has no seller to ask. If money came back for it, name the transaction with --refund <transaction>');
+    // Asking is making the paid request again, with no payment in it. A POST's body is not kept, and a GET in its place is another request.
+    if (payment.request.method !== undefined && payment.request.method !== 'GET') {
+      return without(1, `the seller was not asked: this payment was for a ${payment.request.method}, and its body is not kept, so its request cannot be made again from here`, [
+        'If money came back for it, name the transaction with --refund <transaction>.',
+      ]);
+    }
     let status: SaleStatus;
     try {
       status = await askSaleStatus(resource, {

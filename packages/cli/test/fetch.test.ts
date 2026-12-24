@@ -43,6 +43,8 @@ before(async () => {
     { path: '/pricey', price: '$0.05', payTo: seller, body: { report: 'gold-plated' } },
     { path: '/pays-a-stranger', price: '$0.01', payTo: stranger, body: {} },
     { path: '/picture', price: '$0.01', payTo: seller, body: null, respond: (res) => res.type('image/png').send(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3])) },
+    // Priced and served for a POST only, and answers with what it was sent.
+    { path: '/ask', method: 'POST', price: '$0.01', payTo: seller, body: {}, respond: (res, received) => res.json({ asked: received!.body.toString('utf8'), type: received!.contentType }) },
   ]);
   w.shop.server.on('request', () => (sellerRequests += 1));
   plain = createServer((req, res) => {
@@ -88,6 +90,12 @@ test('fetch is in the usage, and what it is given is checked before anything is 
     ['fetch', url, '--max', '0.0000001'],
     ['fetch', 'ftp://example.com/x', '--max', '0.01'],
     ['fetch', url, '--max', '0.01', '--intent', 'has a space'],
+    ['fetch', url, '--max', '0.01', '--method', 'PUT'],
+    ['fetch', url, '--max', '0.01', '--method', 'GET', '--data', 'x'],
+    ['fetch', url, '--max', '0.01', '--data', 'x', '--data-file', 'body.json'],
+    ['fetch', url, '--max', '0.01', '--data-file', 'no-such-body.json'],
+    ['fetch', url, '--max', '0.01', '--content-type', 'application/json'],
+    ['fetch', url, '--max', '0.01', '--data', 'x'.repeat(65_537)],
   ]) {
     const ran = await anchor(...args);
     assert.equal(ran.code, 2, `${args.join(' ')}\n${ran.err}`);
@@ -191,6 +199,39 @@ test('a priced URL is paid once and its content is printed', async () => {
   // The whole response is kept beside the ledger, and the command says where.
   const [file] = kept();
   assert.ok(file && ran.err.includes(join(w.project, '.anchor', 'responses', file)));
+});
+
+test('a POST is paid for with its body: --data or --data-file, and the same --intent with another body is refused', async () => {
+  assert.equal(await w.io.signer([]), 0, w.said.join('\n'));
+  const url = `${w.shop.origin}/ask`;
+  const before = payments().length;
+  const transfers = w.chain.transfers;
+
+  const ran = await anchor('fetch', url, '--max', '0.01', '--data', '{"query":"the weather"}', '--intent', 'question-1');
+  assert.equal(ran.code, 0, ran.err);
+  assert.deepEqual(JSON.parse(ran.out), { asked: '{"query":"the weather"}', type: 'application/json' });
+  assert.match(ran.err, /paid 0\.01 USDC to 0x[0-9a-fA-F]{40}/);
+  assert.ok(!ran.err.includes('the weather'), 'the body is not printed back');
+  const payment = payments().at(-1)!;
+  assert.equal(payment.request.method, 'POST');
+  assert.equal(payments().length, before + 1);
+
+  // The same purchase again: nothing is paid, and what it bought is printed.
+  const again = await anchor('fetch', url, '--max', '0.01', '--method', 'POST', '--data', '{"query":"the weather"}', '--intent', 'question-1');
+  assert.equal(again.code, 0, again.err);
+  assert.match(again.err, /already paid for this purchase/);
+  // Another body under the same name is another request: refused, unpaid.
+  const other = await anchor('fetch', url, '--max', '0.01', '--data', '{"query":"something else"}', '--intent', 'question-1');
+  assert.equal(other.code, 1, other.err);
+  assert.match(other.err, /another request to this URL/);
+  assert.equal(w.chain.transfers, transfers + 1);
+
+  // From a file, with another content type: sent as the file's bytes.
+  writeFileSync(join(w.project, 'body.txt'), 'plain words');
+  const fromFile = await anchor('fetch', url, '--max', '0.01', '--data-file', 'body.txt', '--content-type', 'text/plain');
+  assert.equal(fromFile.code, 0, fromFile.err);
+  assert.deepEqual(JSON.parse(fromFile.out), { asked: 'plain words', type: 'text/plain' });
+  assert.equal(w.chain.transfers, transfers + 2);
 });
 
 test('a price above --max, or a recipient the rule does not name, is not paid', async () => {

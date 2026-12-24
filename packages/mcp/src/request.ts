@@ -10,7 +10,8 @@
  *
  * The ledger never holds a body, only its hash, which is all this needs.
  */
-import type { Payment } from '@withanchor/core';
+import { createHash } from 'node:crypto';
+import type { Payment, ResourceCall } from '@withanchor/core';
 
 /** The SHA-256 of no bytes: what a request with no body hashes to. */
 export const EMPTY_BODY_SHA256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
@@ -46,4 +47,72 @@ export function sameRequest(payment: Payment, request: RequestKey): boolean {
 /** Whether a payment names a request, and it is not this one. A payment that names none is not held against any. */
 export function otherRequest(payment: Payment, request: RequestKey): boolean {
   return requestOf(payment) !== undefined && !sameRequest(payment, request);
+}
+
+/** What a caller may say about how a URL is called. Left out, it is a GET with no body. */
+export interface CallOptions {
+  /** GET, the default, or POST. */
+  method?: 'GET' | 'POST';
+  /**
+   * The body of a POST, as the bytes to send. It is part of the purchase: the
+   * same URL with another body is another purchase. It is sent as given, not
+   * parsed, and never logged or saved; the ledger records its SHA-256.
+   */
+  body?: Uint8Array;
+  /** The body's media type. `application/json` unless given. */
+  contentType?: string;
+}
+
+/** The most a request body may be, in bytes. The engine refuses more, whoever asks. */
+export const MAX_BODY_BYTES = 65_536;
+const DEFAULT_CONTENT_TYPE = 'application/json';
+/** One media type as a header value: type/subtype and parameters, printable ASCII, nothing that could start another header. */
+const MEDIA_TYPE = /^[\w!#$%&'*+.^`|~-]+\/[\w!#$%&'*+.^`|~-]+(?:[ \t]*;[ \t]*[\w!#$%&'*+.^`|~-]+=(?:[\w!#$%&'*+.^`|~-]+|"[\x20\x21\x23-\x5B\x5D-\x7E]*"))*$/;
+
+/**
+ * Why what a caller said of a call cannot be used, or undefined if it can.
+ * The same rules as `Engine.payIntent`, said before anything is asked of
+ * anyone: `quote` goes to the seller without passing the engine.
+ */
+export function callProblem(given: CallOptions): string | undefined {
+  const { method, body, contentType } = given as { method?: unknown; body?: unknown; contentType?: unknown };
+  if (method !== undefined && method !== 'GET' && method !== 'POST') return 'the method is GET or POST';
+  if (body !== undefined && !(body instanceof Uint8Array)) return 'the body is bytes';
+  const posted = method === 'POST';
+  if (body !== undefined && !posted) return 'a body is sent with a POST only: give the method POST with it';
+  if (contentType !== undefined && !posted) return 'a content type is for the body of a POST';
+  if (body !== undefined && body.byteLength > MAX_BODY_BYTES) return `a body is at most 65,536 bytes, and this one is ${body.byteLength}`;
+  if (contentType !== undefined) {
+    if (body === undefined || body.byteLength === 0) return 'a content type is given with a body, and there is none';
+    if (typeof contentType !== 'string' || contentType.length > 100 || !MEDIA_TYPE.test(contentType)) return 'the content type is one media type on one line, of at most 100 characters';
+  }
+  return undefined;
+}
+
+/** A request a caller asked for: what it is compared by, and how it is made. */
+export interface AskedRequest {
+  key: RequestKey;
+  /** How it is called, for the adapter. Undefined for a GET. */
+  call?: ResourceCall;
+  /** The same, as `Engine.payIntent` takes it. Empty for a GET. */
+  fields: { method?: 'POST'; body?: Uint8Array; contentType?: string };
+}
+
+/**
+ * The request a caller asked for, from the URL and what it said of the call.
+ * Throws a TypeError for what `callProblem` refuses. The body is copied: what
+ * is hashed here is what is sent, whatever the caller does to its buffer.
+ */
+export function requestFor(url: string, given: CallOptions = {}): AskedRequest {
+  const problem = callProblem(given);
+  if (problem !== undefined) throw new TypeError(problem);
+  if (given.method !== 'POST') return { key: getOf(url), fields: {} };
+  const body = given.body === undefined || given.body.byteLength === 0 ? undefined : new Uint8Array(given.body);
+  if (body === undefined) return { key: { url, method: 'POST', bodySha256: EMPTY_BODY_SHA256 }, call: { method: 'POST' }, fields: { method: 'POST' } };
+  const contentType = given.contentType ?? DEFAULT_CONTENT_TYPE;
+  return {
+    key: { url, method: 'POST', bodySha256: createHash('sha256').update(body).digest('hex') },
+    call: { method: 'POST', body, contentType },
+    fields: { method: 'POST', body, contentType },
+  };
 }

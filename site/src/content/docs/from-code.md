@@ -60,8 +60,11 @@ ends.
 
 What it does not do:
 
-- **Only GET.** A method, a body or headers given to `fetch` are refused, not
-  dropped.
+- **GET and POST, and no headers of yours.** `fetch` takes `method: 'POST'`
+  with a `body`, a string or bytes of at most 65,536 bytes, and a
+  `contentType` (`application/json` unless given). The body is part of the
+  purchase. Headers, or any other option, are refused, not dropped. A
+  redirect is not followed for a POST.
 - **Only test networks.** Where funds are real, `openAnchor` throws. Real
   funds are paid by the payment server and by nothing else.
 - **The seller's status and headers are not kept for a paid response.** What

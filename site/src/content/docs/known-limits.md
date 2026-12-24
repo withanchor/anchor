@@ -1,6 +1,6 @@
 ---
 title: "Other limits"
-description: "The payment server, GET only, what was paid for, and what is not built."
+description: "The payment server, GET and POST, what was paid for, and what is not built."
 ---
 
 ## The payment server
@@ -35,24 +35,29 @@ description: "The payment server, GET only, what was paid for, and what is not b
   transaction, and that needs `RPC_URL` to name an endpoint that serves
   logs. A payment is confirmed `completed` from the nonce's state either way.
 
-## GET only
+## GET and POST
 
-- **Anchor's tools send GET, with no body, and nothing else:** the payment
-  server's `quote` and `pay`, `withanchor fetch` and `@withanchor/fetch`.
-  The engine and the x402 adapter also pay for a POST, for a program that
-  calls them itself ([a POST](/docs/attempts/)). x402 says how a seller asks
-  for payment, not what request it serves. A seller that is called with
-  POST usually answers a GET with no price, and `quote` says `not_payable`.
-- **A paid POST whose answer was lost is not asked for again.** Asking again
-  is making the paid request again with no payment in it, and a POST's body
-  is not kept, only its hash. No GET is sent in its place.
+- **Anchor sends GET, or POST with a body of at most 65,536 bytes, and no
+  other method** ([a POST](/docs/attempts/)). It sends no header of the
+  caller's, so a seller that wants an API key beside the payment cannot be
+  called. x402 says how a seller asks for payment, not what request it
+  serves: a seller that is called with POST usually answers a GET with no
+  price, and `quote` says `not_payable`. Quote it with POST and its body.
+- **A paid POST whose answer was lost is asked for again only by a call
+  that gives the same body.** Asking again is making the paid request again
+  with no payment in it, and a POST's body is not kept, only its hash. The
+  payment server does not ask by itself, `read` does not, and `withanchor
+  receipt --ask-seller` does not. No GET is sent in its place.
+- **A POST is not paid on a person's approval.** Above the amount a rule
+  sets for one, it is refused.
 - **A seller that prices a GET and declares POST is not paid.** Some sellers
   ask for payment on a GET while their 402 answer declares, in the `bazaar`
   extension (`extensions.bazaar.info.input`), that the URL is called with
   POST. A paid GET could buy nothing there. A seller whose 402 answer
   declares another method than the one sent, or for a GET a request body
   with no method, is refused: `quote` answers `unsupported` with the reason and the declared
-  `method`, and paying signs nothing and records nothing. Of 120 hosts a
+  `method`, and paying signs nothing and records nothing. Call it with
+  that method instead. Of 120 hosts a
   public catalogue lists with POST, asked once each on 24 December 2026, 52
   asked for payment on a plain GET, and 43 of those are refused this way.
 - **A seller that wants POST and says so nowhere in its 402 answer cannot be

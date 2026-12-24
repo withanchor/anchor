@@ -3,6 +3,9 @@
  * wallet or ledger is set up here, and none is needed.
  */
 import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { runQuote } from '@withanchor/cli';
@@ -52,5 +55,51 @@ test('quote refuses what it cannot read, before reaching anyone', async () => {
     const run = io();
     assert.equal(await runQuote([...args], run.io), 2, args.join(' '));
     assert.match(run.err.join('\n'), said);
+  }
+});
+
+test('quote reads the price of a POST: --data, or --data-file, is the body, and without it the route has no price', async () => {
+  const facilitator = new FakeFacilitator(new FakeChain());
+  const shop = await startSeller(facilitator, [{ path: '/ask', method: 'POST', price: '$0.007', payTo, body: {} }]);
+  try {
+    const url = `${shop.origin}/ask`;
+    // As a GET, which is what quote sends unless told otherwise, there is nothing to pay for here.
+    const asGet = io();
+    assert.equal(await runQuote([url], asGet.io), 1);
+
+    const posted = io();
+    assert.equal(await runQuote([url, '--data', '{"query":"weather"}'], posted.io), 0, posted.err.join('\n'));
+    assert.equal(posted.out[0], 'price      0.007 USDC (7000 in the smallest unit)');
+    assert.equal(posted.out[1], `pay to     ${payTo}`);
+    assert.ok(posted.out.includes('called     with POST and a body of 19 bytes (application/json)'), posted.out.join('\n'));
+    assert.equal(posted.out.at(-1), 'Nothing was paid.');
+    assert.ok(!posted.out.join('\n').includes('weather'), 'the body is not printed');
+
+    // The same from a file, and a POST with no body at all.
+    const file = join(mkdtempSync(join(tmpdir(), 'quote-')), 'body.json');
+    writeFileSync(file, '{"query":"weather"}');
+    const fromFile = io();
+    assert.equal(await runQuote([url, '--method', 'post', '--data-file', file, '--content-type', 'application/json; charset=utf-8'], fromFile.io), 0, fromFile.err.join('\n'));
+    assert.ok(fromFile.out.includes('called     with POST and a body of 19 bytes (application/json; charset=utf-8)'));
+    const bare = io();
+    assert.equal(await runQuote([url, '--method', 'POST'], bare.io), 0, bare.err.join('\n'));
+    assert.ok(bare.out.includes('called     with POST and no body'));
+    assert.equal(facilitator.settleCalls, 0);
+
+    for (const [args, said] of [
+      [['--method', 'PUT'], /--method is GET or POST/],
+      [['--method', 'GET', '--data', 'x'], /a body is sent with a POST only/],
+      [['--data', 'x', '--data-file', file], /--data or --data-file, not both/],
+      [['--data-file', join(tmpdir(), 'no-such-body.json')], /--data-file: .*could not be read/],
+      [['--data', 'x'.repeat(65_537)], /a body is at most 65,536 bytes/],
+      [['--content-type', 'application/json'], /a content type is for the body of a POST/],
+      [['--data', 'x', '--content-type', 'not a media type'], /one media type on one line/],
+    ] as const) {
+      const run = io();
+      assert.equal(await runQuote([url, ...args], run.io), 2, args.join(' '));
+      assert.match(run.err.join('\n'), said);
+    }
+  } finally {
+    shop.close();
   }
 });

@@ -4,8 +4,13 @@
  * There is no tool that reads, creates, changes or widens the spending rule,
  * and no input of either tool reaches it. Inputs are checked here, strictly:
  * anything that is not exactly what a tool takes is refused, not ignored.
+ *
+ * `quote` and `pay` call a URL with GET, or with POST and a body when the
+ * caller says so. The body is text, sent as UTF-8, and is part of what is
+ * bought. It is never logged, and no answer repeats it.
  */
 import { MAX_ATTEMPTS, unitsFromDecimal } from '@withanchor/core';
+import { callProblem, MAX_BODY_BYTES, type CallOptions } from './request.ts';
 import { intentIdProblem } from './service.ts';
 import type { ToolService } from './standby.ts';
 
@@ -32,23 +37,36 @@ export class InvalidInput extends Error {}
 export function toolDefinitions(service: ToolService): ToolDefinition[] {
   const { label } = service.unit;
   const url = { type: 'string', description: 'The http or https URL of the paid resource.' };
+  const call = {
+    method: { type: 'string', description: 'Optional. "GET", the default, or "POST". Use the method the seller says the URL is called with.' },
+    body: {
+      type: 'string',
+      description:
+        `Optional, with "method": "POST" only. The request body, as text; it is sent as UTF-8, exactly as given, at most ${MAX_BODY_BYTES} bytes. ` +
+        'For a JSON API, the JSON written out as one string, such as {"query":"weather"}. The body is part of the purchase: another body is another purchase.',
+    },
+    content_type: { type: 'string', description: 'Optional, with a body only. Its media type. Default "application/json".' },
+  };
   return [
     {
       name: 'quote',
       description:
         `Ask what a paid URL costs. Returns the price in ${label}, who would be paid, the network, the x402 protocol version ` +
-        'and whether the seller declares the payment-identifier extension. It pays nothing and signs nothing.',
-      inputSchema: { type: 'object', properties: { url }, required: ['url'], additionalProperties: false },
+        'and whether the seller declares the payment-identifier extension. It pays nothing and signs nothing. ' +
+        'The URL is called with GET, or with POST and the body given: quote with the same method and body that pay will be called with, ' +
+        'since a seller may price a POST and not a GET, or one body and not another.',
+      inputSchema: { type: 'object', properties: { url, ...call }, required: ['url'], additionalProperties: false },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
     {
       name: 'pay',
       description:
-        `Pay for a URL and return its content. The price is read from the seller. The payment is made only if the price is at most ` +
+        `Pay for a URL and return its content. The URL is called with GET, or with POST and the body given in "body". The price is read from the seller. The payment is made only if the price is at most ` +
         `max_amount and the spending rule signed by the developer allows that recipient and amount; this tool cannot change the rule. ` +
         `A refusal says why, and nothing is signed. A refusal with "approval_needed": true means the rule asks for a person's approval above a set amount: ` +
         `only a person at a terminal can give it, with the command in "approve_with", and until then calling again changes nothing. ` +
-        `Calls for the same purchase are one purchase, named by intent_id, or, without one, by the URL, the recipient and the price: ` +
+        `A POST is not paid on a person's approval: above that amount it is refused, without "approval_needed". ` +
+        `Calls for the same purchase are one purchase, named by intent_id, or, without one, by the request (the URL, the method and the body), the recipient and the price: ` +
         `while a payment for it may still move money, calling again sends nothing and says how it stands; after one that failed, calling again is the retry, ` +
         `up to ${MAX_ATTEMPTS} attempts; after one that completed, calling again with the same intent_id pays nothing, while without one it buys the same thing again. ` +
         `Every answer has "ask_again": "safe" (no money moved), "check-status" (money may have moved: do not pay again, call again to see how it stands) or "done", ` +
@@ -58,7 +76,8 @@ export function toolDefinitions(service: ToolService): ToolDefinition[] {
         `If a payment went through and its response did not arrive, this server asks the seller for it again by itself, free, where the seller keeps paid answers: ` +
         `calling again with the same intent_id returns it once it has come. Calling again without an intent_id, within 24 hours, for the same URL, recipient and price, ` +
         `asks for that lost response first: if it comes, it is returned with "earlier_payment": true, that payment's "reference" and "paid_at", and nothing is paid; ` +
-        `it is what the seller kept then, so it may be up to 24 hours old. Otherwise, paying again does not fetch a response again; it pays again.`,
+        `it is what the seller kept then, so it may be up to 24 hours old. Otherwise, paying again does not fetch a response again; it pays again. ` +
+        `For a POST, this server does not keep the body, so it asks for a lost response only when pay is called again with the same method and body.`,
       inputSchema: {
         type: 'object',
         properties: {
@@ -68,8 +87,9 @@ export function toolDefinitions(service: ToolService): ToolDefinition[] {
             type: 'string',
             description:
               'Optional. Your own name for this purchase, 1 to 100 printable characters with no spaces and no #, such as "order-17". ' +
-              'Give the same one to ask again about the same purchase: it is never paid twice, and once paid it is not paid again. One intent_id is for one URL.',
+              'Give the same one to ask again about the same purchase: it is never paid twice, and once paid it is not paid again. One intent_id is for one request: one URL, one method, one body.',
           },
+          ...call,
         },
         required: ['url', 'max_amount'],
         additionalProperties: false,
@@ -134,6 +154,24 @@ function maximumOf(args: Record<string, unknown>, decimals: number): string {
   return value;
 }
 
+/** How the caller says the URL is called: GET unless it says POST, with the body it gives, as UTF-8. */
+function callOf(args: Record<string, unknown>): CallOptions {
+  const { method, body, content_type: contentType } = args;
+  if (method !== undefined && method !== 'GET' && method !== 'POST') throw new InvalidInput('method must be "GET" or "POST"');
+  if (body !== undefined && typeof body !== 'string') throw new InvalidInput('body must be a string: the text to send, such as JSON written out');
+  if (contentType !== undefined && typeof contentType !== 'string') throw new InvalidInput('content_type must be a string');
+  // A body far over the limit is not encoded just to be counted.
+  if (typeof body === 'string' && body.length > MAX_BODY_BYTES) throw new InvalidInput(`body is at most ${MAX_BODY_BYTES} bytes`);
+  const call: CallOptions = {
+    ...(method === undefined ? {} : { method }),
+    ...(body === undefined ? {} : { body: new TextEncoder().encode(body) }),
+    ...(contentType === undefined ? {} : { contentType }),
+  };
+  const problem = callProblem(call);
+  if (problem !== undefined) throw new InvalidInput(problem);
+  return call;
+}
+
 const answer = (value: unknown, isError: boolean): ToolResult => ({
   content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }],
   isError,
@@ -160,19 +198,21 @@ export async function callTool(service: ToolService, name: string, args: unknown
       return answer(piece, false);
     }
     if (name === 'quote') {
-      const url = urlOf(inputs(args, ['url']));
-      const quote = await service.quote(url);
+      const given = inputs(args, ['url', 'method', 'body', 'content_type']);
+      const url = urlOf(given);
+      const quote = await service.quote(url, callOf(given));
       return answer(quote, quote.status === 'unavailable' && quote.cause === 'error');
     }
-    const given = inputs(args, ['url', 'max_amount', 'intent_id']);
+    const given = inputs(args, ['url', 'max_amount', 'intent_id', 'method', 'body', 'content_type']);
     const url = urlOf(given);
+    const how = callOf(given);
     const maximum = maximumOf(given, service.unit.decimals);
     const intentId = given.intent_id;
     if (intentId !== undefined) {
       const problem = intentIdProblem(intentId);
       if (problem !== undefined) throw new InvalidInput(`intent_id: ${problem}`);
     }
-    const paid = await service.pay(url, maximum, intentId === undefined ? {} : { intentId: intentId as string });
+    const paid = await service.pay(url, maximum, { ...how, ...(intentId === undefined ? {} : { intentId: intentId as string }) });
     log(`pay: ${paid.state}${paid.reference ? ` ${paid.reference}` : ''}${paid.reason ? ` (${paid.reason})` : ''}`);
     return answer(paid, !paid.delivered);
   } catch (error) {

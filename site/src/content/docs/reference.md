@@ -74,7 +74,8 @@ lets them go on. See [the signer](/docs/signer/#stopping-every-payment).
 `withanchor fetch <url> --max <amount>` pays for a URL, on a test network,
 and prints what it bought. Exit 0 means the content is here; 1, it is not
 and nothing was paid; 3, it is not here and the money moved or may have.
-After exit 3, do not pay again. `--intent <name>` names the purchase: run
+After exit 3, do not pay again. `--data <text>` makes it a POST with that
+body, as it does for `withanchor quote`. `--intent <name>` names the purchase: run
 again with the same name and URL, nothing is paid a second time, and what
 was bought is printed. Without a name the purchase is the URL at its price,
 and a run after that payment completed buys it again. So a purchase meant

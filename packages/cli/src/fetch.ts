@@ -3,6 +3,10 @@
  * signed rule if it asks to be paid.
  *
  *   withanchor fetch http://localhost:4021/report --max 0.01
+ *   withanchor fetch http://localhost:4021/ask --max 0.01 --data '{"query":"weather"}'
+ *
+ * The second is a POST with that body (`--method`, `--data`, `--data-file`,
+ * `--content-type`: see call.ts). The body is part of the purchase.
  *
  * It is `@withanchor/fetch` at a command line. It reads the settings file
  * `withanchor init` wrote (`.env`, or the one named with `--env`), loads the
@@ -23,6 +27,7 @@
  */
 import { findSettings, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
 import { ConfigError, LedgerLocked, openAnchor, PaymentError, PolicyNotUsable, type Anchor, type AnchorOptions, type PaidResponse } from '@withanchor/fetch';
+import { CALL_OPTIONS, CALL_USAGE, callFrom, CallRefused } from './call.ts';
 import type { Io } from './policy.ts';
 
 export interface FetchIo extends Io {
@@ -34,16 +39,17 @@ export interface FetchIo extends Io {
   reach?: Pick<AnchorOptions, 'fetch' | 'chain' | 'httpTimeoutMs' | 'submitTimeoutMs'>;
 }
 
-const USAGE = `usage: withanchor fetch <url> --max <amount> [--intent <name>] [--env <settings file> | --profile <name>]
+const USAGE = `usage: withanchor fetch <url> --max <amount> [--intent <name>] [--method POST] [--data <text> | --data-file <path>] [--content-type <type>] [--env <settings file> | --profile <name>]
 
   --max     the most to pay, in whole tokens, such as 0.01
   --intent  your name for this purchase, such as order-17. Run again with
-            the same name and URL: once paid, nothing is paid again and what
+            the same name and the same request: once paid, nothing is paid again and what
             was bought is printed; while a payment is open, nothing is sent;
             after one failed, it is tried again, up to 3 attempts in all.
             Without it, the purchase is the URL at its price: run again
             while a payment is open and nothing is sent, after it completed
             and it is bought again
+${CALL_USAGE}
   --env     the settings file the payment server reads, by path. Or --profile <name>: a profile in your own state folder.
             With neither: ./.env if it is the payment server's settings, then your default profile, "test"
 
@@ -74,6 +80,7 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
   let url: string;
   let max: string;
   let intent: string | undefined;
+  let call: ReturnType<typeof callFrom>;
   let named: { env?: string; profile?: string };
   try {
     const positional: string[] = [];
@@ -86,7 +93,7 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
       }
       const equals = arg.indexOf('=');
       const name = equals < 0 ? arg : arg.slice(0, equals);
-      if (name !== '--max' && name !== '--intent' && name !== '--env' && name !== '--profile') throw new Usage(`unknown option ${name.slice(0, 30)}`);
+      if (name !== '--max' && name !== '--intent' && name !== '--env' && name !== '--profile' && !CALL_OPTIONS.includes(name)) throw new Usage(`unknown option ${name.slice(0, 30)}`);
       const value = equals < 0 ? args[++i] : arg.slice(equals + 1);
       if (value === undefined || value === '') throw new Usage(`${name} needs a value`);
       options.set(name, value);
@@ -98,6 +105,12 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
     max = options.get('--max')!;
     intent = options.get('--intent');
     named = { env: options.get('--env'), profile: options.get('--profile') };
+    try {
+      call = callFrom(options, io.cwd);
+    } catch (error) {
+      if (error instanceof CallRefused) throw new Usage(error.message);
+      throw error;
+    }
   } catch (error) {
     if (!(error instanceof Usage)) throw error;
     io.err(`fetch: ${error.message}`);
@@ -135,7 +148,7 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
     // Confirmed by the chain: nothing about it is open any more, whatever was said when the seller answered.
     const note =
       state === 'completed'
-        ? `Paid, and confirmed on the chain. ${intent === undefined ? 'Asking again for the same URL buys it again.' : 'Asking again with the same intent id returns this payment and pays nothing.'}`
+        ? `Paid, and confirmed on the chain. ${intent === undefined ? `Asking again for the same ${call.method === 'POST' ? 'request' : 'URL'} buys it again.` : 'Asking again with the same intent id returns this payment and pays nothing.'}`
         : paid.askAgainNote;
     io.err(first);
     io.err(`       payment ${paid.reference} (${state})${paid.attempt !== undefined && paid.attempt > 1 ? `, attempt ${paid.attempt}` : ''}${paid.providerReference ? `, transaction ${paid.providerReference}` : ''}`);
@@ -143,7 +156,7 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
     io.err(`       ${note}`);
   };
   try {
-    const response = await anchor.fetch(url, { maxAmount: max, ...(intent === undefined ? {} : { intentId: intent }) });
+    const response = await anchor.fetch(url, { maxAmount: max, ...call, ...(intent === undefined ? {} : { intentId: intent }) });
     const paid = response.payment;
     const unprinted = await print(response, io);
     if (unprinted) io.err(`fetch: ${unprinted}`);

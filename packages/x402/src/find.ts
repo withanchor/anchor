@@ -26,7 +26,7 @@
  *     on it in any way.
  */
 import { getAddress } from 'viem';
-import { declaredMethod, otherCall, SENT_METHOD } from './method.ts';
+import { declaredMethod, SENT_METHODS, unsentCall } from './method.ts';
 import { isAddress, isObject, isUnits, quoted, same } from './text.ts';
 
 /**
@@ -62,17 +62,15 @@ export interface Service {
   /** How long the seller allows for a payment, if the listing says. */
   maxTimeoutSeconds?: number;
   /**
-   * The HTTP method the listing declares, upper case, if it declares one. The
-   * adapter pays with GET and nothing else.
+   * The HTTP method the listing declares, upper case, if it declares one.
+   * GET and POST are the ones that can be paid for.
    */
   method?: string;
   /**
-   * Set when the listing says the service is called in a way this adapter
-   * does not call it: with another method than GET, or with a request body.
-   * It says why, in one line. Such a service cannot be paid with the tools yet: a quote may
-   * find no price there at all, and where the seller prices a GET all the
-   * same, `quote` and `pay` refuse it. Left out for a listing that declares
-   * GET or declares nothing.
+   * Set when the listing says the service is called with a method this
+   * adapter does not send: any but GET and POST. It says why, in one line.
+   * Such a service cannot be paid yet. Left out for a listing that declares
+   * GET, POST, a request body, or nothing.
    */
   cannotBePaidYet?: string;
   /** The seller's own description, cut to one short printable line. Untrusted. */
@@ -155,8 +153,8 @@ function readEntry(entry: unknown, network: string, asset: string): Service | 'u
   if (typeof timeout === 'number' && Number.isFinite(timeout) && timeout >= 1) service.maxTimeoutSeconds = Math.floor(timeout);
   const method = declaredMethod(entry.extensions);
   if (method) service.method = method;
-  const other = otherCall(entry.extensions);
-  if (other) service.cannotBePaidYet = `listed as called with ${other.calledWith}, and Anchor's tools send ${SENT_METHOD} only`;
+  const other = unsentCall(entry.extensions);
+  if (other) service.cannotBePaidYet = `listed as called with ${other.calledWith}, and Anchor sends ${SENT_METHODS.join(' and ')} only`;
   // Version 1 kept the description on the offer.
   const description = typeof entry.description === 'string' ? entry.description : offer.description;
   if (typeof description === 'string' && description.length > 0) service.description = quoted(description);

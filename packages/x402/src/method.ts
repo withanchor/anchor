@@ -17,13 +17,6 @@
  */
 import { isObject } from './text.ts';
 
-/**
- * The method the tools send: `find` marks a listing with any other as one
- * that cannot be paid yet. The adapter itself sends GET or POST, whichever
- * the engine hands it (`SENT_METHODS`).
- */
-export const SENT_METHOD = 'GET';
-
 /** The methods this adapter sends, for the unpaid question and for the paid request alike. */
 export const SENT_METHODS: readonly string[] = ['GET', 'POST'];
 
@@ -59,7 +52,7 @@ const given = (value: unknown) => value !== undefined && value !== null;
  * A declared method decides alone. With none, a declared `bodyType` or
  * `body` means the request carries a body, which a GET here never does.
  */
-export function otherCall(extensions: unknown, sent: 'GET' | 'POST' = SENT_METHOD): OtherCall | undefined {
+export function otherCall(extensions: unknown, sent: 'GET' | 'POST' = 'GET'): OtherCall | undefined {
   const input = declaredInput(extensions);
   if (!input) return undefined;
   if (given(input.method)) {
@@ -70,4 +63,18 @@ export function otherCall(extensions: unknown, sent: 'GET' | 'POST' = SENT_METHO
   // A body and no method is a POST by the official packages' own reading. A POST is what it asks for.
   if (sent === 'POST') return undefined;
   return given(input.bodyType) || given(input.body) ? { calledWith: 'a request body' } : undefined;
+}
+
+/**
+ * For a listing, before any request is chosen: how it says it is called, if
+ * that is with a method this adapter does not send at all. A listing that
+ * declares GET, POST, a body, or nothing can be paid for, with the request it
+ * describes.
+ */
+export function unsentCall(extensions: unknown): OtherCall | undefined {
+  const input = declaredInput(extensions);
+  if (!input || !given(input.method)) return undefined;
+  const method = declaredMethod(extensions);
+  if (method === undefined) return { calledWith: `a method that is not ${SENT_METHODS.join(' or ')}` };
+  return SENT_METHODS.includes(method) ? undefined : { method, calledWith: method };
 }

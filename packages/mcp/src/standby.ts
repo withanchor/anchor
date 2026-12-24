@@ -23,6 +23,7 @@
  * does not say how the file is removed: an agent reads these answers.
  */
 import { LedgerLocked, LOCK_SUFFIX } from '@withanchor/core';
+import type { CallOptions } from './request.ts';
 import type { PayAnswer, PayOptions, PaymentService, QuoteAnswer, ReadAnswer } from './service.ts';
 
 /** What the tools need of a payment server: the full one, or this one. */
@@ -70,8 +71,8 @@ export class StandbyService implements ToolService {
     this.live?.stop();
   }
 
-  quote(url: string): Promise<QuoteAnswer> {
-    return (this.live ?? this.view()).quote(url);
+  quote(url: string, call?: CallOptions): Promise<QuoteAnswer> {
+    return (this.live ?? this.view()).quote(url, call);
   }
 
   readResponse(reference: string, offset: number, length?: number): ReadAnswer | { refused: string } {

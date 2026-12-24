@@ -37,9 +37,15 @@ price and pays with the same request, and does not follow a redirect for a
 POST. Recovery sends nothing, so it needs no body.
 
 A POST above the amount a rule sets for a person's approval is refused, and
-nothing is signed: an approval names a URL and not a body. The tools (`pay`,
-`withanchor fetch`, `anchor.fetch`) send GET only
-([known limits](/docs/known-limits/)).
+nothing is signed: an approval names a URL and not a body.
+
+The tools take a POST too. `quote` and `pay` take `method`, `body` (text,
+sent as UTF-8) and `content_type`. `anchor.fetch` takes `method`, `body`
+(a string or bytes) and `contentType`. `withanchor quote` and `withanchor
+fetch` take `--method`, `--data` or `--data-file`, and `--content-type`.
+Quote with the request you will pay with: a seller may price a POST and not
+a GET, or one body and not another. What a POST cannot do yet is in
+[known limits](/docs/known-limits/).
 
 Every answer says whether asking again is safe: `ask_again` is `safe` (no
 money moved), `check-status` (money may have moved: do not pay again; asking
