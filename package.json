@@ -20,6 +20,8 @@
     "pay:official": "node --env-file=.env examples/official-client/main.ts",
     "chaos": "node --env-file=.env examples/live/chaos.ts",
     "bench": "node bench/run.ts",
+    "bench:sellers": "node bench/run-sellers.ts",
+    "bench:both": "node bench/run.ts --seller anchor",
     "bench:live": "node --env-file=.env bench/live.ts",
     "find": "node examples/live/find.ts",
     "wallet:mainnet": "node examples/live/new-mainnet-wallet.ts",

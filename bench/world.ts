@@ -5,6 +5,11 @@
  * exchange, EIP-712 signature checks, and a JSON-RPC endpoint a payer in
  * another process can read the chain through.
  *
+ * A world can be started with Anchor's seller in each lane instead (the
+ * proxy `sell start` starts, in front of a small API, with its sales ledger
+ * on disk). It reaches the lane's facilitator over HTTP and reads the chain
+ * through the same JSON-RPC endpoint, as it would a real one.
+ *
  * Faked: the facilitator and the chain, both in this process. No network is
  * touched, and nothing here says how x402.org or Base Sepolia behave.
  *
@@ -15,7 +20,15 @@
  */
 import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import { parseSellerConfig, startSeller as startAnchorSeller, type RunningSeller } from '@withanchor/seller';
+import { rpcChainReader } from '@withanchor/x402';
 import { FakeChain, FakeFacilitator, FakeRpc, NETWORK, startSeller, type Auth, type Seller } from '@withanchor/x402/testing';
+
+/** Which seller a lane runs: the official x402 seller middleware, or Anchor's. */
+export type SellerKind = 'official' | 'anchor';
 
 /** What the seller charges, in the token's smallest unit: 0.01 USDC. */
 export const PRICE = '10000';
@@ -48,7 +61,8 @@ export interface Transfer {
 /**
  * The fake token contract, with a JSON-RPC endpoint in front of it. Chain
  * time follows this machine's clock, one block a second, and can be moved
- * forward to stand in for waiting.
+ * forward to stand in for waiting. Every block is final at once: a reader
+ * that asks for the finalised block is given the latest.
  */
 export class BenchChain extends FakeChain {
   readonly rpc = new FakeRpc();
@@ -69,6 +83,7 @@ export class BenchChain extends FakeChain {
   /** Bring the chain's latest block up to the present. */
   private tick(): void {
     this.rpc.latest = Math.floor(Date.now() / 1000) + this.skipped - this.rpc.genesis;
+    this.rpc.finalized = this.rpc.latest;
     this.now = this.rpc.timeOf(this.rpc.latest);
   }
 
@@ -87,7 +102,8 @@ export class BenchChain extends FakeChain {
   override execute(auth: Auth): string {
     this.tick();
     super.execute(auth);
-    const transaction = this.rpc.use(auth.from, auth.nonce, this.rpc.latest);
+    // The receipt holds the transfer too, as the token logs it, for a seller that reads the chain.
+    const transaction = this.rpc.use(auth.from, auth.nonce, this.rpc.latest, { to: auth.to, value: auth.value });
     this.log.push({ from: auth.from, to: auth.to, value: auth.value, nonce: auth.nonce.toLowerCase(), transaction });
     return transaction;
   }
@@ -121,10 +137,24 @@ class LaneFacilitator extends FakeFacilitator {
   }
 }
 
+/** How far the clock may be moved on while Anchor's seller runs in a lane: half the time it keeps an answer for. */
+const LONGEST_MOVED_CLOCK_SECONDS = 12 * 3600;
+
+async function listening(server: Server): Promise<string> {
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
 export class Lane {
   readonly chain: BenchChain;
   /** The paid URL of this lane's seller. */
   url = '';
+  /** With Anchor's seller: its sales ledger. */
+  salesLedger?: string;
+  private anchor?: RunningSeller;
+  private restartAnchor?: () => Promise<void>;
+  private readonly servers: Server[] = [];
   /** The payer process running against this lane now, if there is one. */
   payer?: ChildProcess;
   /** Transfers settled through this lane since `begin` was last called. */
@@ -137,8 +167,9 @@ export class Lane {
     this.chain = chain;
   }
 
-  async start(payTo: string): Promise<this> {
+  async start(payTo: string, seller: SellerKind = 'official', ledger?: string): Promise<this> {
     const facilitator = new LaneFacilitator(this.chain, this);
+    if (seller === 'anchor') return this.startWithAnchor(facilitator, payTo, ledger);
     this.seller = await startSeller(facilitator, [{ path: '/report', price: PRICE_AS_THE_SELLER_WRITES_IT, payTo, body: { report: 'paid content' } }]);
     this.url = `${this.seller.origin}/report`;
     // A seller that is down takes no request: whoever connects is cut off at once.
@@ -146,6 +177,107 @@ export class Lane {
       if (this.down) socket.destroy();
     });
     return this;
+  }
+
+  /**
+   * Anchor's seller in this lane: the proxy, an API behind it, and the
+   * lane's facilitator given the HTTP interface the proxy calls. The limits
+   * per source and per buyer are off, because one wallet on one machine
+   * makes every payment; the proxy's clock is the chain's; and its
+   * confirmer runs when `timePasses` is called. Everything else is as
+   * `sell start` has it.
+   */
+  private async startWithAnchor(facilitator: LaneFacilitator, payTo: string, ledger?: string): Promise<this> {
+    if (ledger === undefined) throw new Error("a lane with Anchor's seller needs a file for its sales ledger");
+    this.salesLedger = ledger;
+    const json = (res: import('node:http').ServerResponse, body: unknown) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(body));
+    };
+    const api = createServer((_req, res) => json(res, { report: 'paid content' }));
+    const facilitatorServer = createServer((req, res) => {
+      let text = '';
+      req.setEncoding('utf8');
+      req.on('data', (piece: string) => (text += piece));
+      req.on('end', () => {
+        void (async () => {
+          const path = (req.url ?? '/').split('?')[0];
+          if (req.method === 'GET' && path === '/supported') return json(res, await facilitator.getSupported());
+          const body = JSON.parse(text) as { paymentPayload: any; paymentRequirements: unknown };
+          if (req.method === 'POST' && path === '/verify') return json(res, await facilitator.verify(body.paymentPayload, body.paymentRequirements));
+          if (req.method === 'POST' && path === '/settle') {
+            try {
+              return json(res, await facilitator.settle(body.paymentPayload));
+            } catch (error) {
+              // The token contract refused: a used nonce, or an expired authorisation.
+              return json(res, { success: false, errorReason: 'invalid_transaction_state', errorMessage: (error as Error).message, transaction: '', network: NETWORK, payer: body.paymentPayload.payload.authorization.from });
+            }
+          }
+          res.writeHead(404).end();
+        })().catch(() => res.destroy());
+      });
+    });
+    this.servers.push(api, facilitatorServer);
+    const [apiUrl, facilitatorUrl] = [await listening(api), await listening(facilitatorServer)];
+    let port = 0;
+    this.restartAnchor = async () => {
+      const config = parseSellerConfig(
+        JSON.stringify({
+          version: 1,
+          upstream: { url: apiUrl },
+          listen: { port },
+          payTo,
+          routes: [{ method: 'GET', path: '/report', price: '0.01' }],
+          refunds: { terms: 'Refunded in full if nothing was delivered.', contact: 'mailto:bench@example.com', windowDays: 7 },
+          limits: { perSource: false, perBuyer: false },
+        }),
+        {},
+      );
+      if (config.network.realFunds || config.network.id !== NETWORK) throw new Error('the benchmark runs on its fake of Base Sepolia and on nothing else');
+      const reader = (blockTag: 'latest' | 'finalized') => rpcChainReader(this.chain.rpc.url, { chainId: config.network.chainId, chainName: config.network.name, logRange: config.network.logRange, blockTag });
+      const running = await startAnchorSeller(config, {
+        env: {},
+        ledger,
+        facilitatorUrl,
+        chain: reader('latest'),
+        finalised: reader('finalized'),
+        confirmEveryMs: 0,
+        log: () => {},
+        now: () => Math.floor(Date.now() / 1000) + this.chain.ahead,
+      });
+      for (let waited = 0; !running.ready() && waited < 10_000; waited += 20) await new Promise((done) => setTimeout(done, 20));
+      if (!running.ready()) throw new Error("the lane's facilitator did not answer, so Anchor's seller never opened its priced route");
+      running.server.on('connection', (socket) => {
+        if (this.down) socket.destroy();
+      });
+      port = Number(new URL(running.url).port);
+      this.anchor = running;
+      this.url = `${running.url}/report`;
+    };
+    await this.restartAnchor();
+    return this;
+  }
+
+  /**
+   * Time has passed on the chain. Anchor's seller makes one pass of its
+   * confirmer, as it does every minute by itself. If it has then stopped
+   * taking payments, which it does when a settlement its facilitator
+   * claimed is never shown by the chain, it is started again on the same
+   * ledger and port, as the person it waits for would. True when it was.
+   * The official middleware has nothing that runs later.
+   */
+  async timePasses(): Promise<boolean> {
+    if (!this.anchor) return false;
+    // This seller runs inside the benchmark, so only the clock it is handed is moved on: what it
+    // writes in its ledger is stamped by this machine's clock, which is not. A few hours of that
+    // change nothing. A day of it would make every kept answer look older than the 24 hours it is
+    // kept for, and the table would be wrong, so a run that long stops here instead.
+    if (this.chain.ahead > LONGEST_MOVED_CLOCK_SECONDS) throw new Error(`benchmark fault: the clock was moved on by more than ${LONGEST_MOVED_CLOCK_SECONDS / 3600} hours with Anchor's seller in the lanes`);
+    await this.anchor.confirm();
+    if (this.anchor.stopped() === undefined) return false;
+    await this.anchor.close();
+    await this.restartAnchor!();
+    return true;
   }
 
   /** Start a new intended payment on this lane, with the fault it is to meet. The seller is up again if it was down. */
@@ -163,7 +295,7 @@ export class Lane {
   /** Cut every connection to the seller, answered or not. With `stayDown`, keep cutting new ones. */
   dropConnections(stayDown: boolean): void {
     this.down = stayDown;
-    this.seller?.server.closeAllConnections();
+    (this.seller?.server ?? this.anchor?.server)?.closeAllConnections();
   }
 
   takeFault(): WorldFault {
@@ -181,8 +313,14 @@ export class Lane {
     await gone;
   }
 
-  close(): void {
+  /** Resolves once Anchor's seller has let go of its ledger. The official middleware is closed at once. */
+  async close(): Promise<void> {
     this.seller?.close();
+    await this.anchor?.close();
+    for (const server of this.servers) {
+      server.closeAllConnections();
+      server.close();
+    }
   }
 }
 
@@ -193,22 +331,25 @@ export interface World {
   /** Who every lane's seller asks to be paid. */
   payTo: string;
   lanes: Lane[];
-  close(): void;
+  /** Resolves once every seller has let go of its files. */
+  close(): Promise<void>;
 }
 
-export async function startWorld(options: { lanes: number }): Promise<World> {
+/** `seller`: which seller every lane runs; the official middleware unless Anchor's is named. `home`: the folder for Anchor's sales ledgers, one a lane. */
+export async function startWorld(options: { lanes: number; seller?: SellerKind; home?: string }): Promise<World> {
   // Nobody holds a key for this address and nothing real is ever sent to it.
   const payTo = '0x00000000000000000000000000000000000B0b01';
   const chain = await new BenchChain().start();
   const lanes: Lane[] = [];
-  for (let n = 0; n < options.lanes; n += 1) lanes.push(await new Lane(chain).start(payTo));
+  if (options.seller === 'anchor' && options.home === undefined) throw new Error("a world with Anchor's seller needs a folder for its sales ledgers");
+  for (let n = 0; n < options.lanes; n += 1) lanes.push(await new Lane(chain).start(payTo, options.seller, options.home === undefined ? undefined : join(options.home, `lane-${n}.sales.ledger.jsonl`)));
   return {
     chain,
     rpcUrl: chain.rpc.url,
     payTo,
     lanes,
-    close: () => {
-      for (const lane of lanes) lane.close();
+    close: async () => {
+      await Promise.all(lanes.map((lane) => lane.close()));
       chain.close();
     },
   };

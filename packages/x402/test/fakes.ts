@@ -193,7 +193,9 @@ export class FakeRpc {
    * after the `AuthorizationUsed` log, as USDC logs them.
    */
   use(authorizer: string, nonce: string, block: number, transfer?: { from?: string; to: string; value: string; token?: string }): string {
-    const hash = `0x${(this.uses.size + 1).toString(16).padStart(64, 'd')}`;
+    // The counter is padded with zeros behind the mark, never with the mark itself: d is a hex digit, and
+    // padding with it made the 209th hash (d1) the same as the first.
+    const hash = `0x${'d'.repeat(8)}${(this.uses.size + 1).toString(16).padStart(56, '0')}`;
     this.uses.set(this.key(authorizer, nonce), { block, hash, ...(transfer ? { transfer: { from: transfer.from ?? authorizer, to: transfer.to, value: transfer.value, ...(transfer.token ? { token: transfer.token } : {}) } } : {}) });
     return hash;
   }

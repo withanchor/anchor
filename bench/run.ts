@@ -7,12 +7,17 @@
  *   npm run bench -- --seed 7             another schedule
  *   npm run bench -- --lanes 4            how many payments run side by side
  *   npm run bench -- --out <folder>       write the two files somewhere else
+ *   npm run bench:both                    the same payments, with Anchor's
+ *                                         seller in place of the official
+ *                                         middleware (`--seller anchor`);
+ *                                         writes results-anchor-seller.md
+ *                                         and results-anchor-seller.json
  *
  * Offline. It uses no wallet of yours, reads no `.env` and touches no
  * network: the facilitator and the chain are fakes inside this process.
  */
 import { fileURLToPath } from 'node:url';
-import { render, runBenchmark, writeResults } from './benchmark.ts';
+import { render, renderWithAnchorSeller, runBenchmark, writeResults } from './benchmark.ts';
 
 const args = process.argv.slice(2);
 const option = (name: string) => {
@@ -26,6 +31,8 @@ const whole = (name: string, fallback: number | undefined) => {
   return Number(given);
 };
 
+const seller = option('--seller') ?? 'official';
+if (seller !== 'official' && seller !== 'anchor') throw new Error(`--seller must be official or anchor, got ${seller}`);
 const seed = option('--seed') ?? '1';
 const payments = whole('--payments', 200)!;
 const out = option('--out') ?? fileURLToPath(new URL('.', import.meta.url));
@@ -36,6 +43,7 @@ const results = await runBenchmark({
   seed,
   payments,
   lanes: whole('--lanes', undefined),
+  seller,
   onProgress: (payer, done, of) => {
     // A line every tenth of the way, so a long run shows it is alive.
     const tenth = Math.floor((done * 10) / of);
@@ -47,13 +55,17 @@ const results = await runBenchmark({
 });
 writeResults(out, results);
 
-console.log(render(results).split('\n').slice(0, 10).join('\n'));
+console.log((seller === 'anchor' ? renderWithAnchorSeller(results) : render(results)).split('\n').slice(0, seller === 'anchor' ? 23 : 10).join('\n'));
 console.log(`\n${Math.round((Date.now() - started) / 1000)} s. Written to ${out}`);
 
 const { anchor, naive } = results.payers;
 const clean = anchor.duplicates === 0 && anchor.paidNotRecorded === 0 && anchor.recordedPaidNothingOnChain === 0 && anchor.unknownsLeft === 0;
 if (!clean) {
   console.error('\nMISMATCH: Anchor paid twice, lost track of a payment, or left one unresolved. See the table.');
+  process.exitCode = 1;
+}
+if (results.sellerSide !== undefined && results.sellerSide.anchor.deliveredNotPaid !== 0) {
+  console.error("\nMISMATCH: Anchor's seller recorded a delivery the chain shows no payment for. See the table.");
   process.exitCode = 1;
 }
 if (anchor.intentsCompleted < naive.intentsCompleted) {

@@ -108,3 +108,17 @@ test('saleKey names one possible transfer: network, token, payer and nonce, in l
   assert.throws(() => saleKey(TESTNET.id, TESTNET.token.address, payer, '0x1234'));
   assert.throws(() => saleKey('eip155:84532|x', TESTNET.token.address, payer, nonce));
 });
+
+test('the fake endpoint gives every transaction a hash of its own, however many there are', async () => {
+  // It once padded a counter in hex with the letter d, so that the 209th hash (d1) was the first one again.
+  const { rpc, reader } = await endpoint();
+  try {
+    const hashes = Array.from({ length: 600 }, (_, n) => rpc.use(payer, nonceFor(`sale-${n}`), 100 + n, { to: seller, value: PRICE }));
+    assert.equal(new Set(hashes).size, hashes.length);
+    for (const n of [0, 208, 599]) {
+      assert.deepEqual(await reader.transferIn!(TESTNET.token.address, payer, seller, PRICE, nonceFor(`sale-${n}`), hashes[n] as `0x${string}`), { block: 100 + n, logIndex: 1 });
+    }
+  } finally {
+    rpc.close();
+  }
+});

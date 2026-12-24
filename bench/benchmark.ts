@@ -13,17 +13,21 @@
  * Nothing in the results depends on the clock, the machine, the wallets or
  * the order the payments happened to run in: the same seed and the same
  * number of payments give the same results.
+ *
+ * With `seller: 'anchor'` the seller in every lane is Anchor's own instead
+ * of the official middleware, and the page that is written says what the
+ * seller's ledgers recorded too (`renderWithAnchorSeller`).
  */
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { Ledger, TERMINAL } from '@withanchor/core';
+import { Ledger, SaleLedger, TERMINAL } from '@withanchor/core';
 import { networkNamed, nonceFor } from '@withanchor/x402';
 import { FAULTS, schedule, type Fault } from './schedule.ts';
 import { runLife, runPayment, type LifeSpec, type Outcome } from './supervisor.ts';
-import { PRICE, startWorld, type Lane, type Transfer, type WorldFault } from './world.ts';
+import { PRICE, startWorld, type Lane, type SellerKind, type Transfer, type World, type WorldFault } from './world.ts';
 
 const TESTNET = networkNamed('base-sepolia');
 const ANCHOR = fileURLToPath(new URL('./anchor.ts', import.meta.url));
@@ -63,10 +67,32 @@ export interface FaultCost {
   delivered: number;
 }
 
+/** What the sales ledgers of Anchor's sellers recorded over one payer's run, set against the chain's record. */
+export interface SellerSide {
+  /** Payments the sellers took in: one sale for each authorisation offered. */
+  sales: number;
+  /** Sales whose answer the seller recorded as delivered. */
+  delivered: number;
+  /** Of those, sales whose transaction the chain's record does not hold: an answer handed over with no money moved. */
+  deliveredNotPaid: number;
+  /** How often a kept answer was sent again to a buyer that named its payment's identifier. */
+  sentAgain: number;
+  /**
+   * Sales that ended `unconfirmed`: the facilitator said it had settled, and
+   * the chain at its finalised block never showed the transfer. A seller
+   * stops taking payments when it finds one.
+   */
+  unconfirmed: number;
+}
+
 export interface Results {
   seed: string;
   payments: number;
   world: string;
+  /** Set when the seller was Anchor's. Left out for the official middleware, as before. */
+  seller?: SellerKind;
+  /** With Anchor's seller: what its ledgers recorded, for each payer's run. */
+  sellerSide?: Record<Payer, SellerSide>;
   payers: Record<Payer, Totals>;
   byFault: Array<{ fault: Fault; payments: number } & Record<Payer, FaultCost>>;
   /** Anchor only: intended payments it made a second or third payment for, and how many such payments in all. */
@@ -80,6 +106,8 @@ export interface BenchmarkOptions {
   payments: number;
   /** How many payments run side by side. It changes how long a run takes and nothing else. */
   lanes?: number;
+  /** The seller in every lane. Default: the official middleware. */
+  seller?: SellerKind;
   /** Told after each intended payment is over. */
   onProgress?: (payer: Payer, done: number, of: number) => void;
   /** Told when Anchor's payer is about to be asked again for the payments it has not said it completed. */
@@ -138,10 +166,24 @@ export interface Entry {
   attempts?: number;
 }
 
-async function runPayer(payer: Payer, faults: Fault[], options: BenchmarkOptions): Promise<{ entries: Entry[]; onChain: number }> {
+/** What the sales ledgers of a world's sellers recorded, if its sellers are Anchor's. Read as a reader that writes nothing. */
+function sellerSideOf(world: World): SellerSide | undefined {
+  if (world.lanes.every((lane) => lane.salesLedger === undefined)) return undefined;
+  const onChain = new Set(world.chain.log.map((transfer) => transfer.transaction.toLowerCase()));
+  const sales = world.lanes.flatMap((lane) => (lane.salesLedger !== undefined && existsSync(lane.salesLedger) ? SaleLedger.read(lane.salesLedger, { network: TESTNET, payTo: world.payTo }) : []));
+  return {
+    sales: sales.length,
+    delivered: sales.filter((sale) => sale.delivered).length,
+    deliveredNotPaid: sales.filter((sale) => sale.delivered && !(sale.transaction !== undefined && onChain.has(sale.transaction.toLowerCase()))).length,
+    sentAgain: sales.reduce((sum, sale) => sum + sale.facts.filter((fact) => fact === 'redelivered').length, 0),
+    unconfirmed: sales.filter((sale) => sale.state === 'unconfirmed').length,
+  };
+}
+
+async function runPayer(payer: Payer, faults: Fault[], options: BenchmarkOptions): Promise<{ entries: Entry[]; onChain: number; sellerSide?: SellerSide }> {
   const lanes = Math.max(1, Math.min(options.lanes ?? defaultLanes(), faults.length));
-  const world = await startWorld({ lanes });
   const home = mkdtempSync(join(tmpdir(), 'anchor-bench-'));
+  const world = await startWorld({ lanes, seller: options.seller, home });
   // A throwaway wallet for the fake chain, made for this run and never written down.
   const key = generatePrivateKey();
   const buyer = privateKeyToAccount(key).address.toLowerCase();
@@ -197,7 +239,9 @@ async function runPayer(payer: Payer, faults: Fault[], options: BenchmarkOptions
     accounted();
 
     if (payer === 'naive') {
+      const sellerSide = sellerSideOf(world);
       return {
+        ...(sellerSide ? { sellerSide } : {}),
         onChain: world.chain.log.length,
         entries: made.map(({ transfers, outcome }, index) => ({
           fault: faults[index]!,
@@ -218,6 +262,8 @@ async function runPayer(payer: Payer, faults: Fault[], options: BenchmarkOptions
     const used = world.lanes.filter((lane) => existsSync(ledgerOf(lane)));
     const wait = async () => {
       world.chain.skip(3600);
+      // Anchor's seller first: its confirmer decides what the hour has made decidable. The official middleware does nothing later.
+      await Promise.all(world.lanes.map((lane) => lane.timePasses()));
       await Promise.all(used.map((lane) => runLife(lane, { script: ANCHOR, args: ['--ledger', ledgerOf(lane), '--recover'], env: anchorEnv(), ledger: { path: ledgerOf(lane), network: TESTNET } })));
     };
     await wait();
@@ -249,7 +295,9 @@ async function runPayer(payer: Payer, faults: Fault[], options: BenchmarkOptions
 
     // Read the ledgers, as a reader that writes nothing.
     const recorded = used.flatMap((lane) => Ledger.read(ledgerOf(lane), TESTNET));
+    const sellerSide = sellerSideOf(world);
     return {
+      ...(sellerSide ? { sellerSide } : {}),
       onChain: world.chain.log.length,
       entries: made.map(({ transfers }, index) => {
         // Every payment the ledger holds for this intended payment: the first, and any made after it.
@@ -272,7 +320,7 @@ async function runPayer(payer: Payer, faults: Fault[], options: BenchmarkOptions
       }),
     };
   } finally {
-    world.close();
+    await world.close();
     rmSync(home, { recursive: true, force: true });
   }
 }
@@ -311,7 +359,7 @@ export function totalsOf(entries: Entry[], onChain: number): Totals {
 
 export async function runBenchmark(options: BenchmarkOptions): Promise<Results> {
   const faults = schedule(options.seed, options.payments);
-  const ran = {} as Record<Payer, { entries: Entry[]; onChain: number }>;
+  const ran = {} as Record<Payer, { entries: Entry[]; onChain: number; sellerSide?: SellerSide }>;
   for (const payer of PAYERS) ran[payer] = await runPayer(payer, faults, options);
 
   const totals = (payer: Payer): Totals => totalsOf(ran[payer].entries, ran[payer].onChain);
@@ -319,7 +367,8 @@ export async function runBenchmark(options: BenchmarkOptions): Promise<Results> 
   return {
     seed: options.seed,
     payments: options.payments,
-    world: 'local seller (the official x402 seller middleware), fake facilitator, fake chain',
+    world: options.seller === 'anchor' ? "local seller (Anchor's seller, in front of a local API), fake facilitator, fake chain" : 'local seller (the official x402 seller middleware), fake facilitator, fake chain',
+    ...(options.seller === 'anchor' ? { seller: 'anchor' as const, sellerSide: { anchor: ran.anchor.sellerSide!, naive: ran.naive.sellerSide! } } : {}),
     payers: { anchor: totals('anchor'), naive: totals('naive') },
     byFault: FAULTS.map((fault) => ({ fault, payments: faults.filter((f) => f === fault).length, anchor: of('anchor', fault), naive: of('naive', fault) })),
     anchorMadeAgain: {
@@ -481,9 +530,162 @@ export function render(results: Results): string {
   return lines.join('\n');
 }
 
-/** Write `results.md` and `results.json` into `folder`. */
+/**
+ * The results of a run with Anchor's seller in every lane, as a page of
+ * Markdown. The same results give the same text.
+ */
+export function renderWithAnchorSeller(results: Results): string {
+  const side = results.sellerSide;
+  if (results.seller !== 'anchor' || side === undefined) throw new Error("these results are not of a run with Anchor's seller");
+  const { anchor, naive } = results.payers;
+  const row = (payer: Payer) => {
+    const t = results.payers[payer];
+    return `| ${NAMES[payer]} | ${t.paymentsIntended} | ${t.transfersOnChain} | ${t.duplicates} | ${t.paidNotRecorded} | ${t.unknownsResolved} | ${t.unknownsLeft} | ${t.intentsCompleted} | ${t.delivered} |`;
+  };
+  const sellerRow = (payer: Payer) => {
+    const s = side[payer];
+    return `| ${NAMES[payer]} | ${s.sales} | ${s.delivered} | ${s.deliveredNotPaid} | ${s.sentAgain} | ${s.unconfirmed} |`;
+  };
+  const met = anchor.delivered === results.payments && anchor.duplicates === 0 && side.anchor.deliveredNotPaid === 0;
+  const falseSettlements = results.byFault.find((f) => f.fault === 'settle-200-no-transfer')!;
+  const lines = [
+    "# Double-payment benchmark, with Anchor's seller",
+    '',
+    'The double-payment benchmark (`results.md`) again, with one thing changed:',
+    "the seller is Anchor's own, not the official x402 seller middleware. Anchor's",
+    `payer and a naive x402 payer are each given the same ${results.payments} payments to make, and`,
+    'each payment meets the same fault for both. The first table is what the',
+    'chain showed afterwards.',
+    '',
+    '| Payer | Payments intended | Transfers on chain | Duplicates | Paid but not recorded | Unknowns resolved | Unknowns left | Intents completed | Delivered |',
+    '|---|---|---|---|---|---|---|---|---|',
+    row('anchor'),
+    row('naive'),
+    '',
+    "What the sellers' own sales ledgers recorded, set against the chain's record:",
+    '',
+    '| Payer | Sales the seller took in | Delivered by the seller | Delivered and not paid | Answers sent a second time | Claimed settlements the chain never showed |',
+    '|---|---|---|---|---|---|',
+    sellerRow('anchor'),
+    sellerRow('naive'),
+    '',
+    `The target for Anchor on both sides was: delivered ${results.payments} of ${results.payments}, 0 duplicates,`,
+    `0 unpaid deliveries. This run: delivered ${anchor.delivered} of ${results.payments}, ${anchor.duplicates} duplicates, ${side.anchor.deliveredNotPaid} unpaid`,
+    `deliveries. The target was ${met ? 'met' : 'NOT met'}.`,
+    '',
+    `Seed \`${results.seed}\`, ${results.payments} payments for each payer. Made by \`npm run bench:both\`. The`,
+    'same seed and the same number of payments give this file again, byte for',
+    'byte.',
+    '',
+    '## What the columns mean',
+    '',
+    'The first table has the columns of `results.md`, counted the same way:',
+    "transfers from the fake chain's own record, **Delivered** from each payer's",
+    'own account of having read the answer to the end.',
+    '',
+    "The second table is read from the sellers' sales ledgers after the run:",
+    '',
+    '- **Sales the seller took in**: one for each payment offered to it, paid or',
+    '  not.',
+    '- **Delivered by the seller**: sales whose answer the seller recorded as',
+    '  delivered, the first time or from the kept answer.',
+    "- **Delivered and not paid**: of those, sales whose transaction the chain's",
+    '  record does not hold. This is the count of unpaid deliveries.',
+    '- **Answers sent a second time**: how often a seller sent an answer it had',
+    '  already recorded as delivered. An answer that could not be handed over',
+    '  the first time, and was when the buyer asked again, is delivered once,',
+    '  and is not counted here.',
+    '- **Claimed settlements the chain never showed**: sales the seller ended',
+    '  as `unconfirmed`, because its facilitator said "settled" and the chain',
+    '  at its finalised block never showed the transfer. None was delivered.',
+    '',
+    '## What is different from `results.md`',
+    '',
+    "- The seller in every lane is the proxy `sell start` starts, in front of a",
+    '  small API on this machine, with its sales ledger and its kept answers on',
+    "  disk. It reaches the lane's fake facilitator over HTTP, and reads the",
+    '  fake chain through the same JSON-RPC endpoint the payer does, with the',
+    '  reader it uses for a real chain.',
+    "- Anchor's payer sends each payment's identifier, because this seller's 402",
+    '  declares x402\'s `payment-identifier` extension. Whenever it starts, and',
+    '  after it has paid, it asks the seller again for every answer its ledger',
+    '  shows as paid for and not received. That asking is free: it carries the',
+    '  identifier and no payment, and the payer has nothing to sign with while',
+    '  it does it. It does the same against the official middleware in',
+    '  `results.md`, where it gets nothing, because that seller keeps nothing.',
+    '- The naive payer is unchanged. The official client it is built on sends',
+    '  no identifier, so nothing is kept for it.',
+    `- Under \`settle-200-no-transfer\` the naive payer made ${falseSettlements.naive.transfers} transfers here, for ${falseSettlements.payments}`,
+    '  payments. In `results.md` it makes none for that fault: the official',
+    '  middleware hands it the answer unpaid. This seller withholds the answer,',
+    '  and the naive payer pays again, this time for real.',
+    "- Each time the fake chain's clock is moved on an hour, each seller's",
+    '  confirmer makes one pass first, as it does every minute by itself.',
+    `- In Anchor's run the sellers found ${side.anchor.unconfirmed} settlements their facilitator had claimed`,
+    '  and the chain never showed. A seller that finds one stops taking',
+    '  payments, and stays stopped until a person starts it again. Here the',
+    '  benchmark did, at once: a seller left alone would have sold nothing',
+    '  more from that moment. How many times a seller stopped is not in the',
+    '  table, because it depends on how many sellers the run has side by side.',
+    "- The naive payer's run has no waits in it, so no seller's confirmer made",
+    '  a pass during it. The 0 in the last column of its row says that, and',
+    '  nothing about the seller: the facilitator made the same false claims in',
+    '  that run, and those sales were still open when it ended. None was',
+    '  delivered.',
+    '',
+    '## By fault',
+    '',
+    '| Fault | Payments | Anchor: transfers | Anchor: duplicates | Anchor: paid, not recorded | Naive: transfers | Naive: duplicates | Naive: paid, not recorded |',
+    '|---|---|---|---|---|---|---|---|',
+    ...results.byFault.map(
+      (f) =>
+        `| \`${f.fault}\` | ${f.payments} | ${f.anchor.transfers} | ${f.anchor.duplicates} | ${f.anchor.paidNotRecorded} | ${f.naive.transfers} | ${f.naive.duplicates} | ${f.naive.paidNotRecorded} |`,
+    ),
+    '',
+    '| Fault | Payments | Anchor: completed | Anchor: delivered | Naive: completed | Naive: delivered |',
+    '|---|---|---|---|---|---|',
+    ...results.byFault.map((f) => `| \`${f.fault}\` | ${f.payments} | ${f.anchor.completed} | ${f.anchor.delivered} | ${f.naive.completed} | ${f.naive.delivered} |`),
+    '',
+    ...results.byFault.map((f) => `- \`${f.fault}\`: ${f.fault === 'settle-200-no-transfer' ? 'The facilitator answers the settle call with HTTP 200 and a success, and makes no transfer.' : WHAT_EACH_FAULT_IS[f.fault]}`),
+    '',
+    `- ${results.anchorMadeAgain.intents} of Anchor's ${results.payments} intended payments were made again, in ${results.anchorMadeAgain.payments} new`,
+    '  payments, each once the first could no longer be paid.',
+    `- Recorded as paid with nothing on the chain: Anchor ${anchor.recordedPaidNothingOnChain}, naive payer ${naive.recordedPaidNothingOnChain}.`,
+    '',
+    '## What this does not show',
+    '',
+    'Everything `results.md` says it does not show holds here too. And:',
+    '',
+    "- **A seller process that really dies.** The seller runs inside the",
+    '  benchmark here, and its death is every connection to it being cut, so',
+    '  it goes on working behind the cut. A seller killed for real, and started',
+    '  again from its ledger, is in the seller benchmark (`seller-results.md`).',
+    '- **Finality.** The fake chain makes every block final at once. On Base',
+    '  the finalised block trails by minutes.',
+    '- **Waiting.** The hours are a moved clock. The seller is handed the moved',
+    '  clock, and its ledger is stamped by the clock of this machine, which is',
+    '  not moved. The run moves the clock on by three hours at most, and stops',
+    '  with an error before that could count against the 24 hours an answer',
+    '  is kept.',
+    "- **Load, or a hostile buyer.** One wallet makes every payment, and the",
+    "  seller's limits per source and per buyer are off. Every payment is",
+    '  honest.',
+    "- **Another seller's redelivery.** What the payer is sent again depends on",
+    "  the seller keeping answers. Against a seller that keeps none, Anchor's",
+    '  payer is where `results.md` leaves it: paid once, and not delivered.',
+    '',
+  ];
+  return lines.join('\n');
+}
+
+/**
+ * Write the page and the numbers into `folder`: `results.md` and
+ * `results.json`, or, for a run with Anchor's seller,
+ * `results-anchor-seller.md` and `results-anchor-seller.json`.
+ */
 export function writeResults(folder: string, results: Results): void {
   mkdirSync(folder, { recursive: true });
-  writeFileSync(join(folder, 'results.md'), render(results));
-  writeFileSync(join(folder, 'results.json'), `${JSON.stringify(results, null, 2)}\n`);
+  const name = results.seller === 'anchor' ? 'results-anchor-seller' : 'results';
+  writeFileSync(join(folder, `${name}.md`), results.seller === 'anchor' ? renderWithAnchorSeller(results) : render(results));
+  writeFileSync(join(folder, `${name}.json`), `${JSON.stringify(results, null, 2)}\n`);
 }
