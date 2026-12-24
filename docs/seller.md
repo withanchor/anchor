@@ -14,7 +14,8 @@ same care about what is written down and what is believed.
 It covers, in order: the proxy's shape, the configuration file, the
 seller's ledger, invariants S1 to S5, when the seller delivers, how each
 attack in the facilitator study is stopped, every change to
-`packages/core`, and the questions for the owner.
+`packages/core`, and the questions for the owner. Section 11, added on
+24 December 2026 and not yet approved, designs sales over MPP.
 
 Read with it: `DECISIONS-4.md` (lines 1 to 4 and 7 decide much of this),
 `docs/plan4/evidence.md` items 3 and 4 (the attack study and the official
@@ -1103,3 +1104,419 @@ All eleven answered as recommended by the owner on 14 December 2026.
 - Schemes other than `exact`, networks other than those in
   `networks.ts`, Solana (step 4.14), version 1 of x402.
 - Prices that change per request.
+
+---
+
+## 11. MPP sales: OUSD on Tempo
+
+PLAN-4 task 4.11.3, piece 6 of the path in `docs/plan4/mpp.md`. Written on
+24 December 2026 after reading `packages/seller/src/proxy.ts`, `config.ts`,
+`checks.ts` and `forward.ts`, the sales ledger in `packages/core/src/sale.ts`,
+`salebook.ts` and `saleledger.ts`, and the seller's tests, line by line; the
+MPP core specification and the Tempo charge specification at
+`tempoxyz/mpp-specs` commit `7904052`; and the source of `mppx` 0.24.1.
+**Not yet approved by the owner.** The owner approved the size and shape in
+`docs/plan4/mpp.md` on 24 December 2026 (questions 3, 10, 11 and 12), and
+asked for a stop after this section. The open points are at the end.
+
+This section covers one way of being paid over MPP: `method="tempo"`,
+`intent="charge"`, in pull mode. The buyer signs one Tempo transaction that
+pays its own network fee, and the proxy sends it. Sections 1 to 10 describe
+x402 sales and stay as they are.
+
+### What changes for the proxy, in one table
+
+| | An x402 sale (sections 2 to 6) | An MPP sale |
+|---|---|---|
+| The 402 says | `PAYMENT-REQUIRED`, built by the official x402 package | The same, and beside it `WWW-Authenticate: Payment`, built by the proxy's own code |
+| The payment arrives as | `PAYMENT-SIGNATURE`: an EIP-3009 authorisation | `Authorization: Payment`: a credential that holds a whole signed Tempo transaction |
+| Who is asked before the API | The facilitator's `/verify` | The Tempo RPC endpoint: is the transaction on the chain already, and would its transfer succeed |
+| Who puts it on the chain | The facilitator's `/settle` | The proxy, with `eth_sendRawTransaction`. It builds nothing and signs nothing |
+| The proxy's own read before delivery | The receipt of the transaction the facilitator named | The receipt of the transaction the buyer signed, by its hash, which the proxy works out itself |
+| The sale is named by | network, token, payer, nonce | network, token, payer, the hash the payer signed, the transaction's hash |
+| Its ledger | `sales.ledger.jsonl`, bound to the x402 network | A second file, bound to the Tempo network |
+| A lost answer, a refund | Sections 5 and `docs/redelivery.md`, `docs/refunds.md` | Not in this release |
+
+### The configuration: one file, both protocols
+
+One new field, `mpp`. Left out, the proxy sells over x402 only, exactly as
+before.
+
+```json
+"mpp": {
+  "network": "tempo-moderato",
+  "payTo": "0x1111111111111111111111111111111111111111"
+}
+```
+
+- **`network`** is a name on the list in `@withanchor/mpp`. The rule for
+  real funds is the one `network` already has: a network with real funds
+  must be `proven`, and no Tempo network is until a real payment through the
+  signer is on record. So tonight it can only be `tempo-moderato`.
+- **Both networks are the same kind.** A file whose x402 network has real
+  funds and whose `mpp.network` is a test network is refused, and so is the
+  reverse. Otherwise a route priced in real USDC could be bought with test
+  OUSD that costs nothing.
+- **`payTo` is required, and is never taken from the top-level `payTo`.** A
+  plain address is the same on Base and on Tempo, but an exchange's deposit
+  address or a contract wallet on Base is not the seller's on Tempo. The
+  seller writes the address it holds on Tempo, even when it is the same.
+- **One price.** A route's `price` is decimal text in dollars. Its amount
+  on each network comes from that network's token: USDC and OUSD both have
+  6 decimals, so `"0.01"` is `10000` on both.
+- **Every priced route is offered over both.** There is no setting per
+  route. A file with `mpp` and no x402 network is not possible: `network`
+  still defaults to Base Sepolia.
+- **No credential in the file**, as before. The secret below is never a
+  field.
+
+The proxy still holds no wallet key and still refuses to start beside
+`EVM_PRIVATE_KEY` or `EVM_PRIVATE_KEY_MAINNET`.
+
+### The one secret, and what it is worth
+
+The MPP specification says a seller must bind a challenge's `id` to its
+terms, and recommends an HMAC with a secret only the seller holds.
+
+- **What it is.** 32 random bytes. It is not a wallet key: it signs nothing
+  a chain would accept and can move no money.
+- **Where it lives.** One file beside the configuration file,
+  `mpp-challenge.secret`. Named sellers keep their configuration in the
+  person's own state folder, so the secret is there too. A `--config` file
+  in a project folder puts it in that folder: the repository's `.gitignore`
+  lists the name, and the seller's page will say to do the same.
+- **How it is made.** By the proxy, the first time it starts with `mpp` in
+  the file: `randomBytes(32)`, written as hex with the "create, never
+  replace" flag and owner-only permissions. No command makes it, no person
+  types it, and it is never an argument, an environment variable or a line
+  of output. The proxy logs that it made the file, by its path, and nothing
+  of its content. A file that is there and is not 64 hex digits stops the
+  start; it is never replaced.
+- **What it protects.** A buyer cannot change the terms it echoes back: the
+  expiry, the realm or the `id`. The proxy never trusts the echoed terms
+  for money. It works out the route's amount, token and receiving address
+  from its own configuration and checks the signed transaction against
+  those. So a leaked secret lets someone forge a challenge that lasts
+  longer; it does not let anyone pay less, pay someone else or get an
+  answer unpaid.
+- **Losing it.** Delete the file and the next start makes a new one. Every
+  challenge handed out before then is refused as unknown, before anything
+  is sent, so nothing is charged. A buyer that had already signed for one
+  waits out its own deadline.
+
+### From challenge to delivery
+
+**The challenge.** An unpaid request on a priced route is answered `402`
+with the x402 answer as today and, beside it:
+
+```
+WWW-Authenticate: Payment id="…", realm="api.example.com", method="tempo",
+    intent="charge", request="…", expires="2026-12-24T22:05:00Z"
+Cache-Control: no-store
+```
+
+- `request` is the JCS form of `{ amount, currency, recipient,
+  methodDetails: { chainId, supportedModes: ["pull"] } }`, in base64url.
+  There is no `feePayer`, so the buyer pays the network fee. There is no
+  `memo` and there are no `splits`.
+- `realm` is the host the request named, as the x402 answer's resource URL
+  is.
+- `expires` is five minutes ahead.
+- `digest` is added for a request with a body, as the SHA-256 of that body
+  (RFC 9530), and is bound into the `id`.
+- `id` is the specification's HMAC-SHA256 over
+  `realm|method|intent|request|expires|digest|opaque`, in base64url.
+- Nothing is written for an unpaid request, as today.
+
+The body of the 402 stays the JSON it is today, with the Problem Details
+fields the MPP specification asks for added to it.
+
+**The credential.** A request with `Authorization: Payment …` on a priced
+route is an MPP payment. A request that carries both that and
+`PAYMENT-SIGNATURE` is refused with 400: one request, one payment. The
+limits of section 6 come first, unchanged. Then, in this order, with
+nothing written and nothing asked of anyone:
+
+1. The credential is base64url JSON with a `challenge` and a `payload`.
+2. The challenge is this proxy's: `method` and `intent` are the two above,
+   and the `id` is the HMAC of the echoed terms, compared in constant time.
+3. It has not expired.
+4. Its `request` is, byte for byte, the one this route hands out now, and
+   its `digest` is this request's body's. A challenge issued for another
+   price or another route is refused here.
+5. The payload is `type: "transaction"`. `hash` and `proof` are refused.
+6. The transaction decodes as a Tempo transaction (type `0x76`) for the
+   configured chain, and is exactly this, as local policy that the
+   specification allows:
+   - one call, to the configured token, with no value sent;
+   - the call is `transfer(to, amount)` or `transferWithMemo(to, amount,
+     memo)`, with nothing after its arguments;
+   - `to` is `mpp.payTo` and `amount` is the route's price, exactly;
+   - a memo in MPP's attribution format must be the one for this
+     challenge's `realm` and `id`; any other memo, or none, is accepted, as
+     the specification requires;
+   - an expiring nonce (`nonce_key` is `2^256 - 1`);
+   - `valid_after` has passed; `valid_before` is no later than the
+     challenge's `expires`, as the specification says, and leaves the
+     time the proxy may need (see "Time" below);
+   - no access list, no key authorisation and no authorisation list;
+   - it pays its own fee: a fee token is set and there is no fee payer
+     signature and no placeholder for one.
+7. The signature is a plain secp256k1 signature in canonical form, and it
+   recovers an address over the bytes Tempo says the sender signs. That
+   address is the payer. Passkey, P-256 and access-key signatures are
+   refused, as contract-wallet signatures are for x402 (question 6 of
+   section 9). When the credential names a `source`, it must be that
+   address on that chain.
+8. The payer is not on the block list, the signed hash is not one the
+   ledger holds (S2), no sale was already made under this challenge's `id`
+   in this run, and the payer is within its rate limit.
+
+A refusal in steps 1 to 8 is answered `402` with a fresh challenge and the
+specification's problem type: `malformed-credential`, `invalid-challenge`,
+`payment-expired` or `verification-failed`. Nothing was sent anywhere, so a
+fresh challenge is safe to hand out.
+
+**The sale.** Then, each line on disk before the call it guards:
+
+| Line | Source | When, for an MPP sale |
+|---|---|---|
+| `received` | proxy | After check 8, before the chain is asked anything. The reservation: the signed hash is refused from now on, across restarts. |
+| `refused` | facilitator | The RPC endpoint says the transaction is on the chain already, or that its transfer would fail. Nothing is sent. |
+| `verified` | facilitator | The endpoint says it is not on the chain and its transfer would succeed. Before the API is called. |
+| `cancelled` | proxy | The endpoint did not answer that question; or the API failed; or the buyer had gone, or too little time was left, when it was time to send. The proxy sent nothing. |
+| `settling` | proxy | Before `eth_sendRawTransaction`. This is what the specification calls the broadcast-pending record. |
+| `claimed` | facilitator | The endpoint's receipt for the transaction, at its latest block, shows it succeeded with the exact transfer. A claim. |
+| `seen` (fact) | chain | The same read, recorded as the proxy's own look, as for x402. |
+| `unknown` | proxy | Anything else after `settling`: the send failed, timed out or was refused, no receipt came in time, or the receipt does not show the transfer. Nothing is delivered. |
+| `delivered` (fact) | proxy | Before the first byte, after `seen`. |
+| `confirmed`, `failed`, `unconfirmed` | chain | The confirmer, from a read at the finalised block. Below. |
+
+"Facilitator" in the ledger's `source` reads, for an MPP sale, as "the RPC
+endpoint the proxy asked". The sale's `facilitator` field names that
+endpoint's host. That is how `docs/plan4/mpp.md` sized it, and it needs no
+change to `packages/core`: the ten states, their listed moves and who may
+write each stay as they are.
+
+**Why `claimed` waits for the receipt.** For x402, `claimed` is the
+facilitator saying "settled". The nearest thing on Tempo would be the node
+returning a hash, and that says only "taken into the pool". A buyer can
+make a transaction that is taken in and then fails, by emptying its wallet
+in between. If that were `claimed`, the finalised read would then find no
+transfer, the sale would end `unconfirmed`, and one unconfirmed sale stops
+every priced route (question 5 of section 9). Any buyer could stop any
+seller. So a returned hash moves nothing. `claimed` is written only when
+the endpoint has shown a receipt with the transfer. A sale then ends
+`unconfirmed` only if the endpoint showed a transfer that the finalised
+block does not have, which is an endpoint that cannot be trusted, and that
+is what the stop is for.
+
+**The order of work** is the route's, as for x402. Under `authorization`
+the API is called after `verified` and its answer held; an API that fails
+means `cancelled`, and the transaction is never sent. Under `upfront` the
+transaction is sent first. In both, the answer leaves with a
+`Payment-Receipt` header (`method`, `reference` as the transaction hash,
+`status: "success"`, `timestamp`) and `Cache-Control: private`.
+
+**Delivery is always by the proxy's own read.** `"delivery": "facilitator"`
+means "on the facilitator's word", and an MPP sale has no facilitator. An
+MPP sale is delivered only after the receipt shows the transfer, whatever
+the file says, and its `received` line records `included`.
+
+**Time.** A Tempo block takes about half a second, so an MPP sale allows 5
+seconds to send, 5 to read the receipt and 2 to spare: 12 seconds, where
+x402 allows 35. On an `upfront` route, where the transaction is sent
+before the API is called, its `valid_before` must leave those 12 seconds
+on arrival.
+
+On an `authorization` route the rule differs from x402's, and has to. An
+x402 payment must leave the API's whole time limit plus the time to
+settle. The `mppx` client signs a transaction good for 25 seconds, and the
+API's default limit is 15, so that rule would refuse every `mppx` buyer on
+every route with the defaults. So for an MPP sale the transaction must
+leave 12 seconds plus at least 3 for the API, and the API is then given
+the smaller of its own limit and what the transaction leaves beyond the 12
+seconds. An API that has not answered by then is cut off, and the sale is
+`cancelled`: nothing sent, nothing charged. When it is time to send, less
+than 12 seconds left means `cancelled` as well, as today. Open point 6.
+
+**What the buyer is told after the transaction was sent.** Once `settling`
+is written the money may move whatever the answer says. So an answer after
+that point never carries a fresh challenge: a buyer that paid a fresh
+challenge there would pay twice. The `mppx` client does exactly that: on
+any refusal that comes with a challenge it can pay, other than
+`invalid-challenge`, it signs a new transaction and tries again, up to
+three in one request. So the proxy answers `402` with the problem
+`payment-outcome-unknown` and no `WWW-Authenticate`, as the `mppx` server
+does. This departs from the specification, which wants a challenge on
+every 402. Open point 5.
+
+**The same credential, sent again.** On `payment-outcome-unknown` the
+`mppx` client sends the same credential again. Its signed hash is held, so
+check 8 refuses it, and nothing is written. While that sale is `settling`
+or `unknown` the answer is the same one: `payment-outcome-unknown`, no
+challenge. In any other state the answer is `invalid-challenge` with a
+fresh challenge, and the `mppx` client stops there. Nothing is delivered
+for a credential sent again, whatever the sale's state: see "What is out".
+
+### What never reaches the API, and what never leaves it
+
+`forward.ts` passes a buyer's `Authorization` header to the API today. An
+MPP credential is in that header, and it holds a signed transaction that
+is good until its deadline. So a header `Authorization` whose scheme is
+`Payment`, and any `Payment-Authorization` header, is never passed to the
+API, on any route. Any other `Authorization` goes through as before. From
+the API, `WWW-Authenticate: Payment` and `Payment-Receipt` are dropped on
+priced routes: the proxy alone speaks for payment.
+
+The credential is taken from `Authorization` only. An API whose own
+callers must send `Authorization` cannot be paid for over MPP in the same
+request; selecting `Payment-Authorization` in the challenge is left out.
+
+### The confirmer, for an MPP sale
+
+The same loop, a second ledger, a second reader. It reads Tempo at the
+`finalized` tag. Every decision is from the receipt of the sale's own
+transaction hash, which is in the sale's key from its first line. Nothing
+is searched for.
+
+| The sale is | The finalised read shows | Then |
+|---|---|---|
+| `settling` or `unknown` | The transaction, successful, with a `Transfer` of the exact amount of the token from the payer to `mpp.payTo`, in a transaction counted for no other sale | `confirmed`; and `delivery_failed` if nothing was delivered |
+| `settling` or `unknown` | The transaction without that transfer: it failed, or the transfer went to a guard address because the recipient's policy held it | `failed`. Tempo includes one signed expiring transaction at most once, so it can never pay later |
+| `settling` or `unknown` | No such transaction, and the block's time is past `valid_before` plus a margin | `failed` |
+| `settling` or `unknown` | No such transaction, before that | Left as it is |
+| `claimed` | The transfer, as in the first row | `confirmed` |
+| `claimed` | The transaction without the transfer, or none after the deadline | `unconfirmed`, and every priced route stops |
+| `refused` or `cancelled`, past its deadline | The transfer | `late_payment`: someone else sent the buyer's transaction. Listed, and owed back |
+| `refused` or `cancelled`, past its deadline | Anything else | `expired_unused` |
+
+A sale `unconfirmed` on either ledger stops priced routes on both
+protocols, and so does a ledger that cannot be written.
+
+### S1 to S5, for an MPP sale
+
+- **S1** holds more strictly than for x402. There is one delivery rule,
+  the proxy's own read of the receipt of the transaction the buyer signed,
+  and no setting loosens it. A node's "accepted" and a simulation's "would
+  succeed" deliver nothing. The ledger refuses a `delivered` line for a
+  sale that is not `claimed` or `confirmed`, as it does today.
+- **S2.** One signed transaction is one sale. The key is `network | token
+  | payer | signed hash | transaction hash`. The signed hash is the one
+  Tempo's own replay protection uses, so it names the one transfer the
+  payer authorised; a second signature over the same transaction is the
+  same sale and is refused. The transaction hash is in the key because a
+  restart must know which transaction to look for, and the ledger's first
+  line has no other place for it. The ledger refuses a key it holds. The
+  proxy refuses a signed hash it holds, from an index it rebuilds from the
+  ledger's keys at every start. This second refusal is the proxy's and not
+  the ledger's: open point 1. One sale is delivered once; nothing is ever
+  sent again for an MPP sale in this release.
+- **S3.** `received` is on disk before the chain is asked anything,
+  `verified` before the API is called, `settling` before the transaction
+  is sent. A sale's transaction is sent at most once, to one endpoint, and
+  never again after a restart or by the confirmer.
+- **S4.** A node's answer is a claim, and so is the receipt it shows at its
+  latest block. A sale is `confirmed`, and counted in earnings, only from a
+  read at the finalised block showing, in one successful transaction
+  counted for no other sale, the buyer's transaction and a transfer of
+  exactly its amount, of the configured token, from the payer to the
+  configured address. A sale whose send is unknown is resolved only by
+  such a read, and is `failed` only when that read shows the transaction
+  without the transfer, or shows the chain's time past its deadline.
+- **S5.** Kept as it is. A sales ledger belongs to one network and one
+  receiving address for ever, so there are two files: the one there is
+  today, and one for Tempo. On a test network both are beside the
+  configuration, `sales.ledger.jsonl` and `sales-tempo-moderato.ledger.jsonl`;
+  where funds are real each is in the `funds` folder under its own
+  network and address. Each has its own lock and one writer. `sell
+  earnings` and `sell receipt` read both and never add USDC to OUSD.
+
+### What a restart does at each point
+
+| The proxy stopped | On disk | The next start |
+|---|---|---|
+| Before `received` | Nothing | Nothing. The buyer's transaction was never sent; it expires. |
+| After `received`, before the endpoint answered | `received` | `cancelled`. Nothing was sent. The closing check later records `expired_unused`, or `late_payment` if the buyer's transaction reached the chain some other way. |
+| After `verified`, during the API call | `verified` | The same. |
+| After `settling`, before, during or after the send | `settling` | The confirmer decides, by the transaction's hash: `confirmed` with `delivery_failed`, or `failed`. The transaction is not sent again, even if it never left. |
+| After `claimed` and `seen`, before `delivered` | `claimed`, `seen` | `confirmed`, with `delivery_failed`: paid, and nothing was delivered. Listed by `sell earnings`. |
+| After `delivered` | `claimed`, `seen`, `delivered` | `confirmed`. |
+| After `unknown` | `unknown` | The confirmer decides, as for `settling`. |
+
+A restart also empties what is only in memory: the rate limits, as today,
+and the list of challenges already used in this run. A challenge lives
+five minutes, so for that long after a restart one challenge could carry a
+second signed transaction. That is a second payment and a second sale,
+never a second delivery for one payment.
+
+A buyer whose sale ends `confirmed` and undelivered has paid and holds
+nothing, and this release gives it no way to ask again. See "Out".
+
+### What is out
+
+- **A lost answer, sent again.** The `payment-identifier` extension is
+  x402's. Nothing is kept for an MPP sale, and asking again is a new
+  payment. It needs `Idempotency-Key` and its own design.
+- **Refunds through `sell refund`.** It refunds x402 sales only, and says
+  so for an MPP sale. A seller refunds an MPP sale by hand; the ledger
+  does not record it.
+- **Paying the buyer's fee.** The proxy would need a wallet key and funds.
+- **`hash` credentials (push mode), `proof` credentials, splits, a memo
+  the seller sets.**
+- **`Payment-Authorization`** as the credential's header, and
+  `Accept-Payment`.
+- **MPP without x402**, and a price per protocol.
+- **Tempo's main network**, until it is `proven`.
+
+### Changes to `packages/core`
+
+None. No export is changed or added. The line-by-line read found three
+places where the sales ledger was written with a facilitator in mind, and
+each is met without a change:
+
+- `verified`, `refused` and `claimed` must come from the source
+  `facilitator`. An MPP sale writes them with that source for the RPC
+  endpoint's answers.
+- `SaleRequest.facilitator` is required text. It names the endpoint's host.
+- The line that makes a sale has no field for a transaction hash. The hash
+  is in the key.
+
+### Open points for the owner
+
+1. **S2 is enforced in two places.** The ledger refuses a key it holds;
+   the proxy refuses a signed hash it holds. A buyer can sign the same
+   transaction twice and get two transaction hashes, so the ledger's rule
+   alone would allow two sales for one payable transaction. Only one could
+   ever be paid and delivered, but the API would be called for each on an
+   `authorization` route. `ledger check` does not see this rule. Making
+   the ledger see it means a field for the transaction hash on the line
+   that makes a sale, which is a change to an export of `packages/core`. I
+   did not propose it. Is the proxy's own refusal enough for 0.2.0?
+2. **"Facilitator" means the RPC endpoint** in an MPP sale's lines. A
+   reader of the ledger has to know that. The other way is a fourth
+   source in `packages/core`.
+3. **`mpp.payTo` is always written out**, never taken from `payTo`.
+4. **A test network and a real one are never mixed** in one file.
+5. **After the transaction is sent, a failure is answered without a fresh
+   challenge**, against the letter of the specification and with `mppx`.
+6. **The time rule on an `authorization` route differs from x402's.** An
+   `mppx` client signs for 25 seconds, read in its source. x402's rule,
+   the API's whole time limit plus the time to settle, would ask 27 with
+   the defaults and refuse every `mppx` buyer. So an MPP sale asks 15 and
+   gives the API what the transaction leaves, up to its limit. The cost: a
+   buyer that signs a short transaction gets the API called and then cut
+   off, for nothing. It pays nothing and is delivered nothing, and an
+   `authorization` route already lets a buyer have the API called for a
+   payment that then fails; `upfront` is the answer to both. The other way
+   is x402's rule, and a seller that wants `mppx` buyers sets
+   `upstream.timeoutSeconds` to 10 or less.
+7. **The secret's place**: beside the configuration file, made by the
+   proxy, never printed.
+8. **Used challenges are remembered in memory only**, so a restart forgets
+   them for five minutes.
+9. **Passkey and access-key signatures are refused.** Tempo wallets that
+   sign with a passkey cannot pay this seller.
+10. **When the x402 facilitator is not answering**, priced routes answer
+    503 today. With `mpp` set, a 402 offers whichever protocol can be
+    settled at that moment, and 503 only when neither can.
