@@ -23,6 +23,7 @@ run; [`NOTES.md`](https://github.com/withanchor/anchor/blob/main/NOTES.md) has t
 | Normal payment | `npm run pay` | Time to `submitted`, time to `completed`, the transaction hash |
 | Restart | `npm run pay -- --crash-after-intent` (test only: exits once the intent is on disk, before anything is sent), then `npm run pay -- --recover`. The window is far too short to hit with Ctrl-C | Does it reach `failed` with no transfer? Killing the buyer a moment later, after the request has left, should reach `completed` with one |
 | Seller dies mid-settlement | Kill the seller right after starting `npm run pay` | Does the payment settle anyway? How does recovery resolve it? |
+| A POST | Set `RESOURCE_URL=http://localhost:4021/ask`, then `npm run pay -- --data '{"query":"x"}'` | The seller answers with the size and SHA-256 of the body it was given. Are they what the buyer printed? |
 | Empty wallet | Pay from a wallet with no test USDC | How long until `failed`? (Expect the expiry wait.) |
 | Wrong recipient | Change `PAY_TO` for the buyer only | Should fail before signing |
 | Check on a block explorer | Look up the buyer address | Exactly one transfer per completed payment |

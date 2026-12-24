@@ -5,6 +5,8 @@
  *
  *   npm run pay                          make one payment, then poll the chain until it is final
  *   npm run pay -- --recover             do not pay; resolve whatever the ledger left open
+ *   npm run pay -- --data '{"query":"x"}'  pay for a POST with that body, as JSON (RESOURCE_URL names the
+ *                                        route, such as http://localhost:4021/ask)
  *   npm run pay -- --crash-after-intent  TEST ONLY: exit (code 86) once the intent is on disk,
  *                                        before anything is signed or sent
  *
@@ -14,7 +16,7 @@
  * own rule: it shows the engine and recovery. It does not use the separate
  * signer, and no rule a signer enforces protects that key.
  */
-import { generateKeyPairSync, randomUUID } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto';
 import { privateKeyToAccount } from 'viem/accounts';
 import { Engine, Ledger, paidNotDelivered, signPolicy, TERMINAL } from '@withanchor/core';
 import { chainReaderFor, networkNamed, X402Adapter } from '@withanchor/x402';
@@ -44,6 +46,10 @@ const developer = generateKeyPairSync('ed25519');
 // TEST ONLY: with --crash-after-intent the process exits the instant the intent
 // to pay is on disk, before anything is signed or sent.
 const crashAfterIntent = process.argv.includes('--crash-after-intent');
+// With --data the request is a POST with that body, and the body is part of the purchase.
+const dataAt = process.argv.indexOf('--data');
+const data = dataAt === -1 ? undefined : process.argv[dataAt + 1];
+if (dataAt !== -1 && data === undefined) throw new Error('--data needs the body, as JSON text');
 const engine = new Engine({
   ledger,
   provider: adapter,
@@ -86,12 +92,20 @@ if (!process.argv.includes('--recover')) {
     },
     developer.privateKey,
   );
-  console.log(`paying 0.01 test USDC from ${buyer.address} to ${payTo} for ${resource}`);
-  const result = await engine.pay(
-    { idempotencyKey: randomUUID(), agentId: 'live-test-agent', destination: payTo, amount: '10000', asset: 'USDC', resource },
-    policy,
-  );
-  console.log(`after pay(): ${result.payment.state}${result.reason ? `  (${result.reason})` : ''}`);
+  if (data === undefined) {
+    console.log(`paying 0.01 test USDC from ${buyer.address} to ${payTo} for ${resource}`);
+    const result = await engine.pay(
+      { idempotencyKey: randomUUID(), agentId: 'live-test-agent', destination: payTo, amount: '10000', asset: 'USDC', resource },
+      policy,
+    );
+    console.log(`after pay(): ${result.payment.state}${result.reason ? `  (${result.reason})` : ''}`);
+  } else {
+    // A POST: the seller is asked its price with the same body, and the engine pays at most 0.01.
+    const body = new TextEncoder().encode(data);
+    console.log(`paying at most 0.01 test USDC from ${buyer.address} for POST ${resource} with a body of ${body.length} bytes (sha256 ${createHash('sha256').update(body).digest('hex')})`);
+    const result = await engine.payIntent({ agentId: 'live-test-agent', asset: 'USDC', resource, maxAmount: '10000', method: 'POST', body, contentType: 'application/json' }, policy);
+    console.log(`after payIntent(): ${result.outcome}${result.payment ? `, payment ${result.payment.state}` : ''}${result.reason ? `  (${result.reason})` : ''}`);
+  }
 }
 
 // Poll the chain until every payment is final, or about seven minutes pass.

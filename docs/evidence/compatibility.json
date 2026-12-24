@@ -1,5 +1,5 @@
 {
-  "about": "What Anchor was run against from outside its own tests, for x402 compatibility. A quote reads a price: nothing is signed, nothing is paid, nothing is written to a ledger.",
+  "about": "What Anchor was run against from outside its own tests, for x402 compatibility. A quote reads a price: nothing is signed, nothing is paid, nothing is written to a ledger. A payment here is on a test network, in test USDC from a test wallet, and each one names its transaction.",
   "entries": [
     {
       "date": "2026-12-24",
@@ -30,7 +30,10 @@
         "paymentIdentifier": false
       },
       "sellerDeclares": {
-        "extensions": ["bazaar", "agentkit"],
+        "extensions": [
+          "bazaar",
+          "agentkit"
+        ],
         "method": "POST",
         "bodyType": "json"
       },
@@ -39,6 +42,190 @@
         "The seller does not declare the payment-identifier extension, so a paid answer that is lost cannot be asked for again.",
         "No payment was made. A paid search needs the owner's go-ahead for that one payment and a rule the owner signs."
       ]
+    },
+    {
+      "date": "2026-12-24",
+      "kind": "payment",
+      "paid": true,
+      "realFunds": false,
+      "network": "eip155:84532",
+      "networkName": "base-sepolia",
+      "facilitator": "x402.org (https://x402.org/facilitator)",
+      "x402Version": 2,
+      "scheme": "exact",
+      "asset": "USDC",
+      "token": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+      "price": "0.01",
+      "amountUnits": "10000",
+      "from": "0x9F94B7aED9c5AB560751083b1dD974a037d57d09",
+      "to": "0x5085249D9cf732f9B54cCd7991A5799Ef86F509e",
+      "at": "2026-12-24T14:40:58Z",
+      "direction": "Anchor's buyer pays the official seller package",
+      "buyer": "Anchor's buyer: the engine and the x402 adapter (examples/live/pay.ts)",
+      "seller": "A seller built with the official x402 seller package: @x402/express 2.34.0 with @x402/core 2.34.0 and @x402/evm 2.34.0, declaring its POST route with @x402/extensions 2.34.0 (examples/live/seller.ts)",
+      "method": "POST",
+      "url": "http://localhost:4121/ask",
+      "contentType": "application/json",
+      "bodyBytes": 39,
+      "bodySha256": "3c11af5f62f05c3cbb239523dde692ac96dcbc273778fafaed7efa0c81792fea",
+      "transaction": "0x793f19eb78b63b3a8937668387e77d8ceb2a90c32d5b0291e0b70f0c4ee0c3e3",
+      "onChain": {
+        "status": "success",
+        "block": 76006964,
+        "blockTime": "2026-12-24T14:41:01.000Z",
+        "transferUnits": "10000",
+        "readAt": "2026-12-24T15:34:06.286Z",
+        "finalisedWhenRead": true,
+        "finalisedBlockWhenRead": 76017303
+      },
+      "buyerRecord": {
+        "payment": "bc064585-cc80-42be-b587-96b916ec9212",
+        "state": "completed",
+        "verifiedBy": "the chain, at the latest block",
+        "delivered": true
+      },
+      "sellerSaid": {
+        "bodyBytesReceived": 39,
+        "bodySha256Received": "3c11af5f62f05c3cbb239523dde692ac96dcbc273778fafaed7efa0c81792fea"
+      },
+      "notes": [
+        "The seller answered with the size and the SHA-256 of the body it was given: the same 39 bytes the buyer sent.",
+        "The buyer asked the price with the same POST and body, signed once, and sent the payment with the same POST and body."
+      ]
+    },
+    {
+      "date": "2026-12-24",
+      "kind": "payment",
+      "paid": true,
+      "realFunds": false,
+      "network": "eip155:84532",
+      "networkName": "base-sepolia",
+      "facilitator": "x402.org (https://x402.org/facilitator)",
+      "x402Version": 2,
+      "scheme": "exact",
+      "asset": "USDC",
+      "token": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+      "price": "0.01",
+      "amountUnits": "10000",
+      "from": "0x9F94B7aED9c5AB560751083b1dD974a037d57d09",
+      "to": "0x5085249D9cf732f9B54cCd7991A5799Ef86F509e",
+      "at": "2026-12-24T14:41:31Z",
+      "direction": "The official buyer client pays an Anchor seller",
+      "buyer": "The official x402 buyer client: x402Client and x402HTTPClient of @x402/core 2.34.0 with the exact scheme of @x402/evm 2.34.0 (examples/official-client)",
+      "seller": "An Anchor seller: the proxy started with 'withanchor sell start', in front of the sample API (examples/sample-api)",
+      "method": "POST",
+      "url": "http://127.0.0.1:4122/v1/words",
+      "contentType": "application/json",
+      "bodyBytes": 49,
+      "bodySha256": "de02d445877ec093939e6dd4a12e6ff5ae3cc9a997800b0c59f8d2cdd74f0e4a",
+      "transaction": "0x3612e6c0a610fa0003fb62f591f93e0f7f8d447cc673fbce18dbc5b0411c3f09",
+      "onChain": {
+        "status": "success",
+        "block": 76007127,
+        "blockTime": "2026-12-24T14:41:34.000Z",
+        "transferUnits": "10000",
+        "readAt": "2026-12-24T15:34:06.286Z",
+        "finalisedWhenRead": true,
+        "finalisedBlockWhenRead": 76017303
+      },
+      "sellerRecord": {
+        "sale": "sale_c254d9f2abd70da5437f1cefb5548707",
+        "route": "POST /v1/words",
+        "state": "confirmed",
+        "confirmedAt": "2026-12-24T15:32:06.154Z",
+        "confirmedBy": "the seller's own read of the chain at a finalised block",
+        "delivered": true
+      },
+      "notes": [
+        "The API behind the proxy counted 7 words and 2 sentences in the text it was given, which is the text the buyer sent.",
+        "Before the payment, 'withanchor sell check' against this running seller said the official client can pay both priced routes."
+      ]
+    },
+    {
+      "date": "2026-12-24",
+      "kind": "payment",
+      "paid": true,
+      "realFunds": false,
+      "network": "eip155:84532",
+      "networkName": "base-sepolia",
+      "facilitator": "x402.org (https://x402.org/facilitator)",
+      "x402Version": 2,
+      "scheme": "exact",
+      "asset": "USDC",
+      "token": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+      "price": "0.01",
+      "amountUnits": "10000",
+      "from": "0x9F94B7aED9c5AB560751083b1dD974a037d57d09",
+      "to": "0x5085249D9cf732f9B54cCd7991A5799Ef86F509e",
+      "at": "2026-12-24T14:41:47Z",
+      "direction": "Anchor's buyer pays the official seller package",
+      "buyer": "Anchor's buyer: the engine and the x402 adapter (examples/live/pay.ts)",
+      "seller": "A seller built with the official x402 seller package: @x402/express 2.34.0 with @x402/core 2.34.0 and @x402/evm 2.34.0, declaring its POST route with @x402/extensions 2.34.0 (examples/live/seller.ts)",
+      "method": "GET",
+      "url": "http://localhost:4121/report",
+      "transaction": "0x0cc5e7241612fbd9906ec2836747dd45e9bb39ddb79f24116f9e15d9e2fd4391",
+      "onChain": {
+        "status": "success",
+        "block": 76007202,
+        "blockTime": "2026-12-24T14:41:49.000Z",
+        "transferUnits": "10000",
+        "readAt": "2026-12-24T15:34:06.286Z",
+        "finalisedWhenRead": true,
+        "finalisedBlockWhenRead": 76017303
+      },
+      "buyerRecord": {
+        "payment": "05fc120d-27aa-42bf-91c2-085ba4c8287f",
+        "state": "completed",
+        "verifiedBy": "the chain, at the latest block",
+        "delivered": true
+      }
+    },
+    {
+      "date": "2026-12-24",
+      "kind": "payment",
+      "paid": true,
+      "realFunds": false,
+      "network": "eip155:84532",
+      "networkName": "base-sepolia",
+      "facilitator": "x402.org (https://x402.org/facilitator)",
+      "x402Version": 2,
+      "scheme": "exact",
+      "asset": "USDC",
+      "token": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+      "price": "0.01",
+      "amountUnits": "10000",
+      "from": "0x9F94B7aED9c5AB560751083b1dD974a037d57d09",
+      "to": "0x5085249D9cf732f9B54cCd7991A5799Ef86F509e",
+      "at": "2026-12-24T14:41:49Z",
+      "direction": "The official buyer client pays an Anchor seller",
+      "buyer": "The official x402 buyer client: x402Client and x402HTTPClient of @x402/core 2.34.0 with the exact scheme of @x402/evm 2.34.0 (examples/official-client)",
+      "seller": "An Anchor seller: the proxy started with 'withanchor sell start', in front of the sample API (examples/sample-api)",
+      "method": "GET",
+      "url": "http://127.0.0.1:4122/v1/fact?topic=usdc",
+      "transaction": "0x7244982b6f91a091d23e9ba239003ca97804b81eb6627417c31fef2ebed71c81",
+      "onChain": {
+        "status": "success",
+        "block": 76007217,
+        "blockTime": "2026-12-24T14:41:52.000Z",
+        "transferUnits": "10000",
+        "readAt": "2026-12-24T15:34:06.286Z",
+        "finalisedWhenRead": true,
+        "finalisedBlockWhenRead": 76017303
+      },
+      "sellerRecord": {
+        "sale": "sale_c7e89d16aa5efca1a6c49eb01b7ca9c4",
+        "route": "GET /v1/fact",
+        "state": "confirmed",
+        "confirmedAt": "2026-12-24T15:32:06.731Z",
+        "confirmedBy": "the seller's own read of the chain at a finalised block",
+        "delivered": true
+      }
     }
+  ],
+  "limits": [
+    "Each direction was paid once for each method. One payment is not a rate.",
+    "Both sellers ran on this machine, on localhost. Only the facilitator and the chain were elsewhere.",
+    "One facilitator, x402.org, on one test network, Base Sepolia. No real funds moved.",
+    "The Anchor seller counted its two sales as paid about 50 minutes after each, when its own read of the chain showed them at a finalised block. Its earnings then said 2 sales, 0.02 USDC. The four receipts were read again after that, and all four were at or before the finalised block."
   ]
 }

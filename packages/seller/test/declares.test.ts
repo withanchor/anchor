@@ -100,6 +100,14 @@ describe('what a priced route declares', () => {
     Object.assign(console, console0);
   });
 
+  test('starting prints nothing about wildcards: the official package\'s warning is about a pattern no seller wrote', async () => {
+    // The proxy hands the package one route that takes any path, and the package warns about that for a route that declares bazaar.
+    assert.deepEqual(lines.filter((line) => /wildcard/i.test(line)), []);
+    // Only that line is dropped. Anything else the packages print still comes through.
+    console.warn('[x402] something else worth reading');
+    assert.equal(lines.at(-1), '[x402] something else worth reading');
+  });
+
   test('a GET route declares its method, its query and its answer, in the official form, beside Anchor\'s own extensions', async () => {
     const { required } = await unpaid('/v1/search?q=addis');
     const extensions = required.extensions as Record<string, any>;

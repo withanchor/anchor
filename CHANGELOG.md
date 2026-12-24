@@ -54,6 +54,18 @@ Not published yet: what the next beta will hold.
   (`docs/evidence/delivery-kills.json`). A seller killed after it asked
   for settlement sends the kept answer only once its confirmer has read
   the sale at a finalised block, 17 to 22 minutes later in that run.
+- **Both directions against the official x402 packages, GET and POST.**
+  A test file (`packages/seller/test/compatibility.test.ts`) has Anchor's
+  buyer pay a seller built with `@x402/express`, and the official client
+  pay Anchor's seller, for a GET and a POST each, and has a buyer that
+  sends back none of the seller's extensions served. Live, on Base
+  Sepolia through x402.org, each of the four was paid once, 0.01 test USDC
+  each (`docs/evidence/compatibility.json`). The example scripts take a
+  POST: `npm run pay -- --data '<JSON>'`, `npm run pay:official -- <url>
+  --data '<JSON>'`, and the example seller has a POST route, `/ask`.
+  Starting Anchor's seller no longer prints the official package's
+  wildcard warning, once for each priced route, about a pattern no seller
+  wrote.
 - **Anchor's seller says how each route is called, and `sell check` tests
   it with the official client.** Every 402 answer of a priced route
   declares x402's `bazaar` extension: the route's method and, where the

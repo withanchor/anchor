@@ -296,6 +296,44 @@ function json(res: ServerResponse, status: number, body: unknown, headers: Recor
   res.end(text);
 }
 
+/**
+ * The official server warns, for every route that declares `bazaar`, that a
+ * wildcard pattern gets made-up parameter names. The proxy matches every
+ * path itself and hands the package one route that takes any path, so the
+ * warning is about a pattern no seller wrote, and nothing it describes is
+ * sent. While `work` runs that one line is dropped; every other line the
+ * packages print goes through as before.
+ */
+const WILDCARD_WARNING = 'Wildcard (*) patterns with bazaar discovery extensions';
+let quietDepth = 0;
+let warnBefore: typeof console.warn | undefined;
+function withoutWildcardWarning<T>(work: () => T): T {
+  if (quietDepth++ === 0) {
+    const warn = console.warn;
+    warnBefore = warn;
+    console.warn = (...args: unknown[]) => {
+      if (typeof args[0] === 'string' && args[0].includes(WILDCARD_WARNING)) return;
+      warn(...args);
+    };
+  }
+  const restore = () => {
+    if (--quietDepth === 0 && warnBefore) {
+      console.warn = warnBefore;
+      warnBefore = undefined;
+    }
+  };
+  let result: T;
+  try {
+    result = work();
+  } catch (error) {
+    restore();
+    throw error;
+  }
+  if (result instanceof Promise) return result.finally(restore) as T;
+  restore();
+  return result;
+}
+
 /** `withTimeout`'s refusal: the time ran out before the answer came. */
 class TimedOut extends Error {}
 
@@ -558,7 +596,7 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
     ]),
   );
   /** Each priced route twice: promising to keep the answer, and not. A request is answered by the one that is true when it arrives. */
-  const httpServers = new Map(priced.map((route) => [route, { promising: new x402HTTPResourceServer(resourceServer, routeConfig(route, true)), plain: new x402HTTPResourceServer(resourceServer, routeConfig(route, false)) }]));
+  const httpServers = withoutWildcardWarning(() => new Map(priced.map((route) => [route, { promising: new x402HTTPResourceServer(resourceServer, routeConfig(route, true)), plain: new x402HTTPResourceServer(resourceServer, routeConfig(route, false)) }])));
 
   // The facilitator's list of what it supports is needed to build any 402.
   // Asked at start; while it does not answer, priced routes answer 503 and
@@ -574,8 +612,8 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
     trying = (async () => {
       try {
         for (const servers of httpServers.values()) {
-          await servers.promising.initialize();
-          await servers.plain.initialize();
+          await withoutWildcardWarning(() => servers.promising.initialize());
+          await withoutWildcardWarning(() => servers.plain.initialize());
         }
         ready = true;
         log(`anchor seller: the facilitator (${config.facilitator.use}) answered; priced routes are open`);

@@ -8,14 +8,19 @@
  *
  * Run:  npm run seller
  *
+ * It serves two GET routes and one POST route, `/ask`, which says how it is
+ * called with the official `bazaar` helper of `@x402/extensions`.
+ *
  * PAY_TO in .env is the address that receives the test USDC. Left out, it is
  * an address nobody holds the key to, which is the one the quickstart's rule
  * names.
  */
+import { createHash } from 'node:crypto';
 import { writeSync } from 'node:fs';
 import { HTTPFacilitatorClient, x402ResourceServer } from '@x402/core/server';
 import { ExactEvmScheme } from '@x402/evm/exact/server';
 import { paymentMiddleware } from '@x402/express';
+import { declareDiscoveryExtension } from '@x402/extensions/bazaar';
 import express from 'express';
 
 const NETWORK = 'eip155:84532'; // Base Sepolia
@@ -78,13 +83,26 @@ app.use(
         description: 'A dearer paid test report',
         mimeType: 'application/json',
       },
+      // A route that exists only as a POST, declared as the official packages declare one.
+      'POST /ask': {
+        accepts: [{ scheme: 'exact', price: '$0.01', network: NETWORK, payTo }],
+        description: 'A paid test answer to a question',
+        mimeType: 'application/json',
+        extensions: declareDiscoveryExtension({ method: 'POST', bodyType: 'json', input: { query: 'what to ask' }, inputSchema: { properties: { query: { type: 'string' } }, required: ['query'] } } as never),
+      },
     },
     resourceServer,
   ),
 );
 app.get('/report', (_req, res) => res.json({ report: 'paid content', at: new Date().toISOString() }));
 app.get('/premium', (_req, res) => res.json({ report: 'premium paid content', at: new Date().toISOString() }));
+// The body as it arrived: its size and its hash are sent back, so that a buyer can see the seller was given what it sent.
+app.post('/ask', express.raw({ type: () => true, limit: '64kb' }), (req, res) => {
+  const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+  res.json({ answer: 'paid content for a POST', bytes: body.length, sha256: createHash('sha256').update(body).digest('hex'), at: new Date().toISOString() });
+});
 app.listen(port, () => {
   console.log(`seller: http://localhost:${port}/report costs 0.01 test USDC, paid to ${payTo}`);
   console.log(`seller: http://localhost:${port}/premium costs 0.05 test USDC, paid to ${payTo}`);
+  console.log(`seller: POST http://localhost:${port}/ask costs 0.01 test USDC, paid to ${payTo}`);
 });

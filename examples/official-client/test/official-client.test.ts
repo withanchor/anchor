@@ -68,6 +68,7 @@ before(async () => {
       delivery: 'included',
       routes: [
         { method: 'GET', path: '/v1/fact', price: '0.01', description: 'A short fact about a topic' },
+        { method: 'POST', path: '/v1/words', price: '0.01', description: 'Counts for a text' },
         { method: 'GET', path: '/health', free: true },
       ],
       refunds: { terms: 'Refunded in full if the API fails after payment.', contact: 'mailto:seller@example.com', windowDays: 7 },
@@ -106,6 +107,42 @@ test('the official client pays the proxy once, gets the fact, and the sale is co
   assert.equal(sale!.transaction?.toLowerCase(), outcome.settlement!.transaction!.toLowerCase());
   assert.ok(said.some((line) => line.includes(`delivered ${sale!.id}`)));
   assert.ok(said.some((line) => line.includes(`${sale!.id} confirmed at the finalised block`)));
+});
+
+test('the official client pays for a POST: the same body is sent to ask the price and to pay, and the API is given it once', async () => {
+  const before = { settle: facilitator.settleCalls, sales: SaleLedger.read(ledger, { network: NET, payTo: SELLER }).length };
+  const text = 'Anchor pays once. It never pays twice.';
+  const sent: Array<{ method: string; body?: string; contentType?: string | null; paid: boolean }> = [];
+  const watching: typeof fetch = (input, init) => {
+    const headers = new Headers(init?.headers);
+    sent.push({ method: init?.method ?? 'GET', ...(typeof init?.body === 'string' ? { body: init.body } : {}), contentType: headers.get('content-type'), paid: headers.has('payment-signature') });
+    return fetch(input, init);
+  };
+  const outcome = await payOnce(`${seller.url}/v1/words`, wallet, { maxUnits: 10000n, method: 'POST', body: JSON.stringify({ text }), fetch: watching });
+  assert.equal(outcome.result, 'delivered', outcome.reason);
+  assert.equal(outcome.method, 'POST');
+  assert.deepEqual(sent, [
+    { method: 'POST', body: JSON.stringify({ text }), contentType: 'application/json', paid: false },
+    { method: 'POST', body: JSON.stringify({ text }), contentType: 'application/json', paid: true },
+  ]);
+  const answer = JSON.parse(outcome.body!);
+  assert.equal(answer.words, 7);
+  assert.equal(answer.sentences, 2);
+  assert.equal(outcome.settlement?.success, true);
+  assert.equal(facilitator.settleCalls, before.settle + 1, 'settled once');
+  await seller.confirm();
+  const sales = SaleLedger.read(ledger, { network: NET, payTo: SELLER });
+  assert.equal(sales.length, before.sales + 1);
+  assert.equal(sales.at(-1)!.request.route, 'POST /v1/words');
+  assert.equal(sales.at(-1)!.state, 'confirmed');
+  // The record of what happened holds the body's size and hash, and neither the body nor anything signed.
+  assert.equal(outcome.bodyBytes, Buffer.byteLength(JSON.stringify({ text })));
+  assert.doesNotMatch(JSON.stringify({ ...outcome, body: undefined }), /never pays twice|signature/i);
+
+  // A GET to the POST route is not paid: the seller does not serve it.
+  const asGet = await payOnce(`${seller.url}/v1/words`, wallet, { maxUnits: 10000n });
+  assert.equal(asGet.result, 'not_paid');
+  assert.equal(facilitator.settleCalls, before.settle + 1);
 });
 
 test('it signs nothing for a price above --max', async () => {
