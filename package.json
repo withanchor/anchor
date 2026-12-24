@@ -25,6 +25,7 @@
     "bench:live": "node --env-file=.env bench/live.ts",
     "bench:kills": "node bench/live-kills.ts",
     "find": "node examples/live/find.ts",
+    "survey": "node examples/survey/main.ts",
     "wallet:mainnet": "node examples/live/new-mainnet-wallet.ts",
     "withanchor": "node packages/cli/src/main.ts",
     "policy": "node packages/cli/src/main.ts policy",

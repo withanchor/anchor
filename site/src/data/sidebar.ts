@@ -179,6 +179,10 @@ export const sidebar = [
         link: "/docs/what-has-run/"
       },
       {
+        label: "Compatibility",
+        link: "/docs/compatibility/"
+      },
+      {
         label: "Signer and machine limits",
         link: "/docs/signer-limits/"
       },

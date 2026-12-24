@@ -54,6 +54,16 @@ Not published yet: what the next beta will hold.
   (`docs/evidence/delivery-kills.json`). A seller killed after it asked
   for settlement sends the kept answer only once its confirmer has read
   the sale at a finalised block, 17 to 22 minutes later in that run.
+- **A compatibility page, and the survey as a command.** The docs page
+  "Compatibility" says what Anchor's buyer sends and signs, what its seller
+  serves, and every seller and buyer it was run against, each with its
+  date. `npm run survey` (`examples/survey`) reads Coinbase's public x402
+  catalogue in full and counts the listings that fit what the buyer sends,
+  with its method and its limits printed beside the tables. Read on 24
+  December 2026: 52,656 distinct listings on 3,830 hosts, of which 51,689
+  (98.2%) fit as listed, 24,302 with GET and 27,387 with POST
+  (`docs/evidence/compatibility.json`). A listing that fits was not paid,
+  and the page says which words about compatibility may be used.
 - **Both directions against the official x402 packages, GET and POST.**
   A test file (`packages/seller/test/compatibility.test.ts`) has Anchor's
   buyer pay a seller built with `@x402/express`, and the official client

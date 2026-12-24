@@ -51,6 +51,8 @@ description: "How few live payments are behind this so far, and on what."
   way. All four transfers are on the chain. Both sellers ran on the machine
   that paid them
   ([the record](https://github.com/withanchor/anchor/blob/main/docs/evidence/compatibility.json)).
+  Every seller and buyer Anchor was run against is under
+  [Compatibility](/docs/compatibility/).
 - **No POST has been paid for with real funds.** One price was read and
   nothing was paid: on 24 December 2026 `withanchor quote` with `--data`
   read 0.007 USDC on Base from a search API that answers a GET with 404

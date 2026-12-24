@@ -138,6 +138,7 @@ page per topic, each with a Markdown copy for agents.
 | [The signer](https://withanchor.dev/docs/signer/) | What it protects against, and what it does not |
 | [From plain code](https://withanchor.dev/docs/from-code/) | Paying with `@withanchor/fetch` |
 | [Real funds](https://withanchor.dev/docs/mainnet/) | The networks, the caps, and a first capped payment |
+| [Compatibility](https://withanchor.dev/docs/compatibility/) | Which x402 sellers and buyers it was run against |
 | [Reference](https://withanchor.dev/docs/reference/) | Commands, settings and packages |
 
 ## Contributing

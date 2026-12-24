@@ -227,5 +227,115 @@
     "Both sellers ran on this machine, on localhost. Only the facilitator and the chain were elsewhere.",
     "One facilitator, x402.org, on one test network, Base Sepolia. No real funds moved.",
     "The Anchor seller counted its two sales as paid about 50 minutes after each, when its own read of the chain showed them at a finalised block. Its earnings then said 2 sales, 0.02 USDC. The four receipts were read again after that, and all four were at or before the finalised block."
-  ]
+  ],
+  "survey": {
+    "about": "One public catalogue of x402 resources, read in full, each listing put beside what Anchor's buyer sends and signs. No seller was asked anything for the counts, nothing was signed and nothing was paid. A listing that fits was not paid.",
+    "command": "npm run survey -- --save <file>, then npm run survey -- --from <file> --sample 30 --json (examples/survey)",
+    "date": "2026-12-24",
+    "readAt": "2026-12-24T14:50:03.531Z",
+    "catalogue": "https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources",
+    "catalogueSaidItHolds": 53626,
+    "read": 53842,
+    "distinct": 52656,
+    "hosts": 3830,
+    "failedPages": 0,
+    "listings": {
+      "fits as listed: POST": 27387,
+      "fits as listed: GET": 24302,
+      "no: another asset or scheme, on a network Anchor lists": 179,
+      "no: Solana only": 78,
+      "fits, but only on a test network": 100,
+      "no: not x402 version 2": 263,
+      "no: no network Anchor lists": 39,
+      "fits, but only on a network Anchor lists as untested": 10,
+      "no: a method Anchor does not send": 1,
+      "no: not an HTTP resource": 289,
+      "no: another transfer method": 8
+    },
+    "hostsByVerdict": {
+      "fits as listed: POST": 1424,
+      "fits as listed: GET": 2270,
+      "no: another asset or scheme, on a network Anchor lists": 10,
+      "no: Solana only": 16,
+      "no: not an HTTP resource": 16,
+      "fits, but only on a test network": 39,
+      "no: not x402 version 2": 46,
+      "no: no network Anchor lists": 2,
+      "fits, but only on a network Anchor lists as untested": 4,
+      "no: another transfer method": 3
+    },
+    "hostsWithAFit": 3702,
+    "fitsOnNetwork": {
+      "base-mainnet": 51689
+    },
+    "versions": {
+      "1": 263,
+      "2": 52393
+    },
+    "declaredMethods": {
+      "POST": 27517,
+      "GET": 24849,
+      "PUT": 1,
+      "(not declared)": 289
+    },
+    "postBodyTypes": {
+      "json": 27016,
+      "(not declared)": 471,
+      "text": 8,
+      "form-data": 15,
+      "application/json": 7
+    },
+    "transferMethods": {
+      "(not named: a signed authorisation)": 123177,
+      "eip3009": 13074,
+      "bolt11": 31,
+      "permit2": 3734,
+      "spl": 1,
+      "permit2-exact": 102,
+      "esdt": 19,
+      "icrc2": 120,
+      "erc7710": 49,
+      "sequence": 10,
+      "lightning": 1,
+      "eip2612": 4
+    },
+    "networksOffered": {
+      "eip155:8453": 52123,
+      "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp": 18416,
+      "eip155:137": 12678,
+      "eip155:42161": 11681,
+      "eip155:5042": 6045,
+      "eip155:4663": 4178,
+      "eip155:480": 3501,
+      "stellar:pubnet": 2215,
+      "xrpl:0": 2186,
+      "eip155:42220": 2112
+    },
+    "updatedIn30Days": 52208,
+    "askedNow": {
+      "about": "After the count: one unpaid request to each of up to 30 hosts for each method, one listing a host, chosen by a hash of the seed and the host, through the same quote that pay reads a seller with. A POST was asked with an empty JSON object. Nothing was signed or paid.",
+      "seed": "2026-12-24",
+      "results": [
+        {
+          "method": "GET",
+          "asked": 30,
+          "results": {
+            "priced": 29,
+            "not_payable: resource did not ask for payment (HTTP 410)": 1
+          }
+        },
+        {
+          "method": "POST",
+          "asked": 30,
+          "results": {
+            "priced": 25,
+            "not_payable: resource did not ask for payment (HTTP 400)": 2,
+            "unsupported: seller does not accept exact payments in this asset on eip155:8453": 1,
+            "error: 402 response has no PAYMENT-REQUIRED header": 1,
+            "error: could not read payment requirements: fetch failed": 1
+          }
+        }
+      ]
+    }
+  }
 }
