@@ -47,7 +47,8 @@ description: "The payment server, what was paid for, and what is not built."
   failed write can leave part of a file behind.
 - **"What arrived" is what was read before the connection failed.** Bytes
   the seller sent that were still on their way when the connection was reset
-  are not in the file, and nothing asks the seller for them again.
+  are not in the file. Where the seller keeps paid answers and says so, the
+  whole answer is asked for again, free; any other seller is not asked.
 - **A saved response is the seller's bytes.** It is as untrusted on disk as
   it was on the wire: open it as data, and never run it. Nothing removes old
   files from the folder, and it is not counted against any limit but the

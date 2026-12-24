@@ -27,8 +27,8 @@ wrong with the file, and 3 means the file is sound and payments in it need
 recovery.
 
 `withanchor` is the command line: `init`, `policy`, `signer`, `quote`,
-`fetch`, `send`, `approve`, `status`, `alerts`, `pause`, `resume`, `ledger`
-and `mcp`; `withanchor --help` lists them. It is
+`fetch`, `send`, `approve`, `status`, `receipt`, `alerts`, `pause`,
+`resume`, `ledger`, `mcp` and `sell`; `withanchor --help` lists them. It is
 the one command of `@withanchor/cli`, so
 `npx @withanchor/cli <command>` runs it. `npm run withanchor --` is the same
 thing, and so are the older
@@ -70,6 +70,48 @@ One transfer of real funds is on record, in
 
 `withanchor pause` stops every payment at once, and `withanchor resume`
 lets them go on. See [the signer](/docs/signer/#stopping-every-payment).
+
+`withanchor fetch <url> --max <amount>` pays for a URL, on a test network,
+and prints what it bought. Exit 0 means the content is here; 1, it is not
+and nothing was paid; 3, it is not here and the money moved or may have.
+After exit 3, do not pay again. `--intent <name>` names the purchase: run
+again with the same name and URL, nothing is paid a second time, and what
+was bought is printed. Without a name the purchase is the URL at its price,
+and a run after that payment completed buys it again. So a purchase meant
+to be paid once must be named with `--intent`.
+
+When the seller's answer to a paid request is lost on the way, that run of
+`fetch` prints no content and ends with exit 3, saying the outcome is not
+known. Before it ends it asks the chain once more. If the chain shows the
+payment by then, and the seller keeps paid answers, it asks the seller
+again, free, and keeps the answer on disk; it still ends with exit 3. Run
+the same command again with the same `--intent`: it pays nothing and
+prints the content. This is tested offline, against Anchor's own seller,
+and has not been run on a real network. Sellers that keep answers are
+described under [a lost answer](/docs/sell-redelivery/).
+
+`withanchor receipt <payment>` prints a receipt for one payment the chain
+confirmed, named by its id or its transaction: who was paid, what was
+bought, how much, when, whether it was delivered, and a refund when the
+ledger records one. By itself it only reads. Two options record a refund,
+and neither pays or signs anything. `--ask-seller` asks the seller whether
+it refunded the payment and for nothing else: only an Anchor seller is
+asked, and only for a payment that carried an identifier.
+`--refund <transaction>` checks a transaction you name, and is the only
+way for any other payment. Either way the chain is read at its finalised
+block, and a refund is recorded only when it shows exactly what was paid
+coming back to the address that paid, after the payment. The receipt says
+who sent it. A refund gives nothing back to the rule's budget. While a
+payment server holds the ledger, the receipt shows the refund and says it
+was not recorded. Exit 0 is a receipt, also when the seller speaks of no
+refund; 1, no receipt, or the transaction is not a refund of this payment,
+or the seller was not asked or did not say; 3, not yet: the chain has not
+confirmed the payment or cannot show the refund, or the seller could not
+be reached or names no transaction. Ask again later.
+
+`withanchor sell` puts a price on an API you run: see
+[Sell an API](/docs/sell/), and the pages from
+[Prices and the order of work](/docs/sell-pricing/) on.
 
 Before a payment is signed, the wallet's balance is read from the chain. A
 wallet that holds less than the price is refused there, with what it holds

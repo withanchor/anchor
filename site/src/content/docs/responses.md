@@ -22,6 +22,14 @@ What `pay` says about the content:
 | Stopped arriving part-way: the connection dropped, or the seller went quiet until the timeout | What arrived is kept, and described as above: `incomplete: true` and `bytes_received`. It is never returned as `content`, however small. If nothing arrived at all, the payment is reported as not delivered and no file is left |
 | Could not be written to disk | `content_saved: false` and `save_error`. A small body is still returned whole; of a large one only the preview is left |
 
+**A response that did not arrive is asked for again**, free, where the
+seller keeps paid answers and says so in its price:
+[the payment server](/docs/payment-server/) says when. A whole answer that
+comes this way is kept beside a partial file, never over it, as
+`<payment reference>.complete.<ext>`, and is then the one that is read. A
+seller that says it refunded the payment instead is not believed until the
+chain shows it: see `receipt` under [Commands](/docs/reference/).
+
 A cut piece of a body is never returned as if it were the response. The
 ledger's delivery line records the size, the hash and whether it was all of
 it, and none of the content. None of this touches the payment: its state is

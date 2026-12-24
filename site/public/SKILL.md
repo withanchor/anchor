@@ -262,6 +262,15 @@ only after they say yes to that payment, and ask again before the next one.
   `pay` again with the same `intent_id`, or `read` with the `reference`, to
   get it once it has come. An answer with `"earlier_payment": true` is the
   response to that earlier payment: nothing was paid now.
+- **A refund.** A seller may pay a payment back. When the server learns of
+  it while asking for a response that did not arrive, the `note` in the
+  `pay` answer says so, and says whether the chain shows it: a refund is
+  recorded only then. At a terminal, `withanchor receipt` with the
+  payment's `reference` and `--ask-seller` asks an Anchor seller whether it
+  refunded it, and with `--refund` and a transaction's hash it checks a
+  transaction the seller named. Neither pays anything. A refund gives
+  nothing back to the rule's budget: tell the person, and do not count the
+  money as there to spend again.
 
 ## If something goes wrong
 

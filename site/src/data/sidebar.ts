@@ -1,8 +1,9 @@
 /**
  * The docs' sidebar: the pages in reading order, in groups: start,
- * understand, use, then the reference. astro.config.mjs gives it to Starlight,
- * and /llms.txt and /llms-full.txt list the pages in the same order. A test
- * checks that every docs page is in it once and that it names no other.
+ * understand, use (paying, then selling), then the reference.
+ * astro.config.mjs gives it to Starlight, and /llms.txt and /llms-full.txt
+ * list the pages in the same order. A test checks that every docs page is in
+ * it once and that it names no other.
  */
 export const sidebar = [
   {
@@ -108,6 +109,32 @@ export const sidebar = [
       {
         label: "From plain code",
         link: "/docs/from-code/"
+      }
+    ]
+  },
+  {
+    // What a seller reads after the quickstart, "Sell an API", in the first group.
+    label: "Selling",
+    items: [
+      {
+        label: "Prices and the order of work",
+        link: "/docs/sell-pricing/"
+      },
+      {
+        label: "A lost answer, sent again",
+        link: "/docs/sell-redelivery/"
+      },
+      {
+        label: "Refunds",
+        link: "/docs/sell-refunds/"
+      },
+      {
+        label: "Earnings and moving them",
+        link: "/docs/sell-earnings/"
+      },
+      {
+        label: "The seller's limits",
+        link: "/docs/sell-limits/"
       }
     ]
   },

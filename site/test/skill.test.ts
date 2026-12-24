@@ -56,6 +56,7 @@ const COMMANDS: Record<string, string> = {
   pause: 'packages/cli/src/pause.ts',
   resume: 'packages/cli/src/pause.ts',
   status: 'packages/cli/src/status.ts',
+  receipt: 'packages/cli/src/receipt.ts',
   'mcp install': 'packages/cli/src/mcp.ts',
 };
 

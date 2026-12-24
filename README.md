@@ -106,6 +106,11 @@ Sepolia, and with real funds in the example below.
 - **Protocol:** x402. **Network:** Base, proven with a real payment. Others are
   configured and off by default.
 - **Real funds are capped in code:** 0.10 USDC a payment, 2.00 USDC in total.
+- **A lost answer and a refund**, in the beta: a seller on Anchor keeps a
+  paid answer and sends it again, free, and `withanchor receipt` records a
+  refund the chain shows, with `--ask-seller` or `--refund`. Tested
+  offline, not yet run on a real network.
+  [Commands](https://withanchor.dev/docs/reference/).
 
 Payments on a blockchain are final. Read the
 [risks and limits](https://withanchor.dev/docs/limits/) before using real funds.

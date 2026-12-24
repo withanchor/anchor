@@ -71,3 +71,46 @@ before the payer made a failed payment again, so its seven payments with no
 transfer stayed unpaid, and it was not counted for the last two columns.
 [`bench/live.ts`](https://github.com/withanchor/anchor/blob/main/bench/live.ts) now asks Anchor's payer again, as the local benchmark does,
 and counts both columns; it has not been run since.
+
+## The seller's side
+
+`npm run bench:sellers` asks the other question: does a buyer that paid get
+what it paid for? The official x402 seller middleware (`@x402/express`) and
+Anchor's seller are each sold the same 200 purchases, by one buyer that
+signs one payment for each and never a second. Each purchase meets one of
+five faults, the same for both sellers: none, the seller killed once the
+transfer is made, the answer lost, the buyer asking again, and a
+facilitator that answers 200 with no transfer behind it.
+
+| Seller | Purchases | Paid | Delivered | Paid but never delivered | Delivered without payment | Delivered twice for one payment |
+|---|---|---|---|---|---|---|
+| Official middleware | 200 | 160 | 120 | 80 | 40 | 0 |
+| Anchor's seller | 200 | 160 | 160 | 0 | 0 | 0 |
+
+That is seed 1, as [`bench/seller-results.md`](https://github.com/withanchor/anchor/blob/main/bench/seller-results.md) has it, with the table by fault,
+what each column means, what is by design on each side and what the run
+does not show. Its conditions belong beside the table. It ran on a fake
+chain, through a fake facilitator: no network was touched. Every fault is
+placed on purpose, in the window it is aimed at, so this is what a fault
+costs and not how often it happens. The official middleware is set up as
+the Quick Start in its own README sets it up, for one network and one
+route. It keeps nothing between requests and takes the facilitator's word
+that it settled, and both are its design. There is one buyer, every
+payment is honest, and purchases come one at a time.
+
+Anchor's seller pays for its row elsewhere. It sent the same kept answer
+again 40 times, to the buyer that asked again. Under the false settlement
+its API answered 40 times and nobody paid. And it stopped taking payments
+40 times, once after each settlement the chain never showed; the benchmark
+started it again each time, and a seller left alone would have sold
+nothing more after the first. Its result rests on its sales ledger and its
+kept answers surviving the kill.
+
+`npm run bench:both` puts the two sides together: the two payers of the
+first table, against Anchor's seller in place of the official middleware.
+Anchor's payer made one transfer for each of its 200 payments, none of
+them a duplicate, and was delivered all 200 of 200; against the official
+middleware, above, it was delivered 85. The naive payer made 286 transfers
+for its 200 payments, 86 of them duplicates, and received 171.
+[`bench/results-anchor-seller.md`](https://github.com/withanchor/anchor/blob/main/bench/results-anchor-seller.md) has the tables, and the same
+conditions hold: a fake chain, a fake facilitator, every fault placed.

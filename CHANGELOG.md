@@ -15,6 +15,39 @@ Not published yet: what the next beta will hold.
   version stops with an error on a ledger that holds one; it does not
   misread it. The 0.2.0-beta.0 payment server will not start on a ledger in
   which a newer command has recorded a refund, until it is upgraded too.
+- **A paid answer that was lost is sent again, free.** While there is room
+  to keep one, Anchor's seller declares x402's `payment-identifier`
+  extension in every 402. For a payment that carries an identifier it keeps
+  the answer on its own disk, in `sales.answers` beside the sales ledger,
+  before the facilitator is asked to settle. It keeps it for 24 hours, and
+  sends it again at most five times to a buyer that asks with the same
+  request and the same identifier. Asking again is never verified or
+  settled, so it cannot charge. It is answered 409 for another request, 503
+  while the sale is still being settled or confirmed, 410 when there is no
+  answer to send any more, and 402 when no money moved. `redelivery` in the
+  settings file sets the hours (`keepHours`, up to 168, or 0 to keep none)
+  and the disk (`maxTotalBytes`). **Upgrading turns this on** for a file
+  that does not mention it, and the kept answers are not encrypted. `sell
+  earnings` and `sell receipt` show a sale delivered this way as delivered.
+- **The buyer asks again by itself.** Each payment has an identifier made
+  from a secret in the buyer's ledger, sent only to a seller that declares
+  the extension. The payment server and `@withanchor/fetch` ask for an
+  answer that did not arrive: at once, then after 1, 5, 15 and 60 minutes,
+  and whenever the caller asks about that payment. Asking again signs
+  nothing and pays nothing. A whole answer is kept beside a partial file,
+  as `<reference>.complete.<ext>`. `pay` with no `intent_id`, within 24
+  hours, asks for an earlier payment's lost answer before it buys again,
+  and marks it `earlier_payment`. None of this has been run against a real
+  seller or facilitator.
+- **A buyer that has stopped waiting is not charged, and the buyer waits
+  longer.** Before it asks for settlement, the seller's proxy cancels a
+  sale whose buyer has closed the connection, and, on an `authorization`
+  route, one with less than 35 seconds of validity left (402,
+  `authorization_expires_too_soon`). An answer that cannot be sent because
+  the buyer has gone is recorded `delivery_failed`, never `delivered`. The
+  buyer now waits for a paid answer until its authorisation expires, not
+  for 30 seconds; reading a price keeps 30 seconds. A `pay` to a seller
+  that never answers now lasts about 60 seconds.
 - **`sell refund <sale>` pays a buyer back, once.** It needs a person at a
   terminal, who types `refund`; no option, variable or input says yes for
   them. It refunds everything the sale received, to the address that paid,
