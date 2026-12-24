@@ -53,10 +53,11 @@ description: "How few live payments are behind this so far, and on what."
   ([the record](https://github.com/withanchor/anchor/blob/main/docs/evidence/compatibility.json)).
   Every seller and buyer Anchor was run against is under
   [Compatibility](/docs/compatibility/).
-- **No POST has been paid for with real funds.** One price was read and
-  nothing was paid: on 24 December 2026 `withanchor quote` with `--data`
-  read 0.007 USDC on Base from a search API that answers a GET with 404
-  (the same record).
+- **One POST has been paid for with real funds, once.** On 24 December
+  2026 a search API that answers a GET with 404 was paid 0.007 USDC on
+  Base for one POST, through the payment server and the signer, under a
+  rule signed for that one payment. The answer came back and the transfer
+  is on the chain (the same record). One payment is not a rate.
 - **Nothing can be paid where funds are real** until a person makes a
   keystore for real funds, at a terminal, with a passphrase of their own.
   See [Real funds have their own files](/docs/real-funds-files/).

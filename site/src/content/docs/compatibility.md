@@ -46,7 +46,7 @@ route of a running seller, unpaid.
 |---|---|---|---|---|---|
 | 24 Dec 2026 | Anchor | The official seller package, `@x402/express` 2.34.0 | GET, POST | Base Sepolia, x402.org | Paid once each, 0.01 test USDC |
 | 24 Dec 2026 | The official client, `@x402/core` and `@x402/evm` 2.34.0 | Anchor | GET, POST | Base Sepolia, x402.org | Paid once each, 0.01 test USDC |
-| 24 Dec 2026 | Anchor | Exa, search | POST | Base | A price was read, 0.007 USDC. Not paid |
+| 24 Dec 2026 | Anchor | Exa, search | POST | Base, real funds | Paid once, 0.007 USDC |
 | 16 Dec 2026 | Anchor | Anchor, [the worked example](/docs/example-social/) | GET | Base, real funds, PayAI | Paid twice, 0.01 USDC each. The first was not delivered: a seller bug, since fixed |
 | 16 Dec 2026 | The official client, then Anchor | Anchor, the worked example | GET | Base Sepolia, PayAI | Paid once each |
 | 14 Dec 2026 | The official client, then Anchor | Anchor | GET | Base Sepolia, x402.org | Paid once each |
@@ -59,8 +59,8 @@ chain and the facilitator faked
 `compatibility.json`, `sales.json`, `social-sales.json` and
 `base-mainnet.json`. Each payment names its transaction.
 
-No POST has been paid for with real funds. No seller on Solana, on version
-1 or by Permit2 has been paid, because Anchor does not pay them.
+One POST has been paid for with real funds, once. No seller on Solana, on
+version 1 or by Permit2 has been paid, because Anchor does not pay them.
 
 ## One catalogue, counted
 
@@ -115,5 +115,5 @@ Wording about compatibility comes from this page, and no further:
   sends and signs, as listed on 24 December 2026."
 
 "Pays" is said only of what was paid. Not to be said: that Anchor pays any
-x402 seller, that it pays 98% of them, or that it pays a seller in the
-table whose row says a price was read.
+x402 seller, that it pays 98% of them, or more of a seller in the table
+than its row says. One payment is not a rate.

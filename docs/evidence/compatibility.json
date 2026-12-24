@@ -1,5 +1,5 @@
 {
-  "about": "What Anchor was run against from outside its own tests, for x402 compatibility. A quote reads a price: nothing is signed, nothing is paid, nothing is written to a ledger. A payment here is on a test network, in test USDC from a test wallet, and each one names its transaction.",
+  "about": "What Anchor was run against from outside its own tests, for x402 compatibility. A quote reads a price: nothing is signed, nothing is paid, nothing is written to a ledger. A payment here is on a test network, in test USDC from a test wallet, unless its \"realFunds\" is true; one is. Each payment names its transaction.",
   "entries": [
     {
       "date": "2026-12-24",
@@ -40,7 +40,81 @@
       "notes": [
         "The seller's 402 answer lists three ways to pay in USDC on Base, to two recipients. Anchor reads the first that matches the network and the token, which names the recipient above; a rule must allow that address.",
         "The seller does not declare the payment-identifier extension, so a paid answer that is lost cannot be asked for again.",
-        "No payment was made. A paid search needs the owner's go-ahead for that one payment and a rule the owner signs."
+        "No payment was made with this read. The search was paid for later that day, once, with the owner's go-ahead and under a rule the owner signed for it: the next entry."
+      ]
+    },
+    {
+      "date": "2026-12-24",
+      "kind": "payment",
+      "paid": true,
+      "realFunds": true,
+      "network": "eip155:8453",
+      "networkName": "base-mainnet",
+      "x402Version": 2,
+      "scheme": "exact",
+      "asset": "USDC",
+      "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "price": "0.007",
+      "amountUnits": "7000",
+      "from": "0x125DeF1DEA3D1341c72aCD520A28Ff7dfeCF1084",
+      "to": "0x6d6E695b09861467c7d462f5AAF31cF3540B9192",
+      "at": "2026-12-24T17:47:37Z",
+      "direction": "Anchor's buyer pays a seller that is not Anchor's and was not built for this",
+      "buyer": "Anchor's payment server (packages/mcp) with the separate signer, called by hand with examples/mcp-client.ts at commit 5d03687. Run by the owner at their own terminal",
+      "seller": "Exa, search (x402 version 2, exact)",
+      "method": "POST",
+      "url": "https://api.exa.ai/search",
+      "contentType": "application/json",
+      "bodyBytes": 40,
+      "bodySha256": "dcce123d4e25b4135d4b7052fe0f85b6759ac50b5a042c93b72ec28d9cb3e5d4",
+      "command": "node examples/mcp-client.ts <.env.base-mainnet> https://api.exa.ai/search 0.007 exa-search-1 <a file holding {\"query\":\"x402 payments\",\"numResults\":1}>",
+      "rule": {
+        "id": "pol_exa_search",
+        "version": 1,
+        "asset": "USDC",
+        "maxPerPaymentUnits": "7000",
+        "maxTotalUnits": "7000",
+        "destinations": [
+          "0x6d6E695b09861467c7d462f5AAF31cF3540B9192"
+        ],
+        "expires": "2026-12-25T04:05:01.870Z",
+        "signedBy": "the owner, at their own terminal, for this one payment"
+      },
+      "hardCaps": {
+        "perPayment": "0.1",
+        "inTotal": "2",
+        "asset": "USDC"
+      },
+      "transaction": "0xb9a8695556cb6354af30bfe2398b21162bedace35434fa758dcd26d8e87032b0",
+      "onChain": {
+        "status": "success",
+        "block": 74720408,
+        "blockTime": "2026-12-24T17:47:37.000Z",
+        "transferUnits": "7000",
+        "sentBy": "0xe72f0af4cf41356d433723547f1412ca27fbb1b8",
+        "readAt": "2026-12-24T18:06:25.420Z",
+        "finalisedWhenRead": true,
+        "finalisedBlockWhenRead": 74721718
+      },
+      "buyerRecord": {
+        "payment": "0df37ac3-b89b-4587-b8ad-3f8425c961d7",
+        "intent": "exa-search-1",
+        "attempt": 1,
+        "stateWhenPaid": "submitted",
+        "delivered": true
+      },
+      "delivered": {
+        "bytes": 277,
+        "contentType": "application/json",
+        "sha256": "70831ac4e166bd40a5040537cbd075e3e9989c7ff2c921fa352bf46cb2b8edcd",
+        "what": "One search result, and the seller's own count of the cost: 0.007 dollars."
+      },
+      "notes": [
+        "Before paying, the payment server read the price with the same POST and body: 0.007 USDC to the recipient above, as in the quote entry four hours earlier.",
+        "The payment server answered \"submitted\": the seller reported the transaction. This file does not quote the buyer's ledger. The transfer was read from the chain separately, from Base's public endpoint, first at the latest block and then again once that block was at or before the finalised one; \"onChain\" is the second read.",
+        "The transaction was sent by the address in \"sentBy\", not by the buyer: the buyer signed an authorisation (EIP-3009) and the seller's side put it on the chain.",
+        "Two commands given for this payment were refused first and paid nothing: `withanchor fetch` on a checkout without POST support, and then `withanchor fetch` again, which pays on a test network only.",
+        "One payment. It is not a rate, and it says nothing of another route, another body or another day."
       ]
     },
     {
@@ -225,8 +299,9 @@
   "limits": [
     "Each direction was paid once for each method. One payment is not a rate.",
     "Both sellers ran on this machine, on localhost. Only the facilitator and the chain were elsewhere.",
-    "One facilitator, x402.org, on one test network, Base Sepolia. No real funds moved.",
-    "The Anchor seller counted its two sales as paid about 50 minutes after each, when its own read of the chain showed them at a finalised block. Its earnings then said 2 sales, 0.02 USDC. The four receipts were read again after that, and all four were at or before the finalised block."
+    "Between Anchor and the official packages: one facilitator, x402.org, on one test network, Base Sepolia. No real funds moved in those four payments.",
+    "The Anchor seller counted its two sales as paid about 50 minutes after each, when its own read of the chain showed them at a finalised block. Its earnings then said 2 sales, 0.02 USDC. The four receipts were read again after that, and all four were at or before the finalised block.",
+    "With real funds: one payment, one seller, one POST, one body, on Base. The seller does not declare the payment-identifier extension, so had its answer been lost it could not have been asked for again."
   ],
   "survey": {
     "about": "One public catalogue of x402 resources, read in full, each listing put beside what Anchor's buyer sends and signs. No seller was asked anything for the counts, nothing was signed and nothing was paid. A listing that fits was not paid.",

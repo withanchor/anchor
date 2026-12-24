@@ -81,12 +81,12 @@ test("the survey's method and limits are on the page word for word, with how to 
   assert.equal(JSON.parse(read('package.json')).scripts.survey, 'node examples/survey/main.ts');
 });
 
-test('every dated row has a record behind it, and a row that was not paid says so', () => {
+test('every dated row has a record behind it, and the one POST paid for with real funds is the price that was read', () => {
   const rows = PAGE.split('\n').filter((line) => /^\| \d{1,2} Dec 2026 \|/.test(line)).map((line) => line.split('|').slice(1, -1).map((cell) => cell.trim()));
   assert.equal(rows.length, 7);
   const payments = EVIDENCE.entries.filter((entry: { kind: string }) => entry.kind === 'payment');
-  // 24 December, both directions: four payments, each with a transaction read from the chain as a transfer of the price.
-  assert.equal(payments.length, 4);
+  // 24 December, both directions on a test network: four payments, each with a transaction read from the chain as a transfer of the price.
+  assert.equal(payments.filter((entry: { realFunds: boolean }) => !entry.realFunds).length, 4);
   for (const direction of ["Anchor's buyer pays the official seller package", 'The official buyer client pays an Anchor seller']) {
     const made = payments.filter((entry: { direction: string }) => entry.direction === direction);
     assert.deepEqual(made.map((entry: { method: string }) => entry.method).sort(), ['GET', 'POST'], direction);
@@ -100,7 +100,7 @@ test('every dated row has a record behind it, and a row that was not paid says s
       assert.equal(entry.onChain.finalisedWhenRead, true);
     }
   }
-  assert.equal(new Set(payments.map((entry: { transaction: string }) => entry.transaction)).size, 4, 'four payments, four transfers');
+  assert.equal(new Set(payments.map((entry: { transaction: string }) => entry.transaction)).size, payments.length, 'each payment has a transfer of its own');
   const [toOfficial, fromOfficial] = rows;
   assert.deepEqual([toOfficial![0], toOfficial![1], toOfficial![3], toOfficial![4]], ['24 Dec 2026', 'Anchor', 'GET, POST', 'Base Sepolia, x402.org']);
   assert.match(toOfficial![2]!, /`@x402\/express` 2\.34\.0/);
@@ -110,14 +110,27 @@ test('every dated row has a record behind it, and a row that was not paid says s
   // The versions named are the ones installed.
   for (const name of ['core', 'evm', 'express']) assert.equal(JSON.parse(read('node_modules', '@x402', name, 'package.json')).version, '2.34.0');
 
-  // The price that was read and not paid.
+  // The one POST paid for with real funds: the price that was read, then paid once, to the recipient that was read.
   const quote = EVIDENCE.entries.find((entry: { kind: string }) => entry.kind === 'quote');
   assert.equal(quote.paid, false);
+  const real = payments.filter((entry: { realFunds: boolean }) => entry.realFunds);
+  assert.equal(real.length, 1, 'one payment with real funds, and no more');
+  const [bought] = real;
+  assert.deepEqual([bought.date, bought.networkName, bought.method, bought.url], ['2026-12-24', 'base-mainnet', 'POST', quote.url]);
+  assert.deepEqual([bought.price, bought.amountUnits, bought.to, bought.token], [quote.asPost.price, quote.asPost.amountUnits, quote.asPost.recipient, quote.asPost.token]);
+  assert.equal(bought.bodyBytes, quote.asPost.bodyBytes);
+  assert.match(bought.transaction, /^0x[0-9a-f]{64}$/);
+  assert.equal(bought.onChain.status, 'success');
+  assert.equal(bought.onChain.transferUnits, bought.amountUnits);
+  assert.equal(bought.onChain.finalisedWhenRead, true);
+  assert.equal(bought.buyerRecord.delivered, true);
+  // Under a rule for that one payment, and within the hard caps.
+  assert.deepEqual([bought.rule.maxPerPaymentUnits, bought.rule.maxTotalUnits, bought.rule.destinations], [bought.amountUnits, bought.amountUnits, [bought.to]]);
+  assert.ok(BigInt(bought.amountUnits) <= 100_000n);
   const exa = rows.find((cells) => cells[2]!.startsWith('Exa'))!;
-  assert.equal(exa[0], '24 Dec 2026');
-  assert.equal(exa[3], quote.asPost.method);
-  assert.equal(exa[5], `A price was read, ${quote.asPost.price} USDC. Not paid`);
-  assert.match(flat(PAGE), /No POST has been paid for with real funds\./);
+  assert.deepEqual([exa[0], exa[3], exa[4], exa[5]], ['24 Dec 2026', bought.method, 'Base, real funds', `Paid once, ${bought.price} USDC`]);
+  assert.match(flat(PAGE), /One POST has been paid for with real funds, once\./);
+  assert.match(flat(read('site', 'src', 'content', 'docs', 'what-has-run.md')), /One POST has been paid for with real funds, once\./);
 
   // The earlier rows rest on the records of their days.
   const evidence = readdirSync(join(REPO, 'docs', 'evidence'));
@@ -159,6 +172,7 @@ test('"pays" is said only of what was paid, on the page, in the README and on th
   const said = [read('README.md'), read('site', 'src', 'content', 'docs', 'index.mdx'), read('site', 'public', 'SKILL.md'), PAGE.slice(0, PAGE.indexOf('## What may be said'))].map(flat);
   for (const text of said) {
     assert.doesNotMatch(text, /pays? (any|every|all) x402|compatible with (any|every|all)|works with (any|every|all) x402|\d+% of (x402 )?(sellers|services|APIs)/i);
-    assert.doesNotMatch(text, /\b([Pp]ays?|[Pp]aid|[Bb]ought from) Exa\b/);
+    // One payment was made. It is not a claim about the seller in general.
+    assert.doesNotMatch(text, /\b[Pp]ays? Exa\b|works with Exa/);
   }
 });

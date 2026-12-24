@@ -54,6 +54,16 @@ Not published yet: what the next beta will hold.
   (`docs/evidence/delivery-kills.json`). A seller killed after it asked
   for settlement sends the kept answer only once its confirmer has read
   the sale at a finalised block, 17 to 22 minutes later in that run.
+- **A POST paid for with real funds, once, and the by-hand client that
+  made it.** `examples/mcp-client.ts`, the client `docs/mainnet.md` names
+  for a payment by hand, takes an intent id and a file that holds a POST
+  body: `node examples/mcp-client.ts <env file> <url> <max> [<intent id>
+  [<body file>]]`. Run again under the same intent id, it pays nothing
+  more. With it, on 24 December 2026, one search was bought from a seller
+  that is not Anchor's: a POST, 0.007 USDC on Base, through the payment
+  server and the signer, under a rule signed for that one payment
+  (`docs/evidence/compatibility.json`). `fetch` still pays on a test
+  network only.
 - **A compatibility page, and the survey as a command.** The docs page
   "Compatibility" says what Anchor's buyer sends and signs, what its seller
   serves, and every seller and buyer it was run against, each with its
