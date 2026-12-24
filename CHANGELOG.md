@@ -229,6 +229,16 @@ Not published yet: what the next beta will hold.
   `sell refund` is for x402 sales only. Refunds and a lost answer sent
   again are not there for MPP sales, and nothing with real funds is
   listed.
+- **`sell check` reads each route's MPP challenge too, and the seller is
+  tested against the reference SDK in both directions.** For a seller with
+  `mpp`, `sell check` holds each priced route's MPP challenge against the
+  file (the price in OUSD, the token, the address, the chain, the buyer
+  paying its own fee, not expired) and passes only when every priced route
+  can be paid over both. It signs nothing for MPP. In the tests an `mppx`
+  0.24.1 client pays Anchor's seller, and a transaction built with
+  `@withanchor/mpp` pays an `mppx` server, both offline. `mppx` is a
+  development dependency pinned to that one version; nothing published
+  imports it.
 
 ## 0.2.0-beta.0 (2026-12-18), beta
 

@@ -3,13 +3,16 @@
  * task 4.11.3): `start` gives the proxy a second sales ledger and a secret
  * beside the configuration; `earnings` reports the two ledgers apart and
  * never adds one token to another; `receipt` finds a sale in either; and
- * `refund` sends nothing for an MPP sale.
+ * `refund` sends nothing for an MPP sale. `check` reads each priced
+ * route's MPP challenge too, and holds it against the configuration.
  *
  * Nothing here touches a network: the Tempo endpoint is a stand-in in this
  * process, and the ledgers are written with the ledger's own writer.
  */
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -17,6 +20,7 @@ import { SaleLedger, type SaleRequest } from '@withanchor/core';
 import { mppNetworkNamed } from '@withanchor/mpp';
 import { mppSaleKey, parseChallenges, type TempoReader } from '@withanchor/seller';
 import { networkNamed } from '@withanchor/x402';
+import { FakeChain, FakeFacilitator } from '@withanchor/x402/testing';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { runCli, type CliIo } from '../src/index.ts';
 import { mppSalesLedgerFor, salesLedgerFor } from '../src/sell.ts';
@@ -307,4 +311,95 @@ test('sell refund sends nothing for an MPP sale: it says where the sale was paid
   }
   assert.deepEqual(readdirSync(at.dir).sort(), before, 'nothing was written');
   assert.equal(existsSync(join(at.dir, 'refunds')), false);
+});
+
+/** A facilitator that says what it supports and is asked nothing else. */
+async function listingFacilitator() {
+  const chain = new FakeChain();
+  const supported = await new FakeFacilitator(chain).getSupported();
+  const server = createServer((req, res) => {
+    const path = new URL(req.url ?? '/', 'http://facilitator.invalid').pathname;
+    res.writeHead(path === '/supported' ? 200 : 404, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(path === '/supported' ? supported : { errorMessage: 'not found' }));
+  });
+  server.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, chain, close: () => server.close() };
+}
+
+/** Run `sell check` against a seller started with `sell start`, while it is up. */
+async function checkedWhileSelling(at: ReturnType<typeof seller>, reach: object) {
+  let checked: Awaited<ReturnType<typeof run>> | undefined;
+  // The official x402 client writes to the console while it is set up.
+  const console0 = { log: console.log, warn: console.warn, error: console.error };
+  console.log = console.warn = console.error = () => {};
+  try {
+    const started = await run(at, ['sell', 'start'], {
+      sellerReach: { confirmEveryMs: 0, port: 0, ...reach },
+      stopSeller: async (running) => {
+        checked = await run(at, ['sell', 'check', '--url', running.url]);
+      },
+    } as Partial<CliIo>);
+    assert.equal(started.code, 0, started.err);
+  } finally {
+    Object.assign(console, console0);
+  }
+  return checked!;
+}
+
+test('sell check for a seller with `mpp` reads each route\'s MPP challenge too, says what it is, and passes when both can be paid', async () => {
+  const at = seller();
+  const facilitator = await listingFacilitator();
+  const tempo = quietTempo();
+  try {
+    const result = await checkedWhileSelling(at, { facilitatorUrl: facilitator.url, chain: facilitator.chain, finalised: facilitator.chain as never, mpp: { reader: tempo } });
+    assert.equal(result.code, 0, result.err + result.out);
+    assert.equal(result.err, '');
+    const lines = result.out.split('\n');
+    assert.equal(lines[1], 'One unpaid request for each priced route. Nothing is paid.');
+    assert.equal(lines[2], 'Each answer is also read for its MPP challenge, in OUSD on tempo-moderato, which is held against this file. Nothing is signed for it.');
+    assert.match(result.out, /^  GET \/v1\/search {3}0\.01 USDC  the official client can pay\n(?: {6}.*\n)* {6}over MPP: 0\.01 OUSD, the challenge is what this file says$/m);
+    assert.match(result.out, /^  POST \/v1\/orders  0\.25 USDC  the official client can pay\n(?: {6}.*\n)* {6}over MPP: 0\.25 OUSD, the challenge is what this file says$/m);
+    assert.match(result.out, /^2 of 2 priced routes can be paid by the official x402 client\.$/m);
+    assert.match(result.out, /^2 of 2 priced routes offer MPP as this file says\. This reads the challenge; it does not show a client paying it\.$/m);
+    // Nothing was signed, sent or written for it, and Tempo was asked only whether it is the right chain, at the start.
+    assert.deepEqual(tempo.asked.filter((what) => what !== 'chainId'), []);
+    assert.equal(existsSync(at.mppLedger) ? readFileSync(at.mppLedger, 'utf8').trim().split('\n').length : 1, 1, 'the MPP ledger holds its first line and no sale');
+    assert.doesNotMatch(result.out, /0x[0-9a-f]{64}/i, 'nothing signed is printed');
+  } finally {
+    facilitator.close();
+  }
+});
+
+test('sell check fails, with exit 1, when a route cannot be paid over one of the two, and says which', async () => {
+  // The facilitator does not answer: the seller offers MPP alone.
+  const alone = await checkedWhileSelling(seller(), { facilitatorUrl: 'http://127.0.0.1:9', mpp: { reader: quietTempo() } });
+  assert.equal(alone.code, 1);
+  assert.match(alone.out, /the official client CANNOT pay/);
+  assert.match(alone.out, /^0 of 2 priced routes can be paid by the official x402 client\.$/m);
+  assert.match(alone.out, /^2 of 2 priced routes offer MPP as this file says\./m);
+  // The Tempo endpoint answers for another chain: the seller offers x402 alone.
+  const facilitator = await listingFacilitator();
+  try {
+    const other = await checkedWhileSelling(seller(), { facilitatorUrl: facilitator.url, chain: facilitator.chain, finalised: facilitator.chain as never, mpp: { reader: { ...quietTempo(), chainId: async () => 1 } } });
+    assert.equal(other.code, 1);
+    assert.match(other.out, /^2 of 2 priced routes can be paid by the official x402 client\.$/m);
+    assert.match(other.out, /^ {6}over MPP: 0\.01 OUSD, NOT offered\n {10}the 402 answer has no MPP challenge\. /m);
+    assert.match(other.out, /^0 of 2 priced routes offer MPP as this file says\./m);
+    assert.doesNotMatch(other.out, /This shows that a buyer can read the terms/, 'the closing line is for a check that passed');
+  } finally {
+    facilitator.close();
+  }
+});
+
+test('sell check for a seller without `mpp` says nothing of MPP', async () => {
+  const facilitator = await listingFacilitator();
+  try {
+    const result = await checkedWhileSelling(seller(false), { facilitatorUrl: facilitator.url, chain: facilitator.chain, finalised: facilitator.chain as never });
+    assert.equal(result.code, 0, result.err + result.out);
+    assert.doesNotMatch(result.out, /MPP|OUSD|tempo/i);
+    assert.match(result.out, /^2 of 2 priced routes can be paid by the official x402 client\.$/m);
+  } finally {
+    facilitator.close();
+  }
 });

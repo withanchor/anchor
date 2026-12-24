@@ -42,7 +42,12 @@ interface Included {
   block: number;
   success: boolean;
   logIndex: number;
+  /** The memo of a `transferWithMemo`. */
+  memo?: Hex;
 }
+
+/** `TransferWithMemo(address indexed from, address indexed to, uint256 amount, bytes32 indexed memo)`, as a TIP-20 token logs it beside `Transfer`. */
+export const TRANSFER_WITH_MEMO_TOPIC = '0x57bc7354aa85aed339e000bccffabbc529466af35f0772c8f8ee1145927de7f0';
 
 /**
  * A Tempo chain, in memory. `reader` is what a proxy is given. A read at
@@ -108,7 +113,8 @@ export class FakeTempo {
     this.#signed.set(transfer.signingHash.toLowerCase(), hash);
     if (!this.#included.has(hash)) {
       this.#block += 1;
-      this.#included.set(hash, { from: transfer.from, to: elsewhere ? '0x00000000000000000000000000000000000000ee' : transfer.to, value: transfer.value, block: this.#block, success, logIndex: this.#logs++ });
+      this.#included.set(hash, { from: transfer.from, to: elsewhere ? '0x00000000000000000000000000000000000000ee' : transfer.to, value: transfer.value, block: this.#block, success, logIndex: this.#logs, ...(transfer.memo ? { memo: transfer.memo } : {}) });
+      this.#logs += 2;
     }
     return hash;
   }
@@ -139,7 +145,13 @@ export class FakeTempo {
         return {
           success: found.success,
           block: found.block,
-          logs: found.success ? [{ address: OUSD, topics: [TRANSFER_TOPIC, topic(found.from), topic(found.to)], data: `0x${word(found.value)}`, logIndex: found.logIndex }] : [],
+          // As on the chain: a transfer with a memo logs `Transfer` and then `TransferWithMemo`.
+          logs: found.success
+            ? [
+                { address: OUSD, topics: [TRANSFER_TOPIC, topic(found.from), topic(found.to)], data: `0x${word(found.value)}`, logIndex: found.logIndex },
+                ...(found.memo ? [{ address: OUSD, topics: [TRANSFER_WITH_MEMO_TOPIC, topic(found.from), topic(found.to), found.memo], data: `0x${word(found.value)}`, logIndex: found.logIndex + 1 }] : []),
+              ]
+            : [],
         };
       },
       wouldSucceed: async (from) => {

@@ -248,7 +248,8 @@ proxy does.
 A configuration with "mpp" also sells over MPP, in OUSD on Tempo. Those
 sales are kept in a sales ledger of their own. earnings reports them apart
 and never adds one token to another, receipt finds a sale in either ledger,
-and refund is for x402 sales only.
+refund is for x402 sales only, and check reads each route's MPP challenge
+as well and holds it against the file.
 To move what you earned to a safer wallet: docs/earnings.md.
 
 --seller   another seller's configuration, kept beside the default one
@@ -588,7 +589,9 @@ function urlOption(args: string[]): { url?: string; others: string[] } {
  * `sell check`: whether the official x402 client can pay each priced route
  * of a running seller. It reads the configuration as `earnings` does, with
  * no credential, sends one unpaid request for each priced route, and pays
- * nothing.
+ * nothing. For a configuration with `mpp` each answer's MPP challenge is
+ * read too and held against the file; the check passes only when every
+ * priced route can be paid over both.
  */
 async function check(path: string, given: string | undefined, io: SellIo): Promise<number> {
   const config = await configForReading(path);
@@ -605,6 +608,7 @@ async function check(path: string, given: string | undefined, io: SellIo): Promi
   }
   io.out(`Checking the seller at ${url} with the official x402 client (@x402/core and @x402/evm, not Anchor's own buyer).`);
   io.out(`One unpaid request for each priced route. Nothing is paid.`);
+  if (config.mpp) io.out(`Each answer is also read for its MPP challenge, in ${config.mpp.network.token.label} on ${config.mpp.network.name}, which is held against this file. Nothing is signed for it.`);
   io.out('');
   const checks = await checkSeller(config, { url });
   const priceOf = (route: (typeof checks)[number]['route']) => `${decimalFromUnits(route.amount!, config.network.token.decimals)} ${config.token}`;
@@ -618,15 +622,23 @@ async function check(path: string, given: string | undefined, io: SellIo): Promi
     if (one.reason !== undefined) io.out(`      ${one.reason}`);
     if (one.declares !== undefined) io.out(`      says it is called with: ${one.declares}`);
     for (const note of one.notes) io.out(`      to fix: ${note}`);
+    if (config.mpp && one.mpp !== undefined) {
+      const mppPrice = `${decimalFromUnits(one.route.mppAmount!, config.mpp.network.token.decimals)} ${config.mpp.network.token.label}`;
+      const mppVerdict = { offered: 'the challenge is what this file says', differs: 'NOT what this file says', not_offered: 'NOT offered', unreadable: 'the challenge CANNOT be read' }[one.mpp.result];
+      io.out(`      over MPP: ${mppPrice}, ${mppVerdict}`);
+      if (one.mpp.reason !== undefined) io.out(`          ${one.mpp.reason}`);
+    }
   }
   io.out('');
   const payable = checks.filter((one) => one.result === 'payable').length;
+  const offered = checks.filter((one) => one.mpp?.result === 'offered').length;
   if (checks.every((one) => one.result === 'no_answer')) {
     io.err(`sell check: nothing answered at ${url}. Start the seller with "${npxCommand()} sell start", or name where it answers with --url`);
     return 1;
   }
   io.out(`${payable} of ${checks.length} priced route${checks.length === 1 ? '' : 's'} can be paid by the official x402 client.`);
-  if (payable === checks.length) {
+  if (config.mpp) io.out(`${offered} of ${checks.length} priced route${checks.length === 1 ? '' : 's'} offer${checks.length === 1 ? 's' : ''} MPP as this file says. This reads the challenge; it does not show a client paying it.`);
+  if (payable === checks.length && (!config.mpp || offered === checks.length)) {
     io.out(`This shows that a buyer can read the terms and build a payment. It does not show a payment settling: for that, pay a route once on a test network.`);
     return 0;
   }

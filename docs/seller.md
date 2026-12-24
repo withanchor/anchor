@@ -1479,6 +1479,24 @@ never a second delivery for one payment.
 A buyer whose sale ends `confirmed` and undelivered has paid and holds
 nothing, and this release gives it no way to ask again. See "Out".
 
+### `sell check`, for a seller with `mpp`
+
+`sell check` sends each priced route one unpaid request and hands the
+answer to the official x402 client. For a configuration with `mpp` it reads
+the same answer's MPP challenge too and holds it against the file: a charge
+on Tempo, for the route's price in OUSD, to `mpp.payTo`, on the network's
+chain, with the buyer paying its own fee, and not expired. It says, for
+each route, `offered`, `differs` with the term that differs, `not offered`
+(the seller offers none while its Tempo endpoint is not answering for the
+right chain, and a front server may remove `WWW-Authenticate`), or that the
+challenge cannot be read. The check passes only when every priced route
+can be paid over both.
+
+It signs nothing for MPP and asks Tempo nothing. It does not show the
+reference client paying: `mppx` is not a dependency of Anchor. The seller's
+tests do that, in both directions and offline, against `mppx` 0.24.1, a
+development dependency pinned to that one version.
+
 ### What is out
 
 - **A lost answer, sent again.** The `payment-identifier` extension is

@@ -15,6 +15,14 @@
  * it is built and never leaves this process, and the key is never printed,
  * stored or returned.
  *
+ * For a configuration with `mpp`, the same answer is also read for its MPP
+ * challenge, and the challenge is held against the configuration: a charge
+ * on Tempo, for the route's price in the network's token, to the address
+ * the file names, on the network's chain, with the buyer paying its own
+ * fee, and not expired. Nothing is signed for it. The reference client,
+ * `mppx`, is not a dependency of Anchor, so this part does not show that it
+ * can pay: the seller's tests do that, against one pinned version.
+ *
  * The seller's answer is read as data. Its text is cut and cleaned before
  * it is shown, and nothing in it is followed.
  */
@@ -23,6 +31,7 @@ import { registerExactEvmScheme } from '@x402/evm/exact/client';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { BAZAAR, declarationFor, readRouteSchemas, SchemaRefused } from './bazaar.ts';
 import type { SellerConfig, SellerRoute } from './config.ts';
+import { parseChallenges } from './mpp-wire.ts';
 
 /** How long one route's answer is waited for, in milliseconds. */
 export const CHECK_TIMEOUT_MS = 10_000;
@@ -32,6 +41,20 @@ export const CHECK_TIMEOUT_MS = 10_000;
  * with more is turned into a 502 there.
  */
 export const FRONT_SERVER_HEADER_BYTES = 4096;
+
+/** What a 402 answer's MPP challenge is, held against the configuration. */
+export interface MppRouteCheck {
+  /**
+   * offered      the answer carries a challenge for a charge on Tempo, for
+   *              what the configuration says
+   * differs      it carries one for other terms, or one no buyer can pay
+   * not_offered  it carries no challenge for a charge on Tempo
+   * unreadable   it carries one that cannot be read
+   */
+  result: 'offered' | 'differs' | 'not_offered' | 'unreadable';
+  /** Why, in one line, when it is not `offered`. */
+  reason?: string;
+}
 
 export interface RouteCheck {
   route: SellerRoute;
@@ -55,6 +78,8 @@ export interface RouteCheck {
   declares?: string;
   /** What is worth fixing and does not stop a buyer paying. */
   notes: string[];
+  /** The answer's MPP challenge, for a configuration with `mpp` and an answer that is a 402. */
+  mpp?: MppRouteCheck;
 }
 
 export interface CheckOptions {
@@ -96,6 +121,54 @@ function declared(extensions: unknown): { method: string; said: string } | undef
   return { method: input.method, said: [method, ...(hasInput ? [body ? "the body's schema" : "the query's schema"] : []), ...(hasOutput ? ["the answer's schema and an example"] : [])].join(', ') };
 }
 
+/** The most of a `WWW-Authenticate` value, and of the request inside a challenge, that is read. */
+const MAX_CHALLENGE_CHARS = 8192;
+
+/**
+ * The MPP challenge of a 402 answer, held against the configuration. Reads
+ * the header and nothing else; never throws for anything the seller sends.
+ */
+function checkMppChallenge(mpp: NonNullable<SellerConfig['mpp']>, route: SellerRoute, header: string | null, nowMs: number): MppRouteCheck {
+  const none =
+    'the 402 answer has no MPP challenge. A seller offers none while its Tempo endpoint is not answering for the right chain, and a seller started without "mpp" offers none; a front server may also be removing the WWW-Authenticate header';
+  if (header === null) return { result: 'not_offered', reason: none };
+  if (header.length > MAX_CHALLENGE_CHARS) return { result: 'unreadable', reason: `the WWW-Authenticate header is longer than ${MAX_CHALLENGE_CHARS} characters` };
+  const challenges = parseChallenges(header);
+  if (challenges.length === 0) return { result: 'not_offered', reason: none };
+  const challenge = challenges.find((one) => one.method === 'tempo' && one.intent === 'charge');
+  if (challenge === undefined) {
+    const offered = challenges.map((one) => `${shown(one.method ?? '?', 20)} ${shown(one.intent ?? '?', 20)}`).join(', ');
+    return { result: 'not_offered', reason: `the 402 answer offers ${offered} over MPP, and no charge on tempo` };
+  }
+  for (const name of ['id', 'realm', 'request', 'expires'] as const) {
+    if (typeof challenge[name] !== 'string' || challenge[name]!.length === 0) return { result: 'unreadable', reason: `the MPP challenge has no ${name}` };
+  }
+  let terms: unknown;
+  try {
+    if (!/^[A-Za-z0-9_-]+$/.test(challenge.request!)) throw new Error('not base64url');
+    terms = JSON.parse(Buffer.from(challenge.request!, 'base64url').toString('utf8'));
+  } catch {
+    terms = undefined;
+  }
+  if (!isObject(terms)) return { result: 'unreadable', reason: 'the request in the MPP challenge is not base64url JSON' };
+  const details = isObject(terms.methodDetails) ? terms.methodDetails : {};
+  const said = { amount: route.mppAmount!, currency: mpp.network.token.address, recipient: mpp.payTo, chainId: String(mpp.network.chainId) };
+  const offered = { amount: terms.amount, currency: terms.currency, recipient: terms.recipient, chainId: details.chainId };
+  const names = { amount: "amount, in the token's smallest unit", currency: 'token', recipient: 'receiving address', chainId: 'chain' } as const;
+  for (const field of Object.keys(said) as Array<keyof typeof said>) {
+    const value = typeof offered[field] === 'string' || typeof offered[field] === 'number' ? String(offered[field]) : '';
+    const same = field === 'currency' || field === 'recipient' ? value.toLowerCase() === said[field].toLowerCase() : value === said[field];
+    if (!same) {
+      return { result: 'differs', reason: `the ${names[field]} in the MPP challenge is ${value === '' ? 'not given' : shown(value, 80)}, and the configuration says ${said[field]}. Is this the seller this file describes, started from this file?` };
+    }
+  }
+  // The seller holds no key: a challenge that says the seller pays the fee is one it cannot keep.
+  if (details.feePayer === true) return { result: 'differs', reason: 'the MPP challenge says the seller pays the fee, and an Anchor seller holds no key to pay one with' };
+  const expires = Date.parse(challenge.expires!);
+  if (!Number.isFinite(expires) || expires <= nowMs) return { result: 'differs', reason: `the MPP challenge has expired, or does not say when it does (expires: ${shown(challenge.expires, 40)})` };
+  return { result: 'offered' };
+}
+
 const STATUS_HINTS: Record<number, string> = {
   404: 'the route is not served there',
   429: 'too many requests from here: wait and check again',
@@ -134,6 +207,8 @@ async function checkRoute(config: SellerConfig, route: SellerRoute, index: numbe
     const hint = STATUS_HINTS[response.status];
     return { route, asked, ...seen, result: 'not_payable', reason: `answered ${response.status}, not 402${hint ? `: ${hint}` : ''}`, notes };
   }
+  // The MPP challenge is judged apart from x402's terms: either can be on offer without the other.
+  const over = config.mpp && route.mppAmount !== undefined ? { mpp: checkMppChallenge(config.mpp, route, response.headers.get('www-authenticate'), Date.now()) } : {};
   let body: unknown;
   try {
     body = JSON.parse(text);
@@ -148,7 +223,7 @@ async function checkRoute(config: SellerConfig, route: SellerRoute, index: numbe
     required = client.getPaymentRequiredResponse((name) => response.headers.get(name), body);
   } catch (error) {
     const missing = response.headers.get('payment-required') === null;
-    return { route, asked, ...seen, result: 'not_payable', reason: missing ? 'the 402 answer has no PAYMENT-REQUIRED header. A front server may be removing it' : `the official client could not read the PAYMENT-REQUIRED header (${shown((error as Error)?.message)})`, notes };
+    return { route, asked, ...seen, ...over, result: 'not_payable', reason: missing ? 'the 402 answer has no PAYMENT-REQUIRED header. A front server may be removing it' : `the official client could not read the PAYMENT-REQUIRED header (${shown((error as Error)?.message)})`, notes };
   }
   let accepted: Json;
   try {
@@ -156,7 +231,7 @@ async function checkRoute(config: SellerConfig, route: SellerRoute, index: numbe
     const payment = await client.createPaymentPayload(required);
     accepted = payment.accepted as unknown as Json;
   } catch (error) {
-    return { route, asked, ...seen, result: 'not_payable', reason: `the official client found nothing it can pay in the answer (${shown((error as Error)?.message)})`, notes };
+    return { route, asked, ...seen, ...over, result: 'not_payable', reason: `the official client found nothing it can pay in the answer (${shown((error as Error)?.message)})`, notes };
   }
 
   const declares = declared(required.extensions);
@@ -170,10 +245,10 @@ async function checkRoute(config: SellerConfig, route: SellerRoute, index: numbe
     const offered = String(accepted[field] ?? '');
     const same = field === 'asset' || field === 'payTo' ? offered.toLowerCase() === said[field].toLowerCase() : offered === said[field];
     if (!same) {
-      return { route, asked, ...seen, ...(declares ? { declares: declares.said } : {}), result: 'differs', reason: `the ${names[field]} in the answer is ${shown(offered, 80)}, and the configuration says ${said[field]}. Is this the seller the configuration describes?`, notes };
+      return { route, asked, ...seen, ...over, ...(declares ? { declares: declares.said } : {}), result: 'differs', reason: `the ${names[field]} in the answer is ${shown(offered, 80)}, and the configuration says ${said[field]}. Is this the seller the configuration describes?`, notes };
     }
   }
-  return { route, asked, ...seen, ...(declares ? { declares: declares.said } : {}), result: 'payable', notes };
+  return { route, asked, ...seen, ...over, ...(declares ? { declares: declares.said } : {}), result: 'payable', notes };
 }
 
 /**
