@@ -30,9 +30,13 @@ known until a live run:
 A sale is earned only when the chain shows it at its finalised block, which
 on Base trails the newest by minutes. Three things follow.
 
-- A buyer that asks again for a sale the proxy has not confirmed yet, such
-  as one cut off by a restart while it settled, is told 503
-  `sale_in_progress` until the chain has said.
+- A buyer that asks again for a sale cut off by a restart while it settled
+  is told 503 `sale_in_progress` until the chain has said. If the proxy had
+  written down the transaction the facilitator named, it reads that
+  transaction's receipt at the latest block when the buyer asks, and sends
+  the kept answer once the receipt shows the transfer. If it was stopped
+  before that, only the confirmer's read at the finalised block decides,
+  and that is minutes later.
 - A refund is recorded minutes after it was sent, and only while the proxy
   runs.
 - Under `included`, the default, the answer is sent on a read at the latest

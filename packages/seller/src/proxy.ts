@@ -86,7 +86,11 @@
  *                     `redelivered` after that, at most MAX_REDELIVERIES
  *                     times in all (S2)
  *   409               another method, path, query or body
- *   503, Retry-After  the sale is still being settled or confirmed
+ *   503, Retry-After  the sale is still being settled or confirmed. For a
+ *                     sale left `claimed` with no `seen` line, as by a proxy
+ *                     stopped between the two, the `included` read is made
+ *                     first, and the kept answer is sent if it shows the
+ *                     transfer
  *   410               the keep time is over; a refund was started or made;
  *                     the seller has no answer to send; or it has been sent
  *                     again as often as it will be
@@ -655,6 +659,42 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
   };
 
   /**
+   * The `included` read, made when the buyer asks again, for a sale left
+   * `claimed` with the transaction the facilitator named and no `seen` line:
+   * what a proxy stopped between the two leaves. It is the first time's read
+   * (S1), made later: the same payer, amount, nonce and transaction, at the
+   * latest block, and never of a transaction counted for another sale. The
+   * sale is in flight meanwhile, so many re-asks at once make one read, and
+   * the confirmer leaves it alone. Nothing is asked of a facilitator and
+   * nothing is sent to the chain. Returns undefined when the sale is to be
+   * looked at again (`seen` is written, or the confirmer decided it first),
+   * or the seconds a buyer is asked to wait.
+   */
+  const readAgain = async (sale: Sale): Promise<number | undefined> => {
+    const transaction = sale.transaction as Hex;
+    const other = counted.get(transaction.toLowerCase());
+    if (other !== undefined && other !== sale.id) return confirmerSeconds;
+    let found: TransferFound | 'no_receipt' | undefined;
+    inFlight.add(sale.id);
+    try {
+      found = await receiptIn(sale.request.payer as Hex, sale.request.authorised, nonceOf(sale), transaction);
+    } catch {
+      found = 'no_receipt'; // the chain could not be read: it is asked again when the buyer next asks
+    } finally {
+      inFlight.delete(sale.id);
+    }
+    // No receipt yet: it may be there in a moment. A receipt without the transfer: only the confirmer can decide.
+    if (found === 'no_receipt' || closed) return IN_FLIGHT_RETRY_SECONDS;
+    if (!found) return confirmerSeconds;
+    // Unless the confirmer, already at work on it when the read began, has decided it meanwhile.
+    if (sale.state === 'claimed' && !sale.facts.includes('seen')) {
+      write(() => ledger.record(sale.id, 'seen', 'chain', { transaction, block: found.block, finalised: false }));
+      counted.set(transaction.toLowerCase(), sale.id);
+    }
+    return undefined;
+  };
+
+  /**
    * One pass of the confirmer over the ledger (S4). Every decision is from a
    * read at the finalised block; a sale the chain cannot decide yet, or that
    * cannot be read, stays where it is.
@@ -1015,7 +1055,9 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
      * Answer a re-ask (docs/redelivery.md section 3). Everything from the
      * look at the sale to the line in the ledger happens in one turn, so a
      * thousand of these at once write one `delivered` line and at most
-     * MAX_REDELIVERIES `redelivered` ones.
+     * MAX_REDELIVERIES `redelivered` ones. The one wait in it is the read of
+     * a receipt (`readAgain`), and the sale is looked at afresh after it,
+     * from the top, so that still holds.
      */
     async function reask(saleId: string): Promise<void> {
       const sale = ledger.sale(saleId)!;
@@ -1067,7 +1109,13 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
       // Not settled by the route's own delivery rule yet: the same bar as the first time (S1).
       const settled = sale.state === 'confirmed' || (sale.state === 'claimed' && (sale.request.delivery === 'facilitator' || sale.facts.includes('seen')));
       if (inFlight.has(saleId) || !settled) {
-        const seconds = inFlight.has(saleId) ? IN_FLIGHT_RETRY_SECONDS : confirmerSeconds;
+        let seconds = inFlight.has(saleId) ? IN_FLIGHT_RETRY_SECONDS : confirmerSeconds;
+        // Claimed and not settled is `included` with no `seen`: with a transaction named, the proxy's own read is made now, once.
+        if (!inFlight.has(saleId) && sale.state === 'claimed' && sale.transaction !== undefined) {
+          const wait = await readAgain(sale);
+          if (wait === undefined) return reask(saleId);
+          seconds = wait;
+        }
         log(`anchor seller: ${method} ${path} 503 (the sale is still being settled or confirmed) ${saleId}`);
         return json(res, 503, { error: `sale_in_progress: this payment is still being settled or confirmed. Nothing more was charged. Ask again in ${seconds} seconds, with the same identifier` }, { 'retry-after': String(seconds) });
       }
