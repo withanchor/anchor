@@ -13,12 +13,17 @@
  */
 import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { tempoNonceFor } from '@withanchor/mpp';
+import { mppNetworkNamed, selfPaidFeeCeiling, tempoNonceFor, type TempoForm } from '@withanchor/mpp';
 import { FakeTempo, startMppSeller, type Included, type MppSeller } from '@withanchor/mpp/testing';
 import type { WorldFault } from './world.ts';
 
 /** What the seller charges, in the token's smallest unit: 0.01 OUSD. */
 export const MPP_PRICE = '10000';
+/**
+ * What a payment is counted at when its seller leaves the network fee to
+ * the wallet: the price and the most that fee can cost.
+ */
+export const MPP_PRICE_WITH_FEE = String(BigInt(MPP_PRICE) + selfPaidFeeCeiling(mppNetworkNamed('tempo-moderato')));
 
 /** One transfer the chain made. */
 export interface MppTransfer {
@@ -27,6 +32,8 @@ export interface MppTransfer {
   value: string;
   nonce: bigint;
   transaction: string;
+  /** Who paid the network fee: the seller (`sponsored`) or the wallet (`self-paid`). */
+  form: TempoForm;
 }
 
 /**
@@ -65,7 +72,7 @@ export class MppBenchChain extends FakeTempo {
   override async include(...given: Parameters<FakeTempo['include']>): Promise<Included> {
     this.tick();
     const included = await super.include(...given);
-    this.log.push({ from: included.transfer.from, to: included.receiver, value: included.transfer.value.toString(), nonce: included.transfer.nonce, transaction: included.hash });
+    this.log.push({ from: included.transfer.from, to: included.receiver, value: included.transfer.value.toString(), nonce: included.transfer.nonce, transaction: included.hash, form: included.transfer.form });
     return included;
   }
 
@@ -77,8 +84,10 @@ export class MppBenchChain extends FakeTempo {
 
 export class MppLane {
   readonly chain: MppBenchChain;
-  /** The paid URL of this lane's seller. */
+  /** The paid URL of this lane's seller, at which the seller pays the network fee. */
   url = '';
+  /** The same seller's other paid URL, at which it leaves the network fee to the wallet. */
+  ownFeeUrl = '';
   /** The payer process running against this lane now, if there is one. */
   payer?: ChildProcess;
   /** Transfers made through this lane since `begin` was last called. */
@@ -92,9 +101,13 @@ export class MppLane {
   }
 
   async start(payTo: string): Promise<this> {
-    const seller = await startMppSeller(this.chain, [{ path: '/report', amount: MPP_PRICE, recipient: payTo, body: { report: 'paid content' } }]);
+    const seller = await startMppSeller(this.chain, [
+      { path: '/report', amount: MPP_PRICE, recipient: payTo, body: { report: 'paid content' } },
+      { path: '/report-own-fee', amount: MPP_PRICE, recipient: payTo, body: { report: 'paid content' }, feePayer: false },
+    ]);
     this.seller = seller;
     this.url = `${seller.origin}/report`;
+    this.ownFeeUrl = `${seller.origin}/report-own-fee`;
     seller.server.on('connection', (socket) => {
       if (this.down) socket.destroy();
     });

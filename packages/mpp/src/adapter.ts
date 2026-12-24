@@ -4,10 +4,25 @@
  *
  * A seller answers 402 with a challenge. The adapter has the signer sign
  * one Tempo transaction, a transfer of the price to the seller, and sends
- * it back as a credential. The seller adds its own signature as the fee
- * payer and broadcasts. So the buyer never broadcasts, and a transaction
- * the seller did not take can never be included: without the fee payer's
- * signature the bytes are not a transaction.
+ * it back as a credential. The seller broadcasts; the buyer never does.
+ *
+ * Who pays the network fee is the seller's to say, and there is a form of
+ * the transaction for each:
+ *
+ *   - The seller pays it (`feePayer: true`). The seller adds its own
+ *     signature as the fee payer. Without that signature the bytes are not
+ *     a transaction, so nothing but the price can leave the wallet.
+ *   - The wallet pays it. The fee is taken in the same token, up to a
+ *     ceiling the network list fixes. The payment is then counted at the
+ *     price and that ceiling together: that is what `quote` returns, what
+ *     the rule and the caps are asked about, and what the ledger records.
+ *     The ledger's amount is the most that could leave the wallet, not the
+ *     amount transferred. These bytes are a whole transaction: whoever
+ *     holds the credential can broadcast it, once, before its deadline,
+ *     and it pays the seller named in it and nobody else. A transaction of
+ *     this form that is included and reverts costs the wallet its fee and
+ *     pays nobody; it is `failed` at the deadline like any other that
+ *     moved no price.
  *
  * What makes this safe to recover:
  *
@@ -21,8 +36,11 @@
  *   - Every movement of the token out of a wallet emits a `Transfer` event
  *     from that wallet. So recovery lists the wallet's transfers in the
  *     payment's window and looks for the one carrying the derived nonce.
- *     Found: completed. Not found once the chain's own time is past the
- *     deadline and a margin: failed. Otherwise: not known yet.
+ *     Found, and it went through: completed. Not found once the chain's
+ *     own time is past the deadline and a margin: failed. Otherwise: not
+ *     known yet. A fee the wallet pays is such an event too, so the
+ *     transaction that is found is read, and its receipt must say it
+ *     succeeded.
  *
  * What the seller says is never the answer. A receipt is a place to look.
  * A refusal after the credential was sent is `unknown`, like a timeout.
@@ -34,9 +52,9 @@ import { bodyDigest, credentialFor, parseChallenges, readChargeRequest, readRece
 import { fetchOnNewConnection } from './connection.ts';
 import { CLOCK_SKEW_SECONDS, DEFAULT_VALIDITY_SECONDS, MAX_VALIDITY_SECONDS, tempoNonceFor, windowFor } from './derive.ts';
 import { attributionMemo } from './memo.ts';
-import { mppNetworkWithId, UnknownMppNetwork, type MppNetwork } from './networks.ts';
+import { mppNetworkWithId, selfPaidFeeCeiling, UnknownMppNetwork, type MppNetwork } from './networks.ts';
 import type { TempoSigner } from './signer.ts';
-import { readSignedTransfer, signedTransaction, type TempoTransfer } from './transaction.ts';
+import { readSignedTransfer, signedTransaction, type TempoForm, type TempoTransfer } from './transaction.ts';
 
 /** How long an MPP adapter waits for an HTTP answer unless told otherwise. */
 export const DEFAULT_MPP_HTTP_TIMEOUT_MS = 30_000;
@@ -99,8 +117,18 @@ export type MppQuote =
   | {
       status: 'priced';
       url: string;
-      /** The price, in the token's smallest unit. */
+      /**
+       * What the payment is counted at, in the token's smallest unit: the
+       * seller's price, and with it `feeCeiling` when the seller does not
+       * pay the network fee. It is the amount to authorise.
+       */
       amount: string;
+      /**
+       * Only when the seller does not pay the network fee: the most that
+       * fee can cost the wallet, in the token's smallest unit. It is inside
+       * `amount`. What the fee really costs is less, and is not recorded.
+       */
+      feeCeiling?: string;
       /** Who the seller asks to be paid, as a checksummed address. */
       destination: string;
       /** The token contract. */
@@ -172,6 +200,10 @@ type Readable = {
   ok: true;
   challenge: PaymentChallenge;
   charge: TempoCharge;
+  /** Who pays the network fee: the seller if the challenge says it does, the wallet otherwise. */
+  form: TempoForm;
+  /** The most that could leave the wallet: the price, and the fee's ceiling when the wallet pays the fee. */
+  most: bigint;
   /** When the challenge expires, in seconds, if it says. */
   expires?: number;
 };
@@ -274,7 +306,6 @@ async function readChallenge(url: string, network: MppNetwork, options: { fetch:
     return unreadable('unsupported', `the challenge names a header for the credential, "${quoted(challenge.header, 40)}", that is not one the protocol allows`);
   }
   if (BigInt(charge.amount) === 0n) return unreadable('unsupported', 'the seller asks for zero: that is answered with a signed message and no payment, which this adapter does not make');
-  if (!charge.feePayer) return unreadable('unsupported', 'the seller does not pay the transaction fee, and this adapter signs only a payment whose fee the seller pays');
   if (charge.splits) return unreadable('unsupported', 'the seller asks for the amount to be split between recipients, which this adapter does not pay');
   if (charge.modes !== undefined && !charge.modes.includes('pull')) return unreadable('unsupported', 'the seller takes only a transaction the buyer broadcasts, and this adapter sends one for the seller to broadcast (pull)');
 
@@ -290,7 +321,10 @@ async function readChallenge(url: string, network: MppNetwork, options: { fetch:
   if (challenge.digest !== undefined && challenge.digest !== bodyDigest(call?.body)) {
     return unreadable('error', 'the challenge is bound to another request body than the one that would be sent: its digest does not match');
   }
-  return { ok: true, challenge, charge, ...(expires === undefined ? {} : { expires }) };
+  // A seller that does not say it pays the fee leaves it to the wallet, which pays it in the same token, up to a ceiling the network list fixes.
+  const form: TempoForm = charge.feePayer ? 'sponsored' : 'self-paid';
+  const most = BigInt(charge.amount) + (form === 'self-paid' ? selfPaidFeeCeiling(network) : 0n);
+  return { ok: true, challenge, charge, form, most, ...(expires === undefined ? {} : { expires }) };
 }
 
 function networkFor(id: string): MppNetwork {
@@ -313,7 +347,8 @@ export async function quoteMpp(url: string, options: MppQuoteOptions, call?: Res
   return {
     status: 'priced',
     url,
-    amount: read.charge.amount,
+    amount: read.most.toString(),
+    ...(read.form === 'self-paid' ? { feeCeiling: selfPaidFeeCeiling(network).toString() } : {}),
     destination: getAddress(read.charge.recipient),
     asset: network.token.address,
     network: network.id,
@@ -425,7 +460,7 @@ export class MppAdapter implements ProviderAdapter {
    * balance that was read and is too low: a reader that cannot say, an
    * endpoint that fails and one that is slow all come back as undefined.
    */
-  private async shortOfFunds(payer: Hex, amount: bigint): Promise<string | undefined> {
+  private async shortOfFunds(payer: Hex, amount: bigint, form: TempoForm): Promise<string | undefined> {
     if (!this.chain.balanceOf) return undefined;
     let held: bigint;
     try {
@@ -436,7 +471,8 @@ export class MppAdapter implements ProviderAdapter {
     if (typeof held !== 'bigint' || held >= amount) return undefined;
     const { label, decimals } = this.network.token;
     const shown = (units: bigint) => `${decimalFromUnits(units.toString(), decimals)} ${label}`;
-    return `the wallet ${payer} holds ${shown(held)} on ${this.network.name}, less than the price of ${shown(amount)}. Nothing was signed`;
+    const needed = form === 'self-paid' ? `the price and the most its network fee can cost, ${shown(amount)}` : `the price of ${shown(amount)}`;
+    return `the wallet ${payer} holds ${shown(held)} on ${this.network.name}, less than ${needed}. Nothing was signed`;
   }
 
   async submit(request: SubmitRequest): Promise<SubmitResult> {
@@ -457,11 +493,17 @@ export class MppAdapter implements ProviderAdapter {
     // The seller is asked with the request that will be paid for: the same method and the same body.
     const read = await readChallenge(request.resource, this.network, { fetch: this.fetch, httpTimeoutMs: this.httpTimeoutMs }, request.call);
     if (!read.ok) return declined(read.reason);
-    const { challenge, charge } = read;
+    const { challenge, charge, form, most } = read;
 
     // The policy authorised one destination and one amount. The seller does not get to change either.
+    // The amount is what could leave the wallet: the price, and with it the
+    // fee's ceiling when the seller does not pay the fee. A payment authorised
+    // for the price alone is not one whose fee the wallet may pay.
     if (!same(charge.recipient, request.destination)) return declined(`seller asks to pay ${getAddress(charge.recipient)}, but ${request.destination} was authorised`);
-    if (BigInt(charge.amount) !== BigInt(request.amount)) return declined(`seller asks for ${charge.amount}, but ${request.amount} was authorised`);
+    if (most !== BigInt(request.amount)) {
+      const asks = form === 'self-paid' ? `seller asks for ${charge.amount} and does not pay the network fee, which is counted at its ceiling: ${most} in all` : `seller asks for ${charge.amount}`;
+      return declined(`${asks}, but ${request.amount} was authorised`);
+    }
 
     // Never sign for longer than the ledger says, or recovery could give up too
     // early. And never for longer than the challenge stands.
@@ -475,16 +517,16 @@ export class MppAdapter implements ProviderAdapter {
     const left = window.validBefore - Math.floor(Date.now() / 1000);
     if (left < MIN_SECONDS_LEFT) return declined(`the transaction would have ${left} seconds left to be included in, too little time to pay with`);
 
-    // Last of this phase, once the price is known to be the authorised one: can the wallet cover it?
-    const short = await this.shortOfFunds(payer, BigInt(charge.amount));
+    // Last of this phase, once the price is known to be the authorised one: can the wallet cover it, and the fee if it pays one?
+    const short = await this.shortOfFunds(payer, most, form);
     if (short !== undefined) return declined(short);
 
     // ---- Phase 2: sign. Every value is derived from the reference and the
     // ---- intent time, or taken from the challenge and the network list.
     const transfer: TempoTransfer = {
       network: this.network,
-      // The seller pays the fee: this form is no transaction until a fee payer signs it too.
-      form: 'sponsored',
+      // Sponsored: no transaction until a fee payer signs it too. Self-paid: the fee is taken from the wallet, in the same token.
+      form,
       to: getAddress(charge.recipient),
       value: BigInt(charge.amount),
       // The seller's memo when it sets one. Otherwise the memo that ties the transfer to this challenge.
@@ -507,7 +549,7 @@ export class MppAdapter implements ProviderAdapter {
     try {
       const built = await readSignedTransfer(this.network, serialized);
       if (!same(built.from, payer)) return declined(`the transaction was not signed by the wallet ${payer}, so it was not sent`);
-      if (!same(built.to, transfer.to) || built.value !== transfer.value || built.memo !== transfer.memo || built.nonce !== transfer.nonce || built.validBefore !== transfer.validBefore || built.validAfter !== transfer.validAfter || built.form !== 'sponsored') {
+      if (!same(built.to, transfer.to) || built.value !== transfer.value || built.memo !== transfer.memo || built.nonce !== transfer.nonce || built.validBefore !== transfer.validBefore || built.validAfter !== transfer.validAfter || built.form !== form) {
         return declined('the signed transaction is not the payment that was asked for, so it was not sent');
       }
     } catch (error) {

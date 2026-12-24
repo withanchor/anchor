@@ -19,12 +19,14 @@
  * `decideTempo`. It makes the same checks in the same order. What it allows
  * is as narrow: one transfer of the listed token, which the signer builds.
  * That request has no field for a call, call data, gas, a fee token, an
- * access list or an access key.
+ * access list or an access key. It says who pays the network fee, in one of
+ * two words; when that is the wallet, the fee token is the listed token, the
+ * gas values are the list's, and the fee's ceiling is counted with the value.
  */
 import type { KeyObject } from 'node:crypto';
 import { getAddress } from 'viem';
 import { checkHardCaps, evaluate, verifyPolicy, type Payment, type PaymentRequest, type SignedApproval, type SignedPolicy } from '@withanchor/core';
-import { isMemo, MAX_NONCE, mppNetworkWithId, type MppNetwork, type TempoTransfer } from '@withanchor/mpp';
+import { isMemo, MAX_NONCE, mppNetworkWithId, selfPaidFeeCeiling, type MppNetwork, type TempoForm, type TempoTransfer } from '@withanchor/mpp';
 import { networkWithId, untestedRefusal, type X402Network } from '@withanchor/x402';
 import type { JournalEntry, NewEntry } from './journal.ts';
 
@@ -268,8 +270,12 @@ export const MAX_TEMPO_SECONDS = 300;
 export interface TempoSignRequest {
   /** The network's id, for example `tempo:42431`. */
   network: string;
-  /** The values of the one transfer. Numbers are whole numbers written as text. */
-  transfer: { from: string; to: string; value: string; memo: string; nonce: string; validAfter: string; validBefore: string };
+  /**
+   * The values of the one transfer. Numbers are whole numbers written as
+   * text. `form` says who pays the network fee: the seller (`sponsored`,
+   * and what a request that names no form means) or this wallet (`self-paid`).
+   */
+  transfer: { from: string; to: string; value: string; memo: string; nonce: string; validAfter: string; validBefore: string; form: TempoForm };
   rule: SignedPolicy;
   approval?: SignedApproval;
 }
@@ -290,7 +296,7 @@ const SECONDS = /^[1-9]\d{0,10}$/;
 /**
  * Read the body of a request for a Tempo transaction. Returns what is wrong
  * with it, in a few words, if it is not one. As with `parseRequest`, fields
- * it does not know are ignored, and so reach nothing: only the seven values
+ * it does not know are ignored, and so reach nothing: only the eight values
  * named here are read from `transfer`.
  */
 export function parseTempoRequest(body: unknown): TempoSignRequest | { problem: string } {
@@ -310,12 +316,16 @@ export function parseTempoRequest(body: unknown): TempoSignRequest | { problem: 
     if (typeof given[name] !== 'string' || !SECONDS.test(given[name])) return problem(`transfer.${name} is not a time in whole seconds, written as text`);
   }
 
+  // Who pays the fee is one of two words, or left out. Anything else is not guessed at.
+  if (given.form !== undefined && given.form !== 'sponsored' && given.form !== 'self-paid') return problem('transfer.form is not "sponsored" or "self-paid"');
+
   const wrong = ruleProblem(rule, approval);
   if (wrong) return problem(wrong);
 
   return {
     network: network as string,
     transfer: {
+      form: given.form ?? 'sponsored',
       from: given.from,
       to: given.to,
       value: given.value,
@@ -373,6 +383,11 @@ export function decideTempo(request: TempoSignRequest, context: DecideContext): 
   // The amount and the recipient, as the engine would check them, against what this signer has counted.
   const value = BigInt(asked.value);
   if (value === 0n) return no('a transfer of nothing is not signed');
+  // What could leave the wallet. When the seller pays the fee, that is the
+  // value. When the wallet pays it, the fee is taken in the same token, up
+  // to a ceiling the network list fixes: the rule and the caps are asked
+  // about the value and that ceiling together, and so is a person's approval.
+  const most = asked.form === 'self-paid' ? value + selfPaidFeeCeiling(network) : value;
   const to = getAddress(asked.to.toLowerCase());
   const approval = request.approval;
   const stated = (approval as { approval?: { resource?: unknown } } | undefined)?.approval?.resource;
@@ -380,7 +395,7 @@ export function decideTempo(request: TempoSignRequest, context: DecideContext): 
     idempotencyKey: counted32,
     agentId: policy.agentId,
     destination: to,
-    amount: value.toString(),
+    amount: most.toString(),
     asset: policy.asset,
     ...(approval === undefined ? {} : { approval, ...(typeof stated === 'string' ? { resource: stated } : {}) }),
   };
@@ -393,8 +408,9 @@ export function decideTempo(request: TempoSignRequest, context: DecideContext): 
   return {
     allowed: true,
     network,
-    // The seller pays the fee: signed in the form that is no transaction until a fee payer signs too.
-    transfer: { network, form: 'sponsored', to, value, memo: asked.memo as Hex, nonce, validBefore, validAfter },
+    // Sponsored: no transaction until a fee payer signs too, so the wallet cannot be charged a fee.
+    // Self-paid: the fee token is the listed token, at the list's own gas limit and fee ceiling.
+    transfer: { network, form: asked.form, to, value, memo: asked.memo as Hex, nonce, validBefore, validAfter },
     entry: {
       network: network.id,
       realFunds: network.realFunds,

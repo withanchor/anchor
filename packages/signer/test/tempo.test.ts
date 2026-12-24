@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { signApproval, signPolicy, type Approval, type Policy, type SignedApproval, type SignedPolicy } from '@withanchor/core';
-import { MAX_NONCE, mppNetworkWithId, readSignedTransfer, signedTransaction, signingHash, type TempoTransfer } from '@withanchor/mpp';
+import { MAX_NONCE, mppNetworkWithId, readSignedTransfer, selfPaidFeeCeiling, signedTransaction, signingHash, type TempoForm, type TempoTransfer } from '@withanchor/mpp';
 import {
   createKeystore,
   decideTempo,
@@ -146,9 +146,9 @@ async function post(url: string, body: unknown, path = '/v1/sign/tempo', headers
 const ask = (w: World, asked: Asked, signed: SignedPolicy, more: Record<string, unknown> = {}) => post(w.url, { network: TEMPO, transfer: asked, rule: signed, ...more });
 
 /** The transaction these values make, and no other. */
-const built = (asked: Asked): TempoTransfer => ({
+const built = (asked: Asked, form: TempoForm = 'sponsored'): TempoTransfer => ({
   network: MODERATO,
-  form: 'sponsored',
+  form,
   to: asked.to as Hex,
   value: BigInt(asked.value!),
   memo: asked.memo as Hex,
@@ -158,7 +158,10 @@ const built = (asked: Asked): TempoTransfer => ({
 });
 
 /** Who signed the transaction built from exactly these values with this signature. */
-const signerOf = async (asked: Asked, signature: Hex) => (await readSignedTransfer(MODERATO, signedTransaction(built(asked), signature))).from;
+const signerOf = async (asked: Asked, signature: Hex, form: TempoForm = 'sponsored') => (await readSignedTransfer(MODERATO, signedTransaction(built(asked, form), signature))).from;
+
+/** The most the network fee of one transaction can cost the wallet that pays it, in OUSD's smallest units. */
+const FEE = selfPaidFeeCeiling(MODERATO);
 
 function refused(answer: Answer, why: RegExp): void {
   assert.equal(answer.status, 403, answer.text);
@@ -198,7 +201,7 @@ test('a payment the rule allows is signed, as one transfer of the listed token, 
   }
 });
 
-test('nothing a caller adds reaches what is signed: no calls, no gas, no fee token, no other form', async () => {
+test('nothing a caller adds reaches what is signed: no calls, no gas, no fee token, and no form named outside the transfer', async () => {
   const w = await world();
   try {
     const asked = transfer(w);
@@ -210,20 +213,121 @@ test('nothing a caller adds reaches what is signed: no calls, no gas, no fee tok
       maxFeePerGas: '1',
       feeToken: stranger,
       feePayer: false,
-      form: 'self-paid',
       accessList: [{ address: stranger, storageKeys: [] }],
       keyAuthorization: { keyId: stranger },
       nonceKey: '0',
       chainId: 4217,
       token: stranger,
     };
-    const answer = await post(w.url, { network: TEMPO, transfer: { ...asked, ...extra }, rule: rule(w), ...extra });
+    // The form is one of the transfer's values. Named beside the transfer, it is not read.
+    const answer = await post(w.url, { network: TEMPO, transfer: { ...asked, ...extra }, rule: rule(w), ...extra, form: 'self-paid' });
     assert.equal(answer.status, 200, answer.text);
     // Exactly the transaction of the eight values, and so not one with anything above in it.
     assert.equal(await signerOf(asked, answer.body.signature!), w.address.toLowerCase());
     assert.deepEqual(Object.keys(w.signed[0]).sort(), ['form', 'memo', 'network', 'nonce', 'to', 'validAfter', 'validBefore', 'value']);
     assert.equal(w.signed[0].network, MODERATO);
     assert.equal(w.signed[0].form, 'sponsored');
+  } finally {
+    w.close();
+  }
+});
+
+test('the form whose fee the wallet pays: signed as that transaction, and counted at the value plus the most the fee can cost', async () => {
+  const w = await world();
+  try {
+    assert.equal(FEE, 576n, 'the gas limit times the fee ceiling of the network list, in OUSD units');
+    // 0.01 is the most the rule allows for one payment, and this one could cost 0.010576.
+    refused(await ask(w, transfer(w, { form: 'self-paid' }), rule(w)), /per payment|maxPerPayment|above|more than/i);
+    assert.equal(w.signed.length, 0);
+    assert.equal(w.journal.entries.length, 0);
+
+    // A rule with room for exactly two of them.
+    const roomy = rule(w, { maxPerPayment: String(10_000n + FEE), maxTotal: String(2n * (10_000n + FEE)) });
+    const asked = transfer(w, { form: 'self-paid' });
+    const answer = await ask(w, asked, roomy);
+    assert.equal(answer.status, 200, answer.text);
+    // The signature is for the transaction that names the fee token, and for no other.
+    assert.equal(await signerOf(asked, answer.body.signature!, 'self-paid'), w.address.toLowerCase());
+    assert.notEqual(await signerOf(asked, answer.body.signature!, 'sponsored'), w.address.toLowerCase());
+    assert.equal(w.signed[0].form, 'self-paid');
+    assert.equal(w.signed[0].value, 10_000n, 'the transfer itself is of the price');
+    // Counted: the price and the fee's ceiling, since both can leave the wallet.
+    assert.equal(w.journal.entries[0].value, String(10_000n + FEE));
+    assert.match(w.logs.at(-1)!, /^signed: 0\.010576 OUSD .*the wallet pays the fee/);
+
+    assert.equal((await ask(w, transfer(w, { form: 'self-paid' }), roomy)).status, 200);
+    // The total is used up to the unit: not even one more unit is signed for, in either form.
+    refused(await ask(w, transfer(w, { value: '1', form: 'self-paid' }), roomy), /total/i);
+    refused(await ask(w, transfer(w, { value: '1' }), roomy), /total/i);
+    assert.equal(w.signed.length, 2);
+    assert.equal(w.journal.entries.length, 2);
+  } finally {
+    w.close();
+  }
+});
+
+test('the form the seller pays the fee of is counted at the value alone, and is the form signed when none is named', async () => {
+  const w = await world();
+  try {
+    const named = transfer(w, { form: 'sponsored' });
+    const first = await ask(w, named, rule(w));
+    assert.equal(first.status, 200, first.text);
+    assert.equal(await signerOf(named, first.body.signature!, 'sponsored'), w.address.toLowerCase());
+    const unnamed = transfer(w);
+    const second = await ask(w, unnamed, rule(w));
+    assert.equal(await signerOf(unnamed, second.body.signature!, 'sponsored'), w.address.toLowerCase());
+    assert.deepEqual(w.journal.entries.map((entry) => entry.value), ['10000', '10000']);
+    assert.deepEqual(w.signed.map((signed) => signed.form), ['sponsored', 'sponsored']);
+  } finally {
+    w.close();
+  }
+});
+
+test('a form that is neither of the two is not a request, and nothing is signed or counted', async () => {
+  const w = await world();
+  try {
+    for (const form of ['pushed', 'SELF-PAID', '', 1, true, null, ['self-paid'], { form: 'self-paid' }]) {
+      const answer = await post(w.url, { network: TEMPO, transfer: { ...transfer(w), form }, rule: rule(w) });
+      assert.equal(answer.status, 400, `${JSON.stringify(form)}: ${answer.text}`);
+      assert.match(answer.body.refused ?? '', /transfer\.form/);
+    }
+    assert.equal(w.signed.length, 0);
+    assert.equal(w.journal.entries.length, 0);
+  } finally {
+    w.close();
+  }
+});
+
+test('a person\'s approval for a payment whose fee the wallet pays is for the counted amount, fee ceiling included', async () => {
+  const w = await world();
+  try {
+    const signed = rule(w, { approveAbove: '5000', maxPerPayment: '20000', maxTotal: '100000' });
+    const asked = transfer(w, { value: '9000', form: 'self-paid' });
+    const approval = (amount: string): SignedApproval =>
+      signApproval(
+        {
+          id: randomUUID(),
+          policyId: 'pol_tempo',
+          policyVersion: 1,
+          network: TEMPO,
+          resource: 'https://seller.example/report',
+          destination: recipient,
+          amount,
+          asset: 'OUSD',
+          approvedAt: new Date(Date.now() - 1000).toISOString(),
+          expiresAt: new Date(Date.now() + 600_000).toISOString(),
+        },
+        w.developer.privateKey,
+      );
+    // Approved for the price alone: not what could leave the wallet, so not this payment.
+    refused(await ask(w, asked, signed, { approval: approval('9000') }), /approval/i);
+    assert.equal(w.signed.length, 0);
+    const good = approval(String(9_000n + FEE));
+    assert.equal((await ask(w, asked, signed, { approval: good })).status, 200);
+    assert.equal(w.journal.entries.at(-1)!.value, String(9_000n + FEE));
+    assert.equal(w.journal.entries.at(-1)!.approvalId, good.approval.id);
+    // And that approval is not one for the same price with the seller paying the fee.
+    refused(await ask(w, transfer(w, { value: '9000' }), signed, { approval: approval(String(9_000n + FEE)) }), /approval/i);
   } finally {
     w.close();
   }
@@ -503,10 +607,11 @@ test('requests that are not signing requests are refused, and none is signed', a
     assert.equal((await post(w.url, {}, '/v1/sign/other')).status, 404);
     assert.equal(w.signed.length, 0);
     assert.equal(w.journal.entries.length, 0);
-    // What parses is the eight values and nothing more.
-    const parsed = parseTempoRequest({ network: TEMPO, transfer: { ...good, gas: '1' }, rule: signed, calls: [] });
+    // What parses is the transfer's values, with who pays the fee, and nothing more.
+    const parsed = parseTempoRequest({ network: TEMPO, transfer: { ...good, gas: '1', feeToken: stranger }, rule: signed, calls: [] });
     assert.ok(!('problem' in parsed));
-    assert.deepEqual(Object.keys((parsed as { transfer: object }).transfer).sort(), ['from', 'memo', 'nonce', 'to', 'validAfter', 'validBefore', 'value']);
+    assert.deepEqual(Object.keys((parsed as { transfer: object }).transfer).sort(), ['form', 'from', 'memo', 'nonce', 'to', 'validAfter', 'validBefore', 'value']);
+    assert.equal((parsed as { transfer: { form: string } }).transfer.form, 'sponsored', 'a request that names no form is for the one the seller pays the fee of');
   } finally {
     w.close();
   }
@@ -523,6 +628,19 @@ test('the decision alone, which signs nothing, is a function of what it is given
     assert.equal(decision.transfer.network, MODERATO);
     assert.equal(decision.transfer.form, 'sponsored');
     assert.equal(decision.entry.asset, 'OUSD');
+    assert.equal(decision.entry.value, '10000');
+    // The other form: the same checks, and the fee's ceiling in what is counted.
+    const paying = parseTempoRequest({ network: TEMPO, transfer: transfer(w, { form: 'self-paid' }), rule: rule(w, { maxPerPayment: '10576' }) });
+    assert.ok(!('problem' in paying));
+    const self = decideTempo(paying, context);
+    assert.ok(self.allowed);
+    assert.equal(self.transfer.form, 'self-paid');
+    assert.equal(self.transfer.value, 10_000n);
+    assert.equal(self.entry.value, '10576');
+    // One unit less room in the rule, and it is refused.
+    const tight = parseTempoRequest({ network: TEMPO, transfer: transfer(w, { form: 'self-paid' }), rule: rule(w, { maxPerPayment: '10575' }) });
+    assert.ok(!('problem' in tight));
+    assert.equal(decideTempo(tight, context).allowed, false);
     assert.equal(decideTempo(request, { ...context, realFunds: true }).allowed, false);
     assert.equal(decideTempo(request, { ...context, address: stranger }).allowed, false);
     assert.equal(decideTempo(request, { ...context, now: new Date(Date.now() + 3_700_000) }).allowed, false);
@@ -585,9 +703,18 @@ test('the client: what an adapter holds in place of a key, and every way it can 
 
     // A refusal carries the signer's reason.
     await assert.rejects(client.signTempoTransfer({ ...given, nonce: given.nonce + 1n, to: stranger }), (error: Error) => error instanceof SignerRefused && /signer refused/.test(error.message));
-    // The self-paid form is not one this signer is asked for yet.
-    await assert.rejects(client.signTempoTransfer({ ...given, nonce: given.nonce + 2n, form: 'self-paid' }), (error: Error) => error instanceof SignerRefused && /form/.test(error.message));
+    // The form whose fee the wallet pays is asked for by name, and the rule here has no room for its fee.
+    await assert.rejects(client.signTempoTransfer({ ...given, nonce: given.nonce + 2n, form: 'self-paid' }), (error: Error) => error instanceof SignerRefused && /per payment|maxPerPayment|above|more than/i.test(error.message));
     assert.equal(w.signed.length, 1);
+    // With room for it, the signature is for that form and no other.
+    const roomy = remoteTempoSigner({ url: w.url, rule: rule(w, { maxPerPayment: '10576' }) });
+    await roomy.info();
+    const paying = { ...given, nonce: given.nonce + 3n, form: 'self-paid' as const };
+    const own = await roomy.signTempoTransfer(paying);
+    assert.equal((await readSignedTransfer(MODERATO, signedTransaction(paying, own))).from, w.address.toLowerCase());
+    assert.notEqual((await readSignedTransfer(MODERATO, signedTransaction({ ...paying, form: 'sponsored' }, own))).from, w.address.toLowerCase());
+    assert.equal(w.journal.entries.at(-1)!.value, '10576');
+    assert.equal(w.signed.length, 2);
 
     // A signer that is not there, and one that is slow.
     const gone = remoteTempoSigner({ url: 'http://127.0.0.1:9', rule: rule(w), timeoutMs: 500 });

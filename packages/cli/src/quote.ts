@@ -110,6 +110,11 @@ export async function runQuote(args: string[], io: QuoteIo): Promise<number> {
     return 1;
   }
   io.out(`price      ${decimalFromUnits(priced.amount, token.decimals)} ${token.label} (${priced.amount} in the smallest unit)`);
+  // A seller that does not pay the network fee leaves it to the wallet. The price above is what a payment is counted at, so it holds the most the fee can cost.
+  if ('feeCeiling' in priced && priced.feeCeiling !== undefined) {
+    const sellers = (BigInt(priced.amount) - BigInt(priced.feeCeiling)).toString();
+    io.out(`of which   ${decimalFromUnits(sellers, token.decimals)} ${token.label} to the seller, and at most ${decimalFromUnits(priced.feeCeiling, token.decimals)} ${token.label} for the network fee, which the wallet pays`);
+  }
   io.out(`pay to     ${priced.destination}`);
   io.out(`network    ${network.name} (${network.id})${network.realFunds ? '  REAL FUNDS' : '  test network'}`);
   io.out(`token      ${token.address}`);

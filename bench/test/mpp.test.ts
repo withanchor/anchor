@@ -52,9 +52,26 @@ test('every fault was met, and each ended as it should', () => {
   assert.ok(results.wereUnknown >= 10, `${results.wereUnknown} were unknown at some point`);
 });
 
+test('half the sellers leave the network fee to the wallet: every fault is met in both forms, and no more leaves the wallet than the ledgers count', () => {
+  // The second time a fault comes up in the schedule, its seller does not pay the fee.
+  for (const fault of FAULTS) {
+    const met = results.entries.filter((entry) => entry.fault === fault);
+    assert.deepEqual(met.map((entry) => entry.feePaidBy).sort(), ['seller', 'wallet'], fault);
+  }
+  assert.equal(results.feePaidByWallet, 7);
+  // Each of those is paid once too, in the form whose fee the wallet pays (the runner checks the form of every transfer).
+  assert.ok(results.entries.filter((entry) => entry.feePaidBy === 'wallet').every((entry) => entry.transfers === 1 && entry.recordedPaid));
+  // What left the wallet, fees and all, against what the ledgers hold for the payments they call completed.
+  assert.equal(results.spentBeyondCounted, '0');
+  assert.ok(BigInt(results.spent) > BigInt(results.onChain) * 10_000n, 'fees were paid from the wallet');
+  assert.ok(BigInt(results.spent) <= BigInt(results.counted));
+});
+
 test('the results are written as text that names the world as faked', () => {
   const text = renderMppChaos(results);
   assert.match(text, /duplicate transfers\s+0\n/);
+  assert.match(text, /fee paid by the wallet\s+7\n/);
+  assert.match(text, /spent beyond what was counted\s+0\n/);
   assert.match(text, /fake Tempo chain/);
   assert.equal(renderMppChaos(results), text);
 });

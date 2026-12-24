@@ -271,8 +271,6 @@ export function remoteTempoSigner(options: RemoteTempoSignerOptions): RemoteTemp
 
     async signTempoTransfer(transfer, along): Promise<Hex> {
       const from = wallet();
-      // The one form the signer is asked for: the seller pays the fee, so nothing but the amount can leave the wallet.
-      if (transfer.form !== 'sponsored') throw new SignerRefused('signer refused: only the form the seller pays the fee of is signed');
       const { status, body } = await call('/v1/sign/tempo', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -286,6 +284,8 @@ export function remoteTempoSigner(options: RemoteTempoSignerOptions): RemoteTemp
             nonce: transfer.nonce.toString(),
             validAfter: String(transfer.validAfter),
             validBefore: String(transfer.validBefore),
+            // Who pays the network fee. The signer counts the fee's ceiling when it is the wallet.
+            form: transfer.form,
           },
           rule: options.rule,
           ...(along?.approval === undefined ? {} : { approval: along.approval }),

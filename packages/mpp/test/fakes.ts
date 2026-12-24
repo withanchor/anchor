@@ -72,6 +72,8 @@ export class FakeTempo {
   readonly failing = new Set<string>();
   /** Transactions the node says it does not have, though its logs name them. */
   readonly missing = new Set<string>();
+  /** What the node says of a transaction's receipt, when a test wants it wrong: `null` for no receipt at all, or a status that is neither of the two. */
+  readonly receipts = new Map<string, string | null>();
   /** When set, the endpoint answers for this chain ID. */
   readonly requests: Array<{ method: string; params: unknown[] }> = [];
   /** Sender-signed bytes already included, as the replay set holds them. */
@@ -198,10 +200,12 @@ export class FakeTempo {
       case 'eth_getTransactionReceipt': {
         const entry = this.transaction(params[0]);
         if (!entry) return null;
+        const said = this.receipts.get(entry.hash);
+        if (said === null) return null;
         return {
           transactionHash: entry.hash,
           blockNumber: hex(entry.block),
-          status: entry.reverted ? '0x0' : '0x1',
+          status: said ?? (entry.reverted ? '0x0' : '0x1'),
           from: (entry.sentBy ?? entry.transfer.from).toLowerCase(),
           logs: entry.logs.map((log) => ({ ...log, logIndex: hex(log.logIndex), blockNumber: hex(entry.block), transactionHash: entry.hash })),
         };

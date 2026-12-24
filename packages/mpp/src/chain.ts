@@ -41,8 +41,10 @@ export interface TempoChainReader {
    * Search the blocks stamped between `fromTime` and `toTime` (chain time,
    * seconds, inclusive) for the transaction sent by `sender` with the
    * expiring nonce key, this `nonce` and this `validAfter`, among those in
-   * which `token` logged a `Transfer` from `sender`. Throws when the chain
-   * could not be read: that is not an answer.
+   * which `token` logged a `Transfer` from `sender`. Only one that
+   * succeeded is the transfer: a wallet that pays its own fee shows a
+   * `Transfer`, the fee, for a transaction whose call reverted. Throws when
+   * the chain could not be read: that is not an answer.
    */
   findTransfer(token: Hex, sender: Hex, nonce: bigint, validAfter: number, fromTime: number, toTime: number): Promise<TransferSearch>;
   /**
@@ -196,6 +198,18 @@ export function tempoChainReaderFor(network: MppNetwork, rpcUrl: string = networ
     return quantity(found.validAfter, 'start time') === BigInt(validAfter);
   }
 
+  /**
+   * Whether a transaction the chain's own logs named went through. A fee
+   * the wallet pays is taken, and logged as a transfer from the wallet,
+   * even when the call reverted and nobody was paid.
+   */
+  async function succeeded(hash: string): Promise<boolean> {
+    const receipt = (await rpc('eth_getTransactionReceipt', [hash])) as { status?: unknown } | null;
+    if (receipt === null || typeof receipt !== 'object') throw new ChainUnreadable(`the RPC endpoint for ${network.name} listed a transaction it has no receipt for`);
+    if (receipt.status !== '0x1' && receipt.status !== '0x0') throw new ChainUnreadable(`the RPC endpoint for ${network.name} gave a receipt that does not say whether the transaction went through`);
+    return receipt.status === '0x1';
+  }
+
   return {
     check: async () => {
       await rightChain();
@@ -223,7 +237,11 @@ export function tempoChainReaderFor(network: MppNetwork, rpcUrl: string = networ
           if (typeof hash !== 'string' || !HASH.test(hash)) throw new ChainUnreadable(`the RPC endpoint for ${network.name} gave a log with no transaction`);
           if (log.removed === true || looked.has(hash.toLowerCase())) continue;
           looked.add(hash.toLowerCase());
-          if (await isPayment(hash, sender, nonce, validAfter, true)) return { transaction: hash.toLowerCase() as Hex, chainTime: head.time };
+          if (!(await isPayment(hash, sender, nonce, validAfter, true))) continue;
+          // The payment's own transaction. If it reverted, it paid nobody, and
+          // the chain will not take it a second time: there is nothing more to find.
+          if (await succeeded(hash)) return { transaction: hash.toLowerCase() as Hex, chainTime: head.time };
+          return { chainTime: head.time };
         }
       }
       return { chainTime: head.time };

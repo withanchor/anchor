@@ -191,7 +191,7 @@ export class Signer {
     }
 
     const { transfer: asked, rule } = request;
-    const about = `${asked.value} to ${asked.to} under ${rule.policy.id.slice(0, 60)} v${String(rule.policy.version).slice(0, 12)}, Tempo nonce ${asked.nonce}`;
+    const about = `${asked.value}${asked.form === 'self-paid' ? ' and the network fee' : ''} to ${asked.to} under ${rule.policy.id.slice(0, 60)} v${String(rule.policy.version).slice(0, 12)}, Tempo nonce ${asked.nonce}`;
     // Before anything is counted: a signature this signer has no way to make is not counted as given.
     const signTempoTransfer = this.parts.signTempoTransfer;
     if (!signTempoTransfer) {
@@ -230,8 +230,10 @@ export class Signer {
       this.log(`counted, and then the signature could not be made: ${about}`);
       return { outcome: 'error', reason: 'the signature could not be made' };
     }
-    const shown = `${decimalFromUnits(decision.entry.value, network.token.decimals)} ${network.token.label}`;
-    this.log(`signed: ${shown} to ${decision.entry.to} on ${network.name} under ${rule.policy.id} v${rule.policy.version}, Tempo nonce ${asked.nonce}${decision.entry.approvalId ? `, on a person's approval ${decision.entry.approvalId.slice(0, 60)}` : ''}`);
+    const units = (amount: bigint | string) => `${decimalFromUnits(amount.toString(), network.token.decimals)} ${network.token.label}`;
+    // What is counted is what is shown. Where the wallet pays the fee, that is more than the transfer, and the line says of what it is made.
+    const fee = decision.transfer.form === 'self-paid' ? `, the wallet pays the fee: ${units(decision.transfer.value)} and a fee of at most ${units(BigInt(decision.entry.value) - decision.transfer.value)}` : '';
+    this.log(`signed: ${units(decision.entry.value)} to ${decision.entry.to} on ${network.name} under ${rule.policy.id} v${rule.policy.version}, Tempo nonce ${asked.nonce}${decision.entry.approvalId ? `, on a person's approval ${decision.entry.approvalId.slice(0, 60)}` : ''}${fee}`);
     return { outcome: 'signed', signature: signature.toLowerCase() as Hex, address: this.parts.address };
   }
 }

@@ -72,7 +72,7 @@ async function startSigner(over: { tempo?: boolean } = {}) {
   });
   const listening = await listen(signer, { port: 0 });
   listeners.push(listening);
-  return listening;
+  return Object.assign(listening, { journal });
 }
 
 before(async () => {
@@ -81,6 +81,7 @@ before(async () => {
     { path: '/report', amount: PRICE, recipient: seller, body: { report: 'the answer is 42' } },
     { path: '/pays-a-stranger', amount: PRICE, recipient: stranger, body: {} },
     { path: '/dear', amount: '500000', recipient: seller, body: {} },
+    { path: '/buyer-pays-fee', amount: PRICE, recipient: seller, body: { report: 'the answer is 42' }, feePayer: false },
   ]);
   report = `${shop.origin}/report`;
 });
@@ -255,6 +256,52 @@ test('the rule decides: a recipient it does not name and a price above it are re
   assert.equal(shop.credentials, credentialsBefore, 'the seller was sent no credential');
 });
 
+test('a seller that does not pay the fee: the price holds the most the fee can cost, and the maximum, the rule, the signer and the ledger count it', async () => {
+  const url = `${shop.origin}/buyer-pays-fee`;
+  // A rule with room for the price and one unit too little for the fee.
+  const tight = await world({ rule: { maxPerPayment: '10575' } });
+  const quote = await tight.service.quote(url);
+  assert.deepEqual(quote, { status: 'priced', url, price: '0.010576', asset: 'OUSD', amount_units: '10576', fee_ceiling: '0.000576', fee_ceiling_units: '576', pay_to: seller, network: TEMPO, token: OUSD, protocol: 'mpp' });
+
+  // The agent's maximum is for what could leave the wallet, not for the seller's price alone.
+  const overMaximum = await tight.service.pay(url, '0.01');
+  assert.equal(overMaximum.state, 'rejected');
+  assert.match(overMaximum.reason!, /0\.010576 OUSD.*above your maximum of 0\.01 OUSD/);
+  // And so is the rule's.
+  const overRule = await tight.service.pay(url, '0.02');
+  assert.equal(overRule.state, 'rejected');
+  assert.equal(signed.length, 0);
+  assert.equal(chain.included.length, 0);
+
+  const w = await world({ rule: { maxPerPayment: '10576', maxTotal: '21152' } });
+  const heldBefore = chain.held(buyer.address);
+  const answer = await w.service.pay(url, '0.010576', { intentId: 'fee-1' });
+  assert.equal(answer.state, 'submitted', answer.reason);
+  assert.equal(answer.delivered, true);
+  assert.equal(answer.price, '0.010576');
+  assert.equal(answer.amount_units, '10576');
+  // One transaction, in the form whose fee the wallet pays, moving the seller's price.
+  assert.equal(signed.length, 1);
+  assert.equal(signed[0]!.form, 'self-paid');
+  assert.equal(chain.included.length, 1);
+  assert.equal(chain.included[0]!.transfer.value, 10000n);
+  assert.equal(chain.included[0]!.feePayer, undefined);
+  const spent = heldBefore - chain.held(buyer.address);
+  assert.ok(spent > 10000n && spent <= 10576n, `the wallet is down by ${spent}`);
+  // The signer counted what the ledger did.
+  assert.equal(w.ledger.all()[0]!.request.amount, '10576');
+  assert.equal(w.signer.journal.entries.at(-1)!.value, '10576');
+
+  await w.service.recover();
+  assert.equal(w.ledger.all()[0]!.state, 'completed', logs.join(' | '));
+  // A second one fits the total to the unit; a third does not, by the server's count and by the signer's.
+  assert.equal((await w.service.pay(url, '0.010576', { intentId: 'fee-2' })).state, 'submitted');
+  const third = await w.service.pay(url, '0.010576', { intentId: 'fee-3' });
+  assert.equal(third.state, 'rejected');
+  assert.equal(signed.length, 2);
+  assert.equal(chain.included.length, 2);
+});
+
 test('the signer checks the rule itself: a rule for another asset is refused by it, whatever the server holds', async () => {
   // The server is handed a rule for USDC and told its asset is called OUSD: a server that lies to itself. The signer still reads the rule.
   const w = await world({ rule: { asset: 'USDC' }, service: { assetLabel: 'USDC' } });
@@ -340,6 +387,7 @@ test('the tools are the same three, and say what the server pays in and over', a
   const text = JSON.stringify(tools);
   assert.match(text, /OUSD/);
   assert.match(text, /MPP on Tempo/);
+  assert.match(text, /fee_ceiling/, 'the price tool says what a fee the wallet pays does to the price');
   assert.doesNotMatch(text, /x402|USDC|payment-identifier/);
   assert.deepEqual(w.service.unit, { label: 'OUSD', decimals: 6, protocol: 'mpp' });
 });

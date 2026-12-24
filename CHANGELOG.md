@@ -201,10 +201,10 @@ Not published yet: what the next beta will hold.
   recipient, the amount, a memo, a nonce and two times) and a signed rule.
   The signer makes the same checks as for an x402 authorisation, counts the
   signature in its journal first, and builds the transaction itself: one
-  `transferWithMemo` of OUSD on Tempo's test network, in the form that is
-  no transaction until the seller adds its own signature and pays the fee.
-  The request has no field for a call, call data, gas, a fee token or an
-  access key, and the keystore signs no hash it is handed. `/v1/info` lists
+  `transferWithMemo` of OUSD on Tempo's test network. When the seller pays
+  the fee, that is a form which is no transaction until the seller adds its
+  own signature. The request has no field for a call, call data, gas, a fee
+  token or an access key, and the keystore signs no hash it is handed. `/v1/info` lists
   `tempo:42431` for a test keystore. A rule for USDC does not cover OUSD:
   paying on Tempo takes a rule whose asset is OUSD.
 - **An MPP adapter, tested offline only.** `MppAdapter` in `@withanchor/mpp`
@@ -215,8 +215,8 @@ Not published yet: what the next beta will hold.
   seller said and decides nothing. After the credential is sent, any answer
   but a receipt leaves the payment `unknown`, and it is `failed` only once
   the chain's own time is past the transaction's deadline. A challenge it
-  does not pay is refused before anything is signed: a fee the buyer pays,
-  a split amount, a transaction the buyer broadcasts, an amount of zero.
+  does not pay is refused before anything is signed: a split amount, a
+  transaction the buyer broadcasts, an amount of zero.
   The tests run against a seller and a chain that are fakes, and a chaos
   run with kills (`npm run bench:mpp`) counts no duplicate transfer.
   Nothing has been paid through it on a real network.
@@ -230,6 +230,23 @@ Not published yet: what the next beta will hold.
   start a server on Tempo, and one rule cannot cover both, because a rule
   names one asset. `withanchor quote --network tempo-moderato` reads a
   price over MPP, and `status` and `receipt` read a Tempo ledger.
+- **Over MPP, a seller that does not pay the network fee can be paid: the
+  wallet pays it, and its ceiling is counted.** The signer's Tempo request
+  gains one value, `form`: `sponsored` (the seller pays the fee, and what
+  a request that names no form means) or `self-paid`. For `self-paid` the
+  signer builds the same transfer with the fee token set to OUSD and the
+  list's own gas limit and fee ceiling, and counts the value plus the most
+  the fee can cost against the rule and the caps: 0.000576 OUSD on Tempo's
+  test network. The price a quote returns for such a seller holds that
+  ceiling and says so (`fee_ceiling`, and a line in `withanchor quote`),
+  and that price is what the agent's maximum, the rule, a person's approval
+  and the ledger all count. So for these payments the ledger's amount is
+  the most that could leave the wallet, not the amount transferred; what
+  the fee really cost is not recorded. A transaction of this form that is
+  included and reverts costs the wallet its fee and pays nobody: recovery
+  reads the receipt of the transaction it finds, and such a payment is
+  `failed` at its deadline. Tested offline only; the chaos run meets every
+  fault in both forms.
   `withanchor send`, `receipt --ask-seller` and `receipt --refund` are
   built for x402 and say so on a Tempo network. No Tempo network with real
   funds is listed, and the server would refuse one: its guards for real

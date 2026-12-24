@@ -23,6 +23,7 @@ beforeEach(() => {
   chain.requests.length = 0;
   chain.failing.clear();
   chain.missing.clear();
+  chain.receipts.clear();
   chain.chainId = MODERATO.chainId;
   chain.maxLogSpan = MODERATO.logRange;
 });
@@ -185,6 +186,39 @@ test('the logs name the transfers; the transaction itself must be the wallet\'s,
   chain.missing.add(listed.included.hash);
   await assert.rejects(search(listed.transfer), ChainUnreadable);
   assert.equal(await reader().transferIn(OUSD, buyer.address, listed.transfer.nonce, listed.transfer.validAfter, listed.included.hash), false, 'asked about by hash, a transaction the node does not have is simply not it');
+});
+
+test('a transaction that reverted is not the transfer, though the fee it paid is listed among the wallet\'s events', async () => {
+  // The wallet pays the fee, so the fee is a Transfer event from the wallet, and it is there whether or not the call went through.
+  const transfer: TempoTransfer = { network: MODERATO, form: 'self-paid', to: recipient, value: 10_000n, memo: `0x${'00'.repeat(32)}`, nonce: 77n, validBefore: chain.now + 60, validAfter: chain.now - 600 };
+  const included = await chain.include(signedTransaction(transfer, await buyer.sign({ hash: signingHash(transfer) })));
+  assert.equal(included.logs.length, 3, 'the transfer, its memo event and the fee');
+  const search = () => reader().findTransfer(OUSD, buyer.address, transfer.nonce, transfer.validAfter, transfer.validAfter, transfer.validBefore);
+  assert.equal((await search()).transaction, included.hash);
+
+  included.reverted = true;
+  included.logs.splice(0, 2);
+  assert.deepEqual(await search(), { chainTime: chain.now }, 'listed by its fee, read, and not taken for a payment');
+  assert.ok(chain.count('eth_getTransactionReceipt') > 0, 'its receipt is what said so');
+  assert.equal(await reader().transferIn(OUSD, buyer.address, transfer.nonce, transfer.validAfter, included.hash), false);
+});
+
+test('whether the payment\'s transaction went through is read from its receipt, and a node that cannot say is not an answer', async () => {
+  const { transfer, included } = await pay();
+  const search = () => reader().findTransfer(OUSD, buyer.address, transfer.nonce, transfer.validAfter, transfer.validAfter, transfer.validBefore);
+  assert.equal((await search()).transaction, included.hash);
+  // The logs name it and the node has no receipt for it: never "paid", and never "not there".
+  chain.receipts.set(included.hash, null);
+  await assert.rejects(search(), ChainUnreadable);
+  // A receipt that says neither "went through" nor "reverted".
+  for (const status of ['0x2', '', 'success']) {
+    chain.receipts.set(included.hash, status);
+    await assert.rejects(search(), ChainUnreadable, status);
+  }
+  chain.receipts.set(included.hash, '0x0');
+  assert.deepEqual(await search(), { chainTime: chain.now });
+  chain.receipts.clear();
+  assert.equal((await search()).transaction, included.hash);
 });
 
 test('what a wallet holds', async () => {

@@ -166,11 +166,18 @@ export type QuoteAnswer =
   | {
       status: 'priced';
       url: string;
-      /** The price as people write it, e.g. `0.01`. */
+      /** The price as people write it, e.g. `0.01`. It is what a payment is counted at, so it holds `fee_ceiling` when there is one. */
       price: string;
       asset: string;
       /** The same price in the token's smallest unit. */
       amount_units: string;
+      /**
+       * Over MPP, when the seller does not pay the network fee: the most
+       * that fee can cost the wallet, which is inside the price, as people
+       * write it and in the token's smallest unit.
+       */
+      fee_ceiling?: string;
+      fee_ceiling_units?: string;
       pay_to: string;
       network: string;
       token: string;
@@ -939,6 +946,7 @@ export class PaymentService {
       price: this.human(quote.amount),
       asset: this.assetLabel,
       amount_units: quote.amount,
+      ...('feeCeiling' in quote && quote.feeCeiling !== undefined ? { fee_ceiling: this.human(quote.feeCeiling), fee_ceiling_units: quote.feeCeiling } : {}),
       pay_to: quote.destination,
       network: quote.network,
       token: quote.asset,

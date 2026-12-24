@@ -4,7 +4,7 @@ Pays an MPP seller on Tempo (the Machine Payments Protocol, `method="tempo"`, `i
 
 What is in it:
 
-- `MppAdapter`: reads a seller's challenge, has one transfer signed, sends it as a credential, and afterwards finds out from the chain alone whether the money moved. It pays a challenge whose fee the seller pays, and refuses any other before signing: a fee the buyer pays, a split amount, a transaction the buyer broadcasts, an amount of zero;
+- `MppAdapter`: reads a seller's challenge, has one transfer signed, sends it as a credential, and afterwards finds out from the chain alone whether the money moved. The seller says who pays the network fee. When the seller pays it, the price is all that can leave the wallet. When the wallet pays it, the payment is counted at the price and the most the fee can cost (0.000576 OUSD on the test network): that is the amount `quote` returns, the rule is asked about and the ledger records, so the ledger's amount is then the most that could leave the wallet and not the amount transferred. A challenge it does not pay is refused before anything is signed: a split amount, a transaction the buyer broadcasts, an amount of zero;
 - the fixed list of networks: Tempo's test network, Moderato, paid in OUSD. No network with real funds is listed;
 - the values of a payment that are worked out and never chosen: the nonce, from the payment's reference, and the two times, from when its intent was recorded;
 - the one transaction a payment is made with, built from checked values only, and a reader for a signed transfer, which says who signed it and refuses anything that is not one transfer;

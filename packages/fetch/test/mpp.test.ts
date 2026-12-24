@@ -38,6 +38,7 @@ before(async () => {
     { path: '/report', amount: '10000', recipient: seller, body: { report: 'the answer is 42' } },
     { path: '/pays-a-stranger', amount: '10000', recipient: stranger, body: {} },
     { path: '/ask', method: 'POST', amount: '10000', recipient: seller, body: { answered: true } },
+    { path: '/buyer-pays-fee', amount: '10000', recipient: seller, body: { report: 'the answer is 42' }, feePayer: false },
   ]);
 });
 
@@ -139,6 +140,32 @@ test('a POST is paid for with its body', async () => {
   assert.deepEqual(await response.json(), { answered: true });
   assert.equal(shop.lastBody!.toString('utf8'), '{"query":"weather"}');
   assert.equal(chain.included.length, 1);
+});
+
+test('a seller that does not pay the fee: the maximum is for the price and the most the fee can cost, and that is what is recorded', async () => {
+  const w = await world();
+  const anchor = await w.open();
+  const url = `${shop.origin}/buyer-pays-fee`;
+  // 0.01 covers the seller's price and not the fee the wallet would pay with it.
+  await assert.rejects(anchor.fetch(url, { maxAmount: '0.01' }), (error: unknown) => {
+    assert.ok(error instanceof PaymentError);
+    assert.equal(error.state, 'rejected');
+    assert.equal(error.paid, false);
+    assert.match(error.message, /0\.010576 OUSD/);
+    return true;
+  });
+  assert.equal(signed.length, 0);
+
+  const response = await anchor.fetch(url, { maxAmount: '0.010576' });
+  assert.deepEqual(await response.json(), { report: 'the answer is 42' });
+  assert.equal(response.payment!.price, '0.010576');
+  assert.equal(signed.length, 1);
+  assert.equal(signed[0]!.form, 'self-paid');
+  assert.equal(chain.included[0]!.transfer.value, 10000n);
+  assert.equal(chain.included[0]!.feePayer, undefined);
+  await anchor.close();
+  assert.equal(w.payments().at(-1)!.state, 'completed');
+  assert.equal(w.payments().at(-1)!.request.amount, '10576');
 });
 
 test('the rule refuses a recipient it does not name: nothing is signed, and the error says nothing was paid', async () => {

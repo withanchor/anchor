@@ -25,6 +25,7 @@ import {
   MppAdapter,
   quoteMpp,
   readSignedTransfer,
+  selfPaidFeeCeiling,
   signingHash,
   tempoChainReaderFor,
   tempoNonceFor,
@@ -36,6 +37,10 @@ import {
 import { FakeTempo, IMPATIENT, MODERATO, NETWORK, OUSD, PATIENT, startMppSeller, type MppSeller, type PaidRoute } from './fakes.ts';
 
 const PRICE = '10000'; // 0.01 OUSD
+/** The most the network fee of one transaction can cost a wallet that pays it. */
+const FEE = selfPaidFeeCeiling(MODERATO);
+/** What a payment to a seller that does not pay the fee is counted at. */
+const WITH_FEE = String(BigInt(PRICE) + FEE);
 
 const buyer = privateKeyToAccount(generatePrivateKey());
 const stranger = privateKeyToAccount(generatePrivateKey());
@@ -530,7 +535,7 @@ test('the settlement reference is confirmed from the one transaction already fou
   assert.equal(payment.state, 'completed');
   assert.equal(payment.verifiedRef, reported);
   assert.ok(chain.count('eth_getLogs') <= 2, 'one search of the window, by the status');
-  assert.equal(chain.count('eth_getTransactionReceipt'), 1, 'and one receipt, for the reference');
+  assert.equal(chain.count('eth_getTransactionReceipt'), 2, 'and two receipts: one in the search, which says the transaction went through, and one for the reference');
   // Another payment's reference finds nothing of this one's.
   assert.equal(await adapter.findSettlement('pay_another', intentAt, payment.providerContext), undefined);
   assert.equal(await adapter.findSettlement('pay_another', intentAt, payment.providerContext, reported), undefined);
@@ -540,7 +545,6 @@ test('the settlement reference is confirmed from the one transaction already fou
 
 test('a challenge this adapter will not pay is refused before anything is signed or sent', async () => {
   const cases: Array<[string, RegExp]> = [
-    ['/self-paid', /fee/],
     ['/other-chain', /chain 4217/],
     ['/other-currency', /OUSD|currency/],
     ['/splits', /split/],
@@ -573,6 +577,138 @@ test('the seller does not get to change the price or the recipient the rule allo
   assert.equal(elsewhere.payment.state, 'failed');
   assert.match(elsewhere.payment.history.at(-1)!.note!, /was authorised/);
   assert.deepEqual([asked.length, shop.credentials], [0, 0]);
+});
+
+// ---- A seller that does not pay the fee ---------------------------------------------------
+
+test('a seller that does not pay the fee: the price says so, and counts the most the fee can cost', async () => {
+  const { adapter } = setup();
+  const priced = await adapter.quote(`${shop.origin}/self-paid`);
+  assert.deepEqual(priced, { status: 'priced', url: `${shop.origin}/self-paid`, amount: WITH_FEE, feeCeiling: FEE.toString(), destination: seller, asset: OUSD, network: NETWORK, protocol: 'mpp', method: 'tempo', intent: 'charge' });
+  // A seller that pays the fee has no such line, and its price is the price.
+  const sponsored = await adapter.quote(url);
+  assert.equal(sponsored.status === 'priced' && sponsored.amount, PRICE);
+  assert.ok(!('feeCeiling' in sponsored));
+  assert.equal(asked.length, 0);
+});
+
+test('the wallet pays the fee: one transaction that names the fee token, counted at the price and the fee\'s ceiling', async () => {
+  const { engine, delivered } = setup();
+  const { payment } = await engine.pay(request({ resource: `${shop.origin}/self-paid`, amount: WITH_FEE }), policy());
+  assert.equal(payment.state, 'submitted', payment.history.at(-1)!.note);
+  assert.equal(payment.request.amount, WITH_FEE, 'the ledger holds what could leave the wallet');
+  assert.match(delivered[0], /42/);
+
+  // What was signed: the transfer of the price, in the form whose fee the wallet pays.
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].form, 'self-paid');
+  assert.equal(asked[0].value, BigInt(PRICE));
+  const sent = await readSignedTransfer(MODERATO, shop.lastCredential!.payload.signature);
+  assert.equal(sent.form, 'self-paid');
+  assert.equal(sent.feeToken, OUSD.toLowerCase());
+  assert.equal(sent.value, BigInt(PRICE));
+  assert.equal(sent.gasLimit * sent.maxFeePerGas, MODERATO.gas.limit * MODERATO.gas.maxFeePerGasSelfPaid, 'the gas values are the list\'s');
+
+  // The chain: the seller holds the price, no fee payer signed, and the wallet is down by no more than what was counted.
+  const included = chain.included.at(-1)!;
+  assert.equal(included.feePayer, undefined);
+  assert.equal(included.transfer.value, BigInt(PRICE));
+  const spent = chain.balance - chain.held(buyer.address);
+  assert.ok(spent > BigInt(PRICE) && spent <= BigInt(WITH_FEE), `the wallet is down by ${spent}`);
+
+  await engine.recover();
+  assert.equal(payment.state, 'completed');
+  assert.equal(payment.verifiedRef, included.hash);
+  assert.deepEqual([shop.credentials, asked.length], [1, 1]);
+});
+
+test('the amount authorised must be the price and the fee\'s ceiling together, or the price alone when the seller pays the fee', async () => {
+  // The price alone, to a seller that does not pay the fee: the fee would leave the wallet uncounted.
+  const bare = setup();
+  const short = await bare.engine.pay(request({ resource: `${shop.origin}/self-paid` }), policy());
+  assert.equal(short.payment.state, 'failed');
+  assert.match(short.payment.history.at(-1)!.note!, /seller asks for 10000 and does not pay the network fee.*10576.*but 10000 was authorised/);
+
+  // The price and a fee, to a seller that pays the fee itself: not what was authorised either.
+  const padded = await bare.engine.pay(request({ amount: WITH_FEE }), policy());
+  assert.equal(padded.payment.state, 'failed');
+  assert.match(padded.payment.history.at(-1)!.note!, /seller asks for 10000, but 10576 was authorised/);
+  assert.equal(asked.length, 0, 'the signer was never asked');
+  assert.equal(shop.credentials, 0);
+});
+
+test('the wallet pays the fee: a balance that covers the price and not the fee is said before anything is signed', async () => {
+  chain.balances.set(buyer.address.toLowerCase(), BigInt(WITH_FEE) - 1n);
+  const { engine } = setup();
+  const { payment } = await engine.pay(request({ resource: `${shop.origin}/self-paid`, amount: WITH_FEE }), policy());
+  assert.equal(payment.state, 'failed');
+  assert.match(payment.history.at(-1)!.note!, /holds 0\.010575 OUSD on tempo-moderato, less than the price and the most its network fee can cost, 0\.010576 OUSD\. Nothing was signed/);
+  assert.equal(asked.length, 0);
+
+  chain.balances.set(buyer.address.toLowerCase(), BigInt(WITH_FEE));
+  const paid = await engine.pay(request({ resource: `${shop.origin}/self-paid`, amount: WITH_FEE }), policy());
+  assert.equal(paid.payment.state, 'submitted');
+});
+
+test('the wallet pays the fee: a lost answer is unknown, then completed from the chain, and nothing is signed or sent again', async () => {
+  const { engine, ledger } = setup(undefined, IMPATIENT);
+  shop.mode = 'hang_after_broadcast';
+  const { payment } = await engine.pay(request({ resource: `${shop.origin}/self-paid`, amount: WITH_FEE }), policy());
+  assert.equal(payment.state, 'unknown');
+  assert.equal(shop.broadcasts, 1);
+
+  // The fee is itself a transfer from the wallet, in the same transaction. The payment is still found once.
+  const included = chain.included.at(-1)!;
+  assert.equal(included.logs.filter((log) => log.topics[1]?.toLowerCase().endsWith(buyer.address.slice(2).toLowerCase())).length, 3, 'the transfer, its memo event and the fee');
+  await engine.recover();
+  assert.equal(payment.state, 'completed');
+  assert.equal(payment.verifiedRef, included.hash);
+
+  ledger.close();
+  const again = setup(ledger.path);
+  await again.engine.recover();
+  assert.equal(again.ledger.get(payment.id)!.state, 'completed');
+  assert.deepEqual([shop.credentials, asked.length], [1, 1]);
+});
+
+test('the wallet pays the fee: a transaction that was included and reverted paid nobody, and is failed only at the deadline', async () => {
+  const { engine, adapter } = setup(undefined, IMPATIENT);
+  shop.mode = 'hang_after_broadcast';
+  const { payment } = await engine.pay(request({ resource: `${shop.origin}/self-paid`, amount: WITH_FEE }), policy());
+  assert.equal(payment.state, 'unknown');
+  // The chain included it and the transfer reverted: the fee was taken, and its event is all the wallet shows.
+  const included = chain.included.at(-1)!;
+  included.reverted = true;
+  included.logs.splice(0, included.logs.length - 1);
+  assert.equal(included.logs.length, 1, 'the fee\'s own Transfer event');
+  chain.balances.set(seller.toLowerCase(), chain.held(seller) - BigInt(PRICE));
+  chain.balances.set(buyer.address.toLowerCase(), chain.held(buyer.address) + BigInt(PRICE));
+
+  await engine.recover();
+  assert.equal(payment.state, 'unknown', 'the fee\'s event is not the payment');
+  assert.equal(await adapter.findSettlement(payment.id, payment.history.find((e) => e.to === 'submitting')!.at, { payer: buyer.address, maxValiditySeconds: VALIDITY }, included.hash), undefined);
+
+  chain.now = intentOf(payment) + VALIDITY + MARGIN + 1;
+  await engine.recover();
+  assert.equal(payment.state, 'failed');
+  assert.equal(payment.verifiedRef, undefined);
+  // The loss is the fee, and it is within what was counted for this payment.
+  const lost = chain.balance - chain.held(buyer.address);
+  assert.ok(lost > 0n && lost <= FEE, `the wallet is down by ${lost}`);
+  assert.deepEqual([shop.credentials, asked.length], [1, 1]);
+});
+
+test('the wallet pays the fee: a signer that signs the other form is found out before anything is sent', async () => {
+  // It is asked for the form whose fee the wallet pays, and signs the one that waits for a fee payer.
+  const other: TempoSigner = {
+    address: buyer.address,
+    signTempoTransfer: async (transfer) => buyer.sign({ hash: signingHash({ ...transfer, form: 'sponsored' }) }),
+  };
+  const { engine } = setup(undefined, { signer: other });
+  const { payment } = await engine.pay(request({ resource: `${shop.origin}/self-paid`, amount: WITH_FEE }), policy());
+  assert.equal(payment.state, 'failed');
+  assert.match(payment.history.at(-1)!.note!, /not signed by the wallet/);
+  assert.equal(shop.credentials, 0);
 });
 
 test('a signer that refuses, fails or signs as another wallet: declined, and nothing leaves this machine', async () => {
@@ -666,7 +802,6 @@ test('a price is read without signing anything, and what cannot be paid says why
 
   const options = { network: NETWORK, asset: OUSD, ...PATIENT };
   const causes: Array<[string, string]> = [
-    ['/self-paid', 'unsupported'],
     ['/other-chain', 'unsupported'],
     ['/card-only', 'unsupported'],
     ['/splits', 'unsupported'],

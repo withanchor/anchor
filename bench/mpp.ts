@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { Ledger, TERMINAL } from '@withanchor/core';
 import { mppNetworkNamed } from '@withanchor/mpp';
-import { MPP_PRICE, nonceOf, startMppWorld, type MppLane, type MppTransfer } from './mpp-world.ts';
+import { MPP_PRICE, MPP_PRICE_WITH_FEE, nonceOf, startMppWorld, type MppLane, type MppTransfer } from './mpp-world.ts';
 import { FAULTS, schedule, type Fault } from './schedule.ts';
 import { runLife, runPayment, type LifeSpec, type Outcome } from './supervisor.ts';
 import type { WorldFault } from './world.ts';
@@ -68,6 +68,8 @@ export interface MppChaosOptions {
 
 export interface MppChaosEntry {
   fault: Fault;
+  /** Who the seller left the network fee to. The second time a fault comes up in the schedule, and every other time after, it is the wallet. */
+  feePaidBy: 'seller' | 'wallet';
   /** Transfers the chain made for this intended payment. */
   transfers: number;
   /** Whether a ledger holds a completed payment for it. */
@@ -96,6 +98,14 @@ export interface MppChaosResults {
   leftOpen: number;
   /** Intended payments whose outcome was unknown at some point. */
   wereUnknown: number;
+  /** Intended payments whose seller left the network fee to the wallet. */
+  feePaidByWallet: number;
+  /** What left the wallet in all, transfers and fees, in the token's smallest unit. */
+  spent: string;
+  /** What the ledgers hold for the payments they call completed: the price, and the fee's ceiling where the wallet paid the fee. */
+  counted: string;
+  /** How much more left the wallet than the ledgers count. Zero, unless a fee or a transfer went uncounted. */
+  spentBeyondCounted: string;
   byFault: Array<{ fault: Fault; payments: number; transfers: number; recordedPaid: number; madeAgain: number }>;
   entries: MppChaosEntry[];
 }
@@ -108,7 +118,9 @@ export async function runMppChaos(options: MppChaosOptions): Promise<MppChaosRes
   // A throwaway wallet for the fake chain, made for this run and never written down.
   const key = generatePrivateKey();
   const buyer = privateKeyToAccount(key).address.toLowerCase();
-  const budget = String(BigInt(faults.length) * BigInt(MPP_PRICE));
+  // Half the sellers leave the network fee to the wallet: the second time a fault comes up, and every other time after.
+  const ownFee = faults.map((fault, index) => faults.slice(0, index).filter((earlier) => earlier === fault).length % 2 === 1);
+  const budget = String(BigInt(faults.length) * BigInt(MPP_PRICE_WITH_FEE));
   const keyOf = (index: number) => `mpp-chaos-${options.seed}-${index}`;
   const ledgerOf = (lane: MppLane) => join(home, `lane-${world.lanes.indexOf(lane)}.ledger.jsonl`);
   // The payer's clock is the chain's. Read when the life starts.
@@ -119,7 +131,8 @@ export async function runMppChaos(options: MppChaosOptions): Promise<MppChaosRes
     const pause = life === undefined ? undefined : pauseFor(faults[index]!, life);
     return {
       script: PAYER,
-      args: ['--ledger', ledgerOf(lane), '--url', lane.url, '--pay-to', world.payTo, '--amount', MPP_PRICE, '--intent', keyOf(index), '--budget', budget, ...(pause === undefined ? [] : ['--pause-at', pause])],
+      // What is authorised is what could leave the wallet: the price, and with it the fee's ceiling where the wallet pays the fee.
+      args: ['--ledger', ledgerOf(lane), '--url', ownFee[index] ? lane.ownFeeUrl : lane.url, '--pay-to', world.payTo, '--amount', ownFee[index] ? MPP_PRICE_WITH_FEE : MPP_PRICE, '--intent', keyOf(index), '--budget', budget, ...(pause === undefined ? [] : ['--pause-at', pause])],
       env: env(),
       ledger: { path: ledgerOf(lane), network: TESTNET },
     };
@@ -192,8 +205,11 @@ export async function runMppChaos(options: MppChaosOptions): Promise<MppChaosRes
       if (attempts.length === 0) throw new Error(`chaos run fault: no ledger holds payment ${index}`);
       const nonces = new Set<bigint>(attempts.map((payment) => nonceOf(payment.id)));
       if (transfers.some((transfer) => !nonces.has(transfer.nonce))) throw new Error(`chaos run fault: a transfer put down to payment ${index} does not carry the nonce of any of its attempts`);
+      // Each transfer moved the price, in the form its seller asked for.
+      if (transfers.some((transfer) => transfer.value !== MPP_PRICE || transfer.form !== (ownFee[index] ? 'self-paid' : 'sponsored'))) throw new Error(`chaos run fault: a transfer for payment ${index} is not of the price, or not in the form its seller asked for`);
       return {
         fault: faults[index]!,
+        feePaidBy: ownFee[index] ? 'wallet' : 'seller',
         transfers: transfers.length,
         recordedPaid: attempts.some((payment) => payment.state === 'completed'),
         unknown: attempts.some((payment) => payment.history.some((event) => event.to === 'unknown')),
@@ -202,6 +218,9 @@ export async function runMppChaos(options: MppChaosOptions): Promise<MppChaosRes
       };
     });
     const count = (which: (entry: MppChaosEntry) => boolean) => entries.filter(which).length;
+    // What left the wallet, fees included, against what the ledgers count for the payments they call completed.
+    const spent = world.chain.balance - world.chain.held(buyer);
+    const counted = recorded.filter((payment) => payment.state === 'completed').reduce((sum, payment) => sum + BigInt(payment.request.amount), 0n);
     return {
       seed: options.seed,
       payments: options.payments,
@@ -212,6 +231,10 @@ export async function runMppChaos(options: MppChaosOptions): Promise<MppChaosRes
       recordedNotPaid: count((entry) => entry.recordedPaid && entry.transfers === 0),
       leftOpen: count((entry) => !entry.settled),
       wereUnknown: count((entry) => entry.unknown),
+      feePaidByWallet: count((entry) => entry.feePaidBy === 'wallet'),
+      spent: spent.toString(),
+      counted: counted.toString(),
+      spentBeyondCounted: (spent > counted ? spent - counted : 0n).toString(),
       byFault: FAULTS.map((fault) => {
         const met = entries.filter((entry) => entry.fault === fault);
         return { fault, payments: met.length, transfers: met.reduce((sum, entry) => sum + entry.transfers, 0), recordedPaid: met.filter((entry) => entry.recordedPaid).length, madeAgain: met.filter((entry) => entry.attempts > 1).length };
@@ -236,6 +259,8 @@ export function renderMppChaos(results: MppChaosResults): string {
     `  recorded paid, not on chain    ${results.recordedNotPaid}`,
     `  left with an open outcome      ${results.leftOpen}`,
     `  outcome unknown at some point  ${results.wereUnknown}`,
+    `  fee paid by the wallet         ${results.feePaidByWallet}`,
+    `  spent beyond what was counted  ${results.spentBeyondCounted}`,
     '',
     '  fault                          payments  transfers  recorded paid  paid on a later attempt',
     ...results.byFault.map((row) => `  ${row.fault.padEnd(30)} ${String(row.payments).padStart(8)}  ${String(row.transfers).padStart(9)}  ${String(row.recordedPaid).padStart(13)}  ${String(row.madeAgain).padStart(23)}`),
@@ -255,5 +280,5 @@ if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.
     },
   });
   process.stdout.write(renderMppChaos(results));
-  if (results.duplicates !== 0 || results.paidNotRecorded !== 0 || results.recordedNotPaid !== 0 || results.leftOpen !== 0) process.exitCode = 1;
+  if (results.duplicates !== 0 || results.paidNotRecorded !== 0 || results.recordedNotPaid !== 0 || results.leftOpen !== 0 || results.spentBeyondCounted !== '0') process.exitCode = 1;
 }

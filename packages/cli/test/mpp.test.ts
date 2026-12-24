@@ -36,7 +36,10 @@ const signed: TempoTransfer[] = [];
 
 before(async () => {
   chain = await new FakeTempo().start();
-  shop = await startMppSeller(chain, [{ path: '/report', amount: '10000', recipient: seller, body: { report: 'the answer is 42' } }]);
+  shop = await startMppSeller(chain, [
+    { path: '/report', amount: '10000', recipient: seller, body: { report: 'the answer is 42' } },
+    { path: '/buyer-pays-fee', amount: '10000', recipient: seller, body: { report: 'the answer is 42' }, feePayer: false },
+  ]);
   const journal = Journal.create(join(mkdtempSync(join(tmpdir(), 'cli-mpp-signer-')), 'signatures.journal.jsonl'), { key: randomBytes(32), keystoreId: randomUUID() });
   signer = await listen(
     new Signer({
@@ -139,6 +142,17 @@ test('quote --network tempo-moderato reads the price of a URL that charges over 
   assert.equal(run.out.at(-1), 'Nothing was paid.');
   assert.equal(signed.length, 0);
   assert.equal(shop.credentials, 0);
+
+  // A seller that pays the fee has no line about one.
+  assert.ok(!run.out.some((line) => /network fee/.test(line)));
+  // One that does not: the price is what a payment is counted at, and the line under it says of what it is made.
+  const own = plainIo();
+  assert.equal(await runQuote([`${shop.origin}/buyer-pays-fee`, '--network', 'tempo-moderato'], own.io), 0, own.err.join('\n'));
+  assert.deepEqual(own.out.slice(0, 2), [
+    'price      0.010576 OUSD (10576 in the smallest unit)',
+    'of which   0.01 OUSD to the seller, and at most 0.000576 OUSD for the network fee, which the wallet pays',
+  ]);
+  assert.equal(signed.length, 0);
 
   // A URL that asks nothing over MPP has no price on that network.
   const missing = plainIo();
