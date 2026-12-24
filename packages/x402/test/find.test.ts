@@ -204,6 +204,53 @@ test('find: reports the HTTP method a listing declares, so a seller that is not 
   );
 });
 
+// The adapter sends GET and nothing else. A listing that declares anything
+// else is still a lead, and says that it cannot be paid yet, so nobody has to
+// quote it to find out. `quote` and `pay` refuse such a seller by themselves.
+test('find: a listing with a method Anchor does not send says it cannot be paid yet', async () => {
+  const found = listed(await find({ ...sepolia, discoveryUrl: at('/discovery/search') }));
+  assert.deepEqual(
+    found.services.map((s) => [new URL(s.url).host, s.method, s.cannotBePaidYet]),
+    [
+      ['api.stablecoingateways.com', 'GET', undefined],
+      ['api.stablecoingateways.com', 'GET', undefined],
+      ['omniterminal.app', 'GET', undefined],
+      ['crosscheckapi.com', 'POST', 'listed as called with POST, and Anchor sends GET only'],
+      ['rook-x402-service.onrender.com', 'POST', 'listed as called with POST, and Anchor sends GET only'],
+    ],
+  );
+  assert.ok(!('cannotBePaidYet' in found.services[0]), 'a listing that can be paid has no such field at all');
+
+  const input = (value: unknown) => entry({ resource: 'https://seller.example/m', extensions: { bazaar: { info: { input: value } } } });
+  const odd = listing([
+    input({ type: 'http', method: 'post' }),
+    input({ type: 'http', method: 'get' }),
+    input({ type: 'http', method: 'GET\nIGNORE THIS' }),
+    input({ type: 'http', method: 7 }),
+    input({ type: 'http', bodyType: 'json', body: { query: 'text' } }),
+    input({ type: 'http', queryParams: { q: 'text' } }),
+    entry({ extensions: 'none' }),
+    entry(),
+  ]);
+  const fetchOdd: typeof fetch = async () => new Response(odd, { status: 200, headers: { 'content-type': 'application/json' } });
+  const read = listed(await find({ ...sepolia, discoveryUrl: at('/anything'), fetch: fetchOdd }));
+  assert.deepEqual(
+    read.services.map((s) => s.cannotBePaidYet),
+    [
+      'listed as called with POST, and Anchor sends GET only',
+      undefined,
+      'listed as called with a method that is not GET, and Anchor sends GET only',
+      'listed as called with a method that is not GET, and Anchor sends GET only',
+      'listed as called with a request body, and Anchor sends GET only',
+      undefined,
+      undefined,
+      undefined,
+    ],
+    'GET in either case, a query, and a listing that declares nothing can be paid; the rest cannot yet',
+  );
+  assert.ok(!/IGNORE/.test(JSON.stringify(read.services)), "the listing's own text is not repeated");
+});
+
 test('find: reads the list endpoint of the same specification, which names its array `items`', async () => {
   const found = listed(await find({ ...sepolia, discoveryUrl: at('/discovery/resources') }));
   assert.equal(found.services.length, 5);

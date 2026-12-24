@@ -102,6 +102,14 @@ before(async () => {
     { path: '/pays-a-stranger', price: '$0.01', payTo: stranger, body: {} },
     { path: '/big', price: '$0.01', payTo: seller, body: { filler: 'x'.repeat(200_000) } },
     { path: '/half-dollar', price: '$0.50', payTo: seller, body: { report: 'fifty cents' } },
+    // Asks for payment on a GET, and declares in the same answer that it is called with POST.
+    {
+      path: '/declares-post',
+      price: '$0.01',
+      payTo: seller,
+      body: { report: 'not what a POST would have bought' },
+      extensions: { bazaar: { info: { input: { type: 'http', method: 'POST', bodyType: 'json', body: { query: 'text' } } }, schema: { type: 'object' } } },
+    },
     // Priced on Base mainnet. Nothing in this file ever signs for one of these.
     { path: '/mainnet-cheap', price: '$0.05', payTo: seller, body: {}, network: OTHER_NETWORK },
     { path: '/mainnet-dear', price: '$0.50', payTo: seller, body: {}, network: OTHER_NETWORK },
@@ -427,6 +435,31 @@ test('a refusal returns the reason and signs nothing', async () => {
 
   nothingSigned();
   assert.deepEqual(ledger.all().map((p) => p.state), ['rejected', 'rejected', 'rejected'], 'each refusal is on record; the URL with no price is not');
+  await client.close();
+});
+
+test('a seller that prices a GET and declares POST: quote says so, pay refuses, and nothing is signed or recorded', async () => {
+  const { service, ledger } = await world();
+  const client = await connect(service);
+  const url = `${shop.origin}/declares-post`;
+
+  const quoted = await call(client, 'quote', { url });
+  assert.equal(quoted.isError, false, 'the seller answered; it is this buyer that cannot call it');
+  assert.equal(quoted.json.status, 'unavailable');
+  assert.equal(quoted.json.cause, 'unsupported');
+  assert.equal(quoted.json.method, 'POST');
+  assert.match(quoted.json.reason, /called with POST, but Anchor sends GET only/);
+
+  const paid = await call(client, 'pay', { url, max_amount: '1' });
+  assert.equal(paid.isError, true);
+  assert.equal(paid.json.state, 'not_paid');
+  assert.match(paid.json.reason, /called with POST, but Anchor sends GET only/);
+  assert.equal(paid.json.reference, undefined);
+  assert.equal(paid.json.delivered, false);
+  assert.equal(paid.json.content, undefined);
+
+  nothingSigned();
+  assert.deepEqual(ledger.all(), [], 'no payment was written down');
   await client.close();
 });
 

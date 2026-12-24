@@ -1,6 +1,6 @@
 ---
 title: "Other limits"
-description: "The payment server, what was paid for, and what is not built."
+description: "The payment server, GET only, what was paid for, and what is not built."
 ---
 
 ## The payment server
@@ -34,6 +34,28 @@ description: "The payment server, what was paid for, and what is not built."
   When it reported none, as after a timeout, only a log search can find the
   transaction, and that needs `RPC_URL` to name an endpoint that serves
   logs. A payment is confirmed `completed` from the nonce's state either way.
+
+## GET only
+
+- **Anchor's buyer sends GET, with no body, and nothing else.** x402 says
+  how a seller asks for payment, not what request it serves. A seller that
+  is called with POST usually answers a GET with no price, and `quote` says
+  `not_payable`.
+- **A seller that prices a GET and declares POST is not paid.** Some sellers
+  ask for payment on a GET while their 402 answer declares, in the `bazaar`
+  extension (`extensions.bazaar.info.input`), that the URL is called with
+  POST. A paid GET could buy nothing there. A seller whose 402 answer
+  declares another method than GET, or a request body with no method, is
+  refused: `quote` answers `unsupported` with the reason and the declared
+  `method`, and paying signs nothing and records nothing. Of 120 hosts a
+  public catalogue lists with POST, asked once each on 24 December 2026, 52
+  asked for payment on a plain GET, and 43 of those are refused this way.
+- **A seller that wants POST and says so nowhere in its 402 answer cannot be
+  told apart,** and can still be paid with a GET: 2 of those 52. A seller
+  that declares GET, or says nothing of how it is called, is paid as before.
+  `find` marks a listing that declares another method `cannotBePaidYet`.
+- **Asking again for an answer already paid for is not stopped by this.** It
+  sends no payment.
 
 ## What was paid for
 

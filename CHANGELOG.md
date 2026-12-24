@@ -54,6 +54,18 @@ Not published yet: what the next beta will hold.
   (`docs/evidence/delivery-kills.json`). A seller killed after it asked
   for settlement sends the kept answer only once its confirmer has read
   the sale at a finalised block, 17 to 22 minutes later in that run.
+- **A seller that prices a GET and declares POST is not paid.** Anchor's
+  buyer sends GET and nothing else. Some sellers ask for payment on a GET
+  while their 402 answer declares, in the `bazaar` extension, that the URL
+  is called with POST: a paid GET could buy nothing there. Of 120 hosts the
+  public catalogue lists with POST, asked once each on 24 December, 52 asked
+  for payment on a plain GET; 38 of those declared POST in that answer and
+  5 a request body with no method. Both are now refused: `quote` answers
+  `unsupported` with the reason and the declared `method`, and `pay`,
+  `withanchor fetch` and `@withanchor/fetch` pay nothing, sign nothing and
+  record nothing. A seller that declares GET or declares nothing is paid as
+  before. `find` marks a listing with another method `cannotBePaidYet`.
+  Asking again for an answer already paid for is not affected.
 - **A buyer that has stopped waiting is not charged, and the buyer waits
   longer.** Before it asks for settlement, the seller's proxy cancels a
   sale whose buyer has closed the connection, and, on an `authorization`

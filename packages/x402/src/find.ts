@@ -26,6 +26,7 @@
  *     on it in any way.
  */
 import { getAddress } from 'viem';
+import { declaredMethod, otherCall, SENT_METHOD } from './method.ts';
 import { isAddress, isObject, isUnits, quoted, same } from './text.ts';
 
 /**
@@ -62,10 +63,18 @@ export interface Service {
   maxTimeoutSeconds?: number;
   /**
    * The HTTP method the listing declares, upper case, if it declares one. The
-   * adapter pays with GET; a seller listed with another method will answer a
-   * quote as not payable.
+   * adapter pays with GET and nothing else.
    */
   method?: string;
+  /**
+   * Set when the listing says the service is called in a way this adapter
+   * does not call it: with another method than GET, or with a request body.
+   * It says why, in one line. Such a service cannot be paid yet: a quote may
+   * find no price there at all, and where the seller prices a GET all the
+   * same, `quote` and `pay` refuse it. Left out for a listing that declares
+   * GET or declares nothing.
+   */
+  cannotBePaidYet?: string;
   /** The seller's own description, cut to one short printable line. Untrusted. */
   description?: string;
   /** When the directory last saw the seller, if it says. */
@@ -119,15 +128,6 @@ function httpUrl(value: unknown): string | undefined {
   return url.href.length <= MAX_URL_LENGTH ? url.href : undefined;
 }
 
-/** `extensions.bazaar.info.input.method`, where the bazaar extension says how the resource is called. */
-function declaredMethod(extensions: unknown): string | undefined {
-  const bazaar = isObject(extensions) ? extensions.bazaar : undefined;
-  const info = isObject(bazaar) ? bazaar.info : undefined;
-  const input = isObject(info) ? info.input : undefined;
-  const method = isObject(input) ? input.method : undefined;
-  return typeof method === 'string' && /^[A-Za-z]{1,10}$/.test(method) ? method.toUpperCase() : undefined;
-}
-
 /**
  * One catalogue entry. `unreadable` is an entry that is not what the
  * specification describes; `other` is a well-formed entry this adapter cannot
@@ -155,6 +155,8 @@ function readEntry(entry: unknown, network: string, asset: string): Service | 'u
   if (typeof timeout === 'number' && Number.isFinite(timeout) && timeout >= 1) service.maxTimeoutSeconds = Math.floor(timeout);
   const method = declaredMethod(entry.extensions);
   if (method) service.method = method;
+  const other = otherCall(entry.extensions);
+  if (other) service.cannotBePaidYet = `listed as called with ${other.calledWith}, and Anchor sends ${SENT_METHOD} only`;
   // Version 1 kept the description on the offer.
   const description = typeof entry.description === 'string' ? entry.description : offer.description;
   if (typeof description === 'string' && description.length > 0) service.description = quoted(description);

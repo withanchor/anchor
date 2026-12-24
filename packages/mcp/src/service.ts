@@ -167,7 +167,16 @@ export type QuoteAnswer =
       x402_version: number;
       payment_identifier: boolean;
     }
-  | { status: 'unavailable'; url: string; cause: 'not_payable' | 'unsupported' | 'error'; reason: string; x402_version?: number; offered?: Offer[] };
+  | {
+      status: 'unavailable';
+      url: string;
+      cause: 'not_payable' | 'unsupported' | 'error';
+      reason: string;
+      x402_version?: number;
+      offered?: Offer[];
+      /** When the seller declares another HTTP method than the one sent: that method, upper case. */
+      method?: string;
+    };
 
 /** What a caller may say about one call to `pay`, beyond the URL and the maximum. */
 export interface PayOptions {

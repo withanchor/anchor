@@ -84,8 +84,8 @@ console.log(
 );
 for (const [index, service] of found.services.entries()) {
   console.log(`\n${index + 1}. ${service.url}`);
-  const method = service.method && service.method !== 'GET' ? `, paid with ${service.method} (this adapter only GETs)` : '';
-  console.log(`   listed    ${usdc(service.amount)} to ${service.destination}, protocol version ${service.x402Version}${method}`);
+  console.log(`   listed    ${usdc(service.amount)} to ${service.destination}, protocol version ${service.x402Version}`);
+  if (service.cannotBePaidYet) console.log(`   cannot be paid yet: ${service.cannotBePaidYet}`);
   if (service.description) console.log(`   says      ${service.description.slice(0, 100)}`);
   if (service.lastUpdated) console.log(`   seen      ${service.lastUpdated}`);
   if (!args.includes('--quote')) continue;

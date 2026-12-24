@@ -36,6 +36,7 @@ import { getAddress } from 'viem';
 import { decimalFromUnits } from '@withanchor/core';
 import type { DeliveryRecord, ProviderAdapter, ProviderCapabilities, RecoveryContext, SignedApproval, StatusResult, SubmitRequest, SubmitResult } from '@withanchor/core';
 import { fetchOnNewConnection } from './connection.ts';
+import { otherCall, SENT_METHOD } from './method.ts';
 import { networkWithId, UnknownNetwork, type X402Network } from './networks.ts';
 import { refundPointerIn, type RefundPointer } from './refund.ts';
 import { isObject, quoted, same } from './text.ts';
@@ -209,7 +210,10 @@ export interface Offer {
  *   unavailable  it cannot be paid by this adapter. `cause` says which kind:
  *     not_payable  the URL answered without asking for payment
  *     unsupported  it asks for payment, but only in a version, scheme,
- *                  network or asset this adapter does not use
+ *                  network or asset this adapter does not use, or it
+ *                  declares that it is called in a way this adapter does
+ *                  not call it: with another method than GET, or with a
+ *                  request body
  *     error        no usable answer: unreachable, too slow, or requirements
  *                  that are missing or malformed
  */
@@ -238,6 +242,8 @@ export type Quote =
       x402Version?: number;
       /** For `unsupported`: what the seller does offer. */
       offered?: Offer[];
+      /** For a seller that declares another HTTP method than the one sent: that method, upper case. */
+      method?: string;
     };
 
 export interface QuoteOptions {
@@ -346,10 +352,10 @@ function within<T>(promise: Promise<T>, ms: number): Promise<T> {
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
 
-type Unreadable = { ok: false; cause: 'not_payable' | 'unsupported' | 'error'; reason: string; x402Version?: number; offered?: Offer[] };
+type Unreadable = { ok: false; cause: 'not_payable' | 'unsupported' | 'error'; reason: string; x402Version?: number; offered?: Offer[]; method?: string };
 type Requirements = { ok: true; required: PaymentRequired; choice: PaymentRequirements } | Unreadable;
 
-const unreadable = (cause: Unreadable['cause'], reason: string, more: { x402Version?: number; offered?: Offer[] } = {}): Unreadable => ({
+const unreadable = (cause: Unreadable['cause'], reason: string, more: { x402Version?: number; offered?: Offer[]; method?: string } = {}): Unreadable => ({
   ok: false,
   cause,
   reason,
@@ -360,7 +366,8 @@ const unreadable = (cause: Unreadable['cause'], reason: string, more: { x402Vers
  * Ask a URL, unpaid, what it wants, and pick the option this adapter can pay.
  * Nothing is signed or sent beyond that one plain GET, so every way this can
  * go wrong is a certain "no money moved". Paying and quoting both read the
- * seller through here, so they cannot disagree about what it said.
+ * seller through here, by way of `readToPay`, so they cannot disagree about
+ * what it said.
  */
 async function readRequirements(url: string, options: Required<QuoteOptions>): Promise<Requirements> {
   let target: URL | undefined;
@@ -421,12 +428,38 @@ async function readRequirements(url: string, options: Required<QuoteOptions>): P
 }
 
 /**
+ * What a new payment is read through, by `quote` and by `submit`: the
+ * seller's requirements, and then the one question they do not answer. Is
+ * the request this adapter sends the one the seller says it serves?
+ *
+ * A seller may ask for payment on a GET and declare, in the same 402 answer,
+ * that the resource is called with POST or with a request body. Paying for
+ * that GET could buy nothing, so it is refused here, where nothing is signed
+ * yet. A seller that declares GET or declares nothing is read as before.
+ *
+ * Asking again for an answer already paid for does not come through here:
+ * it sends no payment, so there is no money to protect, and the answer of a
+ * payment made before this check must stay within reach.
+ */
+async function readToPay(url: string, options: Required<QuoteOptions>): Promise<Requirements> {
+  const read = await readRequirements(url, options);
+  if (!read.ok) return read;
+  const other = otherCall(read.required.extensions);
+  if (other === undefined) return read;
+  return unreadable(
+    'unsupported',
+    `seller declares this URL is called with ${other.calledWith}, but Anchor sends ${SENT_METHOD} only: a paid ${SENT_METHOD} could buy nothing, so it is not paid`,
+    { x402Version: read.required.x402Version, ...(other.method === undefined ? {} : { method: other.method }) },
+  );
+}
+
+/**
  * Read a paid URL's price without paying it. Signs nothing, writes nothing,
  * and never throws: a URL that cannot be paid comes back as `unavailable`
  * with the reason.
  */
 export async function quote(url: string, options: QuoteOptions): Promise<Quote> {
-  const read = await readRequirements(url, {
+  const read = await readToPay(url, {
     network: options.network,
     asset: options.asset,
     fetch: options.fetch ?? fetchOnNewConnection,
@@ -653,6 +686,7 @@ async function reask(url: string, options: RedeliverOptions, statusOnly: boolean
   const doFetch = options.fetch ?? fetchOnNewConnection;
   const httpTimeoutMs = options.httpTimeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS;
 
+  // Not `readToPay`: what is sent below pays nothing, whatever method the seller declares.
   const read = await readRequirements(url, { network: options.network, asset: options.asset, fetch: doFetch, httpTimeoutMs });
   if (!read.ok) return read.cause === 'error' ? { outcome: 'later', reason: read.reason } : { outcome: 'cannot', reason: read.reason };
   const { required, choice } = read;
@@ -1005,7 +1039,7 @@ export class X402Adapter extends Eip3009Adapter {
 
     // ---- Phase 1: ask what the seller wants. Nothing is signed yet, so every
     // ---- failure in this phase is a certain "no money moved" and is declined.
-    const read = await readRequirements(request.resource, this.reading());
+    const read = await readToPay(request.resource, this.reading());
     if (!read.ok) return declined(read.reason);
     const { choice, required } = read;
 
