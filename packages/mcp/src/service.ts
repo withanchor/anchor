@@ -357,6 +357,17 @@ function askAgainNote(ask: AskAgain, about: { derived: boolean; attempt?: number
   if (about.attempt !== undefined) return `Safe to ask again: no money moved. ${again} is attempt ${about.attempt + 1} of ${MAX_ATTEMPTS}.`;
   return 'Safe to ask again: nothing was paid.';
 }
+/**
+ * Said of a paid answer that its seller, asked for it again, did not send
+ * and said to ask for later. Of what the seller sent, only its status (503)
+ * and its bounded number of seconds are used, in round words: none of its
+ * own words, which are a stranger's.
+ */
+function stillConfirming(seconds: number): string {
+  const when = seconds < 30 ? 'in a few seconds' : seconds < 90 ? 'in about a minute' : `in about ${Math.round(seconds / 60)} minutes`;
+  return `The seller says it is still confirming the payment: ask again ${when}.`;
+}
+
 /** What `read` answers: one piece of a kept response. */
 export interface ReadAnswer {
   reference: string;
@@ -394,6 +405,12 @@ interface LostAnswer {
   refund?: { state: 'open' | 'not'; transaction?: string };
   /** True when the last look found nothing to ask with: the seller does not say it keeps paid answers. It is looked at again each time. */
   notKept?: boolean;
+  /**
+   * Set while the seller's last word, asked again, was to ask later: with
+   * the seconds it gave, when it answered 503 with a whole number from 1 to
+   * 3600. Only said to the caller. The schedule does not read it.
+   */
+  later?: { seconds?: number };
 }
 
 /** What became of asking again: the answer, kept; or why there is none now. */
@@ -640,6 +657,8 @@ export class PaymentService {
     }
     if (result.keptHours !== undefined) entry.keptHours = result.keptHours;
     entry.notKept = result.outcome === 'cannot';
+    if (result.outcome === 'later') entry.later = result.retryAfterSeconds === undefined ? {} : { seconds: result.retryAfterSeconds };
+    else delete entry.later;
     if (result.outcome === 'gone' || result.outcome === 'refused') {
       entry.over = { why: result.outcome, reason: result.reason };
       this.log(`redelivery: payment ${payment.id}: the seller has no answer to send again (${result.outcome}: ${result.reason})`);
@@ -787,7 +806,22 @@ export class PaymentService {
     const now = this.lost.get(payment.id)?.over;
     if (now) return { ...answer, note: answer.note + this.overNote(now, payment) };
     if (got.outcome === 'cannot') return { ...answer, note: `${answer.note} Its answer has not arrived, and this seller does not say that it keeps paid answers, so it was not asked for again.` };
+    const seconds = this.lost.get(payment.id)?.later?.seconds;
+    if (seconds !== undefined) return { ...answer, note: `${answer.note} Its answer has not arrived. ${stillConfirming(seconds)} This server keeps asking by itself.` };
     return { ...answer, note: `${answer.note} Its answer has not arrived. The seller was asked for it again, free, and has not sent it yet; this server keeps asking by itself.` };
+  }
+
+  /**
+   * For a payment whose answer is not here, when its seller, last asked for
+   * it again, said to ask later: that, in this server's own sentence, with
+   * the time the seller gave when it gave one that can be used. Undefined
+   * when this process has not asked the seller, or the seller said anything
+   * else. Reads what is in hand and asks nobody.
+   */
+  askLater(reference: string): string | undefined {
+    const later = this.lost.get(reference)?.later;
+    if (later === undefined) return undefined;
+    return later.seconds === undefined ? 'The seller was asked for it again, free, and has not sent it yet: ask again later.' : stillConfirming(later.seconds);
   }
 
   /**

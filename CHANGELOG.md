@@ -54,6 +54,19 @@ Not published yet: what the next beta will hold.
   (`docs/evidence/delivery-kills.json`). A seller killed after it asked
   for settlement sends the kept answer only once its confirmer has read
   the sale at a finalised block, 17 to 22 minutes later in that run.
+- **A buyer is told when a seller is still confirming, and when to ask
+  again.** A seller may answer a request for a lost answer with 503 and a
+  number of seconds. Until now the buyer's side kept nothing of that, and
+  could only
+  say "paid, and the content did not arrive". Now the `note` of `pay`, the
+  error from `anchor.fetch` and the line `withanchor fetch` prints say that
+  the seller is still confirming the payment, and when to ask again, as in
+  "ask again in about a minute". The sentence is Anchor's own: only the
+  seller's status and a whole number of seconds from 1 to 3600 are used,
+  and none of its words. A 503 with no such number is told as "ask again
+  later". Exit code 3 stays, no field is added to the `pay` answer, nothing
+  about the payment changes, and the times at which the server asks again
+  by itself are as they were. Tested offline; not yet run live.
 - **A seller that was restarted answers a paid re-ask without the wait
   for a finalised block.** A proxy stopped after it wrote down the
   transaction the facilitator named, and before it read that transaction's

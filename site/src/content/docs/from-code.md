@@ -56,7 +56,9 @@ keeps paid answers is asked for it again, free, while the Anchor is open
 and in `close()`. `anchor.kept(error.reference)` hands it over once the
 whole of it is on disk, also after `close()`, and is undefined until then.
 It pays nothing and asks nobody. `withanchor fetch` does this before it
-ends.
+ends. When the seller, asked again, answered that it is still confirming
+the payment, the error's `message` for the next `fetch` of that purchase
+says so, and when to ask again.
 
 What it does not do:
 
