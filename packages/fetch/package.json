@@ -12,6 +12,7 @@
   "dependencies": {
     "@withanchor/core": "0.2.0-beta.0",
     "@withanchor/mcp": "0.2.0-beta.0",
+    "@withanchor/mpp": "0.2.0-beta.0",
     "@withanchor/x402": "0.2.0-beta.0"
   }
 }

@@ -45,6 +45,7 @@ import {
   type SignedApproval,
   type SignedPolicy,
 } from '@withanchor/core';
+import { MppAdapter, type MppOffer, type TempoChainReader, type TempoSigner } from '@withanchor/mpp';
 import { checkRefund, redeliver, X402Adapter, type ChainReader, type Offer, type Redelivery, type RefundPointer, type TypedDataSigner } from '@withanchor/x402';
 import { withoutQuery, type Alerts } from './alerts.ts';
 import { otherRequest, requestFor, requestOf, sameRequest, type AskedRequest, type CallOptions } from './request.ts';
@@ -74,8 +75,15 @@ export const DEFAULT_KEPT_HOURS = 24;
 const EARLIER_PAYMENT_MS = 24 * 3600_000;
 
 export interface PaymentServiceOptions {
-  /** What signs the payment authorisations. In the payment server: the link to the separate signer. */
-  signer: TypedDataSigner;
+  /** What signs the payment authorisations. In the payment server: the link to the separate signer. Left out only with `mpp`. */
+  signer?: TypedDataSigner;
+  /**
+   * Pay over MPP on Tempo, in place of x402: what signs the one transfer a
+   * payment is, and the chain it is found on afterwards. With it, `signer`
+   * and `chain` are not used. `network` and `asset` are then a network of
+   * the MPP list and its token; the adapter refuses any other.
+   */
+  mpp?: { signer: TempoSigner; chain: TempoChainReader };
   /**
    * Asked before every payment, before a price is asked for and before
    * anything is recorded. A reason means the payment cannot be signed for
@@ -85,7 +93,8 @@ export interface PaymentServiceOptions {
    * asked.
    */
   signerReady?: () => Promise<string | NotReady | undefined>;
-  chain: ChainReader;
+  /** The chain x402 payments are found on. Left out only with `mpp`. */
+  chain?: ChainReader;
   ledger: Ledger;
   /** The developer's PUBLIC key. */
   developerPublicKey: KeyObject;
@@ -157,16 +166,26 @@ export type QuoteAnswer =
   | {
       status: 'priced';
       url: string;
-      /** The price as people write it, e.g. `0.01`. */
+      /** The price as people write it, e.g. `0.01`. It is what a payment is counted at, so it holds `fee_ceiling` when there is one. */
       price: string;
       asset: string;
       /** The same price in the token's smallest unit. */
       amount_units: string;
+      /**
+       * Over MPP, when the seller does not pay the network fee: the most
+       * that fee can cost the wallet, which is inside the price, as people
+       * write it and in the token's smallest unit.
+       */
+      fee_ceiling?: string;
+      fee_ceiling_units?: string;
       pay_to: string;
       network: string;
       token: string;
-      x402_version: number;
-      payment_identifier: boolean;
+      /** Over x402: the protocol version the seller answered in, and whether it declares the payment-identifier extension. */
+      x402_version?: number;
+      payment_identifier?: boolean;
+      /** Over MPP: said so. An x402 price carries `x402_version` and no such word. */
+      protocol?: 'mpp';
     }
   | {
       status: 'unavailable';
@@ -174,7 +193,7 @@ export type QuoteAnswer =
       cause: 'not_payable' | 'unsupported' | 'error';
       reason: string;
       x402_version?: number;
-      offered?: Offer[];
+      offered?: Offer[] | MppOffer[];
       /** When the seller declares another HTTP method than the one sent: that method, upper case. */
       method?: string;
     };
@@ -400,7 +419,7 @@ interface LostAnswer {
 type Fetched = { outcome: 'answer'; kept: KeptResponse } | { outcome: 'gone' | 'refused' | 'later' | 'cannot' };
 
 export class PaymentService {
-  private readonly adapter: X402Adapter;
+  private readonly adapter: X402Adapter | MppAdapter;
   private readonly engine: Engine;
   private readonly ledger: Ledger;
   private readonly signedPolicy: SignedPolicy;
@@ -421,8 +440,8 @@ export class PaymentService {
   private timer?: NodeJS.Timeout;
   /** How a seller is read and asked again. Nothing in it can sign. */
   private readonly reading: { network: string; asset: string; fetch?: typeof fetch; httpTimeoutMs?: number };
-  /** The chain, read only: a refund a seller speaks of is looked for on it. */
-  private readonly chain: ChainReader;
+  /** The chain, read only: a refund a seller speaks of is looked for on it. Over MPP there is none: no seller is asked again there, so none speaks of a refund. */
+  private readonly chain?: ChainReader;
   private readonly redeliverAfterMs: readonly number[];
   private readonly now: () => number;
   /**
@@ -460,11 +479,9 @@ export class PaymentService {
     this.redeliverAfterMs = options.redeliverAfterMs ?? REDELIVER_AFTER_MS;
     this.now = options.now ?? Date.now;
     const submitTimeoutMs = options.submitTimeoutMs ?? SUBMIT_TIMEOUT_MS;
-    this.adapter = new X402Adapter({
-      signer: options.signer,
-      chain: options.chain,
-      network: options.network,
-      asset: options.asset,
+    const { mpp } = options;
+    if (!mpp && (!options.signer || !options.chain)) throw new TypeError('a payment service is given a signer and a chain, or what it pays over MPP with');
+    const shared = {
       // The look at the wallet's balance, before anything is signed, is given a small share of the time a
       // payment has: a chain that is slow to answer must never be what leaves a payment's outcome unknown.
       balanceTimeoutMs: Math.max(1, Math.min(3000, Math.floor(submitTimeoutMs / 4))),
@@ -473,7 +490,7 @@ export class PaymentService {
       // The whole body goes to disk as it arrives, before the adapter reports
       // the delivery and before `pay` answers. What is returned here is what
       // the ledger records of it: size, hash, whether it was all of it.
-      onDelivered: async (reference, response) => {
+      onDelivered: async (reference: string, response: Response) => {
         const kept = await keepResponse(response, { dir: responsesDir, reference, inlineBytes: this.inlineBytes, ceilingBytes: this.ceilingBytes });
         if (kept.saveError !== undefined) this.log(`pay: the content of ${reference} could not be saved (${kept.saveError})`);
         this.deliveries.set(reference, kept);
@@ -481,7 +498,10 @@ export class PaymentService {
         while (this.deliveries.size > 32) this.deliveries.delete(this.deliveries.keys().next().value!);
         return { bytes: kept.bytes, sha256: kept.sha256, complete: kept.complete };
       },
-    });
+    };
+    this.adapter = mpp
+      ? new MppAdapter({ signer: mpp.signer, chain: mpp.chain, network: options.network, asset: options.asset, ...shared })
+      : new X402Adapter({ signer: options.signer!, chain: options.chain!, network: options.network, asset: options.asset, ...shared });
     this.engine = new Engine({
       ledger: options.ledger,
       provider: this.adapter,
@@ -695,6 +715,7 @@ export class PaymentService {
     }
     // As the ledger has it now: the chain may have confirmed the payment since this asking began.
     const now = this.ledger.get(payment.id) ?? payment;
+    if (!this.chain) return;
     const checked = await checkRefund(this.chain, this.reading.asset, now, this.ledger.all(), transaction);
     if (checked.outcome === 'recorded') {
       delete entry.refund;
@@ -925,11 +946,11 @@ export class PaymentService {
       price: this.human(quote.amount),
       asset: this.assetLabel,
       amount_units: quote.amount,
+      ...('feeCeiling' in quote && quote.feeCeiling !== undefined ? { fee_ceiling: this.human(quote.feeCeiling), fee_ceiling_units: quote.feeCeiling } : {}),
       pay_to: quote.destination,
       network: quote.network,
       token: quote.asset,
-      x402_version: quote.x402Version,
-      payment_identifier: quote.paymentIdentifier,
+      ...('x402Version' in quote ? { x402_version: quote.x402Version, payment_identifier: quote.paymentIdentifier } : { protocol: 'mpp' as const }),
     };
   }
 
@@ -1229,8 +1250,8 @@ export class PaymentService {
       return [];
     }
   }
-  /** The token's label and decimal places, for whoever describes the tools. */
-  get unit(): { label: string; decimals: number } {
-    return { label: this.assetLabel, decimals: this.decimals };
+  /** The token's label and decimal places, and how sellers are paid, for whoever describes the tools. */
+  get unit(): { label: string; decimals: number; protocol: 'x402' | 'mpp' } {
+    return { label: this.assetLabel, decimals: this.decimals, protocol: this.adapter instanceof MppAdapter ? 'mpp' : 'x402' };
   }
 }

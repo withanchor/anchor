@@ -3,14 +3,15 @@
   "version": "0.2.0-beta.0",
   "private": true,
   "type": "module",
-  "description": "Anchor MPP adapter: the Tempo networks and the one transaction an MPP charge is paid with.",
+  "description": "Anchor MPP adapter: pay an MPP charge on Tempo with one signed transfer, and recover it from the chain.",
   "license": "Apache-2.0",
   "keywords": ["payments", "mpp", "tempo", "idempotency", "recovery", "agents", "ousd"],
   "engines": { "node": ">=22.18" },
-  "files": ["src"],
-  "exports": { ".": "./src/index.ts" },
+  "files": ["src", "test/fakes.ts"],
+  "exports": { ".": "./src/index.ts", "./testing": "./test/fakes.ts" },
   "dependencies": {
     "@withanchor/core": "0.2.0-beta.0",
+    "undici": "^7.30.5",
     "viem": "^2.0.0"
   }
 }

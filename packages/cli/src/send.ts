@@ -69,6 +69,7 @@ import {
   intentIdProblem,
   LedgerNotAsRecorded,
   loadConfig,
+  protocolOf,
   readApprovals,
   recordLedgerSize,
   registerAtStart,
@@ -89,6 +90,7 @@ import {
   transferResource,
   WrongChain,
   type RpcChainReader,
+  type X402Network,
 } from '@withanchor/x402';
 import type { FetchIo } from './fetch.ts';
 import { findSettings, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
@@ -285,7 +287,12 @@ export async function runSend(args: string[], io: SendIo): Promise<number> {
     io.err(`send: ${error.message}`);
     return 2;
   }
-  const { network } = config;
+  // A transfer with no seller is signed and sent as x402 does it. On a Tempo network sellers are paid over MPP, and no such transfer is built.
+  if (protocolOf(config.network) === 'mpp') {
+    io.err(`send: ${config.network.name} is paid on over MPP, and a transfer with no seller is built for the x402 networks only. Nothing was sent`);
+    return 2;
+  }
+  const network = config.network as X402Network;
   const { token } = network;
   const real = network.realFunds;
   if (real) {

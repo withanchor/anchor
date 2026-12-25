@@ -70,3 +70,13 @@ public one.
 
 Write recipients the way the seller will state them. For x402 that is the
 checksummed form of the address: the rule compares recipients as exact text.
+
+A rule binds who is paid and how much. It does not bind which order or
+which customer the recipient credits for the payment. The URL that asks for
+a payment says what it is for, and a URL can ask the wallet to pay a listed
+recipient for an order that is someone else's. So list only recipients that
+sell to whoever pays, where a payment buys the answer and nothing else.
+Never list an address shared among customers, such as an exchange's deposit
+address, where what arrives is credited to an account: any URL the agent is
+given could have the wallet pay into another person's account there, and
+the rule would allow it.

@@ -70,6 +70,7 @@ import {
   intentIdProblem,
   keptFileFor,
   loadConfig,
+  protocolOf,
   mediaTypeOfKept,
   otherRequest,
   requestFor,
@@ -77,11 +78,14 @@ import {
   PaymentService,
   readApprovals,
   RESPONSES_FOLDER,
+  servedOverMpp,
   signerLink,
+  tempoSignerLink,
   webhookAlerts,
   type PayAnswer,
 } from '@withanchor/mcp';
-import { chainReaderFor, fetchOnNewConnection, type ChainReader } from '@withanchor/x402';
+import { tempoChainReaderFor, type MppNetwork, type TempoChainReader } from '@withanchor/mpp';
+import { chainReaderFor, fetchOnNewConnection, type ChainReader, type X402Network } from '@withanchor/x402';
 
 export interface AnchorOptions {
   /** The settings: the ones the payment server reads (see its `config.ts`). Default: this process's environment. */
@@ -90,6 +94,8 @@ export interface AnchorOptions {
   fetch?: typeof fetch;
   /** How the chain is read, for recovery. Default: the network's RPC endpoint. */
   chain?: ChainReader;
+  /** The same, when the network is a Tempo one and sellers are paid over MPP. */
+  tempoChain?: TempoChainReader;
   /** Where log lines go. Default: nowhere. Never a key. */
   log?: (line: string) => void;
   /**
@@ -299,6 +305,9 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
   const config = loadConfig(options.env ?? process.env);
   const { network } = config;
   const { token } = network;
+  // The network as the list it is on has it: sellers are paid over MPP on a Tempo network, and over x402 on any other.
+  const tempo = protocolOf(network) === 'mpp' ? servedOverMpp(network as MppNetwork) : undefined;
+  const listed = tempo ? undefined : (network as X402Network);
   if (network.realFunds) {
     throw new ConfigError(`on ${network.name} funds are real, and real funds are paid by the payment server only. This wrapper pays on a test network`);
   }
@@ -320,11 +329,13 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
   try {
     const { signedPolicy, publicKey } = loadPolicyForStart({ policyPath: config.policyFile, publicKeyPath: config.publicKeyFile, ledger });
     if (signedPolicy.policy.asset !== token.label) throw new ConfigError(`the rule is for the asset ${signedPolicy.policy.asset}, but ${network.name} is paid in ${token.label}`);
-    const link = signerLink({ url: config.signerUrl, network, signedPolicy, publicKey, signal: closing.signal });
+    const asked = { url: config.signerUrl, signedPolicy, publicKey, signal: closing.signal };
+    const link = listed ? signerLink({ ...asked, network: listed }) : undefined;
+    const tempoLink = tempo ? tempoSignerLink({ ...asked, network: tempo }) : undefined;
     service = new PaymentService({
-      signer: link.signer,
-      signerReady: link.ready,
-      chain: options.chain ?? chainReaderFor(network, config.rpcUrl),
+      ...(listed && link ? { signer: link.signer, chain: options.chain ?? chainReaderFor(listed, config.rpcUrl) } : {}),
+      ...(tempo && tempoLink ? { mpp: { signer: tempoLink.signer, chain: options.tempoChain ?? tempoChainReaderFor(tempo, config.rpcUrl) } } : {}),
+      signerReady: (link ?? tempoLink!).ready,
       ledger,
       developerPublicKey: publicKey,
       signedPolicy,

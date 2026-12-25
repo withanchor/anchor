@@ -21,8 +21,9 @@ export const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '202
 /** The version is this package's, in package.json: a test holds the two together. */
 export const SERVER_INFO = { name: 'anchor-payments', version: '0.2.0-beta.0' } as const;
 
-const INSTRUCTIONS =
-  'Pays for x402 URLs under a spending rule the developer signed. `quote` reads a price and pays nothing. ' +
+/** What a client is told of the server. It names the one protocol this server pays over. */
+const instructionsFor = (protocol: 'x402' | 'mpp') =>
+  `Pays for ${protocol === 'mpp' ? 'URLs that charge over MPP on Tempo' : 'x402 URLs'} under a spending rule the developer signed. \`quote\` reads a price and pays nothing. ` +
   '`pay` pays at most the maximum you give, and only if the rule allows the recipient and the amount. ' +
   'This server cannot show or change the rule. A refusal is final for that call; do not retry it with other values to get around it.';
 
@@ -48,7 +49,7 @@ async function dispatch(service: ToolService, method: string, params: unknown, l
     case 'initialize': {
       const asked = isObject(params) ? params.protocolVersion : undefined;
       const protocolVersion = (PROTOCOL_VERSIONS as readonly unknown[]).includes(asked) ? asked : PROTOCOL_VERSIONS[0];
-      return { protocolVersion, capabilities: { tools: {} }, serverInfo: SERVER_INFO, instructions: INSTRUCTIONS };
+      return { protocolVersion, capabilities: { tools: {} }, serverInfo: SERVER_INFO, instructions: instructionsFor(service.unit.protocol) };
     }
     case 'ping':
       return {};

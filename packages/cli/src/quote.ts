@@ -15,6 +15,7 @@
 import { decimalFromUnits } from '@withanchor/core';
 import { requestFor } from '@withanchor/mcp';
 import { CALL_OPTIONS, CALL_USAGE, callFrom, CallRefused, callSaid } from './call.ts';
+import { MPP_NETWORKS, quoteMpp, type MppNetwork } from '@withanchor/mpp';
 import { networkNamed, quote, UnknownNetwork, type X402Network } from '@withanchor/x402';
 
 export interface QuoteIo {
@@ -29,9 +30,10 @@ export const QUOTE_NETWORK = 'base-sepolia';
 
 const USAGE = `usage: withanchor quote <url> [--network <name>] [--method POST] [--data <text> | --data-file <path>] [--content-type <type>]
 
-Reads the price of a paid URL, in USDC, and who would be paid. Pays nothing,
-signs nothing and writes nothing. --network is the network to read the
-price for, by name (default ${QUOTE_NETWORK}).
+Reads the price of a paid URL and who would be paid. Pays nothing, signs
+nothing and writes nothing. --network is the network to read the price for,
+by name (default ${QUOTE_NETWORK}). A seller is asked over x402, in USDC, or
+over MPP, in OUSD, when the network named is a Tempo one (${Object.keys(MPP_NETWORKS).sort().join(', ')}).
 
 ${CALL_USAGE}
 
@@ -42,7 +44,9 @@ class Usage extends Error {}
 /** Run `quote ...`. Returns the exit code. */
 export async function runQuote(args: string[], io: QuoteIo): Promise<number> {
   let url: string;
-  let network: X402Network;
+  let network: X402Network | MppNetwork;
+  // Set when the network is a Tempo one: the seller is asked over MPP there.
+  let tempo: MppNetwork | undefined;
   let call: ReturnType<typeof callFrom>;
   try {
     const positional: string[] = [];
@@ -71,10 +75,12 @@ export async function runQuote(args: string[], io: QuoteIo): Promise<number> {
       parsed = undefined;
     }
     if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) throw new Usage('the URL must be an http or https URL');
+    tempo = named !== undefined && Object.hasOwn(MPP_NETWORKS, named) ? MPP_NETWORKS[named] : undefined;
     try {
-      network = networkNamed(named ?? QUOTE_NETWORK);
+      network = tempo ?? networkNamed(named ?? QUOTE_NETWORK);
     } catch (error) {
-      if (error instanceof UnknownNetwork) throw new Usage(error.message);
+      // The list in the message is the x402 one. The Tempo networks are named after it.
+      if (error instanceof UnknownNetwork) throw new Usage(`${error.message}, ${Object.keys(MPP_NETWORKS).sort().join(', ')}`);
       throw error;
     }
     try {
@@ -91,25 +97,28 @@ export async function runQuote(args: string[], io: QuoteIo): Promise<number> {
   }
 
   const { token } = network;
-  const priced = await quote(
-    url,
-    {
-      network: network.id,
-      asset: token.address,
-      ...(io.reach?.fetch ? { fetch: io.reach.fetch } : {}),
-      ...(io.reach?.httpTimeoutMs !== undefined ? { httpTimeoutMs: io.reach.httpTimeoutMs } : {}),
-    },
-    requestFor(url, call).call,
-  );
+  const asking = {
+    network: network.id,
+    asset: token.address,
+    ...(io.reach?.fetch ? { fetch: io.reach.fetch } : {}),
+    ...(io.reach?.httpTimeoutMs !== undefined ? { httpTimeoutMs: io.reach.httpTimeoutMs } : {}),
+  };
+  const priced = await (tempo ? quoteMpp : quote)(url, asking, requestFor(url, call).call);
   if (priced.status !== 'priced') {
     io.err(`quote: ${priced.reason}`);
     io.err('Nothing was paid.');
     return 1;
   }
   io.out(`price      ${decimalFromUnits(priced.amount, token.decimals)} ${token.label} (${priced.amount} in the smallest unit)`);
+  // A seller that does not pay the network fee leaves it to the wallet. The price above is what a payment is counted at, so it holds the most the fee can cost.
+  if ('feeCeiling' in priced && priced.feeCeiling !== undefined) {
+    const sellers = (BigInt(priced.amount) - BigInt(priced.feeCeiling)).toString();
+    io.out(`of which   ${decimalFromUnits(sellers, token.decimals)} ${token.label} to the seller, and at most ${decimalFromUnits(priced.feeCeiling, token.decimals)} ${token.label} for the network fee, which the wallet pays`);
+  }
   io.out(`pay to     ${priced.destination}`);
   io.out(`network    ${network.name} (${network.id})${network.realFunds ? '  REAL FUNDS' : '  test network'}`);
   io.out(`token      ${token.address}`);
+  if (tempo) io.out('protocol   MPP (a Tempo charge)');
   // How it was asked, without the body: the price is the price of this request.
   const called = callSaid(call);
   if (called) io.out(`called     ${called}`);

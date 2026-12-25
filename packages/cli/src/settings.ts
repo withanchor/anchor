@@ -31,6 +31,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, posix, resolve, win32 } from 'node:path';
 import { parseEnv } from 'node:util';
 import { stateDir } from '@withanchor/signer';
+import { MPP_NETWORKS, type MppNetwork } from '@withanchor/mpp';
 import { networkNamed, type X402Network } from '@withanchor/x402';
 
 /** The profile used when none is named. Only ever a test network. */
@@ -108,9 +109,12 @@ export function profileDir(name: string, env: Record<string, string | undefined>
  * name, or the test network when they name none. Undefined for a name that
  * is not on the list: the command that loads the settings says so.
  */
-export function networkOf(settings: Record<string, string | undefined>): X402Network | undefined {
+export function networkOf(settings: Record<string, string | undefined>): X402Network | MppNetwork | undefined {
+  const named = settings.ANCHOR_NETWORK || NETWORK_WHEN_UNNAMED;
+  // One of the two fixed lists: a Tempo network, where sellers are paid over MPP, or a network paid on over x402.
+  if (Object.hasOwn(MPP_NETWORKS, named)) return MPP_NETWORKS[named];
   try {
-    return networkNamed(settings.ANCHOR_NETWORK || NETWORK_WHEN_UNNAMED);
+    return networkNamed(named);
   } catch {
     return undefined;
   }

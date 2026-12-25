@@ -26,9 +26,10 @@ import { existsSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { findSettings, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
 import { approvalSeconds, COUNTS_AS_SPENT, decimalFromUnits, hardCapFor, Ledger, NEEDS_RECOVERY, readPublicKey, readSignedPolicy, verifyPolicy, type Payment, type SignedPolicy } from '@withanchor/core';
-import { ConfigError, loadConfig, webhookAlerts } from '@withanchor/mcp';
+import { ConfigError, loadConfig, protocolOf, webhookAlerts } from '@withanchor/mcp';
 import { fingerprintOf, signerControl, type SignerInfo } from '@withanchor/signer';
-import { chainReaderFor, type ChainReader } from '@withanchor/x402';
+import { tempoChainReaderFor, type MppNetwork } from '@withanchor/mpp';
+import { chainReaderFor, type ChainReader, type X402Network } from '@withanchor/x402';
 import type { Io } from './policy.ts';
 
 export interface StatusIo extends Io {
@@ -225,10 +226,12 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
   if (!wallet) {
     io.out('wallet     not known: no signer answers, and no payment in the ledger names one');
   } else {
-    const chain = io.reach?.chain ?? chainReaderFor(network, config.rpcUrl);
+    // The chain the network is on, read as its own package reads it: a Tempo network's, or an x402 network's.
+    const tempo = protocolOf(network) === 'mpp';
+    const chain = tempo ? tempoChainReaderFor(network as MppNetwork, config.rpcUrl) : (io.reach?.chain ?? chainReaderFor(network as X402Network, config.rpcUrl));
     const held = chain.balanceOf ? await soon(chain.balanceOf(token.address, wallet), 5000) : undefined;
     io.out(held === undefined ? `wallet     ${wallet}: what it holds could not be read from the chain just now` : `wallet     ${wallet} holds ${amount(held)} on ${network.name}`);
-    if (held === 0n && !network.realFunds) more('Test USDC is handed out at https://faucet.circle.com (choose Base Sepolia).');
+    if (held === 0n && !network.realFunds) more(tempo ? `Test ${token.label} comes from Tempo's faucet: see Tempo's documentation for the test network.` : 'Test USDC is handed out at https://faucet.circle.com (choose Base Sepolia).');
   }
 
   // ---- Alerts.

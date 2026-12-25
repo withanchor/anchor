@@ -187,16 +187,92 @@ Not published yet: what the next beta will hold.
   server holds the ledger, the receipt shows the refund and says it was not
   recorded.
   Partial refunds are a later decision. `docs/seller.md`, "A refund".
-- **A new package, `@withanchor/mpp`, which pays nothing yet.** It is the
-  ground for paying an MPP seller on Tempo. It holds Tempo's test network,
+- **A new package, `@withanchor/mpp`.** It is the ground for paying an MPP
+  seller on Tempo. It holds Tempo's test network,
   Moderato, paid in OUSD; the nonce and the two times of a payment, worked
   out from its reference and the time its intent was recorded; the
   attribution memo of a challenge; the one transaction a payment is made
   with, a single `transferWithMemo` built from checked values, in a form the
   seller pays the fee of and a form the wallet pays the fee of; and a reader
   that says who signed a transfer and refuses anything that is not one
-  transfer. No adapter, no signer support and no command use it yet, and no
-  network with real funds is listed.
+  transfer. No network with real funds is listed.
+- **The signer can sign one Tempo transaction, and only one kind.** A second
+  request, `POST /v1/sign/tempo`, takes the values of one transfer (the
+  recipient, the amount, a memo, a nonce and two times) and a signed rule.
+  The signer makes the same checks as for an x402 authorisation, counts the
+  signature in its journal first, and builds the transaction itself: one
+  `transferWithMemo` of OUSD on Tempo's test network. When the seller pays
+  the fee, that is a form which is no transaction until the seller adds its
+  own signature. The request has no field for a call, call data, gas, a fee
+  token or an access key, and the keystore signs no hash it is handed. `/v1/info` lists
+  `tempo:42431` for a test keystore. A rule for USDC does not cover OUSD:
+  paying on Tempo takes a rule whose asset is OUSD.
+- **An MPP adapter, tested offline only.** `MppAdapter` in `@withanchor/mpp`
+  pays a Tempo charge (`method="tempo"`, `intent="charge"`) whose fee the
+  seller pays: it reads the challenge, has the signer sign one transfer,
+  sends it as a credential, and afterwards finds the payment on the chain
+  by the nonce its transaction carries. A receipt is recorded as what the
+  seller said and decides nothing. After the credential is sent, any answer
+  but a receipt leaves the payment `unknown`, and it is `failed` only once
+  the chain's own time is past the transaction's deadline. A challenge it
+  does not pay is refused before anything is signed: a split amount, a
+  transaction the buyer broadcasts, an amount of zero.
+  The tests run against a seller and a chain that are fakes, and a chaos
+  run with kills (`npm run bench:mpp`) counts no duplicate transfer.
+  Nothing has been paid through it on a real network.
+- **The payment server, the fetch wrapper and the CLI can pay over MPP, on
+  Tempo's test network only.** `ANCHOR_NETWORK=tempo-moderato` makes a
+  server, `openAnchor` or `withanchor fetch` pay sellers over MPP, in OUSD,
+  in place of x402. One server pays on one network, so over one of the two.
+  The three tools are the same, and so are the rule, the ledger, the
+  signer and recovery. A price over MPP carries `"protocol": "mpp"` and no
+  `x402_version`. The rule's asset must be OUSD: a rule for USDC does not
+  start a server on Tempo, and one rule cannot cover both, because a rule
+  names one asset. `withanchor quote --network tempo-moderato` reads a
+  price over MPP, and `status` and `receipt` read a Tempo ledger.
+- **Over MPP, a seller that does not pay the network fee can be paid: the
+  wallet pays it, and its ceiling is counted.** The signer's Tempo request
+  gains one value, `form`: `sponsored` (the seller pays the fee, and what
+  a request that names no form means) or `self-paid`. For `self-paid` the
+  signer builds the same transfer with the fee token set to OUSD and the
+  list's own gas limit and fee ceiling, and counts the value plus the most
+  the fee can cost against the rule and the caps: 0.000576 OUSD on Tempo's
+  test network. The price a quote returns for such a seller holds that
+  ceiling and says so (`fee_ceiling`, and a line in `withanchor quote`),
+  and that price is what the agent's maximum, the rule, a person's approval
+  and the ledger all count. So for these payments the ledger's amount is
+  the most that could leave the wallet, not the amount transferred; what
+  the fee really cost is not recorded. A transaction of this form that is
+  included and reverts costs the wallet its fee and pays nobody: recovery
+  reads the receipt of the transaction it finds, and such a payment is
+  `failed` at its deadline. Tested offline only; the chaos run meets every
+  fault in both forms.
+  `withanchor send`, `receipt --ask-seller` and `receipt --refund` are
+  built for x402 and say so on a Tempo network. No Tempo network with real
+  funds is listed, and the server would refuse one: its guards for real
+  funds are written for the x402 networks. Tested against a seller and a
+  chain that are fakes; nothing has been paid this way on a real network.
+- **Over MPP, a payment is `failed` only after every block it could be in
+  was read.** A log search that names no transaction is not proof: a node
+  that is behind the payment's block, or that keeps no logs, answers one
+  with an empty list and no error. So once the chain's time is past a
+  payment's deadline, the adapter reads every block of the payment's
+  window whole, by its number, and looks for the payment's transaction in
+  them. The blocks must follow one another as one chain, and a block whose
+  header says it holds transactions must come with them. If any of that
+  cannot be read, the payment stays open. A payment the logs left out and
+  the blocks hold is `completed`. A block time that is not in seconds is
+  refused. On Tempo's test network a window is about 1,200 to 1,600 blocks,
+  read 50 to a request in about 20 seconds; blocks that were read are kept
+  in memory, so a read that was cut short is finished by the next one.
+  Three smaller things: a seller's refusal is read for at most 4 KB and one
+  second and its connection is then closed, so a body that never ends
+  cannot fill the payment server's memory; a challenge with an empty
+  `realm`, or any required value left empty, is not a challenge; and
+  whatever goes wrong before a payment's credential is sent is a refusal,
+  never `unknown`, since nothing can have moved.
+  The packages `@withanchor/mcp`, `@withanchor/fetch` and `@withanchor/cli`
+  now depend on `@withanchor/mpp`.
 - **The seller's settings take `mpp`, and the seller can check an MPP
   credential. It sells nothing over MPP yet.** `"mpp": { "network":
   "tempo-moderato", "payTo": "0x..." }` in the seller's file names the

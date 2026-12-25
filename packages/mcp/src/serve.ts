@@ -3,6 +3,9 @@
  * `pay`, on the network named by ANCHOR_NETWORK (Base Sepolia and test USDC
  * unless told otherwise). `main.ts` is the entry point and calls this.
  *
+ * Sellers are paid over x402, or over MPP when the network named is a Tempo
+ * one. One server pays on one network, and so over one of the two.
+ *
  * See config.ts for the settings. Standard output carries the protocol and
  * nothing else; everything a person might read goes to standard error.
  *
@@ -30,12 +33,13 @@
 import { approvalSeconds, COUNTS_AS_SPENT, decimalFromUnits, hardCapFor, Ledger, LedgerLocked, LedgerNetworkMismatch, loadPolicyForStart, PolicyNotUsable } from '@withanchor/core';
 import { webhookAlerts } from './alerts.ts';
 import { approvalsDir, readApprovals } from './approvals.ts';
-import { BlockNotReadable, chainReaderFor, WrongChain } from '@withanchor/x402';
-import { ConfigError, loadConfig } from './config.ts';
+import { tempoChainReaderFor, WrongChain as WrongTempoChain, type MppNetwork } from '@withanchor/mpp';
+import { BlockNotReadable, chainReaderFor, WrongChain, type X402Network } from '@withanchor/x402';
+import { ConfigError, loadConfig, protocolOf, servedOverMpp } from './config.ts';
 import { sharedTotal } from './ledgers.ts';
 import { assertLedgersAsRecorded, guardedByRegistry, LedgerNotAsRecorded, recordLedgerSize, registerAtStart } from './registry.ts';
 import { PaymentService } from './service.ts';
-import { reasonOf, signerLink } from './signer.ts';
+import { reasonOf, signerLink, tempoSignerLink } from './signer.ts';
 import { StandbyService, type ToolService } from './standby.ts';
 import { runServer } from './stdio.ts';
 
@@ -72,6 +76,7 @@ export async function serve({ env, home }: ServeOptions): Promise<void> {
       error instanceof LedgerNetworkMismatch ||
       error instanceof LedgerNotAsRecorded ||
       error instanceof WrongChain ||
+      error instanceof WrongTempoChain ||
       error instanceof BlockNotReadable;
     log(`not started: ${known ? error.message : `unexpected error: ${(error as Error).message}`}`);
     leave(1);
@@ -84,6 +89,11 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
 
   const { network } = config;
   const { token } = network;
+  // The network as the list it is on has it. A Tempo network is never one
+  // with real funds here (config.ts refuses it), so the guards below, which
+  // are written for the x402 list, have nothing to do for one.
+  const tempo = protocolOf(network) === 'mpp' ? servedOverMpp(network as MppNetwork) : undefined;
+  const listed = tempo ? undefined : (network as X402Network);
 
   // What the other networks with real funds have counted against the one
   // total. Read now, before this network's own ledger is opened, so that a
@@ -94,7 +104,7 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
   // ledger that is not there makes an empty one, and a missing ledger is not
   // an empty ledger.
   if (network.realFunds) assertLedgersAsRecorded(home);
-  const shared = guardedByRegistry(sharedTotal(network, home), network, home);
+  const shared = listed ? guardedByRegistry(sharedTotal(listed, home), listed, home) : {};
   const elsewhere = (shared.countedElsewhere?.() ?? [])
     .filter((payment) => payment.request.asset === token.label && COUNTS_AS_SPENT.has(payment.state))
     .reduce((sum, payment) => sum + BigInt(payment.request.amount), 0n);
@@ -117,7 +127,7 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
   // Registered from its first moment, and brought up to date with whatever an
   // earlier run left. Ledgers from before there was a registry are registered here too.
   // A server that is not the ledger's writer registers nothing: the writer has.
-  const registered = ledger ? registerAtStart(network, home) : [];
+  const registered = ledger && listed ? registerAtStart(listed, home) : [];
   const policyFiles = { policyPath: config.policyFile, publicKeyPath: config.publicKeyFile };
   const { signedPolicy, publicKey } = loadPolicyForStart({ ...policyFiles, ledger: ledger ?? asReader() });
   const { policy } = signedPolicy;
@@ -129,24 +139,27 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
   // before every payment; whatever is waiting on it is let go when the
   // server closes.
   const closing = new AbortController();
-  const link = signerLink({
+  const asked = {
     url: config.signerUrl,
-    network,
     signedPolicy,
     publicKey,
     signal: closing.signal,
-    onWallet: (address) => log(`signer: the signer at ${config.signerUrl} signs as ${address}`),
-  });
+    onWallet: (address: string) => log(`signer: the signer at ${config.signerUrl} signs as ${address}`),
+  };
+  const link = listed ? signerLink({ ...asked, network: listed }) : undefined;
+  const tempoLink = tempo ? tempoSignerLink({ ...asked, network: tempo }) : undefined;
+  const ready = (link ?? tempoLink!).ready;
 
   // Told of refusals, payments that need a person, failures and spending, if a webhook was named. Never in the path of a payment.
   const alerts = config.alertWebhook === undefined ? undefined : webhookAlerts({ url: config.alertWebhook, network, log });
 
-  const chain = chainReaderFor(network, config.rpcUrl);
+  const chain = listed ? chainReaderFor(listed, config.rpcUrl) : undefined;
+  const tempoChain = tempo ? tempoChainReaderFor(tempo, config.rpcUrl) : undefined;
   const serviceOn = (on: Ledger) =>
     new PaymentService({
-      signer: link.signer,
-      signerReady: link.ready,
-      chain,
+      ...(link && chain ? { signer: link.signer, chain } : {}),
+      ...(tempoLink && tempoChain ? { mpp: { signer: tempoLink.signer, chain: tempoChain } } : {}),
+      signerReady: ready,
       ledger: on,
       developerPublicKey: publicKey,
       signedPolicy,
@@ -174,7 +187,7 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
         open: async () => {
           const opened = new Ledger(config.ledgerPath, network);
           try {
-            for (const other of registerAtStart(network, home)) log(`registered the ledger of ${other.name}: from now on, if it goes missing or gets shorter, nothing is paid on any network with real funds`);
+            for (const other of listed ? registerAtStart(listed, home) : []) log(`registered the ledger of ${other.name}: from now on, if it goes missing or gets shorter, nothing is paid on any network with real funds`);
             // The rule is held to what this ledger has seen of it, as at any start.
             loadPolicyForStart({ ...policyFiles, ledger: opened });
           } catch (error) {
@@ -192,6 +205,7 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
 
   const amount = (units: string) => `${decimalFromUnits(units, token.decimals)} ${token.label}`;
   log(`on ${network.name} (${network.id})${network.realFunds ? ', REAL FUNDS' : ''}, ledger ${config.ledgerPath}`);
+  if (tempo) log('sellers are paid over MPP (a Tempo charge), not over x402. A test network: nothing paid here is real');
   if (held) {
     // The whole of it, here: this log is the person's. What `pay` tells an agent is shorter, and names no way to remove the file.
     log(`ledger: ${held.message}`);
@@ -199,7 +213,7 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
   }
   log(`signer: asked at ${config.signerUrl} before every payment. This server holds no wallet key`);
   // Not waited for: the server starts with or without a signer. What it finds is said when it is found.
-  void link.ready().then((why) => {
+  void ready().then((why) => {
     if (why === undefined || closing.signal.aborted) return;
     log(typeof why === 'string' ? `signer: ${why}. A price can still be asked; nothing can be paid until a signer answers` : `signer: ${reasonOf(why)}. A price can still be asked`);
   });
@@ -224,7 +238,7 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
     // Every outcome here is decided by reading the chain at a finalised
     // block. Find out now whether the endpoint can do that, not after a
     // payment has been sent and is waiting on it.
-    await chain.check();
+    await chain!.check();
     log(`the RPC endpoint is ${network.name} and can be read at the ${network.readAt} block; outcomes are decided there, which trails the head by minutes`);
   }
   const open = (ledger ?? asReader()).all().filter((p) => p.state === 'submitting' || p.state === 'submitted' || p.state === 'unknown').length;
@@ -242,5 +256,5 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
   const wrote = ledger as Ledger | undefined;
   wrote?.close();
   // What this run wrote is on record before the process ends.
-  if (network.realFunds && wrote) recordLedgerSize(network, home);
+  if (listed && wrote) recordLedgerSize(listed, home);
 }

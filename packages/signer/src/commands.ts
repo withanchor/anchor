@@ -240,6 +240,7 @@ async function start(options: Options, io: SignerIo): Promise<number> {
     const signer = new Signer({
       address: keystore.address,
       signTypedData: keystore.signTypedData,
+      signTempoTransfer: keystore.signTempoTransfer,
       pinned: keystore.pinned,
       realFunds: keystore.realFunds,
       allowUntested,
