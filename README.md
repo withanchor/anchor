@@ -106,7 +106,7 @@ Version 0.1.0. Early software, not audited. Selling an API is in beta, as
 Sepolia, and with real funds in the example below.
 
 - **Protocol:** x402. **Network:** Base, proven with a real payment. Others are
-  configured and off by default.
+  configured and off by default. A second protocol, MPP, on a test network only: [the MPP adapter](https://withanchor.dev/docs/mpp/).
 - **Real funds are capped in code:** 0.10 USDC a payment, 2.00 USDC in total.
 - **A lost answer and a refund**, in the beta: a seller on Anchor keeps a
   paid answer and sends it again, free, and `withanchor receipt` records a

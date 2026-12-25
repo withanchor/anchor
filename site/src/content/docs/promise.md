@@ -40,7 +40,10 @@ it does not do, or has not been shown to do, starting with the promise on the
   seller to recognise a payment it has already been paid for, and that is
   not designed yet.
 - **It holds for one adapter.** GET and POST requests, and only the x402 `exact`
-  scheme with EIP-3009. No Permit2, no Solana. For any other provider the
+  scheme with EIP-3009. No Permit2, no Solana. A second adapter, for one
+  kind of [MPP charge](/docs/mpp/) on Tempo's test network, asks the chain
+  in the same way; it is young, tested offline, and has made two live
+  payments. For any other provider the
   promise is as good as that provider's way of saying what happened, which
   an adapter has to declare (`capabilities`) and nobody has written yet.
 - **`submitted` payments** are resolved only when `recover()` runs. The

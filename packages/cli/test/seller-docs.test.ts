@@ -2,7 +2,7 @@
  * The seller's pages on the docs site say what the code does, and this test
  * holds the claims a test can hold (PLAN-4 task 4.9.1):
  *
- *   - the five pages are there, in a group of their own in the sidebar;
+ *   - the six pages are there, in a group of their own in the sidebar;
  *   - every command and option they name is one the command line has;
  *   - the example settings file on the pricing page is one the proxy would
  *     start with, and every default in its table is the default the parser
@@ -32,7 +32,7 @@ const doc = (name: string) => read(DOCS_DIR, `${name}.md`);
 const flat = (text: string) => text.replace(/\s+/g, ' ');
 
 /** The seller's pages, in the order the sidebar has them. */
-const PAGES = ['sell-pricing', 'sell-redelivery', 'sell-refunds', 'sell-earnings', 'sell-limits'];
+const PAGES = ['sell-pricing', 'sell-redelivery', 'sell-refunds', 'sell-earnings', 'sell-mpp', 'sell-limits'];
 
 /** Where each command reads its options. */
 const SOURCES: Record<string, string[]> = {

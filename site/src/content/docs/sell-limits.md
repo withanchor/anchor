@@ -118,7 +118,8 @@ with `--cancel` removes a file whose refund was never sent.
   final. The file refuses it.
 - **Partial refunds**, and a refund nobody typed a word for.
 - **Anything but x402's `exact` scheme, in USDC, on the networks Anchor
-  knows.** A price is fixed for each route, not worked out for each
-  request.
+  knows**, and one kind of MPP charge, in OUSD on a test network
+  ([Selling over MPP](/docs/sell-mpp/), which has limits of its own). A
+  price is fixed for each route, not worked out for each request.
 - **Moving earnings.** See [Earnings](/docs/sell-earnings/): only `send`
   moves money, and a person runs it.

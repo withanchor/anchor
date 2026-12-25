@@ -1,6 +1,6 @@
 # @withanchor/mpp
 
-Pays an MPP seller on Tempo (the Machine Payments Protocol, `method="tempo"`, `intent="charge"`), as an adapter for Anchor's engine. Tested offline only so far: against a seller and a chain that are fakes, and by a chaos run with kills. One payment by hand on Tempo's test network checked the transaction's layout. Nothing has been paid through this adapter on a real network yet.
+Pays an MPP seller on Tempo (the Machine Payments Protocol, `method="tempo"`, `intent="charge"`), as an adapter for Anchor's engine. For Tempo's test network only: no network with real funds is listed. Tested offline, against a seller and a chain that are fakes, and by a chaos run with kills. Two payments on Tempo's test network have been made through it and the separate signer, on 25 December 2026: one to Anchor's own seller, with the wallet paying the network fee, and one to a seller made with the reference SDK, `mppx`, which paid the fee. Their records are `docs/evidence/mpp-sale.json` and `docs/evidence/mpp-mppx-seller.json` in the repository.
 
 What is in it:
 

@@ -8,9 +8,10 @@ So the wallet key is not in the payment server, and not in any file or
 variable an agent can read.
 
 `@withanchor/signer` is a separate process that holds the wallet key. The
-payment server holds none. For each payment it sends the signer six values
-(from, to, amount, the two times and the nonce) and the signed rule, and is
-given a signature or a refusal with the reason.
+payment server holds none. For each x402 payment it sends the signer six
+values (from, to, amount, the two times and the nonce) and the signed rule,
+and is given a signature or a refusal with the reason.
+[A payment on Tempo](#a-payment-on-tempo) is a second request, with eight.
 
 ```bash
 withanchor signer init     # once: makes a wallet, seals it, and seals the rule's public key with it
@@ -77,8 +78,8 @@ What it checks on every request, whoever sends it:
 - **The hard caps**, where funds are real.
 - **The authorisation itself:** from its own wallet, on a network from the
   fixed list, valid for ten minutes at most, with a nonce it has not signed
-  before. It builds what it signs from the six values and its own network
-  list. It never signs a message it was handed.
+  before. It builds what it signs from the values it is sent and its own
+  network list. It never signs a message it was handed.
 
 What the payment server does with the answer:
 
@@ -89,6 +90,33 @@ What the payment server does with the answer:
 | Refuses, goes away after that check, or does not answer within 5 seconds | The payment ends `failed`, with the reason. The signature never reached the server, so nothing was sent and no money moved |
 
 `quote` needs no signer, and nor does recovery, which reads the chain.
+
+## A payment on Tempo
+
+A seller paid [over MPP](/docs/mpp/) is paid with one Tempo transaction,
+and the signer has a second request for it. It is for Tempo's test network
+only: a keystore for real funds refuses every such request, and one for
+test networks needs nothing new.
+
+The request holds eight values: from, to, the amount, the memo, the nonce,
+the two times, and which of two forms the transaction takes. In one the
+seller pays the network fee; in the other the wallet does, in the token.
+
+The checks are the ones above, and the journal line is on disk before the
+key is used. Three things differ:
+
+- **It signs one transaction and builds it itself:** one transfer of the
+  listed token to the recipient, with the gas values of its own network
+  list. It never signs bytes or a hash it is handed.
+- **It is valid for 300 seconds at most**, not ten minutes.
+- **What is counted depends on who pays the fee.** When the seller pays it,
+  the amount. When the wallet pays it, the amount and the most the fee can
+  cost, and that sum is what the rule, the totals and a person's approval
+  are asked about.
+
+The memo is signed as it is sent, and the signer checks only its length.
+What that means is under
+[the memo is the seller's](/docs/mpp/#the-memo-is-the-sellers).
 
 Its files are kept outside the project by default, in your own state folder
 (the same one as the sealed rule key): `wallet.keystore.json`,

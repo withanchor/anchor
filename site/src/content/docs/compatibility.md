@@ -1,6 +1,6 @@
 ---
 title: "Compatibility"
-description: "Which x402 sellers and buyers Anchor was run against, by version, network, method and date."
+description: "Which x402 sellers and buyers Anchor was run against, by version, network, method and date. MPP has a page of its own."
 ---
 
 x402 says how a seller asks to be paid and how a buyer pays. It leaves open
@@ -61,6 +61,13 @@ chain and the facilitator faked
 
 One POST has been paid for with real funds, once. No seller on Solana, on
 version 1 or by Permit2 has been paid, because Anchor does not pay them.
+
+## Over MPP
+
+Anchor also pays and sells one kind of MPP charge, in OUSD on Tempo's test
+network, and nothing over MPP with real funds. What it sends, serves and
+was run against, and the wording that may be used for it, is under
+[Compatibility over MPP](/docs/mpp-compatibility/).
 
 ## One catalogue, counted
 

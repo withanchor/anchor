@@ -58,6 +58,18 @@ description: "How few live payments are behind this so far, and on what."
   Base for one POST, through the payment server and the signer, under a
   rule signed for that one payment. The answer came back and the transfer
   is on the chain (the same record). One payment is not a rate.
+- **Two payments over MPP, on a test network, and no more.** On 25 December
+  2026, on Tempo's test network, in test OUSD, through the signer:
+  `withanchor fetch` paid Anchor's own seller 0.01, with the wallet paying
+  the network fee
+  ([the record](https://github.com/withanchor/anchor/blob/main/docs/evidence/mpp-sale.json)),
+  and then a seller made with the reference SDK, which paid the fee itself
+  ([the record](https://github.com/withanchor/anchor/blob/main/docs/evidence/mpp-mppx-seller.json)).
+  Each was signed once and is one transfer on the chain, and asking again
+  paid nothing. Both sellers ran on the machine that paid them. Nothing was
+  interrupted, no answer was lost, and the payment server was not used. No
+  Tempo network with real funds is on Anchor's list. See
+  [the MPP adapter](/docs/mpp/).
 - **Nothing can be paid where funds are real** until a person makes a
   keystore for real funds, at a terminal, with a passphrase of their own.
   See [Real funds have their own files](/docs/real-funds-files/).

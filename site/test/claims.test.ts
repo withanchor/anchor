@@ -210,9 +210,12 @@ test('selling has run on Base Sepolia in the sales docs/evidence records, and fo
   assert.equal(done.length, claims.selling.liveSales);
   assert.match(done[0]!.buyer, /^the official x402 client/);
   assert.match(done[1]!.buyer, /^Anchor's own buyer/);
-  // No record of a sale anywhere else: sales.json, and the worked example's social-sales.json.
+  // No record of a sale anywhere else: sales.json, and the worked example's social-sales.json. The two records
+  // named mpp- are of payments over MPP on Tempo's test network, which the published beta does not have: this
+  // page says nothing of them, and the docs pages about MPP are held to them by packages/cli/test/mpp-docs.test.ts.
   const others = readdirSync(join(REPO, 'docs', 'evidence')).filter((name) => /sale|sell/i.test(name));
-  assert.deepEqual(others.sort(), ['sales.json', 'social-sales.json']);
+  assert.deepEqual(others.sort(), ['mpp-mppx-seller.json', 'mpp-sale.json', 'sales.json', 'social-sales.json']);
+  assert.doesNotMatch(text(sellSection), /MPP|Tempo|OUSD/);
   // The beta's release notes are dated after the example sold for real funds, and say it did, once.
   const release = readFileSync(join(REPO, 'docs', 'releases', `${claims.selling.version}.md`), 'utf8').replace(/\s+/g, ' ');
   assert.doesNotMatch(release, /has not been tried/);

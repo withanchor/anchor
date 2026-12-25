@@ -65,6 +65,11 @@ export const sidebar = [
         link: "/docs/x402/"
       },
       {
+        // A test network only: no Tempo network with real funds is on the list.
+        label: "The MPP adapter",
+        link: "/docs/mpp/"
+      },
+      {
         label: "Invariants",
         link: "/docs/invariants/"
       },
@@ -133,6 +138,10 @@ export const sidebar = [
         link: "/docs/sell-earnings/"
       },
       {
+        label: "Selling over MPP",
+        link: "/docs/sell-mpp/"
+      },
+      {
         label: "The seller's limits",
         link: "/docs/sell-limits/"
       }
@@ -181,6 +190,10 @@ export const sidebar = [
       {
         label: "Compatibility",
         link: "/docs/compatibility/"
+      },
+      {
+        label: "Compatibility over MPP",
+        link: "/docs/mpp-compatibility/"
       },
       {
         label: "Signer and machine limits",
