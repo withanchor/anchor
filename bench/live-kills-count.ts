@@ -73,6 +73,8 @@ export interface SaleLine {
   kind?: string;
   transaction?: string;
   finalised?: boolean;
+  /** When the line was written, by the seller's clock. */
+  at?: string;
 }
 
 export interface SellerCount {
@@ -112,6 +114,62 @@ export function sellerCount(lines: SaleLine[], onChain: Set<string>): SellerCoun
     if (sale.transaction !== undefined) count.transactions.push(sale.transaction);
   }
   return count;
+}
+
+/** What one kill of the seller left behind, read from the seller's ledger alone. */
+export interface SellerKill {
+  /** The purchase the kill was made in. */
+  n: number;
+  /**
+   * Where the purchase's sale stood when the seller died, if no answer had
+   * gone out for it: `settling` (the facilitator had been asked, and its
+   * answer was not written) or `claimed` (it was, and the seller had not yet
+   * seen the transfer for itself). Left out when the kill left nothing open.
+   */
+  left?: 'settling' | 'claimed';
+  /** True when the seller, started again, wrote `seen` for that sale: its own read, made when the buyer asked again. */
+  readAgain: boolean;
+  /** From the kill to the line that says the kept answer went out. Left out when none did. */
+  contentAfterMs?: number;
+  /** True when it went out before the confirmer had read the sale at a finalised block. */
+  beforeFinalisedRead?: boolean;
+}
+
+/**
+ * `kills` holds the moment each seller was killed, taken once the process
+ * was gone, in order. A sale is put down to the first kill after its first
+ * line, so that one an earlier kill left open is not counted again.
+ */
+export function sellerKills(lines: SaleLine[], kills: Array<{ n: number; at: string }>): SellerKill[] {
+  const sales = new Map<string, Array<SaleLine & { ms: number }>>();
+  for (const line of lines) {
+    if (line.saleId === undefined || line.at === undefined) continue;
+    sales.set(line.saleId, [...(sales.get(line.saleId) ?? []), { ...line, ms: Date.parse(line.at) }]);
+  }
+  const sent = (line: SaleLine) => line.kind === 'delivered' || line.kind === 'redelivered';
+  let previous = -Infinity;
+  return kills.map(({ n, at }) => {
+    const killed = Date.parse(at);
+    const after = previous;
+    previous = killed;
+    const kill: SellerKill = { n, readAgain: false };
+    for (const sale of sales.values()) {
+      if (sale[0]!.ms <= after || sale[0]!.ms > killed) continue;
+      const before = sale.filter((line) => line.ms <= killed);
+      const state = before.filter((line) => line.to !== undefined).at(-1)?.to;
+      if ((state !== 'settling' && state !== 'claimed') || before.some((line) => line.kind === 'seen' || sent(line))) continue;
+      const later = sale.filter((line) => line.ms > killed);
+      const content = later.find(sent);
+      const finalised = later.find((line) => line.finalised === true);
+      kill.left = state;
+      kill.readAgain = later.some((line) => line.kind === 'seen');
+      if (content) {
+        kill.contentAfterMs = content.ms - killed;
+        kill.beforeFinalisedRead = finalised === undefined || content.ms < finalised.ms;
+      }
+    }
+    return kill;
+  });
 }
 
 /** A seeded choice, so that a run's kills can be made again: mulberry32. */

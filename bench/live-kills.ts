@@ -5,6 +5,13 @@
  *
  *   node bench/live-kills.ts --env <buyer settings> --seller-config <seller.json> --url <priced URL>
  *                            [--n 30] [--max-delay 4000] [--seed 1] [--out <result.json>] [--no-wait]
+ *   node bench/live-kills.ts --check --env <buyer settings> --seller-config <seller.json> --url <priced URL>
+ *
+ * `--check` is the run's own check, with no money in it. It reads the two
+ * files and the chain, starts the seller, kills it outright, starts it
+ * again on the same ledger, and holds its price to what a purchase costs.
+ * It asks no signer for anything, reads no rule, and nothing is signed,
+ * sent or paid.
  *
  * A TEST NETWORK ONLY. It refuses settings, a seller or a signer for any
  * network with real funds. It holds no key and signs nothing: every
@@ -32,6 +39,12 @@
  * waits for that is left after three more runs, and is run again at the end,
  * once the finalised block has passed. It is counted apart: delivered late.
  *
+ * Since PLAN-4 task 4.7.2 that wait is for fewer sales. A seller that had
+ * written `claimed` when it died reads the transfer for itself when the
+ * buyer asks again, and sends the kept answer then. What each seller kill
+ * left, and how long its answer took, is read from the seller's ledger
+ * (`sellerKills`) and reported apart, because that is what a rerun is for.
+ *
  * Then it reads the chain: every transfer out of the buyer's wallet since
  * the run began, and every authorisation the wallet used, put down to
  * purchases by nonce. The verdicts come from that (live-kills-count.ts), set
@@ -49,7 +62,7 @@ import { createPublicClient, http, parseAbi, parseAbiItem } from 'viem';
 import { Ledger } from '@withanchor/core';
 import { networkNamed, nonceFor } from '@withanchor/x402';
 import { anchorOnChain, type ChainTransfer, type ChainUse } from './live-count.ts';
-import { killPlan, sellerCount, verdictsOf, type SaleLine } from './live-kills-count.ts';
+import { killPlan, sellerCount, sellerKills, verdictsOf, type SaleLine } from './live-kills-count.ts';
 
 // Base Sepolia. The harness refuses any other chain, and this is not a setting.
 const TESTNET = networkNamed('base-sepolia');
@@ -61,8 +74,10 @@ const WALLET_VARIABLES = ['EVM_PRIVATE_KEY', 'EVM_PRIVATE_KEY_MAINNET'];
 const MAY_HAVE_PAID = new Set(['authorized', 'submitting', 'unknown', 'submitted', 'completed']);
 /** How long one purchase is given to end with its content after the kill. */
 const SETTLE_MS = 5 * 60_000;
-/** What the command says of a purchase that is paid and whose content is not here. */
-const PAID_AND_WAITING = /^fetch: paid, and the content did not arrive/;
+/** What the command says of a purchase that is paid and whose content is not here: in its older words, and in those it has when the seller said to ask again later. */
+const PAID_AND_WAITING = /^fetch: paid, and the content (did not arrive|is not here yet)/;
+/** The second of those: the seller answered that it is still confirming the payment. */
+const TOLD_TO_ASK_AGAIN = /^fetch: paid, and the content is not here yet/;
 const hashOf = (out: string) => createHash('sha256').update(out.endsWith('\n') ? out.slice(0, -1) : out).digest('hex');
 
 const args = process.argv.slice(2);
@@ -84,6 +99,7 @@ const count = Number(option('--n') ?? 30);
 const maxDelayMs = Number(option('--max-delay') ?? 4000);
 const seed = Number(option('--seed') ?? 1);
 const waitForFinal = !args.includes('--no-wait');
+const checkOnly = args.includes('--check');
 if (!Number.isInteger(count) || count < 1 || count > 100) stop('--n must be a whole number of purchases, up to 100');
 if (!Number.isInteger(maxDelayMs) || maxDelayMs < 0) stop('--max-delay must be a whole number of milliseconds');
 if (!Number.isInteger(seed)) stop('--seed must be a whole number');
@@ -103,6 +119,74 @@ const payTo = (sellerConfig.payTo ?? stop("the seller's configuration names no p
 const salesLedgerPath = join(dirname(sellerConfigPath), 'sales.ledger.jsonl');
 const target = new URL(url);
 if (!['127.0.0.1', 'localhost'].includes(target.hostname) || Number(target.port) !== (sellerConfig.listen?.port ?? 4021)) stop('--url must be a priced URL of that seller, on this machine');
+
+// ---- The seller's process.
+const childEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !WALLET_VARIABLES.includes(name)));
+let seller: ChildProcess | undefined;
+let sellerStarts = 0;
+const exited = (child: ChildProcess) => new Promise<void>((done) => (child.exitCode !== null || child.signalCode !== null ? done() : child.once('exit', () => done())));
+
+async function startSeller(): Promise<void> {
+  const child = spawn(process.execPath, [CLI, 'sell', 'start', '--config', sellerConfigPath], { env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+  let said = '';
+  const hear = (chunk: Buffer) => void (said += chunk.toString('utf8'));
+  child.stdout!.on('data', hear);
+  child.stderr!.on('data', hear);
+  child.once('exit', () => {
+    if (seller === child) seller = undefined;
+  });
+  seller = child;
+  sellerStarts += 1;
+  const deadline = Date.now() + 90_000;
+  while (!/listening on http/i.test(said)) {
+    if (child.exitCode !== null || child.signalCode !== null) throw new Error(`the seller did not start: ${said.trim().split('\n').at(-1) ?? 'it said nothing'}`);
+    if (Date.now() > deadline) throw new Error('the seller did not say it was listening within 90 seconds');
+    await sleep(100);
+  }
+  // It answers an unpaid request with its price before any purchase is made through it.
+  for (let attempt = 1; ; attempt += 1) {
+    const status = await fetch(url, { signal: AbortSignal.timeout(20_000) }).then((answer) => answer.status, () => 0);
+    if (status === 402) return;
+    if (attempt === 10) throw new Error(`the seller answered an unpaid request with ${status || 'nothing'}, not its price`);
+    await sleep(1000);
+  }
+}
+async function killSeller(): Promise<void> {
+  const child = seller;
+  if (!child) return;
+  child.kill('SIGKILL');
+  await exited(child);
+}
+
+// ---- The check with no money in it. It ends here, before any signer is asked for anything.
+if (checkOnly) {
+  const chain = createPublicClient({ transport: http(TESTNET.rpcUrl) });
+  if ((await chain.getChainId()) !== TESTNET.chainId) stop('the RPC endpoint is not Base Sepolia');
+  const head = await chain.getBlockNumber();
+  const finalised = (await chain.getBlock({ blockTag: 'finalized' })).number;
+  console.log(`chain: ${TESTNET.name}, head ${head}, finalised block ${finalised}, ${head - finalised} behind`);
+  /** What the seller asks for the URL, from its answer to an unpaid request. */
+  const asked = async () => {
+    const answer = await fetch(url, { signal: AbortSignal.timeout(20_000) });
+    const header = answer.headers.get('PAYMENT-REQUIRED') ?? stop(`the seller answered ${answer.status} with no price`);
+    const { accepts } = JSON.parse(Buffer.from(header, 'base64').toString('utf8')) as { accepts?: Array<{ network?: string; amount?: string; payTo?: string; asset?: string }> };
+    const price = accepts?.find((each) => each.network === TESTNET.id) ?? stop(`the seller's price is not on ${TESTNET.name}`);
+    if (price.amount !== String(AMOUNT) || price.payTo?.toLowerCase() !== payTo.toLowerCase() || price.asset?.toLowerCase() !== USDC.toLowerCase()) stop('the seller does not ask 0.01 test USDC, paid to the address in its configuration');
+  };
+  try {
+    await startSeller();
+    await asked();
+    console.log(`seller: started, and asks 0.01 test USDC for ${url}, paid to ${payTo}`);
+    await killSeller();
+    await startSeller();
+    await asked();
+    console.log('seller: killed outright, started again on the same ledger, and asks the same');
+  } finally {
+    await killSeller();
+  }
+  console.log('checked. No signer was asked for anything, no rule was read, and nothing was signed, sent or paid');
+  process.exit(0);
+}
 
 // ---- The signer: up, for test networks, and holding the wallet the rule's payments come from.
 const info = (await fetch(`${signerUrl}/v1/info`, { signal: AbortSignal.timeout(5000) })
@@ -164,44 +248,6 @@ const before = { buyer: await balance(buyer), recipient: await balance(payTo), b
 if (before.buyer < BigInt(count) * AMOUNT) stop(`the buyer holds ${before.buyer} units of test USDC; ${count} purchases need ${BigInt(count) * AMOUNT}`);
 const salesLinesBefore = existsSync(salesLedgerPath) ? readFileSync(salesLedgerPath, 'utf8').split('\n').filter(Boolean).length : 0;
 
-// ---- The seller's process.
-const childEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !WALLET_VARIABLES.includes(name)));
-let seller: ChildProcess | undefined;
-let sellerStarts = 0;
-const exited = (child: ChildProcess) => new Promise<void>((done) => (child.exitCode !== null || child.signalCode !== null ? done() : child.once('exit', () => done())));
-
-async function startSeller(): Promise<void> {
-  const child = spawn(process.execPath, [CLI, 'sell', 'start', '--config', sellerConfigPath], { env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] });
-  let said = '';
-  const hear = (chunk: Buffer) => void (said += chunk.toString('utf8'));
-  child.stdout!.on('data', hear);
-  child.stderr!.on('data', hear);
-  child.once('exit', () => {
-    if (seller === child) seller = undefined;
-  });
-  seller = child;
-  sellerStarts += 1;
-  const deadline = Date.now() + 90_000;
-  while (!/listening on http/i.test(said)) {
-    if (child.exitCode !== null || child.signalCode !== null) throw new Error(`the seller did not start: ${said.trim().split('\n').at(-1) ?? 'it said nothing'}`);
-    if (Date.now() > deadline) throw new Error('the seller did not say it was listening within 90 seconds');
-    await sleep(100);
-  }
-  // It answers an unpaid request with its price before any purchase is made through it.
-  for (let attempt = 1; ; attempt += 1) {
-    const status = await fetch(url, { signal: AbortSignal.timeout(20_000) }).then((answer) => answer.status, () => 0);
-    if (status === 402) return;
-    if (attempt === 10) throw new Error(`the seller answered an unpaid request with ${status || 'nothing'}, not its price`);
-    await sleep(1000);
-  }
-}
-async function killSeller(): Promise<void> {
-  const child = seller;
-  if (!child) return;
-  child.kill('SIGKILL');
-  await exited(child);
-}
-
 // ---- One run of the buyer's command.
 interface Ran {
   at: string;
@@ -255,6 +301,8 @@ interface Purchase {
   delayMs: number;
   /** False for a control: the purchase had ended before the moment came. */
   killed: boolean;
+  /** When the killed process was gone. */
+  killedAt?: string;
   runs: Array<Omit<Ran, 'out'> & { late?: true }>;
   /** The SHA-256 of the content the command printed, when a run ended with it. */
   printed?: string;
@@ -283,8 +331,11 @@ try {
       await sleep(delayMs);
       if (first.child.exitCode === null && first.child.signalCode === null) {
         purchase.killed = true;
-        if (victim === 'buyer') first.child.kill('SIGKILL');
-        else await killSeller();
+        if (victim === 'buyer') {
+          first.child.kill('SIGKILL');
+          await exited(first.child);
+        } else await killSeller();
+        purchase.killedAt = now();
       }
     }
     let ran = await first.done;
@@ -372,6 +423,7 @@ async function tally(upTo: bigint) {
     toSeller: mine.filter((transfer) => transfer.to.toLowerCase() === payTo.toLowerCase() && transfer.value === AMOUNT).length,
     lastBlock: mine.reduce<bigint | undefined>((last, transfer) => (last === undefined || transfer.block > last ? transfer.block : last), undefined),
     seller: sellerCount(saleLines, chain.transactions),
+    sellerKills: sellerKills(saleLines, purchases.filter((purchase) => purchase.killed && purchase.victim === 'seller').map((purchase) => ({ n: purchase.n, at: purchase.killedAt! }))),
     balances: { buyer: await balance(buyer), recipient: await balance(payTo) },
   };
 }
@@ -386,6 +438,12 @@ function report(where: string, counted: Awaited<ReturnType<typeof tally>>) {
   console.log(`  buyer's ledger: lost ${v.lost}, phantom ${v.phantom}, unresolved ${v.unresolved}`);
   console.log(`  transfers of 0.01 to the seller ${counted.toSeller}; the buyer's balance fell by ${before.buyer - counted.balances.buyer} units, the recipient's rose by ${counted.balances.recipient - before.recipient}`);
   console.log(`  seller's ledger: ${counted.seller.sales} sales ${JSON.stringify(counted.seller.byState)}, delivered ${counted.seller.delivered}, sent again ${counted.seller.redelivered}, delivered for no transfer on the chain ${counted.seller.deliveredNotOnChain}`);
+  // What the seller kills left, which is what the seller's read on a re-ask is for.
+  const leftClaimed = counted.sellerKills.filter((kill) => kill.left === 'claimed');
+  const early = leftClaimed.filter((kill) => kill.readAgain && kill.beforeFinalisedRead === true);
+  const seconds = early.map((kill) => Math.round(kill.contentAfterMs! / 1000)).sort((a, b) => a - b);
+  console.log(`  seller kills that left a sale claimed and not seen ${leftClaimed.length}: answered after the seller's own read, before the finalised read ${early.length}${seconds.length ? ` (${seconds.join(', ')} s after the kill)` : ''}; left settling ${counted.sellerKills.filter((kill) => kill.left === 'settling').length}`);
+  console.log(`  runs of the command that said the seller is still confirming ${purchases.reduce((sum, purchase) => sum + purchase.runs.filter((ran) => TOLD_TO_ASK_AGAIN.test(ran.said)).length, 0)}`);
 }
 
 function write(head: Awaited<ReturnType<typeof tally>>, final: Awaited<ReturnType<typeof tally>> | undefined) {
@@ -399,6 +457,7 @@ function write(head: Awaited<ReturnType<typeof tally>>, final: Awaited<ReturnTyp
     buyerBalanceFellBy: String(before.buyer - counted.balances.buyer),
     recipientBalanceRoseBy: String(counted.balances.recipient - before.recipient),
     seller: { ...counted.seller, transactions: undefined },
+    sellerKills: counted.sellerKills,
   });
   const result = {
     network: { name: TESTNET.name, id: TESTNET.id, realFunds: false, token: TESTNET.token.label, tokenAddress: USDC },
