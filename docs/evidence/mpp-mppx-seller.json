@@ -1,0 +1,200 @@
+{
+  "about": "Anchor's buyer paying a seller made with the reference SDK, mppx, on a live network: one payment, in the form where the seller pays the network fee. The buyer is `withanchor fetch` through the separate signer. Tempo's test network, in test OUSD from Tempo's faucet. The sale from Anchor's buyer to Anchor's own seller, where the wallet pays the fee, is docs/evidence/mpp-sale.json.",
+  "date": "2026-12-25",
+  "network": {
+    "name": "tempo-moderato",
+    "id": "tempo:42431",
+    "realFunds": false,
+    "token": "OUSD",
+    "tokenAddress": "0x20c0000000000000000000006a37da5c996874be"
+  },
+  "result": "Done once. The seller's challenge said it pays the fee; the rule and the signer counted 0.01 OUSD, the price and nothing more; the signer signed once, a transaction with no fee token of the wallet's; the seller added its own signature for the fee and sent it; the chain shows 0.01 OUSD from the wallet to the address the rule names, and the fee, 0.000033 OUSD, from the seller's account; the wallet is 0.01 OUSD poorer and not a unit more; the content arrived whole; and the same command again printed the same content, paid nothing and asked the seller nothing. Not shown: more than one payment, a seller on another machine or run by someone else, a lost answer, a payment left unknown and its recovery, a signed transaction that the seller does not send, the payment server (only `fetch` paid), and anything with real funds.",
+  "code": "plan4/delivered-for-certain at 5157102 for the buyer and the signer",
+  "setup": {
+    "seller": "a script of this run, not kept in the repository: mppx's server with one method, tempo.charge with testnet, feePayer and OUSD, on http://127.0.0.1:4122, GET /v1/fact for 0.01 paid to 0xA3b74f01364e8456e4a5128707AC76cc16F6393F",
+    "sdk": {
+      "name": "mppx",
+      "version": "0.24.1",
+      "note": "the version packages/seller pins for its offline tests against the SDK"
+    },
+    "feePayerAccount": "0x2C4914b6770Fb891b152a8E668358d126ba4a0cB: made by the seller's script for this run, in memory, and gone with the process. Tempo's faucet gave it 1000000 test OUSD (transaction 0x09003f167db6acbf842788a2e37b90ef317ea075b1f27b04b9c2c7efe065882c). It never held anything else",
+    "buyer": "withanchor fetch, with the settings of the sale in docs/evidence/mpp-sale.json: tempo-moderato, a ledger and a rule of this run's own, and the signer's address on this machine",
+    "signer": "the owner's own signer, started by the owner at a terminal: wallet 0x465732187592a200227A02e75d2220d98d496657, networks eip155:84532 and tempo:42431, not for real funds (GET /v1/info, read before the payment)",
+    "rule": "pol_moderato_piece10 version 1, the rule of the other record: OUSD, 10576 units a payment, 21152 in total, to 0xA3b74f01364e8456e4a5128707AC76cc16F6393F only. 10576 of the total were counted before this payment",
+    "payToNote": "the owner's own address, as in the other record. The seller's script named it as the recipient, so that the rule allows the payment; the seller's account paid the fee and received nothing"
+  },
+  "amounts": {
+    "priceUnits": "10000",
+    "countedUnits": "10000",
+    "ruleLeftBeforeUnits": "10576",
+    "ruleLeftAfterUnits": "576",
+    "note": "Six decimals. The seller pays the fee, so nothing is counted for it"
+  },
+  "preflight": {
+    "quote": "withanchor quote <url> --network tempo-moderato, exit 0: price 0.01 OUSD, protocol MPP (a Tempo charge), and no line for a fee",
+    "challenge": "the 402 named method tempo, intent charge, amount 10000, OUSD's contract, chain 42431, recipient 0xA3b74f01364e8456e4a5128707AC76cc16F6393F, and feePayer true"
+  },
+  "run": {
+    "command": "withanchor fetch \"http://127.0.0.1:4122/v1/fact?topic=nonce\" --max 0.01 --intent piece10-mppx-1 --env <settings file>",
+    "started": "2026-12-25T06:09:57Z",
+    "ended": "2026-12-25T06:10:05Z",
+    "exitCode": 0,
+    "standardOutput": "{\"seller\":\"mppx\",\"fact\":\"This answer was sold by a seller made with the reference SDK, which paid the network fee.\"}",
+    "standardError": [
+      "fetch: paid 0.01 OUSD to 0xA3b74f01364e8456e4a5128707AC76cc16F6393F",
+      "       payment e327255c-3cce-4adb-bbec-d911027f5c99 (completed), transaction 0xafcd7fe381078a20fc7e0fcb9175984ecd80ffef333f15fb1b8ba1e6788f0483",
+      "       the response is kept in <run folder>\\.anchor\\responses\\e327255c-3cce-4adb-bbec-d911027f5c99.json",
+      "       Paid, and confirmed on the chain. Asking again with the same intent id returns this payment and pays nothing."
+    ],
+    "payment": "e327255c-3cce-4adb-bbec-d911027f5c99",
+    "buyerLedger": [
+      {
+        "seq": 9,
+        "at": "2026-12-25T06:09:58.998Z",
+        "from": null,
+        "to": "created",
+        "source": "reported"
+      },
+      {
+        "seq": 10,
+        "at": "2026-12-25T06:09:59.003Z",
+        "from": "created",
+        "to": "authorized",
+        "source": "reported"
+      },
+      {
+        "seq": 11,
+        "at": "2026-12-25T06:09:59.006Z",
+        "from": "authorized",
+        "to": "submitting",
+        "source": "reported"
+      },
+      {
+        "seq": 12,
+        "at": "2026-12-25T06:10:01.976Z",
+        "from": "submitting",
+        "to": "submitting",
+        "source": "reported",
+        "kind": "delivery",
+        "delivery": {
+          "bytes": 116,
+          "sha256": "8cb82d23d17e19a4c16133d48a24b37f7bf18769da03966fd6f5e367b4f151e8",
+          "complete": true
+        }
+      },
+      {
+        "seq": 13,
+        "at": "2026-12-25T06:10:01.980Z",
+        "from": "submitting",
+        "to": "submitted",
+        "source": "reported",
+        "providerRef": "0xafcd7fe381078a20fc7e0fcb9175984ecd80ffef333f15fb1b8ba1e6788f0483"
+      },
+      {
+        "seq": 14,
+        "at": "2026-12-25T06:10:05.367Z",
+        "from": "submitted",
+        "to": "completed",
+        "source": "verified",
+        "providerRef": "0xafcd7fe381078a20fc7e0fcb9175984ecd80ffef333f15fb1b8ba1e6788f0483"
+      },
+      {
+        "seq": 15,
+        "at": "2026-12-25T06:10:05.788Z",
+        "from": "completed",
+        "to": "completed",
+        "source": "verified",
+        "kind": "reference",
+        "providerRef": "0xafcd7fe381078a20fc7e0fcb9175984ecd80ffef333f15fb1b8ba1e6788f0483"
+      }
+    ],
+    "sellerLog": [
+      "mppx seller: GET /v1/fact?topic=nonce 402 (no payment)",
+      "mppx seller: GET /v1/fact?topic=nonce 402 (no payment)",
+      "mppx seller: GET /v1/fact?topic=nonce 402 (no payment)",
+      "mppx seller: GET /v1/fact?topic=nonce 200 paid, answer 1"
+    ],
+    "sellerLogNote": "the script's own lines for this command. mppx keeps no ledger: its answer to a payment is a receipt in a header, which the buyer does not take as proof",
+    "checks": "withanchor ledger check: clean for the buyer's ledger, 2 payments, both completed (the other is the sale of the other record)"
+  },
+  "chain": {
+    "transactionHash": "0xafcd7fe381078a20fc7e0fcb9175984ecd80ffef333f15fb1b8ba1e6788f0483",
+    "type": "0x76",
+    "from": "0x465732187592a200227A02e75d2220d98d496657",
+    "submittedBy": "the mppx seller, which added the fee payer's signature to the wallet's signed transaction and sent it",
+    "feeToken": "0x20c0000000000000000000006a37da5c996874be",
+    "feePayer": "0x2C4914b6770Fb891b152a8E668358d126ba4a0cB",
+    "gasLimit": 400000,
+    "gasUsed": 54083,
+    "maxFeePerGas": "12000000000",
+    "effectiveGasPrice": "600000001",
+    "feeUnits": "33",
+    "validAfter": 1798178399,
+    "validBefore": 1798179059,
+    "expiringNonce": true,
+    "status": "0x1",
+    "block": 50672540,
+    "blockTime": "2026-12-25T06:10:03.000Z",
+    "finalizedBlockWhenRead": 50672563,
+    "paidTo": "0xA3b74f01364e8456e4a5128707AC76cc16F6393F",
+    "transfers": [
+      {
+        "from": "0x465732187592a200227a02e75d2220d98d496657",
+        "to": "0xa3b74f01364e8456e4a5128707ac76cc16f6393f",
+        "units": "10000"
+      },
+      {
+        "from": "0x2c4914b6770fb891b152a8e668358d126ba4a0cb",
+        "to": "0xfeec000000000000000000000000000000000000",
+        "units": "33"
+      }
+    ],
+    "transfersNote": "the receipt holds two transfers of OUSD: the price from the wallet to the address paid, and the fee from the fee payer to 0xfeec000000000000000000000000000000000000, the address Tempo takes fees to",
+    "balances": {
+      "wallet": {
+        "before": "999999989822",
+        "after": "999999979822"
+      },
+      "paidTo": {
+        "before": "10000",
+        "after": "20000"
+      },
+      "feePayer": {
+        "before": "1000000000000",
+        "after": "999999999967"
+      }
+    },
+    "gasNote": "the address paid already held the token, from the sale of the other record. That sale, the first transfer to it, used 295983 gas"
+  },
+  "oneSignature": {
+    "journalLinesBefore": 48,
+    "journalLinesAfterThePayment": 49,
+    "journalLinesAfterTheSecondAsk": 49,
+    "note": "the signer's journal has one line for each signature it ever gave. The lines were counted and not read. What the signer printed at the owner's terminal was not read"
+  },
+  "oneSend": {
+    "transactionsOfTheWalletInThisRun": [
+      "0xafcd7fe381078a20fc7e0fcb9175984ecd80ffef333f15fb1b8ba1e6788f0483"
+    ],
+    "how": "every OUSD transfer from the wallet, asked of the endpoint from the block of the wallet's faucet funding, 50670809, to block 50672643, after the second ask: three, two in the sale of the other record and one in this transaction. And Anchor's own reader, which reads whole the blocks stamped in the payment's window, finds this transaction for the payment's nonce"
+  },
+  "secondAsk": {
+    "command": "withanchor fetch \"http://127.0.0.1:4122/v1/fact?topic=nonce\" --max 0.01 --intent piece10-mppx-1 --env <settings file>",
+    "started": "2026-12-25T06:10:30Z",
+    "exitCode": 0,
+    "standardOutput": "{\"seller\":\"mppx\",\"fact\":\"This answer was sold by a seller made with the reference SDK, which paid the network fee.\"}",
+    "standardError": [
+      "fetch: already paid for this purchase: 0.01 OUSD to 0xA3b74f01364e8456e4a5128707AC76cc16F6393F. Nothing was paid now",
+      "       payment e327255c-3cce-4adb-bbec-d911027f5c99 (completed), transaction 0xafcd7fe381078a20fc7e0fcb9175984ecd80ffef333f15fb1b8ba1e6788f0483",
+      "       the response is kept in <run folder>\\.anchor\\responses\\e327255c-3cce-4adb-bbec-d911027f5c99.json",
+      "       Paid, and confirmed on the chain. Asking again with the same intent id returns this payment and pays nothing."
+    ],
+    "buyerLedgerLines": {
+      "before": 15,
+      "after": 15
+    },
+    "paidAnswersTheSellerServed": 1,
+    "seller": "the seller's log has no request after the payment's: the content came from the answer the buyer kept"
+  },
+  "leftOut": "The request's own identifiers, the seller's challenge, the note the transfer carries and the fee payer's signature are in the buyer's ledger or on the chain, and are not copied here. The seller's account was made in memory and nothing of it but its address was ever written."
+}
