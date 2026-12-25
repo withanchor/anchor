@@ -29,13 +29,20 @@ More is under [the MPP adapter](/docs/mpp/) and
 |---|---|---|---|---|---|
 | 25 Dec 2026 | Anchor | Anchor | GET | Tempo Moderato, a test network | Paid once, 0.01 test OUSD. The wallet paid the network fee |
 | 25 Dec 2026 | Anchor | The reference SDK's seller, `mppx` 0.24.1 | GET | Tempo Moderato, a test network | Paid once, 0.01 test OUSD. The seller paid the network fee |
+| 25 Dec 2026 | Anchor, through the payment server | Anchor | GET | Tempo Moderato, a test network | Paid three times, 0.01 test OUSD each: plainly, with the answer lost, and with the server killed. A fourth, never sent, ended `failed`. The wallet paid the network fee |
 
-Both rows are in
+The rows are in
 [`docs/evidence`](https://github.com/withanchor/anchor/tree/main/docs/evidence):
-`mpp-sale.json` and `mpp-mppx-seller.json`. Each names its transaction.
-In each the signer signed once, the chain shows one transfer of the price,
-and asking again for the same purchase paid nothing. Both sellers ran on
-the machine that paid them.
+`mpp-sale.json`, `mpp-mppx-seller.json` and `mpp-payment-server.json`. Each
+names its transactions. For every payment the signer signed once and the
+chain shows at most one transfer of the price. Asking again for a purchase
+already paid for paid nothing. Every seller ran on the machine that paid it.
+
+The first two rows were paid by `withanchor fetch`. In the third, a relay
+between the server and the seller did the interrupting: it threw one answer
+away, and held one signed transaction while the server was killed, then
+passed it on or dropped it. In the two paid cases it interrupted, the
+content did not arrive: over MPP none is sent again.
 
 Both directions against `mppx` 0.24.1 are also run on every change with the
 chain faked (`packages/seller/test/mpp-mppx.test.ts`). The buyer has a
@@ -44,19 +51,21 @@ killed at random and no payment may be made twice (`npm run bench:mpp`).
 
 ## What has not been run
 
-An `mppx` client has not paid Anchor's seller on a network. No POST has
-been paid over MPP on one, and the payment server has not paid over MPP on
-one: both payments were made by `withanchor fetch`. Nothing was
-interrupted, no answer was lost, and no seller was run by someone else. No
-payment over MPP has been made with real funds.
+An `mppx` client has not paid Anchor's seller on a network, and no POST
+has been paid over MPP on one. The payment server has not paid a seller
+that pays the fee. Each interrupted case was run once, and no seller was
+run by someone else. No payment over MPP has been made with real funds.
 
 ## What may be said
 
 Wording about MPP comes from this page, and no further:
 
-- "Anchor's buyer has paid an Anchor seller and a seller made with the MPP
-  reference SDK, `mppx`, once each, in test OUSD on Tempo's test network,
+- "`withanchor fetch` has paid an Anchor seller and a seller made with the
+  MPP reference SDK, `mppx`, once each, in test OUSD on Tempo's test network,
   on 25 December 2026."
+- "Anchor's payment server has paid an Anchor seller over MPP on Tempo's
+  test network, and in one run each lost an answer and was killed
+  mid-payment without paying twice, on 25 December 2026."
 
 Not to be said: that Anchor supports MPP without saying which method and
 that it is a test network, that it pays any MPP seller, or anything about

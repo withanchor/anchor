@@ -27,5 +27,6 @@ existed, and one through the payment server and the signer on 7 December
 2026 ([its record](https://github.com/withanchor/anchor/blob/main/docs/evidence/base-mainnet.json)). [`NOTES.md`](https://github.com/withanchor/anchor/blob/main/NOTES.md) is the notebook of all of it.
 
 A second protocol, MPP, is in the beta since 0.2.0-beta.1 and is for a test
-network only: [the MPP adapter](/docs/mpp/) has paid twice on Tempo's test network,
-on 25 December 2026, and nothing over MPP can be paid with real funds.
+network only: [the MPP adapter](/docs/mpp/) has paid five times on Tempo's
+test network, on 25 December 2026, and nothing over MPP can be paid with
+real funds.

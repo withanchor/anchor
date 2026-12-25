@@ -140,12 +140,14 @@ Nothing is paid, nothing is signed for MPP, and Tempo is asked nothing.
 
 ## What has been run
 
-One sale, on 25 December 2026, on Tempo's test network: Anchor's buyer paid
-this proxy 0.01 test OUSD, the answer was delivered once, and the sale was
-confirmed at a finalised block
-([the record](https://github.com/withanchor/anchor/blob/main/docs/evidence/mpp-sale.json)).
+Four sales, on 25 December 2026, on Tempo's test network: Anchor's buyer
+paid this proxy 0.01 test OUSD each time, each answer was sent once, and
+each sale was confirmed at a finalised block
+([one record](https://github.com/withanchor/anchor/blob/main/docs/evidence/mpp-sale.json),
+[three more](https://github.com/withanchor/anchor/blob/main/docs/evidence/mpp-payment-server.json)).
+In two of them the buyer never received the answer.
 
-Everything else is tested offline, with a chain that is a fake: the
+Everything else is tested offline, with a fake chain: the
 refusals, a restart at each step, and both directions against the reference
 SDK, `mppx`, at one pinned version. An `mppx` client has not paid it on a
 network. [The seller's limits](/docs/sell-limits/) has what holds for the

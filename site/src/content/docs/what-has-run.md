@@ -66,17 +66,22 @@ description: "How few live payments are behind this so far, and on what."
   Base for one POST, through the payment server and the signer, under a
   rule signed for that one payment. The answer came back and the transfer
   is on the chain (the same record). One payment is not a rate.
-- **Two payments over MPP, on a test network, and no more.** On 25 December
-  2026, on Tempo's test network, in test OUSD, through the signer:
-  `withanchor fetch` paid Anchor's own seller 0.01, with the wallet paying
-  the network fee
+- **Over MPP, on a test network only: five payments, and one that ended
+  `failed` with nothing moved.** On 25 December 2026, on Tempo's test
+  network, in test OUSD, through the signer. `withanchor fetch` paid
+  Anchor's own seller 0.01, with the wallet paying the network fee
   ([the record](https://github.com/withanchor/anchor/blob/main/docs/evidence/mpp-sale.json)),
   and then a seller made with the reference SDK, which paid the fee itself
   ([the record](https://github.com/withanchor/anchor/blob/main/docs/evidence/mpp-mppx-seller.json)).
-  Each was signed once and is one transfer on the chain, and asking again
-  paid nothing. Both sellers ran on the machine that paid them. Nothing was
-  interrupted, no answer was lost, and the payment server was not used. No
-  Tempo network with real funds is on Anchor's list. See
+  The payment server then paid Anchor's seller in four cases, run once each
+  ([the record](https://github.com/withanchor/anchor/blob/main/docs/evidence/mpp-payment-server.json)):
+  plainly; with the seller's answer lost on its way back; killed before any
+  answer, with the signed transaction then sent; and killed with it never
+  sent. Three ended `completed` on the chain's word and the fourth `failed`
+  after its deadline. Each was signed once, and none was paid twice. In
+  the two paid cases that were interrupted the content did not arrive:
+  over MPP none is sent again. Every seller ran on the machine that paid
+  it. No Tempo network with real funds is on Anchor's list. See
   [the MPP adapter](/docs/mpp/).
 - **Nothing can be paid where funds are real** until a person makes a
   keystore for real funds, at a terminal, with a passphrase of their own.

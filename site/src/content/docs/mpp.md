@@ -27,13 +27,12 @@ happened, not the seller.
 | Anything else | stays `unknown`; ask again later |
 
 A receipt from the seller is the seller's claim and decides nothing. A log
-search that finds no transfer is not proof that there is none: only the
-blocks themselves are.
+search that finds no transfer does not prove there is none: only the blocks
+themselves do.
 
 After a crash it works as the x402 adapter does. The nonce is worked out
 from the payment's reference, and the transaction's two times from when its
-intent was recorded, so nothing has to be saved between signing and
-sending. The validity in force (60 seconds unless set otherwise) and the
+intent was recorded, so nothing is saved between signing and sending. The validity in force (60 seconds unless set otherwise) and the
 paying wallet are on the ledger before anything is signed.
 
 ## Setting it up
@@ -50,9 +49,8 @@ own needs:
   keystore for test networks needs nothing new.
 
 `withanchor quote <url> --network tempo-moderato` reads a price and pays
-nothing. `withanchor fetch`
-and the payment server's `pay` pay with those settings, for a GET or a
-POST. Tempo's faucet gives test OUSD to an address.
+nothing. `withanchor fetch` and the payment server's `pay` pay with those
+settings, a GET or a POST. Tempo's faucet gives test OUSD.
 
 ## Who pays the network fee
 
@@ -112,10 +110,10 @@ nothing delivered.
 
 **A lost answer is not sent again over MPP.** The identifier that lets an
 Anchor seller [send a kept answer again](/docs/sell-redelivery/) belongs to
-x402. If the answer to a paid request is lost, the payment is on the chain
-and on the ledger, and Anchor has no way to ask for the answer a second
-time. `withanchor receipt --ask-seller` and `--refund` say so for a payment
-on Tempo, and `withanchor send` sends no transfer there.
+x402. If an answer is lost, the payment is on the chain and the ledger, and
+the answer cannot be asked for again. `withanchor receipt --ask-seller` and
+`--refund` say so for a payment on Tempo, and `withanchor send` sends no
+transfer there.
 
 ## The memo is the seller's
 
@@ -141,13 +139,19 @@ to tell which order or which customer a payment is for.
 
 ## What has been run
 
-Two payments, on 25 December 2026, both on Tempo's test network through the
-separate signer, each of 0.01 test OUSD: one to Anchor's own seller, with
-the wallet paying the fee
-([the record](https://github.com/withanchor/anchor/blob/main/docs/evidence/mpp-sale.json)),
-and one to a seller made with the reference SDK, `mppx`, which paid the fee
-([the record](https://github.com/withanchor/anchor/blob/main/docs/evidence/mpp-mppx-seller.json)).
-Everything else is tested offline, against a seller and a chain that are
-fakes. An `mppx` client has not paid Anchor's seller on a network.
+On 25 December 2026, on Tempo's test network through the signer, each
+payment of 0.01 test OUSD:
+
+- `withanchor fetch` paid Anchor's own seller, the wallet paying the fee
+  ([the record](https://github.com/withanchor/anchor/blob/main/docs/evidence/mpp-sale.json)),
+  and an `mppx` seller, which paid the fee
+  ([the record](https://github.com/withanchor/anchor/blob/main/docs/evidence/mpp-mppx-seller.json)).
+- The payment server paid Anchor's seller in four cases, once each
+  ([the record](https://github.com/withanchor/anchor/blob/main/docs/evidence/mpp-payment-server.json)):
+  plainly; with the answer lost; killed before any answer, the transaction
+  then sent; and killed with it never sent. Three ended `completed`, the
+  fourth `failed` after its deadline, and none was paid twice.
+
+An `mppx` client has not paid Anchor's seller on a network.
 [Compatibility over MPP](/docs/mpp-compatibility/) has the table, and what
 has not been run.

@@ -5,8 +5,8 @@
  *   - the three pages are in the sidebar, each beside its x402 neighbour;
  *   - the numbers on them are the network list's, and the file names the
  *     seller's code uses;
- *   - what they say has run is what docs/evidence/mpp-sale.json and
- *     docs/evidence/mpp-mppx-seller.json record, and no more;
+ *   - what they say has run is what docs/evidence/mpp-sale.json,
+ *     mpp-mppx-seller.json and mpp-payment-server.json record, and no more;
  *   - none says MPP is for real funds: no Tempo network with real funds is
  *     on the list;
  *   - the limits the owner decided to leave and document are on them.
@@ -26,6 +26,7 @@ const SELLER = flat(doc('sell-mpp'));
 const COMPATIBILITY = doc('mpp-compatibility');
 const SALE = JSON.parse(read('docs', 'evidence', 'mpp-sale.json'));
 const TO_MPPX = JSON.parse(read('docs', 'evidence', 'mpp-mppx-seller.json'));
+const BY_SERVER = JSON.parse(read('docs', 'evidence', 'mpp-payment-server.json'));
 const network = MPP_NETWORKS['tempo-moderato']!;
 /** Units of the token as the pages write an amount: 10576 is "0.010576". */
 const amount = (units: bigint | string) => {
@@ -79,7 +80,7 @@ test("the numbers on the buyer's page are the network list's", () => {
   assert.ok(BUYER.includes(`${amount(counted)} ${network.token.label} was counted and ${amount(moved)} left the wallet`), 'the example is the record');
 });
 
-test('what the pages say has run is what the two records hold, and both are named', () => {
+test('what the pages say has run is what the three records hold, and each is named', () => {
   for (const record of [SALE, TO_MPPX]) {
     assert.equal(record.date, '2026-12-25');
     assert.equal(record.network.name, 'tempo-moderato');
@@ -88,13 +89,21 @@ test('what the pages say has run is what the two records hold, and both are name
     assert.equal(record.chain.status, '0x1');
   }
   const rows = COMPATIBILITY.split('\n').filter((line) => /^\| 25 Dec 2026 \|/.test(line)).map((line) => line.split('|').slice(1, -1).map((cell) => cell.trim()));
-  assert.equal(rows.length, 2, 'two payments over MPP, one row each');
-  const [toAnchor, toMppx] = rows;
+  assert.equal(rows.length, 3, 'one row for each record');
+  const [toAnchor, toMppx, byServer] = rows;
   assert.deepEqual([toAnchor![1], toAnchor![2], toAnchor![3], toAnchor![4]], ['Anchor', 'Anchor', 'GET', 'Tempo Moderato, a test network']);
   assert.equal(toAnchor![5], 'Paid once, 0.01 test OUSD. The wallet paid the network fee');
   assert.deepEqual([toMppx![1], toMppx![3], toMppx![4]], ['Anchor', 'GET', 'Tempo Moderato, a test network']);
   assert.equal(toMppx![2], `The reference SDK's seller, \`mppx\` ${TO_MPPX.setup.sdk.version}`);
   assert.equal(toMppx![5], 'Paid once, 0.01 test OUSD. The seller paid the network fee');
+  // The third row is the run through the payment server: four cases, three transactions, one payment failed.
+  assert.deepEqual([byServer![1], byServer![2], byServer![3], byServer![4]], ['Anchor, through the payment server', 'Anchor', 'GET', 'Tempo Moderato, a test network']);
+  assert.equal(byServer![5], 'Paid three times, 0.01 test OUSD each: plainly, with the answer lost, and with the server killed. A fourth, never sent, ended `failed`. The wallet paid the network fee');
+  assert.equal(BY_SERVER.date, '2026-12-25');
+  assert.equal(BY_SERVER.network.realFunds, false);
+  assert.equal(BY_SERVER.chain.transactions.length, 3);
+  assert.deepEqual(BY_SERVER.cases.map((one: { buyerLedger: { to: string }[] }) => one.buyerLedger.at(-1)!.to), ['completed', 'completed', 'completed', 'failed']);
+  for (const tx of BY_SERVER.chain.transactions) assert.equal(tx.feePayer.toLowerCase(), tx.from.toLowerCase());
   // The fee forms in the rows are the ones the chain showed.
   assert.equal(SALE.chain.feePayer.toLowerCase(), SALE.chain.from.toLowerCase());
   assert.notEqual(TO_MPPX.chain.feePayer.toLowerCase(), TO_MPPX.chain.from.toLowerCase());
@@ -105,8 +114,23 @@ test('what the pages say has run is what the two records hold, and both are name
   for (const page of [COMPATIBILITY, doc('what-has-run'), doc('mpp')]) {
     assert.ok(page.includes('docs/evidence/mpp-mppx-seller.json') || page.includes('`mpp-mppx-seller.json`'), 'the record of the payment to the SDK seller is named');
   }
+  for (const page of [COMPATIBILITY, doc('what-has-run'), doc('mpp'), doc('sell-mpp')]) {
+    assert.ok(page.includes('docs/evidence/mpp-payment-server.json') || page.includes('`mpp-payment-server.json`'), 'the record of the run through the payment server is named');
+  }
+  // Five payments moved money and one failed: the pages count them as the records do.
+  assert.equal(2 + BY_SERVER.chain.transactions.length, 5);
+  assert.match(flat(doc('what-has-run')), /Over MPP, on a test network only: five payments, and one that ended `failed` with nothing moved\./);
+  assert.match(BUYER, /none was paid twice/);
+  // The seller's page counts sales: the one of the first record and the three of this one, two of them with the answer lost on its way.
+  assert.equal(1 + BY_SERVER.cases.filter((one: { sale: string | null }) => one.sale).length, 4);
+  assert.match(SELLER, /Four sales, on 25 December 2026, on Tempo's test network/);
+  assert.match(SELLER, /In two of them the buyer never received the answer/);
+  // An answer lost on its way still does not arrive, and the pages say so where they say the run was made.
+  assert.equal(BY_SERVER.cases[1].answers.at(-1).delivered, false);
+  assert.equal(BY_SERVER.cases[2].answers.at(-1).delivered, false);
+  assert.match(flat(doc('what-has-run')), /In the two paid cases that were interrupted the content did not arrive: over MPP none is sent again/);
+  assert.match(flat(COMPATIBILITY), /In the two paid cases it interrupted, the content did not arrive: over MPP none is sent again/);
   // What has not run is said where what has run is said.
-  assert.match(flat(doc('what-has-run')), /Two payments over MPP, on a test network, and no more\./);
   assert.match(BUYER, /An `mppx` client has not paid Anchor's seller on a network/);
   assert.match(SELLER, /An `mppx` client has not paid it on a network/);
   assert.match(flat(COMPATIBILITY), /No payment over MPP has been made with real funds/);
@@ -114,7 +138,7 @@ test('what the pages say has run is what the two records hold, and both are name
   // The one sentence that may be said of it, and what may not.
   assert.match(flat(COMPATIBILITY), /once each, in test OUSD on Tempo's test network, on 25 December 2026/);
   assert.match(flat(COMPATIBILITY), /Not to be said: that Anchor supports MPP without saying which method and that it is a test network/);
-  assert.match(read('packages', 'mpp', 'README.md'), /Two payments on Tempo's test network/);
+  assert.match(read('packages', 'mpp', 'README.md'), /Payments on Tempo's test network have been made through it/);
   assert.doesNotMatch(read('packages', 'mpp', 'README.md'), /Nothing has been paid through this adapter/);
 });
 

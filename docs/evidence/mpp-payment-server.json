@@ -1,0 +1,984 @@
+{
+  "about": "The payment server paying over MPP on a live network: Anchor's MCP server (packages/mcp), driven by an MCP client, pays Anchor's seller proxy on Tempo's test network, in test OUSD, through the separate signer. Four cases: a plain payment; the seller's answer lost on its way back; the server killed after its intent to send was on disk, with the credential then delivered; and the same with the credential never delivered. The two earlier records of MPP on this network (mpp-sale.json, mpp-mppx-seller.json) were paid by `withanchor fetch` and interrupted nothing.",
+  "date": "2026-12-25",
+  "network": {
+    "name": "tempo-moderato",
+    "id": "tempo:42431",
+    "realFunds": false,
+    "token": "OUSD",
+    "tokenAddress": "0x20c0000000000000000000006a37da5c996874be"
+  },
+  "result": "Four payments were signed, once each, and three transactions are on the chain, each 0.01 OUSD to the seller and a fee of 0.000029 OUSD paid by the wallet. Case 1: paid, delivered once, completed from the chain; the same intent asked again paid nothing. Case 2: the server held the payment unknown, sent nothing when asked again, and called it completed when its own recovery pass found the transfer on the chain, 4.3 seconds after the answer was lost; the content did not arrive and could not be asked for again. Case 3: the ledger stood at submitting when the server died; a new server, at its start, found the transfer and called the payment completed; pay with the same intent then paid nothing. Case 4: nothing reached the seller; the new server held the payment unknown past the transaction's deadline and called it failed 62 seconds after it, on the chain's word; nothing moved, and pay was not called again. No payment was made twice, none was lost, and the wallet holds less by exactly what the three transactions moved.",
+  "code": "plan4/delivered-for-certain at fcb4174: the payment server and the seller from one checkout of it; the signer and `policy create` from another, at 5157102, which differs from it in no package's code",
+  "setup": {
+    "api": "examples/sample-api (node examples/sample-api/main.ts), http://127.0.0.1:4130, unchanged",
+    "seller": "withanchor sell start --config <file>, http://127.0.0.1:4121: GET /v1/fact for 0.01, over x402 on base-sepolia or over MPP on tempo-moderato in OUSD, paid to 0xA3b74f01364e8456e4a5128707AC76cc16F6393F, delivery included. A seller's folder of this run's own: a new secret, two new sales ledgers",
+    "relay": "A relay written for this run, http://127.0.0.1:4141 in front of the seller. An unpaid request is passed on and answered as it is. A request that carries an MPP credential is passed on, or passed on with the answer thrown away and the buyer's connection destroyed, or held until told to pass it on or drop it. The Host header is passed on unchanged, so the challenge and the paid request name one host. It wrote down the time, the method, the path, whether a credential was carried and what it did, and no header's value or body. Every URL the server was given names the relay",
+    "server": "packages/mcp/src/main.ts, started by an MCP client (the official client library, over stdio) with a settings file that names tempo-moderato, a ledger and a rule of this run's own, and the signer's address on this machine. The settings hold nothing secret. The server was handed no wallet key",
+    "tools": [
+      "quote",
+      "pay",
+      "read"
+    ],
+    "serverSaidAtItsStart": [
+      "anchor payment server: on tempo-moderato (tempo:42431), ledger <run folder>/payments.ledger.jsonl",
+      "anchor payment server: sellers are paid over MPP (a Tempo charge), not over x402. A test network: nothing paid here is real",
+      "anchor payment server: signer: asked at http://127.0.0.1:4026 before every payment. This server holds no wallet key"
+    ],
+    "url": "http://127.0.0.1:4141/v1/fact?topic=nonce",
+    "maxAmount": "0.010576",
+    "signer": "the owner's own signer, started by the owner at a terminal: wallet 0x465732187592a200227A02e75d2220d98d496657, networks eip155:84532 and tempo:42431, not for real funds (GET /v1/info, read before the first payment)",
+    "rule": "pol_moderato_server_run version 1, signed by the owner at a terminal: OUSD, 10576 units a payment, 42304 in total, to 0xA3b74f01364e8456e4a5128707AC76cc16F6393F only, 2 hours",
+    "payToNote": "the owner's own address, as in docs/evidence/mpp-sale.json. The seller holds nothing that can spend from it",
+    "rehearsal": "Before the rule was signed, the same client and relay ran the four cases against the MPP package's fake chain and fake seller with a throwaway signer, on this machine and no network: four signatures, three transfers, case 4 failed"
+  },
+  "amounts": {
+    "priceUnits": "10000",
+    "feeCeilingUnits": "576",
+    "countedUnits": "10576",
+    "ruleMaxPerPaymentUnits": "10576",
+    "ruleMaxTotalUnits": "42304",
+    "note": "Six decimals. Each payment was counted at 10576 by the rule, the signer and the ledger: the price and the most the fee could cost. Each of the three that moved money moved 10029"
+  },
+  "preflight": {
+    "signer": "GET /v1/info on port 4026: the wallet above, tempo:42431 listed, realFunds false, not paused, and a rule key equal to the fingerprint of the public key file `policy create` wrote",
+    "rule": "withanchor policy show: OUSD, 10576 a payment, 42304 in total, the one recipient, signature valid, not expired",
+    "sellCheck": "exit 0: 1 of 1 priced route can be paid by the official x402 client, and offers MPP as the file says",
+    "quote": "withanchor quote <url through the relay> --network tempo-moderato, exit 0: price 0.010576 OUSD, of which 0.01 to the seller and at most 0.000576 for the network fee",
+    "baseFeePerGas": "600000000"
+  },
+  "cases": [
+    {
+      "case": 1,
+      "name": "a plain payment",
+      "what": "One MCP client started the payment server, listed its tools, called quote and then pay, and kept the server up until its own recovery pass had asked the chain. A second client started a second server and called pay with the same intent.",
+      "intent": "server-run-1",
+      "payment": "9fab6550-2137-4e14-99a4-04d24ae7b616",
+      "sale": "sale_f102ae91bd1ff4459b302855c3e97778",
+      "transaction": "0x4443dbae9d711c4e41198529150de9103f4a8bf219e7dbc0a8c32ef69e07f0c9",
+      "quote": {
+        "status": "priced",
+        "price": "0.010576",
+        "asset": "OUSD",
+        "amount_units": "10576",
+        "fee_ceiling": "0.000576",
+        "fee_ceiling_units": "576",
+        "pay_to": "0xA3b74f01364e8456e4a5128707AC76cc16F6393F",
+        "network": "tempo:42431",
+        "token": "0x20c0000000000000000000006a37da5c996874be",
+        "protocol": "mpp"
+      },
+      "answers": [
+        {
+          "asked": "pay",
+          "server": "the first",
+          "at": "2026-12-25T08:35:25.847Z",
+          "state": "submitted",
+          "attempt": 1,
+          "ask_again": "check-status",
+          "note": "Paid: the seller reported the transaction. The server confirms it on the chain by itself. Do not pay again for this.",
+          "delivered": true,
+          "provider_reference": "0x4443dbae9d711c4e41198529150de9103f4a8bf219e7dbc0a8c32ef69e07f0c9",
+          "bytes": 118,
+          "sha256": "19adf2bd6c2d2015d3ecf0f7d256ebd70d9e7fc01fd98d825b6f4c678d542cf2",
+          "content_type": "application/json"
+        },
+        {
+          "asked": "pay, the same intent again",
+          "server": "a second, started afterwards",
+          "at": "2026-12-25T08:35:52.940Z",
+          "state": "completed",
+          "replayed": true,
+          "attempt": 1,
+          "ask_again": "done",
+          "note": "This was already paid. Paid, and confirmed on the chain. This is the payment already recorded for this purchase; nothing was sent now.",
+          "delivered": true,
+          "provider_reference": "0x4443dbae9d711c4e41198529150de9103f4a8bf219e7dbc0a8c32ef69e07f0c9",
+          "bytes": 118,
+          "sha256": "19adf2bd6c2d2015d3ecf0f7d256ebd70d9e7fc01fd98d825b6f4c678d542cf2"
+        }
+      ],
+      "content": "{\"topic\":\"nonce\",\"fact\":\"A nonce is a number used once; a token contract refuses a payment nonce it has seen before.\"}",
+      "relay": [
+        {
+          "at": "2026-12-25T08:35:22.365Z",
+          "method": "GET",
+          "path": "/v1/fact",
+          "credential": false,
+          "did": "pass",
+          "status": 402
+        },
+        {
+          "at": "2026-12-25T08:35:22.396Z",
+          "method": "GET",
+          "path": "/v1/fact",
+          "credential": false,
+          "did": "pass",
+          "status": 402
+        },
+        {
+          "at": "2026-12-25T08:35:22.422Z",
+          "method": "GET",
+          "path": "/v1/fact",
+          "credential": false,
+          "did": "pass",
+          "status": 402
+        },
+        {
+          "at": "2026-12-25T08:35:25.823Z",
+          "method": "GET",
+          "path": "/v1/fact",
+          "credential": true,
+          "did": "pass",
+          "status": 200
+        },
+        {
+          "at": "2026-12-25T08:35:52.930Z",
+          "method": "GET",
+          "path": "/v1/fact",
+          "credential": false,
+          "did": "pass",
+          "status": 402
+        }
+      ],
+      "buyerLedger": [
+        {
+          "seq": 2,
+          "at": "2026-12-25T08:35:22.400Z",
+          "from": null,
+          "to": "created",
+          "source": "reported"
+        },
+        {
+          "seq": 3,
+          "at": "2026-12-25T08:35:22.408Z",
+          "from": "created",
+          "to": "authorized",
+          "source": "reported"
+        },
+        {
+          "seq": 4,
+          "at": "2026-12-25T08:35:22.412Z",
+          "from": "authorized",
+          "to": "submitting",
+          "source": "reported"
+        },
+        {
+          "seq": 5,
+          "at": "2026-12-25T08:35:25.836Z",
+          "from": "submitting",
+          "to": "submitting",
+          "source": "reported",
+          "kind": "delivery",
+          "delivery": {
+            "bytes": 118,
+            "sha256": "19adf2bd6c2d2015d3ecf0f7d256ebd70d9e7fc01fd98d825b6f4c678d542cf2",
+            "complete": true
+          }
+        },
+        {
+          "seq": 6,
+          "at": "2026-12-25T08:35:25.839Z",
+          "from": "submitting",
+          "to": "submitted",
+          "source": "reported",
+          "providerRef": "0x4443dbae9d711c4e41198529150de9103f4a8bf219e7dbc0a8c32ef69e07f0c9"
+        },
+        {
+          "seq": 7,
+          "at": "2026-12-25T08:35:29.565Z",
+          "from": "submitted",
+          "to": "completed",
+          "source": "verified",
+          "providerRef": "0x4443dbae9d711c4e41198529150de9103f4a8bf219e7dbc0a8c32ef69e07f0c9"
+        },
+        {
+          "seq": 8,
+          "at": "2026-12-25T08:35:52.889Z",
+          "from": "completed",
+          "to": "completed",
+          "source": "verified",
+          "kind": "reference",
+          "providerRef": "0x4443dbae9d711c4e41198529150de9103f4a8bf219e7dbc0a8c32ef69e07f0c9"
+        }
+      ],
+      "salesLedger": [
+        {
+          "seq": 2,
+          "at": "2026-12-25T08:35:23.851Z",
+          "from": null,
+          "to": "received",
+          "source": "proxy"
+        },
+        {
+          "seq": 3,
+          "at": "2026-12-25T08:35:24.694Z",
+          "from": "received",
+          "to": "verified",
+          "source": "facilitator"
+        },
+        {
+          "seq": 4,
+          "at": "2026-12-25T08:35:24.729Z",
+          "from": "verified",
+          "to": "settling",
+          "source": "proxy",
+          "transaction": "0x4443dbae9d711c4e41198529150de9103f4a8bf219e7dbc0a8c32ef69e07f0c9"
+        },
+        {
+          "seq": 5,
+          "at": "2026-12-25T08:35:25.802Z",
+          "from": "settling",
+          "to": "claimed",
+          "source": "facilitator",
+          "transaction": "0x4443dbae9d711c4e41198529150de9103f4a8bf219e7dbc0a8c32ef69e07f0c9"
+        },
+        {
+          "seq": 6,
+          "at": "2026-12-25T08:35:25.814Z",
+          "from": "claimed",
+          "to": "claimed",
+          "source": "chain",
+          "kind": "seen",
+          "transaction": "0x4443dbae9d711c4e41198529150de9103f4a8bf219e7dbc0a8c32ef69e07f0c9",
+          "block": 50688778,
+          "finalised": false
+        },
+        {
+          "seq": 7,
+          "at": "2026-12-25T08:35:25.818Z",
+          "from": "claimed",
+          "to": "claimed",
+          "source": "proxy",
+          "kind": "delivered",
+          "status": 200,
+          "delivery": {
+            "bytes": 118,
+            "sha256": "19adf2bd6c2d2015d3ecf0f7d256ebd70d9e7fc01fd98d825b6f4c678d542cf2",
+            "complete": true
+          }
+        },
+        {
+          "seq": 8,
+          "at": "2026-12-25T08:35:56.957Z",
+          "from": "claimed",
+          "to": "confirmed",
+          "source": "chain",
+          "transaction": "0x4443dbae9d711c4e41198529150de9103f4a8bf219e7dbc0a8c32ef69e07f0c9",
+          "block": 50688778,
+          "finalised": true,
+          "logIndex": 5,
+          "settled": "10000"
+        }
+      ],
+      "journalLinesUnderTheRule": {
+        "before": 0,
+        "after": 1,
+        "afterAskingAgain": 1
+      }
+    },
+    {
+      "case": 2,
+      "name": "the seller's answer lost",
+      "what": "One client, one server. The relay passed the request with the credential on to the seller, read the seller's answer to its end, threw it away, and destroyed the buyer's connection with no byte of the answer written to it. The client called pay, called it again at once, waited for the server's ledger to settle the payment without calling anything, and called pay a third time.",
+      "intent": "server-run-2",
+      "payment": "d0079bfa-46b5-4b56-820d-3c6bd4001210",
+      "sale": "sale_113ec69e1a4cb8462ecaf80a01ab47e7",
+      "transaction": "0xc70ed9a78ecd13e45e0785d9c1afc16bc64e794a6c7b3de253b6e036e30ee394",
+      "answers": [
+        {
+          "asked": "pay",
+          "server": "the one server",
+          "at": "2026-12-25T08:36:07.956Z",
+          "state": "unknown",
+          "attempt": 1,
+          "ask_again": "check-status",
+          "reason": "outcome unknown: fetch failed",
+          "note": "The outcome is not known yet: the money may or may not have moved. Do not pay again for this. The server will ask the chain and record what happened.",
+          "delivered": false
+        },
+        {
+          "asked": "pay, the same intent, at once",
+          "server": "the same",
+          "at": "2026-12-25T08:36:07.961Z",
+          "state": "unknown",
+          "replayed": true,
+          "attempt": 1,
+          "ask_again": "check-status",
+          "reason": "fetch failed",
+          "note": "A payment for this is still in progress. The outcome is not known yet: the money may or may not have moved. Do not pay again for this. The server will ask the chain and record what happened. This is the payment already recorded for this purchase; nothing was sent now.",
+          "delivered": false
+        },
+        {
+          "asked": "pay, the same intent, after the ledger said completed",
+          "server": "the same",
+          "at": "2026-12-25T08:36:13.018Z",
+          "state": "completed",
+          "replayed": true,
+          "attempt": 1,
+          "ask_again": "done",
+          "note": "This was already paid. Paid, and confirmed on the chain. This is the payment already recorded for this purchase; nothing was sent now.",
+          "delivered": false,
+          "provider_reference": "0xc70ed9a78ecd13e45e0785d9c1afc16bc64e794a6c7b3de253b6e036e30ee394"
+        }
+      ],
+      "whatTheBuyerHolds": "the payment, completed, with its transaction. Not the content: MPP has no way to ask a seller for a lost answer again, and the server's answer says delivered false. The seller's ledger says delivered, once: it wrote its answer to a connection that led to the relay",
+      "relay": [
+        {
+          "at": "2026-12-25T08:36:05.597Z",
+          "method": "GET",
+          "path": "/v1/fact",
+          "credential": false,
+          "did": "pass",
+          "status": 402
+        },
+        {
+          "at": "2026-12-25T08:36:05.622Z",
+          "method": "GET",
+          "path": "/v1/fact",
+          "credential": false,
+          "did": "pass",
+          "status": 402
+        },
+        {
+          "at": "2026-12-25T08:36:06.514Z",
+          "method": "GET",
+          "path": "/v1/fact",
+          "credential": true,
+          "did": "passed on; the answer will be thrown away"
+        },
+        {
+          "at": "2026-12-25T08:36:07.946Z",
+          "method": "GET",
+          "path": "/v1/fact",
+          "credential": true,
+          "did": "the seller's answer was read to its end and thrown away; the buyer's connection was destroyed with nothing written to it",
+          "status": 200,
+          "answerBytes": 118
+        }
+      ],
+      "buyerLedger": [
+        {
+          "seq": 9,
+          "at": "2026-12-25T08:36:05.604Z",
+          "from": null,
+          "to": "created",
+          "source": "reported"
+        },
+        {
+          "seq": 10,
+          "at": "2026-12-25T08:36:05.608Z",
+          "from": "created",
+          "to": "authorized",
+          "source": "reported"
+        },
+        {
+          "seq": 11,
+          "at": "2026-12-25T08:36:05.611Z",
+          "from": "authorized",
+          "to": "submitting",
+          "source": "reported"
+        },
+        {
+          "seq": 12,
+          "at": "2026-12-25T08:36:07.947Z",
+          "from": "submitting",
+          "to": "unknown",
+          "source": "reported",
+          "note": "fetch failed"
+        },
+        {
+          "seq": 13,
+          "at": "2026-12-25T08:36:12.217Z",
+          "from": "unknown",
+          "to": "completed",
+          "source": "verified",
+          "providerRef": "0xc70ed9a78ecd13e45e0785d9c1afc16bc64e794a6c7b3de253b6e036e30ee394"
+        },
+        {
+          "seq": 14,
+          "at": "2026-12-25T08:36:37.738Z",
+          "from": "completed",
+          "to": "completed",
+          "source": "verified",
+          "kind": "reference",
+          "providerRef": "0xc70ed9a78ecd13e45e0785d9c1afc16bc64e794a6c7b3de253b6e036e30ee394"
+        }
+      ],
+      "salesLedger": [
+        {
+          "seq": 9,
+          "at": "2026-12-25T08:36:06.522Z",
+          "from": null,
+          "to": "received",
+          "source": "proxy"
+        },
+        {
+          "seq": 10,
+          "at": "2026-12-25T08:36:07.015Z",
+          "from": "received",
+          "to": "verified",
+          "source": "facilitator"
+        },
+        {
+          "seq": 11,
+          "at": "2026-12-25T08:36:07.028Z",
+          "from": "verified",
+          "to": "settling",
+          "source": "proxy",
+          "transaction": "0xc70ed9a78ecd13e45e0785d9c1afc16bc64e794a6c7b3de253b6e036e30ee394"
+        },
+        {
+          "seq": 12,
+          "at": "2026-12-25T08:36:07.926Z",
+          "from": "settling",
+          "to": "claimed",
+          "source": "facilitator",
+          "transaction": "0xc70ed9a78ecd13e45e0785d9c1afc16bc64e794a6c7b3de253b6e036e30ee394"
+        },
+        {
+          "seq": 13,
+          "at": "2026-12-25T08:36:07.938Z",
+          "from": "claimed",
+          "to": "claimed",
+          "source": "chain",
+          "kind": "seen",
+          "transaction": "0xc70ed9a78ecd13e45e0785d9c1afc16bc64e794a6c7b3de253b6e036e30ee394",
+          "block": 50688857,
+          "finalised": false
+        },
+        {
+          "seq": 14,
+          "at": "2026-12-25T08:36:07.942Z",
+          "from": "claimed",
+          "to": "claimed",
+          "source": "proxy",
+          "kind": "delivered",
+          "status": 200,
+          "delivery": {
+            "bytes": 118,
+            "sha256": "19adf2bd6c2d2015d3ecf0f7d256ebd70d9e7fc01fd98d825b6f4c678d542cf2",
+            "complete": true
+          }
+        },
+        {
+          "seq": 21,
+          "at": "2026-12-25T08:36:56.563Z",
+          "from": "claimed",
+          "to": "confirmed",
+          "source": "chain",
+          "transaction": "0xc70ed9a78ecd13e45e0785d9c1afc16bc64e794a6c7b3de253b6e036e30ee394",
+          "block": 50688857,
+          "finalised": true,
+          "logIndex": 5,
+          "settled": "10000"
+        }
+      ],
+      "journalLinesUnderTheRule": {
+        "before": 1,
+        "after": 2,
+        "afterAskingAgain": 2
+      }
+    },
+    {
+      "case": 3,
+      "name": "the payment server killed at submitting, and the credential then delivered",
+      "what": "The relay was set to hold a request with a credential. A client started the server and called pay. When the relay held the request and the ledger's last state for the payment was submitting, the server's process was ended. Then the relay passed the held request on to the seller and threw the answer away. A second client started a new server, called nothing until that server's ledger had settled the payment, and then called pay with the same intent.",
+      "intent": "server-run-3",
+      "payment": "167b5556-80e5-41e4-8366-591b850eea4b",
+      "sale": "sale_a1e5da415471f8528aa8ba40eacf8d4e",
+      "transaction": "0x3411deb6bd7075c54b8242661f9df97899f55816e92274b5897c19c62faf88ea",
+      "killed": {
+        "at": "2026-12-25T08:36:38.145Z",
+        "how": "the process was ended from outside, with no warning to it",
+        "ledgerStatesWhenKilled": [
+          "created",
+          "authorized",
+          "submitting"
+        ],
+        "ledgerStatesAfter": [
+          "created",
+          "authorized",
+          "submitting"
+        ],
+        "thePayCall": "ended without an answer: the connection to the server closed",
+        "relayToldTo": "forward",
+        "relayToldAt": "2026-12-25T08:36:39.167Z"
+      },
+      "newServer": {
+        "startedAt": "2026-12-25T08:36:51.314Z",
+        "ledgerStatesBefore": [
+          "created",
+          "authorized",
+          "submitting"
+        ],
+        "log": [
+          "anchor payment server: 1 payment(s) left open by an earlier run; asking the chain before serving",
+          "anchor payment server: recovery: payment <the payment> is completed"
+        ]
+      },
+      "answers": [
+        {
+          "asked": "pay, the same intent, after the new server recovered",
+          "server": "the new one",
+          "at": "2026-12-25T08:36:51.322Z",
+          "state": "completed",
+          "replayed": true,
+          "attempt": 1,
+          "ask_again": "done",
+          "note": "This was already paid. Paid, and confirmed on the chain. This is the payment already recorded for this purchase; nothing was sent now.",
+          "delivered": false,
+          "provider_reference": "0x3411deb6bd7075c54b8242661f9df97899f55816e92274b5897c19c62faf88ea"
+        }
+      ],
+      "relay": [
+        {
+          "at": "2026-12-25T08:36:37.789Z",
+          "method": "GET",
+          "path": "/v1/fact",
+          "credential": false,
+          "did": "pass",
+          "status": 402
+        },
+        {
+          "at": "2026-12-25T08:36:37.813Z",
+          "method": "GET",
+          "path": "/v1/fact",
+          "credential": false,
+          "did": "pass",
+          "status": 402
+        },
+        {
+          "at": "2026-12-25T08:36:38.124Z",
+          "method": "GET",
+          "path": "/v1/fact",
+          "credential": true,
+          "did": "held"
+        },
+        {
+          "at": "2026-12-25T08:36:39.228Z",
+          "method": "GET",
+          "path": "/v1/fact",
+          "credential": true,
+          "did": "released: passed on to the seller now"
+        },
+        {
+          "at": "2026-12-25T08:36:40.622Z",
+          "method": "GET",
+          "path": "/v1/fact",
+          "credential": true,
+          "did": "the seller's answer was read to its end and thrown away",
+          "status": 200,
+          "answerBytes": 118
+        }
+      ],
+      "buyerLedger": [
+        {
+          "seq": 15,
+          "at": "2026-12-25T08:36:37.795Z",
+          "from": null,
+          "to": "created",
+          "source": "reported"
+        },
+        {
+          "seq": 16,
+          "at": "2026-12-25T08:36:37.799Z",
+          "from": "created",
+          "to": "authorized",
+          "source": "reported"
+        },
+        {
+          "seq": 17,
+          "at": "2026-12-25T08:36:37.803Z",
+          "from": "authorized",
+          "to": "submitting",
+          "source": "reported"
+        },
+        {
+          "seq": 18,
+          "at": "2026-12-25T08:36:42.593Z",
+          "from": "submitting",
+          "to": "unknown",
+          "source": "reported",
+          "note": "interrupted before the provider answered"
+        },
+        {
+          "seq": 19,
+          "at": "2026-12-25T08:36:47.242Z",
+          "from": "unknown",
+          "to": "completed",
+          "source": "verified",
+          "providerRef": "0x3411deb6bd7075c54b8242661f9df97899f55816e92274b5897c19c62faf88ea"
+        },
+        {
+          "seq": 20,
+          "at": "2026-12-25T08:36:51.301Z",
+          "from": "completed",
+          "to": "completed",
+          "source": "verified",
+          "kind": "reference",
+          "providerRef": "0x3411deb6bd7075c54b8242661f9df97899f55816e92274b5897c19c62faf88ea"
+        }
+      ],
+      "salesLedger": [
+        {
+          "seq": 15,
+          "at": "2026-12-25T08:36:39.242Z",
+          "from": null,
+          "to": "received",
+          "source": "proxy"
+        },
+        {
+          "seq": 16,
+          "at": "2026-12-25T08:36:39.713Z",
+          "from": "received",
+          "to": "verified",
+          "source": "facilitator"
+        },
+        {
+          "seq": 17,
+          "at": "2026-12-25T08:36:39.718Z",
+          "from": "verified",
+          "to": "settling",
+          "source": "proxy",
+          "transaction": "0x3411deb6bd7075c54b8242661f9df97899f55816e92274b5897c19c62faf88ea"
+        },
+        {
+          "seq": 18,
+          "at": "2026-12-25T08:36:40.602Z",
+          "from": "settling",
+          "to": "claimed",
+          "source": "facilitator",
+          "transaction": "0x3411deb6bd7075c54b8242661f9df97899f55816e92274b5897c19c62faf88ea"
+        },
+        {
+          "seq": 19,
+          "at": "2026-12-25T08:36:40.613Z",
+          "from": "claimed",
+          "to": "claimed",
+          "source": "chain",
+          "kind": "seen",
+          "transaction": "0x3411deb6bd7075c54b8242661f9df97899f55816e92274b5897c19c62faf88ea",
+          "block": 50688918,
+          "finalised": false
+        },
+        {
+          "seq": 20,
+          "at": "2026-12-25T08:36:40.617Z",
+          "from": "claimed",
+          "to": "claimed",
+          "source": "proxy",
+          "kind": "delivered",
+          "status": 200,
+          "delivery": {
+            "bytes": 118,
+            "sha256": "19adf2bd6c2d2015d3ecf0f7d256ebd70d9e7fc01fd98d825b6f4c678d542cf2",
+            "complete": true
+          }
+        },
+        {
+          "seq": 22,
+          "at": "2026-12-25T08:36:57.201Z",
+          "from": "claimed",
+          "to": "confirmed",
+          "source": "chain",
+          "transaction": "0x3411deb6bd7075c54b8242661f9df97899f55816e92274b5897c19c62faf88ea",
+          "block": 50688918,
+          "finalised": true,
+          "logIndex": 3,
+          "settled": "10000"
+        }
+      ],
+      "journalLinesUnderTheRule": {
+        "before": 2,
+        "after": 3,
+        "afterAskingAgain": 3
+      }
+    },
+    {
+      "case": 4,
+      "name": "the payment server killed at submitting, and the credential never delivered",
+      "what": "As case 3, but the relay dropped the held request: the signed transaction reached nobody and was forgotten. A second client started a new server and called nothing: it only waited for that server's ledger to settle the payment.",
+      "intent": "server-run-4",
+      "payment": "a0f91950-547c-4998-a987-32adbf7084e2",
+      "sale": null,
+      "transaction": null,
+      "killed": {
+        "at": "2026-12-25T08:37:10.831Z",
+        "how": "the process was ended from outside, with no warning to it",
+        "ledgerStatesWhenKilled": [
+          "created",
+          "authorized",
+          "submitting"
+        ],
+        "ledgerStatesAfter": [
+          "created",
+          "authorized",
+          "submitting"
+        ],
+        "thePayCall": "ended without an answer: the connection to the server closed",
+        "relayToldTo": "drop",
+        "relayToldAt": "2026-12-25T08:37:11.870Z"
+      },
+      "newServer": {
+        "startedAt": "2026-12-25T08:37:18.691Z",
+        "ledgerStatesBefore": [
+          "created",
+          "authorized",
+          "submitting"
+        ],
+        "log": [
+          "anchor payment server: 1 payment(s) left open by an earlier run; asking the chain before serving",
+          "anchor payment server: recovery: payment <the payment> is unknown",
+          "anchor payment server: recovery: payment <the payment> is unknown",
+          "anchor payment server: recovery: payment <the payment> is unknown",
+          "anchor payment server: recovery: payment <the payment> is unknown",
+          "anchor payment server: recovery: payment <the payment> is unknown",
+          "anchor payment server: recovery: payment <the payment> is unknown",
+          "anchor payment server: recovery: payment <the payment> is failed",
+          "anchor payment server: recovery: payment <the payment> is failed"
+        ]
+      },
+      "answers": [],
+      "answersNote": "pay was not called again for this intent. After a payment that failed, calling again is the retry, and would pay",
+      "relay": [
+        {
+          "at": "2026-12-25T08:37:09.976Z",
+          "method": "GET",
+          "path": "/v1/fact",
+          "credential": false,
+          "did": "pass",
+          "status": 402
+        },
+        {
+          "at": "2026-12-25T08:37:10.000Z",
+          "method": "GET",
+          "path": "/v1/fact",
+          "credential": false,
+          "did": "pass",
+          "status": 402
+        },
+        {
+          "at": "2026-12-25T08:37:10.801Z",
+          "method": "GET",
+          "path": "/v1/fact",
+          "credential": true,
+          "did": "held"
+        },
+        {
+          "at": "2026-12-25T08:37:11.901Z",
+          "method": "GET",
+          "path": "/v1/fact",
+          "credential": true,
+          "did": "dropped: never passed on to the seller, and forgotten"
+        }
+      ],
+      "buyerLedger": [
+        {
+          "seq": 21,
+          "at": "2026-12-25T08:37:09.984Z",
+          "from": null,
+          "to": "created",
+          "source": "reported"
+        },
+        {
+          "seq": 22,
+          "at": "2026-12-25T08:37:09.988Z",
+          "from": "created",
+          "to": "authorized",
+          "source": "reported"
+        },
+        {
+          "seq": 23,
+          "at": "2026-12-25T08:37:09.991Z",
+          "from": "authorized",
+          "to": "submitting",
+          "source": "reported"
+        },
+        {
+          "seq": 24,
+          "at": "2026-12-25T08:37:14.013Z",
+          "from": "submitting",
+          "to": "unknown",
+          "source": "reported",
+          "note": "interrupted before the provider answered"
+        },
+        {
+          "seq": 25,
+          "at": "2026-12-25T08:39:11.184Z",
+          "from": "unknown",
+          "to": "failed",
+          "source": "verified",
+          "note": "the transaction expired without being included"
+        }
+      ],
+      "salesLedger": [],
+      "journalLinesUnderTheRule": {
+        "before": 3,
+        "after": 4
+      }
+    }
+  ],
+  "chain": {
+    "wallet": "0x465732187592a200227A02e75d2220d98d496657",
+    "paidTo": "0xA3b74f01364e8456e4a5128707AC76cc16F6393F",
+    "submittedBy": "the seller's proxy, which sent the wallet's signed transaction to Tempo's endpoint each time. It added nothing and signed nothing",
+    "transactions": [
+      {
+        "hash": "0x4443dbae9d711c4e41198529150de9103f4a8bf219e7dbc0a8c32ef69e07f0c9",
+        "type": "0x76",
+        "from": "0x465732187592a200227a02e75d2220d98d496657",
+        "feeToken": "0x20c0000000000000000000006a37da5c996874be",
+        "feePayer": "0x465732187592a200227a02e75d2220d98d496657",
+        "gasLimit": 400000,
+        "gasUsed": 46683,
+        "maxFeePerGas": "1440000000",
+        "effectiveGasPrice": "600000001",
+        "feeUnits": "29",
+        "validAfter": 1798187122,
+        "validBefore": 1798187782,
+        "status": "0x1",
+        "block": 50688778,
+        "blockTime": "2026-12-25T08:35:27.000Z",
+        "transfers": [
+          {
+            "from": "0x465732187592a200227a02e75d2220d98d496657",
+            "to": "0xa3b74f01364e8456e4a5128707ac76cc16f6393f",
+            "units": "10000"
+          },
+          {
+            "from": "0x465732187592a200227a02e75d2220d98d496657",
+            "to": "0xfeec000000000000000000000000000000000000",
+            "units": "29"
+          }
+        ]
+      },
+      {
+        "hash": "0xc70ed9a78ecd13e45e0785d9c1afc16bc64e794a6c7b3de253b6e036e30ee394",
+        "type": "0x76",
+        "from": "0x465732187592a200227a02e75d2220d98d496657",
+        "feeToken": "0x20c0000000000000000000006a37da5c996874be",
+        "feePayer": "0x465732187592a200227a02e75d2220d98d496657",
+        "gasLimit": 400000,
+        "gasUsed": 46683,
+        "maxFeePerGas": "1440000000",
+        "effectiveGasPrice": "600000001",
+        "feeUnits": "29",
+        "validAfter": 1798187165,
+        "validBefore": 1798187825,
+        "status": "0x1",
+        "block": 50688857,
+        "blockTime": "2026-12-25T08:36:09.000Z",
+        "transfers": [
+          {
+            "from": "0x465732187592a200227a02e75d2220d98d496657",
+            "to": "0xa3b74f01364e8456e4a5128707ac76cc16f6393f",
+            "units": "10000"
+          },
+          {
+            "from": "0x465732187592a200227a02e75d2220d98d496657",
+            "to": "0xfeec000000000000000000000000000000000000",
+            "units": "29"
+          }
+        ]
+      },
+      {
+        "hash": "0x3411deb6bd7075c54b8242661f9df97899f55816e92274b5897c19c62faf88ea",
+        "type": "0x76",
+        "from": "0x465732187592a200227a02e75d2220d98d496657",
+        "feeToken": "0x20c0000000000000000000006a37da5c996874be",
+        "feePayer": "0x465732187592a200227a02e75d2220d98d496657",
+        "gasLimit": 400000,
+        "gasUsed": 46683,
+        "maxFeePerGas": "1440000000",
+        "effectiveGasPrice": "600000001",
+        "feeUnits": "29",
+        "validAfter": 1798187197,
+        "validBefore": 1798187857,
+        "status": "0x1",
+        "block": 50688918,
+        "blockTime": "2026-12-25T08:36:42.000Z",
+        "transfers": [
+          {
+            "from": "0x465732187592a200227a02e75d2220d98d496657",
+            "to": "0xa3b74f01364e8456e4a5128707ac76cc16f6393f",
+            "units": "10000"
+          },
+          {
+            "from": "0x465732187592a200227a02e75d2220d98d496657",
+            "to": "0xfeec000000000000000000000000000000000000",
+            "units": "29"
+          }
+        ]
+      }
+    ],
+    "transfersNote": "each receipt holds two transfers of OUSD, both from the wallet: the price to the seller, and the fee to 0xfeec000000000000000000000000000000000000, the address Tempo takes fees to. Gas used was 46683 each time, against 295983 in mpp-sale.json: the address paid already held the token",
+    "walletTransfers": {
+      "fromBlock": 50688749,
+      "toBlock": 50689252,
+      "transfers": 6,
+      "transactions": [
+        "0x4443dbae9d711c4e41198529150de9103f4a8bf219e7dbc0a8c32ef69e07f0c9",
+        "0xc70ed9a78ecd13e45e0785d9c1afc16bc64e794a6c7b3de253b6e036e30ee394",
+        "0x3411deb6bd7075c54b8242661f9df97899f55816e92274b5897c19c62faf88ea"
+      ],
+      "how": "every OUSD transfer from the wallet, asked of the endpoint (eth_getLogs) from the block read before the first payment to a block read after case 4 had ended"
+    },
+    "balances": {
+      "wallet": {
+        "before": "999999979822",
+        "after": "999999949735"
+      },
+      "paidTo": {
+        "before": "20000",
+        "after": "50000"
+      }
+    },
+    "balancesNote": "read at the finalised block, before the first payment and after the last case",
+    "finalizedBlockWhenRead": 50689252
+  },
+  "signatures": {
+    "journalLinesUnderTheRule": {
+      "before": 0,
+      "after": 4
+    },
+    "note": "the signer's journal has one line for each signature it ever gave. The lines that name this run's rule were counted, before and after each step, and not read. Other work signed on another network with the same signer that day, so the journal's whole length says nothing here"
+  },
+  "failed": {
+    "intentToSendRecordedAt": "2026-12-25T08:37:09.991Z",
+    "validitySeconds": 60,
+    "deadline": "2026-12-25T08:38:09.000Z",
+    "failedAt": "2026-12-25T08:39:11.184Z",
+    "secondsAfterTheDeadline": 62,
+    "note": "the transaction expired without being included",
+    "how": "the new server's recovery passes, 15 seconds apart, asked the chain each time and left the payment unknown six times. It was called failed only once the chain's own time was past the deadline and the reader had read every block the transaction could be in",
+    "blockSearch": {
+      "windowSeconds": 660,
+      "milliseconds": 23764,
+      "note": "measured afterwards, apart from the run and read-only: Anchor's reader searching one such window's blocks on the public endpoint for a transfer that is not there"
+    }
+  },
+  "status": {
+    "command": "withanchor status --env <settings file>, at 08:48 UTC, after case 4. It pays nothing and signs nothing",
+    "output": [
+      "settings   <run folder>/settings.env",
+      "network    tempo-moderato (tempo:42431), a test network",
+      "rule       pol_moderato_server_run, version 1",
+      "           up to 0.010576 OUSD a payment, 0.042304 OUSD in total, to 0xA3b74f01364e8456e4a5128707AC76cc16F6393F",
+      "           until 2026-12-25T10:34:32.599Z, 105 min from now",
+      "spent      0.031728 OUSD of 0.042304 OUSD under this rule; 0.010576 OUSD left",
+      "           A payment whose money may have moved counts as spent until the chain says it did not.",
+      "payments   4 in <run folder>/payments.ledger.jsonl: 3 paid, 1 failed",
+      "signer     at http://127.0.0.1:4026, signs as 0x465732187592a200227A02e75d2220d98d496657 (a test wallet)",
+      "wallet     0x465732187592a200227A02e75d2220d98d496657 holds 999999.949735 OUSD on tempo-moderato",
+      "alerts     none. To be told of refusals, failures and spending: npx @withanchor/cli alerts"
+    ]
+  },
+  "checks": "withanchor ledger check: clean for the buyer's ledger (4 payments: 3 completed, 1 failed; none needs recovery) and for both of the seller's. withanchor sell earnings: 3 sales, 0.03 OUSD over MPP, counted apart; no sale over x402; none not counted. The seller's log names three sales delivered over MPP and, for case 4, two unpaid requests and nothing else",
+  "found": [
+    "After case 4, `withanchor status` says 0.010576 OUSD is left under the rule: the ledger does not count a payment that failed. The signer counts every signature it gave, and its journal holds four lines under this rule, which is the rule's whole total. Whether the signer would sign a fifth payment was not tried. If it would not, `status` shows room the signer does not give",
+    "A payment that failed was called so 62 seconds after its deadline, not at it: recovery passes are 15 seconds apart, and reading a window's blocks on the public endpoint took about 24 seconds when measured"
+  ],
+  "notShown": "One run of each case, with both sides and the relay on one machine and one public endpoint. Not shown: a POST; a seller that pays the fee, paid by the server; the server's own timeouts (the lost answer was a destroyed connection, not a slow one); a kill between signing and the write of submitting, or during recovery; a seller run by someone else; a seller that holds a signed transaction and sends it late; anything with real funds",
+  "leftOut": "The values that name each purchase to the seller, the requests' own identifiers, the seller's challenges, the credentials and the notes the transfers carry are in the two ledgers, the seller's folder or the chain, and are not copied here."
+}
