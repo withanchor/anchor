@@ -172,7 +172,7 @@ test('the policy.json example is a rule as policy create writes it, and its note
 const sellSection = html.match(/<section id="sell"[\s\S]*?<\/section>/)?.[0] ?? '';
 
 test("the seller section's commands are the beta's, as the seller quickstart and the release notes give them, and the CLI has each", () => {
-  const { version, tag, commands } = claims.selling;
+  const { version, firstBeta, tag, commands } = claims.selling;
   assert.ok(sellSection, 'the page has no section with id="sell"');
   // The beta is the version the packages are at, and the release notes put it under that tag.
   const cli = json('packages/cli/package.json') as { version: string };
@@ -190,9 +190,12 @@ test("the seller section's commands are the beta's, as the seller quickstart and
   }
   // The section is labelled a beta, with its version.
   assert.deepEqual(claimed(html, 'selling-beta'), [`Beta · ${version}`]);
-  // It has been on npm since the day the changelog dates it, as the docs say too.
-  const dated = readFileSync(join(REPO, 'CHANGELOG.md'), 'utf8').match(new RegExp(`^## ${version.replaceAll('.', '\\.')} \\((\\d{4}-\\d{2}-\\d{2})\\), beta\\r?$`, 'm'));
-  assert.ok(dated, `CHANGELOG.md does not date ${version}`);
+  // The changelog dates this beta, and selling has been on npm since the day it dates the first beta, as the docs say too.
+  const datedIn = (release: string) => readFileSync(join(REPO, 'CHANGELOG.md'), 'utf8').match(new RegExp(`^## ${release.replaceAll('.', '\\.')} \\((\\d{4}-\\d{2}-\\d{2})\\), beta\\r?$`, 'm'));
+  assert.ok(datedIn(version), `CHANGELOG.md does not date ${version}`);
+  const dated = datedIn(firstBeta);
+  assert.ok(dated, `CHANGELOG.md does not date ${firstBeta}`);
+  assert.ok(dated[1]! <= datedIn(version)![1]!, 'the first beta is not dated after this one');
   const { since } = claims.selling;
   assert.equal(new Date(`${dated[1]}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }), since);
   assert.deepEqual(claimed(html, 'selling-since'), [since]);
@@ -211,7 +214,7 @@ test('selling has run on Base Sepolia in the sales docs/evidence records, and fo
   assert.match(done[0]!.buyer, /^the official x402 client/);
   assert.match(done[1]!.buyer, /^Anchor's own buyer/);
   // No record of a sale anywhere else: sales.json, and the worked example's social-sales.json. The two records
-  // named mpp- are of payments over MPP on Tempo's test network, which the published beta does not have: this
+  // named mpp- are of payments over MPP on Tempo's test network, which this section is not about: this
   // page says nothing of them, and the docs pages about MPP are held to them by packages/cli/test/mpp-docs.test.ts.
   const others = readdirSync(join(REPO, 'docs', 'evidence')).filter((name) => /sale|sell/i.test(name));
   assert.deepEqual(others.sort(), ['mpp-mppx-seller.json', 'mpp-sale.json', 'sales.json', 'social-sales.json']);

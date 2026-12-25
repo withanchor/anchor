@@ -1,6 +1,6 @@
 {
   "name": "anchor",
-  "version": "0.2.0-beta.0",
+  "version": "0.2.0-beta.1",
   "private": true,
   "type": "module",
   "description": "Anchor: open-source payments engine. Signed spending rules, durable intent, recovery without duplicate payments.",

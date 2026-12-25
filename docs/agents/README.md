@@ -9,7 +9,7 @@ npx @withanchor/cli@beta mcp install <tool> --print   # shows the change, makes 
 npx @withanchor/cli@beta mcp install <tool>           # makes it
 ```
 
-These pages are written for 0.2.0-beta.0, which npm has under its `beta`
+These pages are written for 0.2.0-beta.1, which npm has under its `beta`
 tag. Plain `npx @withanchor/cli` runs 0.1.0: its `mcp install` writes an
 entry for 0.1.0, and looks for the settings only in a `.env` in the folder it
 is run in.

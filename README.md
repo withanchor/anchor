@@ -78,7 +78,7 @@ https://faucet.circle.com (network Base Sepolia). Each of `init`,
 `quote` and `fetch` send a GET. For a seller that is called with POST, add
 `--data '<the request body>'` to both.
 
-`@beta` installs 0.2.0-beta.0, the version this quickstart is written for.
+`@beta` installs 0.2.0-beta.1, the version this quickstart is written for.
 Without it npm installs 0.1.0, which keeps its settings in the folder you
 run it in.
 
@@ -101,7 +101,7 @@ tool.
 ## Status
 
 Version 0.1.0. Early software, not audited. Selling an API is in beta, as
-0.2.0-beta.0: `npx @withanchor/cli@beta sell init`
+0.2.0-beta.1: `npx @withanchor/cli@beta sell init`
 ([Sell an API](https://withanchor.dev/docs/sell/)). It has been run on Base
 Sepolia, and with real funds in the example below.
 

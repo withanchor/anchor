@@ -34,7 +34,7 @@ test('selling is marked Beta: in the sidebar, on the page, and in its Markdown',
   const link = /<a href="\/docs\/sell\/"[^>]*>([\s\S]*?)<\/a>/.exec(html)?.[1];
   assert.ok(link, 'the sidebar has no link to /docs/sell/');
   assert.match(text(link), /Sell an API\s*Beta/, 'the sidebar does not mark the page Beta');
-  assert.match(text(html), /Selling is in beta, in version 0\.2\.0-beta\.0/);
+  assert.ok(text(html).includes(`Selling is in beta, in version ${VERSION}`), 'the page names another version');
   assert.match(dist(markdownPath('docs/sell')), /npx @withanchor\/cli@beta sell init/);
 });
 

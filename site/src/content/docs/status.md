@@ -5,7 +5,7 @@ description: "Version 0.1.0: what has been run, on which networks, and with how 
 
 **Status: version 0.1.0.** The six packages are on npm and the code is
 public. It is early software and has not been audited. Selling an API is in
-beta, as 0.2.0-beta.0 (`npx @withanchor/cli@beta`, see
+beta, as 0.2.0-beta.1 (`npx @withanchor/cli@beta`, see
 [Sell an API](/docs/sell/)): run on Base Sepolia, and with real funds in
 [a worked example](/docs/example-social/). It has been on npm since
 18 December 2026, under the `beta` tag.
@@ -26,6 +26,6 @@ all: one payment of 0.005 USDC on Base mainnet before the separate signer
 existed, and one through the payment server and the signer on 7 December
 2026 ([its record](https://github.com/withanchor/anchor/blob/main/docs/evidence/base-mainnet.json)). [`NOTES.md`](https://github.com/withanchor/anchor/blob/main/NOTES.md) is the notebook of all of it.
 
-A second protocol, MPP, is newer than the beta and is for a test network
-only: [the MPP adapter](/docs/mpp/) has paid twice on Tempo's test network,
+A second protocol, MPP, is in the beta since 0.2.0-beta.1 and is for a test
+network only: [the MPP adapter](/docs/mpp/) has paid twice on Tempo's test network,
 on 25 December 2026, and nothing over MPP can be paid with real funds.

@@ -138,8 +138,8 @@ anything.
    check.
 
 **Older versions cannot open a ledger that holds one of these lines.** They
-stop with an error; they do not misread it. In practice: the published beta's
-payment server would refuse to start on a ledger in which a newer command had
+stop with an error; they do not misread it. In practice: the payment server of the
+first beta, 0.2.0-beta.0, would refuse to start on a ledger in which a newer command had
 recorded a refund, until it is upgraded too. The release notes must say to
 upgrade every program that opens a ledger before the first refund is recorded.
 

@@ -1,6 +1,6 @@
 {
   "name": "@withanchor/cli",
-  "version": "0.2.0-beta.0",
+  "version": "0.2.0-beta.1",
   "private": true,
   "type": "module",
   "description": "Anchor command line: set up a test wallet, sign and inspect spending rules, start the signer, and check a ledger file.",
@@ -11,12 +11,12 @@
   "exports": { ".": "./src/index.ts" },
   "bin": { "withanchor": "./src/main.ts" },
   "dependencies": {
-    "@withanchor/core": "0.2.0-beta.0",
-    "@withanchor/fetch": "0.2.0-beta.0",
-    "@withanchor/mcp": "0.2.0-beta.0",
-    "@withanchor/mpp": "0.2.0-beta.0",
-    "@withanchor/seller": "0.2.0-beta.0",
-    "@withanchor/signer": "0.2.0-beta.0",
-    "@withanchor/x402": "0.2.0-beta.0"
+    "@withanchor/core": "0.2.0-beta.1",
+    "@withanchor/fetch": "0.2.0-beta.1",
+    "@withanchor/mcp": "0.2.0-beta.1",
+    "@withanchor/mpp": "0.2.0-beta.1",
+    "@withanchor/seller": "0.2.0-beta.1",
+    "@withanchor/signer": "0.2.0-beta.1",
+    "@withanchor/x402": "0.2.0-beta.1"
   }
 }

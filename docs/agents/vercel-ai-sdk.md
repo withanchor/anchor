@@ -18,7 +18,7 @@ import { StdioMCPTransport } from '@ai-sdk/mcp/mcp-stdio';
 const anchor = await createMCPClient({
   transport: new StdioMCPTransport({
     command: 'npx',
-    args: ['-y', '@withanchor/cli@0.2.0-beta.0', 'mcp', '--env', '/path/to/settings.env'],
+    args: ['-y', '@withanchor/cli@0.2.0-beta.1', 'mcp', '--env', '/path/to/settings.env'],
   }),
 });
 

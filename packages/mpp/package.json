@@ -1,6 +1,6 @@
 {
   "name": "@withanchor/mpp",
-  "version": "0.2.0-beta.0",
+  "version": "0.2.0-beta.1",
   "private": true,
   "type": "module",
   "description": "Anchor MPP adapter: pay an MPP charge on Tempo with one signed transfer, and recover it from the chain.",
@@ -10,7 +10,7 @@
   "files": ["src", "test/fakes.ts"],
   "exports": { ".": "./src/index.ts", "./testing": "./test/fakes.ts" },
   "dependencies": {
-    "@withanchor/core": "0.2.0-beta.0",
+    "@withanchor/core": "0.2.0-beta.1",
     "undici": "^7.30.5",
     "viem": "^2.0.0"
   }

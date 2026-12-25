@@ -25,7 +25,7 @@ The same server is started by the command line tool, which needs no copy of
 this repository:
 
 ```
-npx -y @withanchor/cli@0.2.0-beta.0 mcp --env /path/to/project/.env
+npx -y @withanchor/cli@0.2.0-beta.1 mcp --env /path/to/project/.env
 ```
 
 It works in the folder the settings file is in, whatever folder the client

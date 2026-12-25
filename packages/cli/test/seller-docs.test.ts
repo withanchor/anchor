@@ -223,12 +223,14 @@ test('the buyer is told how a refund is recorded and what fetch does after a los
   assert.doesNotMatch(reference, /still ends with exit 3/);
 });
 
-test('the changelog says, under Unreleased, that a lost answer is sent again', () => {
+test('the changelog says, under 0.2.0-beta.1, that a lost answer is sent again', () => {
   const changelog = read('CHANGELOG.md');
-  const unreleased = flat(changelog.slice(changelog.indexOf('## Unreleased'), changelog.indexOf('\n## 0.2.0-beta.0')));
-  assert.match(unreleased, /payment-identifier/);
-  assert.match(unreleased, /`redelivery`/);
-  assert.match(unreleased, /sent again/);
+  const from = changelog.indexOf('\n## 0.2.0-beta.1 ');
+  assert.ok(from > 0 && from < changelog.indexOf('\n## 0.2.0-beta.0'), 'the entry for 0.2.0-beta.1 is above the one for 0.2.0-beta.0');
+  const entry = flat(changelog.slice(from, changelog.indexOf('\n## 0.2.0-beta.0')));
+  assert.match(entry, /payment-identifier/);
+  assert.match(entry, /`redelivery`/);
+  assert.match(entry, /sent again/);
   // The released sections are as they were: the one below still opens as it did.
   assert.match(changelog, /\n## 0\.2\.0-beta\.0 \(2026-12-18\), beta\n/);
 });

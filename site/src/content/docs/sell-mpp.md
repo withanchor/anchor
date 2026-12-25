@@ -9,8 +9,8 @@ proxy also sells every priced route over MPP: a charge on Tempo, in OUSD.
 
 **It is for a test network only.** The one Tempo network Anchor knows is
 `tempo-moderato`, where OUSD is worth nothing. No Tempo network with real
-funds is on the list, and a file that names one is refused. This came after
-the published beta: 0.2.0-beta.0 does not have it. The buyer's side is
+funds is on the list, and a file that names one is refused. This is in the
+beta since 0.2.0-beta.1: 0.2.0-beta.0 does not have it. The buyer's side is
 [the MPP adapter](/docs/mpp/).
 
 ## The field

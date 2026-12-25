@@ -11,8 +11,8 @@ OUSD.
 **It is for a test network only.** The one Tempo network Anchor knows is
 `tempo-moderato`, where OUSD is worth nothing. No Tempo network with real
 funds is on the list, so nothing here can spend real money. The adapter
-came after the published beta: 0.2.0-beta.0 does not have it. Selling this
-way is on [its own page](/docs/sell-mpp/).
+is in the beta since 0.2.0-beta.1: 0.2.0-beta.0 does not have it. Selling
+this way is on [its own page](/docs/sell-mpp/).
 
 The buyer signs one whole Tempo transaction, a transfer of the token to the
 seller, and sends it to the seller in an `Authorization: Payment` header.

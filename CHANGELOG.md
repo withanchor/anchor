@@ -4,9 +4,20 @@ Every release of Anchor, the open-source payments engine. Versions follow
 [Semantic Versioning](https://semver.org/); before 1.0.0, a minor version may
 change behaviour.
 
-## Unreleased
+## 0.2.0-beta.1 (2026-12-25), beta
 
-Not published yet: what the next beta will hold.
+A second beta, published under npm's `beta` tag: `npx @withanchor/cli@beta`
+runs it, and `npx @withanchor/cli` still installs 0.1.0. It adds a lost
+answer sent again, refunds, paying for a POST, and a second protocol, MPP,
+in an eighth package, `@withanchor/mpp`, published after `x402` and before
+`signer`. MPP is for Tempo's test network only: no Tempo network with real
+funds is listed. The entries below are as they were written while the work
+was done, so the first ones about MPP say it was tested offline only. Since
+then two payments over MPP were made on Tempo's test network, on 25
+December 2026, each of 0.01 test OUSD: one to Anchor's own seller
+(`docs/evidence/mpp-sale.json`) and one to a seller made with the reference
+SDK, `mppx` (`docs/evidence/mpp-mppx-seller.json`). Release notes:
+`docs/releases/0.2.0-beta.1.md`.
 
 - **Upgrade every program that opens a ledger before the first refund is
   recorded.** A refund adds lines an older Anchor does not know:

@@ -16,7 +16,7 @@ It writes this entry, with the whole path of your settings file in place of `/pa
 ```toml
 [mcp_servers.anchor]
 command = "npx"
-args = ["-y", "@withanchor/cli@0.2.0-beta.0", "mcp", "--env", "/path/to/settings.env"]
+args = ["-y", "@withanchor/cli@0.2.0-beta.1", "mcp", "--env", "/path/to/settings.env"]
 startup_timeout_sec = 60
 ```
 
@@ -50,4 +50,4 @@ The answer names a payment `reference` and the state `submitted` or `completed`,
 - The ChatGPT desktop app reads the same file: see [chatgpt-desktop.md](chatgpt-desktop.md).
 - A project can have its own `.codex/config.toml`, read only in a project Codex trusts. `mcp install` writes the file for every project; give `--file .codex/config.toml` for the project one.
 - `startup_timeout_sec = 60` is there because the first `npx` download can take longer than Codex waits by default.
-- Codex can add the entry itself, with the same command: `codex mcp add anchor -- npx -y @withanchor/cli@0.2.0-beta.0 mcp --env /path/to/settings.env`.
+- Codex can add the entry itself, with the same command: `codex mcp add anchor -- npx -y @withanchor/cli@0.2.0-beta.1 mcp --env /path/to/settings.env`.

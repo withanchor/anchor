@@ -28,7 +28,7 @@ export const sidebar = [
       {
         label: "Sell an API",
         link: "/docs/sell/",
-        // Selling is in beta (0.2.0-beta.0, `npx @withanchor/cli@beta`).
+        // Selling is in beta (0.2.0-beta.1, `npx @withanchor/cli@beta`).
         badge: { text: "Beta", variant: "caution" }
       },
       {

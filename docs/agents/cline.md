@@ -20,7 +20,7 @@ It writes this entry, with the whole path of your settings file in place of `/pa
       "command": "npx",
       "args": [
         "-y",
-        "@withanchor/cli@0.2.0-beta.0",
+        "@withanchor/cli@0.2.0-beta.1",
         "mcp",
         "--env",
         "/path/to/settings.env"

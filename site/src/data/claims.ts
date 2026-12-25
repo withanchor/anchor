@@ -39,13 +39,15 @@ export const claims = {
   },
   /**
    * Selling, as the seller section states it. The beta is the version in
-   * packages/cli/package.json and docs/releases, under npm's `beta` tag
-   * since the day CHANGELOG.md dates it (`since`), and
+   * packages/cli/package.json and docs/releases, under npm's `beta` tag.
+   * Selling has been there since the day CHANGELOG.md dates its first beta
+   * (`firstBeta`, `since`), and
    * the commands are those of the seller quickstart. The live sales are
    * those docs/evidence/sales.json records, on a test network only.
    */
   selling: {
-    version: '0.2.0-beta.0',
+    version: '0.2.0-beta.1',
+    firstBeta: '0.2.0-beta.0',
     tag: 'beta',
     since: '18 December 2026',
     commands: ['sell init', 'sell start', 'sell earnings'],

@@ -61,8 +61,8 @@ test('MPP is said to be for a test network only, on every page that names it and
   for (const page of [BUYER, SELLER]) {
     assert.match(page, /No Tempo network with real funds is on the list/);
     assert.match(page, /`tempo-moderato`/);
-    // The published beta does not have it, and the pages say so.
-    assert.match(page, /0\.2\.0-beta\.0 does not have it/);
+    // It is in the beta since 0.2.0-beta.1. The first beta does not have it, and the pages say so.
+    assert.match(page, /in the beta since 0\.2\.0-beta\.1: 0\.2\.0-beta\.0 does not have it/);
   }
 });
 
