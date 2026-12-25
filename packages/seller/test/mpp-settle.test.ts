@@ -422,7 +422,13 @@ test('the confirmer leaves a sale alone while a request is still working on it',
 let c: MppWorld;
 let skew = 0;
 let malformed = false;
-const clock = () => Math.floor(Date.now() / 1000) + skew;
+// A test that counts seconds stops the clock first: otherwise a second that turns between the buyer's
+// signing and the proxy's check makes a transaction good for exactly long enough one second too short.
+let stopped: number | undefined;
+const clock = () => (stopped ?? Math.floor(Date.now() / 1000)) + skew;
+const stopClock = () => {
+  stopped = Math.floor(Date.now() / 1000);
+};
 before(async () => {
   c = await mppWorld({
     edit: (file) => {
@@ -443,6 +449,7 @@ after(async () => {
 });
 beforeEach(() => {
   skew = 0;
+  stopped = undefined;
   malformed = false;
   c.api.answer = undefined;
   c.api.requests.length = 0;
@@ -453,6 +460,7 @@ beforeEach(() => {
 
 test('time: when the API has used up the transaction\'s validity, it is not sent: cancelled, with a fresh challenge', async () => {
   const buyer = new TempoBuyer();
+  stopClock();
   // Ten seconds pass, by the proxy's clock, while the API works.
   c.api.answer = () => {
     skew += 10;
@@ -469,6 +477,8 @@ test('time: when the API has used up the transaction\'s validity, it is not sent
 
 test('time: when asking the chain has used up what the API would need, the API is not called', async () => {
   const buyer = new TempoBuyer();
+  stopClock();
+  // Good for the 15 seconds the route asks, to the second. Three pass while the chain is asked: 12 are left, and none for the API.
   c.tempo.onAsk = (what) => {
     if (what === 'receipt@latest') skew += 3;
   };
