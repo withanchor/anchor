@@ -57,6 +57,23 @@ export const claims = {
     defaultFacilitator: 'x402org',
   },
   /**
+   * The second protocol, MPP, as "Where it stands today" states it: in the
+   * beta since the version whose release notes name `@withanchor/mpp` as
+   * new (`since`), to pay and to sell, on the one Tempo network
+   * packages/mpp lists, which is a test network. Anchor's buyer has paid
+   * Anchor's seller over it once, as docs/evidence/mpp-sale.json records,
+   * in test OUSD. If a Tempo network with real funds is ever listed, the
+   * sentence on the page must change with it.
+   */
+  mpp: {
+    since: '0.2.0-beta.1',
+    network: 'Tempo Moderato',
+    networkName: 'tempo-moderato',
+    token: 'OUSD',
+    page: '/docs/mpp/',
+    sellPage: '/docs/sell-mpp/',
+  },
+  /**
    * The worked example for sellers: a paid social-data API, as the docs page
    * /docs/example-social/ and the seller section state it. Its sales are
    * those docs/evidence/social-sales.json records. `network` is the one the

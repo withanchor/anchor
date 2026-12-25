@@ -20,6 +20,7 @@ import { AGENT_TOOLS } from '../../packages/cli/src/mcp.ts';
 import { toolDefinitions } from '../../packages/mcp/src/tools.ts';
 import { DEFAULT_LIMITS, DEFAULT_UPSTREAM_LIMITS, FACILITATORS, parseSellerConfig, SellerConfigError, WALLET_VARIABLES } from '../../packages/seller/src/config.ts';
 import { defaultFacilitatorFor } from '../../packages/x402/src/transfer.ts';
+import { MPP_NETWORKS } from '../../packages/mpp/src/networks.ts';
 
 const html = page('/');
 const json = (path: string) => JSON.parse(readFileSync(join(REPO, path), 'utf8'));
@@ -403,4 +404,32 @@ test('the seller section, the quickstart and the README point at the example', (
   assert.ok(examples!.includes(`](${example.url})`), 'the README does not link the live example');
   assert.ok(examples!.includes(`](https://withanchor.dev${example.page})`), 'the README does not link the example page');
   assert.ok(examples!.includes(`${example.price} USDC a request`));
+});
+
+test('the second protocol is MPP, in beta, on the one Tempo network the adapter lists, which is a test network', () => {
+  const { mpp, selling } = claims;
+  // The network: one, and its money is not real. A Tempo network with real funds on the list makes this sentence false.
+  const networks = Object.values(MPP_NETWORKS);
+  assert.deepEqual(networks.map((network) => network.name), [mpp.networkName]);
+  assert.ok(networks.every((network) => !network.realFunds && network.support === 'test'), 'an MPP network with real funds is listed, and the page says a test network');
+  assert.equal(networks[0]!.token.label, mpp.token);
+  // The beta it came in: that version's notes say the package is new, and the first beta's do not name it.
+  const notes = (version: string) => readFileSync(join(REPO, 'docs', 'releases', `${version}.md`), 'utf8');
+  assert.match(notes(mpp.since), /`@withanchor\/mpp` is new on npm with this beta/);
+  assert.doesNotMatch(notes(selling.firstBeta), /@withanchor\/mpp/);
+  // To pay and to sell: Anchor's buyer has paid Anchor's seller over MPP, once, on that network, in that token.
+  const sale = json('docs/evidence/mpp-sale.json') as { network: { name: string; realFunds: boolean; token: string }; result: string };
+  assert.equal(sale.network.name, mpp.networkName);
+  assert.equal(sale.network.realFunds, false);
+  assert.equal(sale.network.token, mpp.token);
+  assert.match(sale.result, /^Done once\./);
+  // What the page says, once, and where it sends the reader: the two docs pages exist.
+  assert.deepEqual(claimed(html, 'mpp'), [`MPP on ${mpp.network}, a test network, to pay and to sell`]);
+  assert.deepEqual(claimed(html, 'mpp-beta'), [`Beta · ${mpp.since}`]);
+  for (const href of [mpp.page, mpp.sellPage]) {
+    assert.ok(hrefs(html).includes(href), `the page links ${href}`);
+    assert.match(page(href), /<h1\b/);
+  }
+  // MPP is named nowhere on the page as a way to pay with real money.
+  for (const match of text(html).matchAll(/[^.]*\bMPP\b[^.]*/g)) assert.match(match[0], /test network|The MPP adapter|Selling over MPP/, match[0]);
 });

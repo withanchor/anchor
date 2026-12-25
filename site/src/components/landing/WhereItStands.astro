@@ -1,7 +1,7 @@
 ---
 import { claims } from '../../data/claims.ts';
 
-const { caps, firstRealPayment } = claims;
+const { caps, firstRealPayment, mpp } = claims;
 const facts = [
   { value: 'x402', label: 'protocol', claim: 'protocol' },
   { value: 'Base', label: 'proven network', claim: 'network' },
@@ -29,6 +29,17 @@ const facts = [
       <span class="stands__first-what" data-claim="first-payment">{firstRealPayment.amount} {firstRealPayment.asset} on {firstRealPayment.network}</span>
     </p>
     <a class="text-link" href="/docs/mainnet/#networks" data-link="record">See the record →</a>
+  </div>
+  <div class="card stands__first">
+    <p class="stands__first-text">
+      <span class="stands__beta mono" data-claim="mpp-beta">Beta · {mpp.since}</span>
+      <span class="stands__first-title">A second protocol</span>
+      <span class="stands__first-what" data-claim="mpp">MPP on {mpp.network}, a test network, to pay and to sell</span>
+    </p>
+    <p class="stands__links">
+      <a class="text-link" href={mpp.page} data-link="mpp">The MPP adapter →</a>
+      <a class="text-link" href={mpp.sellPage} data-link="sell-mpp">Selling over MPP →</a>
+    </p>
   </div>
 </section>
 
@@ -102,6 +113,18 @@ const facts = [
   }
   .stands__first-title {
     font-weight: 600;
+  }
+  .stands__beta {
+    font-size: 14px;
+    border: 1px solid var(--ink);
+    border-radius: 999px;
+    padding: 4px 12px;
+  }
+  .stands__links {
+    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 24px;
   }
   .stands__first-what {
     color: var(--text-2);
