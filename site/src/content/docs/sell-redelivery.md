@@ -138,5 +138,5 @@ the payment. It stops asking for the answer once it has it, at a 410, a
 402 or a 409, and when the seller's keep time is over.
 [The payment server](/docs/payment-server/) says what the agent sees.
 
-None of this has been run against a real facilitator or a real chain yet:
-see [the seller's limits](/docs/sell-limits/).
+Run live once, by `withanchor fetch` on Base Sepolia; the payment server's
+own asking, only offline: see [the seller's limits](/docs/sell-limits/).

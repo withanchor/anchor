@@ -110,8 +110,8 @@ Sepolia, and with real funds in the example below.
 - **Real funds are capped in code:** 0.10 USDC a payment, 2.00 USDC in total.
 - **A lost answer and a refund**, in the beta: a seller on Anchor keeps a
   paid answer and sends it again, free, and `withanchor receipt` records a
-  refund the chain shows, with `--ask-seller` or `--refund`. Tested
-  offline, not yet run on a real network.
+  refund the chain shows, with `--ask-seller` or `--refund`. A lost answer
+  was sent again once, on Base Sepolia; refunds have only run offline.
   [Commands](https://withanchor.dev/docs/reference/).
 
 Payments on a blockchain are final. Read the

@@ -11,18 +11,26 @@ own, from [Risks](/docs/limits/) on.
 ## Not run for real yet
 
 The proxy has sold on Base Sepolia, and for real funds in
-[one example](/docs/example-social/). The newer parts have not: a
-[kept answer sent again](/docs/sell-redelivery/), the question about a
-sale's status, [`sell refund`](/docs/sell-refunds/), the proxy's recording
-of a refund, and the buyer's two ways to record one. They are tested
-against a facilitator and a chain that are fakes, and nothing more. Not
-known until a live run:
+[one example](/docs/example-social/). A
+[kept answer sent again](/docs/sell-redelivery/) has been run on Base
+Sepolia, a test network, and nowhere else: once with the answer lost on its
+way by a relay
+([the record](https://github.com/withanchor/anchor/blob/main/docs/evidence/redelivery.json)),
+and in the two runs with processes killed mid-purchase that
+[What has run](/docs/what-has-run/) describes. The other newer parts have
+not been run for real: the question about a sale's status,
+[`sell refund`](/docs/sell-refunds/), the proxy's recording of a refund,
+and the buyer's two ways to record one. They are tested against a
+facilitator and a chain that are fakes, and nothing more. Not known until a
+live run:
 
 - whether a real facilitator accepts a payment from which the proxy has
   taken the buyer's identifier, as it does before it asks;
 - a refund through a real signer and a real facilitator, and the proxy's
   read of it on a real chain;
-- a connection that really drops between the payment and the answer;
+- a connection that drops by itself between the payment and the answer:
+  every loss so far was made on purpose, by a relay or by killing a
+  process;
 - the proxy behind a front server, and a disk that is really full.
 
 ## Finality
