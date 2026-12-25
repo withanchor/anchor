@@ -8,6 +8,10 @@ https://withanchor.dev/docs/signer/. The decisions in section 11 were all
 taken as recommended. Where the code that followed differs from this
 document, the notebook says so.
 
+Section 12 was added on 2026-12-25. It is not part of the proposal: it
+describes a second request the signer has answered since, for one Tempo
+transaction, as the code has it.
+
 Anchor, the open-source payments engine, checks a signed spending rule before
 every payment. Today that check is a record of intent and not a control,
 because everything needed to get round it sits where the agent works. This
@@ -65,7 +69,8 @@ the developer, outside this plan (9).
 ```
 
 A new package, `packages/signer` (`@withanchor/signer`), depending on
-`@withanchor/core`, `@withanchor/x402` and `viem`.
+`@withanchor/core`, `@withanchor/x402` and `viem`. (Since the second
+request of section 12, also `@withanchor/mpp`.)
 
 | File | What it is |
 |---|---|
@@ -81,7 +86,9 @@ A new package, `packages/signer` (`@withanchor/signer`), depending on
 
 The signer is specific to EIP-3009, because what it signs is. `decide.ts` and
 `journal.ts` are not, and are kept apart so that a signer for another kind of
-credential could use them.
+credential could use them. (Built since: a second request, for one Tempo
+transaction, with a decision of its own in `decide.ts` and the same journal.
+Section 12.)
 
 ### What is sealed, and where it lives
 
@@ -169,11 +176,16 @@ reason. `GET /v1/info` gives the wallet's address, the network ids it serves,
 the pinned key's fingerprint and whether the wallet is for real funds. No
 answer of any kind contains key material.
 
-The request carries no signing domain, no type list and no primary type. The
-signer signs one thing: `TransferWithAuthorization` on the token contract of
-a network in `packages/x402/src/networks.ts`, with that list's own name,
-version, chain id and contract. It cannot be asked to sign a permit, a
-message, a transaction or anything for another contract.
+The request carries no signing domain, no type list and no primary type. For
+this request the signer signs one thing: `TransferWithAuthorization` on the
+token contract of a network in `packages/x402/src/networks.ts`, with that
+list's own name, version, chain id and contract. Through it the signer
+cannot be asked to sign a permit, a message, a transaction or anything for
+another contract.
+
+There is a second request since, `POST /v1/sign/tempo`. It signs one
+transaction, which the signer builds itself and which can only be one
+transfer of a listed token. Section 12 describes it.
 
 ### The checks, in order
 
@@ -446,6 +458,7 @@ exported and are what the signer needs.
   the pinned key and counts it in its journal: see
   https://withanchor.dev/docs/approval/.)
 - **More than one wallet for each signer, and anything but EIP-3009.**
+  (Built since: one Tempo transaction, for an MPP charge. Section 12.)
 
 ## 10. Tests
 
@@ -505,3 +518,173 @@ These were the open questions. Each was approved as recommended.
 7. **Passphrase floor of 14 characters, authorisations at most 600 seconds,
    port 4025, HTTP on 127.0.0.1** and not a named pipe or socket. These are
    choices made here and easy to change now.
+
+## 12. A second request: one Tempo transaction
+
+Added on 2026-12-25. Sections 1 to 11 are the proposal of 2026-12-06, and
+they say the signer signs one thing. It now signs two. This section
+describes the second as the code has it: `parseTempoRequest` and
+`decideTempo` in `decide.ts`, `signTempo` in `signer.ts`,
+`signTempoTransfer` in `keystore.ts` and `remoteTempoSigner` in `client.ts`.
+
+It is there to pay a seller over MPP on Tempo. A payment there is not a
+transfer authorisation that somebody else puts on the chain. It is a
+transaction of the chain's own kind (type `0x76`), signed by the wallet. A
+Tempo transaction can hold many calls to any contract, hand out access keys
+and pay its fee in any token. So what section 5 says of the first request
+matters more for this one: the signer does not sign what it is sent.
+
+**What has been shown, and what has not.** Offline tests only so far. In
+`packages/signer/test/tempo.test.ts` the listener, the checks and the
+journal on disk are real, and the signature is made with a throwaway key.
+The MPP adapter has paid through this request only against a seller and a
+chain that are fakes. No signature from the signer has been used on a
+network yet, test or real. One payment made by hand on Tempo's test
+network, with throwaway accounts and no signer, checked the transaction's
+layout.
+
+### The request
+
+```
+POST /v1/sign/tempo
+{
+  "network": "tempo:42431",
+  "transfer": { "from", "to", "value", "memo", "nonce", "validAfter", "validBefore", "form" },
+  "rule": { "policy": { ... }, "signature": "..." }
+}
+```
+
+The answer is as for `/v1/sign`: a signature and the wallet's address, or a
+refusal with a reason. The signature is the wallet's, 65 bytes. The signer
+returns no transaction; the caller puts the signature into the transaction
+it builds from the same values. An approval travels in the request as it
+does for the first one.
+
+Eight values are read from `transfer`:
+
+| Value | What it is |
+|---|---|
+| `from` | The paying wallet. It must be this signer's |
+| `to` | The recipient |
+| `value` | The amount, in the token's smallest units: a whole number written as text |
+| `memo` | 32 bytes |
+| `nonce` | A whole number from 0 to 2^53 - 1, written as text |
+| `validAfter`, `validBefore` | Times in whole seconds, written as text |
+| `form` | Who pays the network fee: `sponsored` (the seller) or `self-paid` (this wallet). Left out, it is `sponsored`. Any other word is not a request |
+
+Anything else in the request is ignored and reaches nothing. There is no
+field for a call, call data, a gas value, a fee token, an access list or an
+access key, and one that a caller adds changes neither what is signed nor
+what is counted.
+
+Each request is answered only at its own address. A Tempo network named at
+`/v1/sign` is refused, and so is an x402 network named at `/v1/sign/tempo`.
+
+### What is signed
+
+The signer builds the one transaction itself, from the values it has
+checked and its own copy of the network list
+(`packages/mpp/src/networks.ts`, frozen, as the x402 list is), and signs
+the hash of what it built. It is never handed bytes or a hash, and an
+opened keystore has no way to sign one: what it offers is to sign a
+transfer. The transaction is always this:
+
+- one call, `transferWithMemo(to, value, memo)` on the network's listed
+  token, with nothing sent along with the call;
+- the gas limit and the fee ceilings of the network list, never a caller's;
+- no access list, no authorisation list and no access key;
+- the nonce key of an expiring transaction, with the nonce and the two
+  times given;
+- in the sponsored form, no fee token and the mark that a fee payer will
+  sign. Those bytes are not a transaction until a fee payer adds a
+  signature of its own, so the wallet cannot be charged a fee for them;
+- in the self-paid form, the listed token as the fee token. The wallet
+  pays the fee from it, up to a ceiling the list fixes.
+
+### The checks, in order
+
+The checks of section 5, in the same order. Every one must pass. The first
+that fails is the reason given.
+
+1. The request is well formed and small. A memo that is not 32 bytes, a
+   nonce above 2^53 - 1 or a `form` that is neither word is not a request.
+2. The network is on the Tempo list, and is of the keystore's kind.
+3. `from` is this wallet.
+4. The rule is signed by the sealed public key, is not older than a version
+   already signed under, and is in its time: `verifyPolicy`, unchanged.
+5. The rule's asset is the network's token.
+6. `validBefore` is in the future and at most 300 seconds away, and
+   `validAfter` is before it. Tempo includes an expiring transaction only
+   while its deadline is at most that far ahead, so a longer one would be a
+   signature that cannot be used yet and can be held. The constant
+   (`MAX_TEMPO_SECONDS`) is in the signer and is not a setting.
+7. This signer has not signed the nonce before. The journal holds it as 32
+   bytes, so one journal answers that for both requests.
+8. The value is not zero, and the hard caps hold: `checkHardCaps`,
+   unchanged, asked about the counted amount (below).
+9. The rule's limits hold: `evaluate`, unchanged, asked about the counted
+   amount, with the recipient compared as in section 5. Where the rule asks
+   for a person's approval, it is checked here, as for the first request.
+10. A line for this signature is appended to the journal and flushed to
+    disk. If that fails, nothing is signed.
+11. The transaction is built, and the signature is made and returned.
+
+The journal line is on disk before the key is used, and a signature that
+then could not be made stays counted. As for the first request, the
+decision and the count are one step with nothing waited for inside it.
+
+A signer that is paused signs none of these. The pause is looked at once
+the request has been read and before anything is decided or counted, so a
+paused signer counts nothing either.
+
+### What is counted
+
+What is counted is the most that could leave the wallet.
+
+| Form | Who pays the network fee | What the rule, the caps and an approval are asked about, and what the journal holds |
+|---|---|---|
+| `sponsored` | The seller | The value |
+| `self-paid` | The wallet, in the listed token | The value and the fee's ceiling: the list's gas limit times its ceiling per gas for this form. On the test network that is 400,000 gas at 1.44 x 10^9 a gas, or 0.000576 OUSD |
+
+The fee a chain charges is for the gas used at the price of the block, so
+it is less than the ceiling. The count keeps the ceiling: the signer stays
+stricter than what happened, never looser. A person's approval for a
+self-paid payment has to be for the counted amount, ceiling included, and
+the signer's log line for such a signature says what the amount is made of.
+
+A rule names one asset. A rule for USDC signs nothing through this request,
+and a rule for the Tempo token signs nothing through the first.
+
+The memo is the caller's, and behind the caller the seller's. The signer
+checks that it is 32 bytes and nothing more, and the journal does not hold
+it. What that means for a rule is written in `packages/mpp/README.md`,
+under "A known limit: the memo is the seller's".
+
+### `/v1/info`, real funds, and a keystore that exists
+
+- `GET /v1/info` lists the Tempo networks of the keystore's kind beside the
+  x402 ones, in the same `networks`. A test keystore's answer now includes
+  `tempo:42431`.
+- **Only a test network is on the Tempo list today**: Moderato,
+  `tempo:42431`, paid in OUSD. So a keystore for real funds refuses every
+  Tempo request and lists no Tempo network. A network with real funds would
+  need its own entry in the list and a hard cap for its token:
+  `checkHardCaps` refuses an asset with no cap where funds are real, and
+  there is none for OUSD. Neither exists.
+- **A keystore that exists needs nothing new.** The same wallet key signs,
+  the same rule key is pinned, and the journal is the same file with the
+  same lines. What is new for a person is a rule for the network's token,
+  signed as any rule is.
+
+### How the payment server uses it, and what an agent can still do
+
+`remoteTempoSigner({ url, rule })`, from `@withanchor/signer/client`, is
+what the MPP adapter holds in place of a key. It sends the values of the
+transfer and never a transaction, gives up on the signer after 5 seconds,
+and checks that the address that signed is the one it expects. A refusal,
+an unreachable signer or no answer in time means nothing was signed to
+send.
+
+Section 7 holds for this request as it is written. A direct call gets what
+a rule signed by the pinned key allows, is counted, and leaves no entry in
+the ledger.
