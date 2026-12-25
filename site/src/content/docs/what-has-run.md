@@ -43,6 +43,14 @@ description: "How few live payments are behind this so far, and on what."
   of them only after the seller's finalised read
   ([the record](https://github.com/withanchor/anchor/blob/main/docs/evidence/delivery-kills.json)).
   One seed, one facilitator, one purchase at a time.
+- **Seventeen more, after the seller learned to read a sale again when
+  the buyer re-asks.** On Base Sepolia, once, with a kill in every
+  purchase: seventeen transfers on the chain and no duplicate. Of the 2
+  sellers killed after the facilitator had answered, each sent the kept
+  answer 17 seconds after the kill. The 4 killed while the facilitator was
+  being asked waited for the finalised read, as designed
+  ([the record](https://github.com/withanchor/anchor/blob/main/docs/evidence/delivery-kills-rerun.json)).
+  The seed was chosen to land kills there: a demonstration, not a measure.
 - **A POST has been paid for live once each way, on a test network, and
   no more.** On 24 December 2026, on Base Sepolia
   through x402.org, Anchor's buyer paid a POST route of a seller built with
