@@ -54,6 +54,16 @@ Not published yet: what the next beta will hold.
   (`docs/evidence/delivery-kills.json`). A seller killed after it asked
   for settlement sends the kept answer only once its confirmer has read
   the sale at a finalised block, 17 to 22 minutes later in that run.
+- **Seventeen more live purchases with kills, after the two changes
+  below.** The same harness on Base Sepolia, with a kill in every purchase:
+  seventeen transfers for seventeen purchases, no duplicate, every purchase
+  delivered (`docs/evidence/delivery-kills-rerun.json`). Two sellers killed
+  after the facilitator had answered each sent the kept answer 17 seconds
+  after the kill, on their own read. Four killed while the facilitator was
+  being asked waited for the finalised read, and the buyer's command said
+  the seller was still confirming. The seed was chosen to land kills
+  there. `bench/live-kills.ts --check` is the harness's own check with
+  no money in it, and the harness now reports what each seller kill left.
 - **A buyer is told when a seller is still confirming, and when to ask
   again.** A seller may answer a request for a lost answer with 503 and a
   number of seconds. Until now the buyer's side kept nothing of that, and

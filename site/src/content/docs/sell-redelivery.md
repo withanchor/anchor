@@ -111,12 +111,13 @@ again depends on how far the sale had come.
   It knows no transaction. The re-ask is answered 503 `sale_in_progress`
   until the confirmer has read the sale at a finalised block.
 
-In a live run on Base Sepolia, made before the first case was built, both
+In a live run on Base Sepolia before the first case was built, both
 cases waited for the finalised read: 17 to 22 minutes
 ([the record](https://github.com/withanchor/anchor/blob/main/docs/evidence/delivery-kills.json)).
-The first case has since run only in offline tests. In both cases the
-buyer is told the purchase is paid and the content has not arrived, and
-pays nothing more.
+In a second run, sellers in the first case answered 17 seconds after the
+kill
+([the record](https://github.com/withanchor/anchor/blob/main/docs/evidence/delivery-kills-rerun.json)).
+Until then the buyer is told the purchase is paid, and pays nothing more.
 
 ## Asking only what became of a sale
 
