@@ -403,7 +403,11 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
       const open = answer.replayed && MAY_HAVE_PAID.has(answer.state) ? 'a payment for this is still in progress, and ' : '';
       throw refuse(answer, MAY_HAVE_PAID.has(answer.state) ? `${open}the payment's outcome is not known yet (${answer.state})${why}. Do not pay again for this` : `not paid (${answer.state})${why}`);
     }
-    if (!answer.delivered) throw refuse(answer, 'paid, and the content did not arrive. Paying again would pay twice');
+    if (!answer.delivered) {
+      // A seller that was asked for it again and said to ask later: said in the service's sentence, with none of the seller's words.
+      const later = answer.reference === undefined ? undefined : service.askLater(answer.reference);
+      throw refuse(answer, later === undefined ? 'paid, and the content did not arrive. Paying again would pay twice' : `paid, and the content is not here yet. ${later} Paying again would pay twice`);
+    }
     if (answer.incomplete) throw refuse(answer, `paid, and the content is incomplete: ${answer.bytes_received} bytes arrived. Paying again would pay twice`, answer.file);
 
     let body: Blob | string;

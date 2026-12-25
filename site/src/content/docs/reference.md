@@ -98,6 +98,9 @@ The chain showed that payment at once; an answer handed over while the
 chain has not shown the payment is tested offline only. Sellers that keep
 answers are described under [a lost answer](/docs/sell-redelivery/).
 
+If the seller says it is still confirming the payment, the command says so,
+and when to ask again: see [Responses](/docs/responses/).
+
 `withanchor receipt <payment>` prints a receipt for one payment the chain
 confirmed, named by its id or its transaction: who was paid, what was
 bought, how much, when, whether it was delivered, and a refund when the

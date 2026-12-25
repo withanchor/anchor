@@ -95,13 +95,28 @@ in the ledger, so a restart does not reset it, and `sell receipt` says how
 often a sale's answer was sent again.
 
 A proxy that is stopped after it asked for settlement, and before it sent
-the answer, still has the answer on disk. Started again, it does not send
-it at once: a sale it had not yet seen on the chain is answered
-503 `sale_in_progress` until the confirmer has read it at a finalised
-block. In a live run on Base Sepolia that took 17 to 22 minutes
+the answer, still has the answer on disk. What it does when it is started
+again depends on how far the sale had come.
+
+- **The facilitator's answer was written, and the receipt was not yet
+  read.** The proxy knows the transaction the facilitator named. When the
+  buyer asks again, the proxy reads that transaction's receipt at the
+  latest block, and sends the kept answer if the receipt shows the exact
+  transfer. This is the read it makes for every sale before it delivers,
+  made later. While the chain has no receipt, or cannot be read, the
+  re-ask is answered 503 `sale_in_progress` with a `Retry-After` of 5
+  seconds. A receipt that does not show the transfer is answered 503 too,
+  and the sale is left to the confirmer.
+- **The proxy was stopped before the facilitator's answer was written.**
+  It knows no transaction. The re-ask is answered 503 `sale_in_progress`
+  until the confirmer has read the sale at a finalised block.
+
+In a live run on Base Sepolia, made before the first case was built, both
+cases waited for the finalised read: 17 to 22 minutes
 ([the record](https://github.com/withanchor/anchor/blob/main/docs/evidence/delivery-kills.json)).
-Until then the buyer is told the purchase is paid and the content has not
-arrived, and pays nothing more.
+The first case has since run only in offline tests. In both cases the
+buyer is told the purchase is paid and the content has not arrived, and
+pays nothing more.
 
 ## Asking only what became of a sale
 

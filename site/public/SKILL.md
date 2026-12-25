@@ -263,8 +263,11 @@ only after they say yes to that payment, and ask again before the next one.
   through and has `"delivered": false`, the server asks the seller for the
   response again by itself, free, where the seller keeps paid answers. Call
   `pay` again with the same `intent_id`, or `read` with the `reference`, to
-  get it once it has come. An answer with `"earlier_payment": true` is the
-  response to that earlier payment: nothing was paid now.
+  get it once it has come. If the `note` says the seller is still
+  confirming the payment, wait as long as it says, then call `pay` again
+  with the same `intent_id`: that pays nothing. An answer with
+  `"earlier_payment": true` is the response to that earlier payment:
+  nothing was paid now.
 - **A refund.** A seller may pay a payment back. When the server learns of
   it while asking for a response that did not arrive, the `note` in the
   `pay` answer says so, and says whether the chain shows it: a refund is

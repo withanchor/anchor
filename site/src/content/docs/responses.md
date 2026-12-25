@@ -30,6 +30,26 @@ comes this way is kept beside a partial file, never over it, as
 seller that says it refunded the payment instead is not believed until the
 chain shows it: see `receipt` under [Commands](/docs/reference/).
 
+**A seller that is still confirming the payment** may answer that request
+with 503 and a number of seconds to wait, as Anchor's seller does while it
+settles or confirms a sale. The `note` of the next `pay` answer for that
+purchase then says so, and when to ask again. So does the error from
+`anchor.fetch`, and `withanchor fetch` prints it:
+
+> fetch: paid, and the content is not here yet. The seller says it is still
+> confirming the payment: ask again in about a minute. Paying again would
+> pay twice
+
+The sentence is Anchor's own. Of what the seller sent, only the status and
+a whole number of seconds from 1 to 3600 are used, in round words, and none
+of the seller's words. With no such number it says to ask again later.
+Nothing about the payment changes, no field is added, the exit code is 3 as
+before, and the server asks again at its own times whatever the number is.
+To ask again is to call `pay` with the same `intent_id`, or to run the same
+command with the same `--intent`. Without a name, a run after the payment
+completed buys again if the seller has still not sent the answer. This is
+tested offline only.
+
 A cut piece of a body is never returned as if it were the response. The
 ledger's delivery line records the size, the hash and whether it was all of
 it, and none of the content. None of this touches the payment: its state is

@@ -54,6 +54,30 @@ Not published yet: what the next beta will hold.
   (`docs/evidence/delivery-kills.json`). A seller killed after it asked
   for settlement sends the kept answer only once its confirmer has read
   the sale at a finalised block, 17 to 22 minutes later in that run.
+- **A buyer is told when a seller is still confirming, and when to ask
+  again.** A seller may answer a request for a lost answer with 503 and a
+  number of seconds. Until now the buyer's side kept nothing of that, and
+  could only
+  say "paid, and the content did not arrive". Now the `note` of `pay`, the
+  error from `anchor.fetch` and the line `withanchor fetch` prints say that
+  the seller is still confirming the payment, and when to ask again, as in
+  "ask again in about a minute". The sentence is Anchor's own: only the
+  seller's status and a whole number of seconds from 1 to 3600 are used,
+  and none of its words. A 503 with no such number is told as "ask again
+  later". Exit code 3 stays, no field is added to the `pay` answer, nothing
+  about the payment changes, and the times at which the server asks again
+  by itself are as they were. Tested offline; not yet run live.
+- **A seller that was restarted answers a paid re-ask without the wait
+  for a finalised block.** A proxy stopped after it wrote down the
+  transaction the facilitator named, and before it read that transaction's
+  receipt, answered every re-ask 503 until its confirmer had read the sale
+  at a finalised block. Now it reads the receipt at the latest block when
+  the buyer asks again, and sends the kept answer if the receipt shows the
+  exact transfer. It is the read every sale gets before delivery, made
+  later: nothing is sent before it, nothing is asked of the facilitator,
+  and the confirmer still decides what the money did. A proxy stopped
+  before the facilitator's answer was written knows no transaction, and
+  still waits for the finalised read. Tested offline; not yet run live.
 - **A POST paid for with real funds, once, and the by-hand client that
   made it.** `examples/mcp-client.ts`, the client `docs/mainnet.md` names
   for a payment by hand, takes an intent id and a file that holds a POST
