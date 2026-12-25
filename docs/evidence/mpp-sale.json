@@ -1,0 +1,299 @@
+{
+  "about": "One sale over MPP on a live network, from Anchor's buyer to Anchor's seller: the first, and the first transaction on a network whose fee the wallet pays itself. The buyer is `withanchor fetch` through the separate signer; the seller is Anchor's seller proxy in front of the sample API, with `mpp` set. Tempo's test network, in test OUSD from Tempo's faucet.",
+  "date": "2026-12-25",
+  "network": {
+    "name": "tempo-moderato",
+    "id": "tempo:42431",
+    "realFunds": false,
+    "token": "OUSD",
+    "tokenAddress": "0x20c0000000000000000000006a37da5c996874be"
+  },
+  "result": "Done once. The seller asked 0.01 OUSD; the rule and the signer counted 0.010576, the price and the most the network fee could be; the signer signed once; the seller sent the wallet's signed transaction; the chain shows one transaction of the wallet, 0.01 OUSD to the seller and a fee of 0.000178 OUSD paid by the wallet; the content was delivered once; both ledgers hold the same transaction; and the same command again printed the same content and paid nothing. Not shown: more than one sale, a sale to an address that already holds the token, the form in which the seller pays the fee, a lost answer, a payment left unknown and its recovery, a signed transaction that is not included, a refund, the payment server (only `fetch` paid), a sale over x402 through the same file, and anything with real funds.",
+  "code": "plan4/delivered-for-certain at 5157102: the buyer and the seller from one checkout of it, the signer and `policy create` from another",
+  "setup": {
+    "api": "examples/sample-api (node examples/sample-api/main.ts), http://127.0.0.1:4130, unchanged",
+    "seller": "withanchor sell start --config <file>, http://127.0.0.1:4121: GET /v1/fact for 0.01, over x402 on base-sepolia or over MPP on tempo-moderato in OUSD, paid to 0xA3b74f01364e8456e4a5128707AC76cc16F6393F, delivery included",
+    "sellerFile": {
+      "network": "base-sepolia",
+      "facilitator": {
+        "use": "x402org"
+      },
+      "mpp": {
+        "network": "tempo-moderato",
+        "payTo": "0xA3b74f01364e8456e4a5128707AC76cc16F6393F"
+      },
+      "route": {
+        "method": "GET",
+        "path": "/v1/fact",
+        "price": "0.01"
+      }
+    },
+    "buyer": "withanchor fetch, with settings that name tempo-moderato, a ledger and a rule of this run's own, and the signer's address on this machine; they hold nothing secret",
+    "signer": "the owner's own signer, started by the owner at a terminal: wallet 0x465732187592a200227A02e75d2220d98d496657, networks eip155:84532 and tempo:42431, not for real funds (GET /v1/info, read before the sale)",
+    "rule": "pol_moderato_piece10 version 1, signed by the owner at a terminal: OUSD, 10576 units a payment, 21152 in total, to 0xA3b74f01364e8456e4a5128707AC76cc16F6393F only, 2 hours",
+    "payToNote": "the owner's own address, as in docs/evidence/sales.json. A plain address is the same account on Tempo. The seller holds nothing that can spend from it. It had never held OUSD",
+    "funding": "Tempo's faucet (tempo_fundAddress on the public endpoint, which takes an address and nothing else), once, with the owner's word: transaction 0xe31f8deb2442c5267fa4a903d377cd1bb8011cd3ab3ade9acc7b3b23b9a6a4de gave the wallet 1000000 test OUSD. It held none before"
+  },
+  "amounts": {
+    "priceUnits": "10000",
+    "feeCeilingUnits": "576",
+    "countedUnits": "10576",
+    "ruleMaxPerPaymentUnits": "10576",
+    "ruleMaxTotalUnits": "21152",
+    "note": "Six decimals. The fee ceiling is the gas limit, 400000, at the highest fee the wallet offers, 1440000000 a gas, rounded up to a unit of OUSD. The buyer's ledger and the rule's total hold 10576 for this payment, which is what was counted and more than what moved"
+  },
+  "preflight": {
+    "sellCheck": "exit 0: 1 of 1 priced route can be paid by the official x402 client, and offers MPP as the file says",
+    "quote": "withanchor quote <url> --network tempo-moderato, exit 0: price 0.010576 OUSD, of which 0.01 to the seller and at most 0.000576 for the network fee, which the wallet pays; protocol MPP (a Tempo charge)",
+    "challenge": "the 402 named method tempo, intent charge, amount 10000, OUSD's contract, chain 42431, mode pull, recipient 0xA3b74f01364e8456e4a5128707AC76cc16F6393F, and no fee payer",
+    "baseFeePerGas": "600000000",
+    "gasEstimate": {
+      "asThePaymentsOwnKind": 306474,
+      "asAPlainCall": 545355,
+      "note": "eth_estimateGas, read before the sale. A plain call is not the transaction a payment makes; it is here because it is above the limit and the other is not"
+    },
+    "finalizedTag": "the endpoint answers the finalized tag, at its newest block"
+  },
+  "run": {
+    "command": "withanchor fetch \"http://127.0.0.1:4121/v1/fact?topic=nonce\" --max 0.010576 --intent piece10-sale-1 --env <settings file>",
+    "started": "2026-12-25T05:58:43Z",
+    "ended": "2026-12-25T05:58:55Z",
+    "exitCode": 0,
+    "standardOutput": "{\"topic\":\"nonce\",\"fact\":\"A nonce is a number used once; a token contract refuses a payment nonce it has seen before.\"}",
+    "standardError": [
+      "fetch: paid 0.010576 OUSD to 0xA3b74f01364e8456e4a5128707AC76cc16F6393F",
+      "       payment f10f9471-26c7-4223-9410-6fe0ea8c413b (completed), transaction 0x9d87b60fee78b52c30bf86804217ec86ff68cda6831889752eedd15e768ba005",
+      "       the response is kept in <run folder>\\.anchor\\responses\\f10f9471-26c7-4223-9410-6fe0ea8c413b.json",
+      "       Paid, and confirmed on the chain. Asking again with the same intent id returns this payment and pays nothing."
+    ],
+    "payment": "f10f9471-26c7-4223-9410-6fe0ea8c413b",
+    "sale": "sale_058ff6f631ea30fdb18ca36b66c7d4eb",
+    "buyerLedger": [
+      {
+        "seq": 2,
+        "at": "2026-12-25T05:58:48.986Z",
+        "from": null,
+        "to": "created",
+        "source": "reported"
+      },
+      {
+        "seq": 3,
+        "at": "2026-12-25T05:58:49.001Z",
+        "from": "created",
+        "to": "authorized",
+        "source": "reported"
+      },
+      {
+        "seq": 4,
+        "at": "2026-12-25T05:58:49.005Z",
+        "from": "authorized",
+        "to": "submitting",
+        "source": "reported"
+      },
+      {
+        "seq": 5,
+        "at": "2026-12-25T05:58:51.028Z",
+        "from": "submitting",
+        "to": "submitting",
+        "source": "reported",
+        "kind": "delivery",
+        "delivery": {
+          "bytes": 118,
+          "sha256": "19adf2bd6c2d2015d3ecf0f7d256ebd70d9e7fc01fd98d825b6f4c678d542cf2",
+          "complete": true
+        }
+      },
+      {
+        "seq": 6,
+        "at": "2026-12-25T05:58:51.032Z",
+        "from": "submitting",
+        "to": "submitted",
+        "source": "reported",
+        "providerRef": "0x9d87b60fee78b52c30bf86804217ec86ff68cda6831889752eedd15e768ba005"
+      },
+      {
+        "seq": 7,
+        "at": "2026-12-25T05:58:54.419Z",
+        "from": "submitted",
+        "to": "completed",
+        "source": "verified",
+        "providerRef": "0x9d87b60fee78b52c30bf86804217ec86ff68cda6831889752eedd15e768ba005"
+      },
+      {
+        "seq": 8,
+        "at": "2026-12-25T05:58:54.816Z",
+        "from": "completed",
+        "to": "completed",
+        "source": "verified",
+        "kind": "reference",
+        "providerRef": "0x9d87b60fee78b52c30bf86804217ec86ff68cda6831889752eedd15e768ba005"
+      }
+    ],
+    "salesLedger": [
+      {
+        "seq": 2,
+        "at": "2026-12-25T05:58:50.133Z",
+        "from": null,
+        "to": "received",
+        "source": "proxy"
+      },
+      {
+        "seq": 3,
+        "at": "2026-12-25T05:58:50.584Z",
+        "from": "received",
+        "to": "verified",
+        "source": "facilitator"
+      },
+      {
+        "seq": 4,
+        "at": "2026-12-25T05:58:50.594Z",
+        "from": "verified",
+        "to": "settling",
+        "source": "proxy",
+        "transaction": "0x9d87b60fee78b52c30bf86804217ec86ff68cda6831889752eedd15e768ba005"
+      },
+      {
+        "seq": 5,
+        "at": "2026-12-25T05:58:50.998Z",
+        "from": "settling",
+        "to": "claimed",
+        "source": "facilitator",
+        "transaction": "0x9d87b60fee78b52c30bf86804217ec86ff68cda6831889752eedd15e768ba005"
+      },
+      {
+        "seq": 6,
+        "at": "2026-12-25T05:58:51.003Z",
+        "from": "claimed",
+        "to": "claimed",
+        "source": "chain",
+        "kind": "seen",
+        "transaction": "0x9d87b60fee78b52c30bf86804217ec86ff68cda6831889752eedd15e768ba005",
+        "block": 50671288,
+        "finalised": false
+      },
+      {
+        "seq": 7,
+        "at": "2026-12-25T05:58:51.009Z",
+        "from": "claimed",
+        "to": "claimed",
+        "source": "proxy",
+        "kind": "delivered",
+        "status": 200,
+        "delivery": {
+          "bytes": 118,
+          "sha256": "19adf2bd6c2d2015d3ecf0f7d256ebd70d9e7fc01fd98d825b6f4c678d542cf2",
+          "complete": true
+        }
+      },
+      {
+        "seq": 8,
+        "at": "2026-12-25T05:59:24.825Z",
+        "from": "claimed",
+        "to": "confirmed",
+        "source": "chain",
+        "transaction": "0x9d87b60fee78b52c30bf86804217ec86ff68cda6831889752eedd15e768ba005",
+        "block": 50671288,
+        "finalised": true,
+        "logIndex": 11,
+        "settled": "10000"
+      }
+    ],
+    "sellerLog": [
+      "anchor seller: GET /v1/fact 200 delivered (MPP) sale_058ff6f631ea30fdb18ca36b66c7d4eb",
+      "anchor seller: sale_058ff6f631ea30fdb18ca36b66c7d4eb confirmed on tempo-moderato, in 0x9d87b60fee78b52c30bf86804217ec86ff68cda6831889752eedd15e768ba005"
+    ],
+    "sameAnswer": "the buyer recorded the whole answer, 118 bytes, with the SHA-256 the seller recorded for what it delivered",
+    "checks": "withanchor ledger check: clean for the buyer's ledger (1 payment, completed) and for the seller's (1 sale, confirmed). withanchor sell earnings: 1 sale, 0.01 OUSD over MPP, and no sale over x402"
+  },
+  "chain": {
+    "transactionHash": "0x9d87b60fee78b52c30bf86804217ec86ff68cda6831889752eedd15e768ba005",
+    "type": "0x76",
+    "from": "0x465732187592a200227A02e75d2220d98d496657",
+    "submittedBy": "the seller's proxy, which sent the wallet's signed transaction to Tempo's endpoint. It added nothing and signed nothing",
+    "feeToken": "0x20c0000000000000000000006a37da5c996874be",
+    "feePayer": "0x465732187592a200227A02e75d2220d98d496657",
+    "gasLimit": 400000,
+    "gasUsed": 295983,
+    "maxFeePerGas": "1440000000",
+    "effectiveGasPrice": "600000001",
+    "feeUnits": "178",
+    "validAfter": 1798177729,
+    "validBefore": 1798178389,
+    "expiringNonce": true,
+    "status": "0x1",
+    "block": 50671288,
+    "blockTime": "2026-12-25T05:58:52.000Z",
+    "finalizedBlockWhenRead": 50671329,
+    "paidTo": "0xA3b74f01364e8456e4a5128707AC76cc16F6393F",
+    "transfers": [
+      {
+        "from": "0x465732187592a200227a02e75d2220d98d496657",
+        "to": "0xa3b74f01364e8456e4a5128707ac76cc16f6393f",
+        "units": "10000"
+      },
+      {
+        "from": "0x465732187592a200227a02e75d2220d98d496657",
+        "to": "0xfeec000000000000000000000000000000000000",
+        "units": "178"
+      }
+    ],
+    "transfersNote": "the receipt holds two transfers of OUSD, both from the wallet: the price to the seller, and the fee to 0xfeec000000000000000000000000000000000000, the address Tempo takes fees to",
+    "balances": {
+      "wallet": {
+        "before": "1000000000000",
+        "after": "999999989822"
+      },
+      "paidTo": {
+        "before": "0",
+        "after": "10000"
+      }
+    },
+    "finalisedRead": {
+      "seq": 8,
+      "at": "2026-12-25T05:59:24.825Z",
+      "from": "claimed",
+      "to": "confirmed",
+      "source": "chain",
+      "transaction": "0x9d87b60fee78b52c30bf86804217ec86ff68cda6831889752eedd15e768ba005",
+      "block": 50671288,
+      "finalised": true,
+      "logIndex": 11,
+      "settled": "10000"
+    }
+  },
+  "oneSignature": {
+    "journalLinesBefore": 47,
+    "journalLinesAfterTheSale": 48,
+    "journalLinesAfterTheSecondAsk": 48,
+    "note": "the signer's journal has one line for each signature it ever gave. The lines were counted and not read. What the signer printed at the owner's terminal was not read"
+  },
+  "oneSend": {
+    "transactionsOfTheWalletThatMovedTheToken": [
+      "0x9d87b60fee78b52c30bf86804217ec86ff68cda6831889752eedd15e768ba005"
+    ],
+    "how": "every OUSD transfer from the wallet, asked of the endpoint from the faucet's block, 50670809, to block 50671536, after the second ask: two, both in this transaction. And Anchor's own reader, which reads whole the blocks stamped in the payment's window, finds this transaction for the payment's nonce"
+  },
+  "secondAsk": {
+    "command": "withanchor fetch \"http://127.0.0.1:4121/v1/fact?topic=nonce\" --max 0.010576 --intent piece10-sale-1 --env <settings file>",
+    "started": "2026-12-25T05:59:54Z",
+    "exitCode": 0,
+    "standardOutput": "{\"topic\":\"nonce\",\"fact\":\"A nonce is a number used once; a token contract refuses a payment nonce it has seen before.\"}",
+    "standardError": [
+      "fetch: already paid for this purchase: 0.010576 OUSD to 0xA3b74f01364e8456e4a5128707AC76cc16F6393F. Nothing was paid now",
+      "       payment f10f9471-26c7-4223-9410-6fe0ea8c413b (completed), transaction 0x9d87b60fee78b52c30bf86804217ec86ff68cda6831889752eedd15e768ba005",
+      "       the response is kept in <run folder>\\.anchor\\responses\\f10f9471-26c7-4223-9410-6fe0ea8c413b.json",
+      "       Paid, and confirmed on the chain. Asking again with the same intent id returns this payment and pays nothing."
+    ],
+    "buyerLedgerLines": {
+      "before": 8,
+      "after": 8
+    },
+    "salesLedgerLines": {
+      "before": 8,
+      "after": 8
+    },
+    "balances": "the wallet and the seller's address held after it what they held before it",
+    "seller": "the seller's log has no request after the sale's: the content came from the answer the buyer kept"
+  },
+  "leftOut": "The values that name the purchase to the seller, the request's own identifiers, the seller's challenge and the note the transfer carries are in the two ledgers, the seller's folder or the chain, and are not copied here."
+}
