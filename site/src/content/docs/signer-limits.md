@@ -27,6 +27,12 @@ description: "What the signer and the rule do not protect against."
   being used. A leaked policy stays valid until its expiry. To the signer,
   every signed rule that has not expired is a grant, not only the one the
   server was started with.
+- **A rule does not say what a payment buys.** It binds the recipient and
+  the amount, not the order or the customer the recipient credits. A URL
+  can ask for a payment to a listed recipient for an order that is someone
+  else's, and the rule allows it. So a recipient that credits accounts,
+  such as a shared deposit address, does not belong in a rule
+  ([Spending rules](/docs/rules/)).
 - **An approval is as good as the passphrase and the screen.** Asking a
   person above a set amount is built (see [Approval above a set amount](/docs/approval/)),
   and it rests on two things. The rule passphrase: whoever has it can

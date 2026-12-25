@@ -13,6 +13,17 @@ What is in it:
 
 A receipt is the seller's claim and decides nothing. After a credential is sent, any answer but a receipt leaves the payment unknown until the chain shows the transfer, or the chain's own time passes the transaction's deadline and every block the transaction could be in was read and does not hold it.
 
+## A known limit: the memo is the seller's
+
+A transfer on Tempo carries a memo of 32 bytes, and a recipient can use it to tell which order or which customer a payment is for.
+
+- **A seller's challenge may name the memo, and the buyer signs it.** When a challenge carries `methodDetails.memo`, that memo goes into the transfer. The challenge reader and the signer check only that it is 32 bytes. When a challenge names none, the memo is the one the charge specification works out from the challenge's `realm` and `id`, and the URL chooses both.
+- **Nothing shows it.** No rule, approval, quote or ledger line holds the memo, and the signer's journal does not either. A rule binds who is paid and how much, not which order or customer is credited.
+- **So a shared address that credits by memo must not be in a rule.** If a rule lists an address shared among customers, such as an exchange's deposit address, any URL the agent is given can ask the wallet to pay that address with a memo of its own choosing. The rule is kept, the recipient and the amount are the ones allowed, and another person's account is credited. List only recipients that sell to whoever pays.
+- **A passed-on challenge is not stopped by any setting.** A URL can hand the wallet a real challenge that a listed seller gave to someone else, and the wallet then pays for that person's order, with the memo of that order. Refusing memos a seller sets would not stop this, and nothing else here does.
+
+This is a known limit, accepted for version 0.2.0: the adapter signs the memo a challenge names, and nothing in the adapter, the signer or the rule checks what a memo means.
+
 Part of Anchor, the open-source payments engine: https://withanchor.dev
 
 - Source: https://github.com/withanchor/anchor
