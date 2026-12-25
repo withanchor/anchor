@@ -15,7 +15,7 @@ It covers, in order: the proxy's shape, the configuration file, the
 seller's ledger, invariants S1 to S5, when the seller delivers, how each
 attack in the facilitator study is stopped, every change to
 `packages/core`, and the questions for the owner. Section 11, added on
-24 December 2026 and not yet approved, designs sales over MPP.
+24 December 2026 and approved on 25 December 2026, designs sales over MPP.
 
 Read with it: `DECISIONS-4.md` (lines 1 to 4 and 7 decide much of this),
 `docs/plan4/evidence.md` items 3 and 4 (the attack study and the official
@@ -1115,9 +1115,12 @@ PLAN-4 task 4.11.3, piece 6 of the path in `docs/plan4/mpp.md`. Written on
 `salebook.ts` and `saleledger.ts`, and the seller's tests, line by line; the
 MPP core specification and the Tempo charge specification at
 `tempoxyz/mpp-specs` commit `7904052`; and the source of `mppx` 0.24.1.
-**Not yet approved by the owner.** The owner approved the size and shape in
-`docs/plan4/mpp.md` on 24 December 2026 (questions 3, 10, 11 and 12), and
-asked for a stop after this section. The open points are at the end.
+**Approved by the owner on 25 December 2026.** The owner approved the size
+and shape in `docs/plan4/mpp.md` on 24 December 2026 (questions 3, 10, 11
+and 12). On 25 December 2026, after the build, the owner approved this
+section's twelve open points as recommended. Every recommendation was to
+keep what is built, so no code changed for it. The points and their
+decisions are at the end.
 
 This section covers one way of being paid over MPP: `method="tempo"`,
 `intent="charge"`, in pull mode. The buyer signs one Tempo transaction that
@@ -1277,7 +1280,7 @@ nothing written and nothing asked of anyone:
      proxy paid at the same address for the same price. Two that sent it
      in the same moment would each see the one transfer in a receipt and
      each count it as a sale of its own, and each would deliver for it if
-     its endpoint took the send: open point 11;
+     its endpoint took the send: decided point 11;
    - an expiring nonce (`nonce_key` is `2^256 - 1`);
    - `valid_after` has passed; `valid_before` is no later than the
      challenge's `expires`, as the specification says, and leaves the
@@ -1365,7 +1368,7 @@ leave 12 seconds plus at least 3 for the API, and the API is then given
 the smaller of its own limit and what the transaction leaves beyond the 12
 seconds. An API that has not answered by then is cut off, and the sale is
 `cancelled`: nothing sent, nothing charged. When it is time to send, less
-than 12 seconds left means `cancelled` as well, as today. Open point 6.
+than 12 seconds left means `cancelled` as well, as today. Decided point 6.
 
 **What the buyer is told after the transaction was sent.** Once `settling`
 is written the money may move whatever the answer says. So an answer after
@@ -1376,7 +1379,7 @@ any refusal that comes with a challenge it can pay, other than
 three in one request. So the proxy answers `402` with the problem
 `payment-outcome-unknown` and no `WWW-Authenticate`, as the `mppx` server
 does. This departs from the specification, which wants a challenge on
-every 402. Open point 5.
+every 402. Decided point 5.
 
 **The same credential, sent again.** On `payment-outcome-unknown` the
 `mppx` client sends the same credential again. Its signed hash is held, so
@@ -1456,7 +1459,7 @@ protocols, and so does a ledger that cannot be written.
   line has no other place for it. The ledger refuses a key it holds. The
   proxy refuses a signed hash it holds, from an index it rebuilds from the
   ledger's keys at every start. This second refusal is the proxy's and not
-  the ledger's: open point 1. One sale is delivered once; nothing is ever
+  the ledger's: decided point 1. One sale is delivered once; nothing is ever
   sent again for an MPP sale in this release.
 - **S3.** `received` is on disk before the chain is asked anything,
   `verified` before the API is called, `settling` before the transaction
@@ -1546,7 +1549,12 @@ each is met without a change:
 - The line that makes a sale has no field for a transaction hash. The hash
   is in the key.
 
-### Open points for the owner
+### The points the owner decided
+
+These were the section's open points. The owner decided all twelve as
+recommended on 25 December 2026, after the build. Every recommendation was
+to keep what is built, so no code changed. Each point stands as it was
+put, and its decision follows it.
 
 1. **S2 is enforced in two places.** The ledger refuses a key it holds;
    the proxy refuses a signed hash it holds. A buyer can sign the same
@@ -1557,13 +1565,22 @@ each is met without a change:
    the ledger see it means a field for the transaction hash on the line
    that makes a sale, which is a change to an export of `packages/core`. I
    did not propose it. Is the proxy's own refusal enough for 0.2.0?
+   **Decided:** yes, the proxy's own refusal is enough for 0.2.0. The
+   field on the ledger's line is a later proposal for `packages/core`,
+   which could come with the proposal for a cap in OUSD. It is not
+   proposed now.
 2. **"Facilitator" means the RPC endpoint** in an MPP sale's lines. A
    reader of the ledger has to know that. The other way is a fourth
    source in `packages/core`.
+   **Decided:** accepted. A fourth source in `packages/core` can wait.
 3. **`mpp.payTo` is always written out**, never taken from `payTo`.
+   **Decided:** accepted.
 4. **A test network and a real one are never mixed** in one file.
+   **Decided:** accepted.
 5. **After the transaction is sent, a failure is answered without a fresh
    challenge**, against the letter of the specification and with `mppx`.
+   **Decided:** accepted, knowing that it is against the letter of the
+   specification and with `mppx`.
 6. **The time rule on an `authorization` route differs from x402's.** An
    `mppx` client signs for 25 seconds, read in its source. x402's rule,
    the API's whole time limit plus the time to settle, would ask 27 with
@@ -1575,12 +1592,17 @@ each is met without a change:
    payment that then fails; `upfront` is the answer to both. The other way
    is x402's rule, and a seller that wants `mppx` buyers sets
    `upstream.timeoutSeconds` to 10 or less.
+   **Decided:** accepted as built: an MPP sale asks 15 seconds.
 7. **The secret's place**: beside the configuration file, made by the
    proxy, never printed.
+   **Decided:** accepted.
 8. **Used challenges are remembered in memory only**, so a restart forgets
    them for five minutes.
+   **Decided:** accepted.
 9. **Passkey and access-key signatures are refused.** Tempo wallets that
    sign with a passkey cannot pay this seller.
+   **Decided:** accepted for 0.2.0. The docs page for the MPP seller is to
+   state it as a limit.
 10. **When the x402 facilitator is not answering**, priced routes answer
     503 today. With `mpp` set, a 402 offers whichever protocol can be
     settled at that moment, and 503 only when neither can. Only a request
@@ -1589,6 +1611,8 @@ each is met without a change:
     endpoint that has not answered is tried again behind them, at most
     every two seconds counted from the end of the try that failed. So the
     first 402 after the endpoint comes back may still offer x402 alone.
+    **Decided:** accepted. MPP alone is offered when the x402 facilitator
+    is not answering.
 11. **A transfer must name the challenge it answers** (check 6), against
     the letter of the specification, which says a seller MUST accept a
     plain `transfer` in a transaction it sends itself, and with `mppx`
@@ -1599,7 +1623,13 @@ each is met without a change:
     price, that send the same transaction in the same moment. A buyer whose
     client sends a plain transfer is refused before anything is sent and
     told why. `mppx` clients and Anchor's own buyer set the memo.
+    **Decided:** accepted, knowing that it is against the specification's
+    MUST and with `mppx`.
 12. **A challenge is bound to its route** through `opaque`, which grows
     by the route's method and path. The route's name is the seller's own
     configuration text and is readable by anyone who asks for a challenge,
     as it already is in the x402 answer.
+    **Decided:** accepted.
+
+The docs page for the MPP seller, a later piece, is to say that points 5
+and 11 depart from the letter of the specification.
