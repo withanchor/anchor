@@ -277,8 +277,11 @@ test('per source: a flood of refused requests writes a few log lines, not one ea
   const w = await world((f) => (f.limits = { perSource: { requests: 2, seconds: 60 } }));
   const answers = await Promise.all(Array.from({ length: 200 }, () => send(w, { path: '/health' })));
   assert.equal(answers.filter((a) => a.status === 429).length, 198);
-  assert.ok(w.lines.filter((line) => /429/.test(line)).length <= 2, `${w.lines.filter((line) => /429/.test(line)).length} lines`);
-  for (const line of w.lines.filter((l) => /429/.test(l))) assert.doesNotMatch(line, /127\.0\.0\.1|::1/, 'a buyer\'s address on the network is not logged');
+  // The refusals are picked by the words the proxy writes for one, not by the bare status: the line it writes at
+  // start holds its port and the seller's address, both random here, and either can contain "429".
+  const refusals = w.lines.filter((line) => line.includes(' 429 (rate limit per source)'));
+  assert.ok(refusals.length >= 1 && refusals.length <= 2, `${refusals.length} lines`);
+  for (const line of refusals) assert.doesNotMatch(line, /127\.0\.0\.1|::1/, 'a buyer\'s address on the network is not logged');
 });
 
 // --- Per buyer -------------------------------------------------------------
