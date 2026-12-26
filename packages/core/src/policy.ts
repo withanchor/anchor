@@ -39,6 +39,12 @@ export interface Policy {
   approveAbove?: string;
   /** How long an approval made under this policy can be used, in seconds. Absent: `DEFAULT_APPROVAL_SECONDS`. */
   approvalLastsSeconds?: number;
+  /**
+   * True: any address may be paid, and `allowedDestinations` may be empty.
+   * Absent or false: only an address on the list. Every other limit holds
+   * either way.
+   */
+  anySeller?: boolean;
   allowedDestinations: string[];
   notBefore: string;
   expiresAt: string;
@@ -114,6 +120,9 @@ export function verifyPolicy(
   }
   if (policy.approvalLastsSeconds !== undefined && !isSeconds(policy.approvalLastsSeconds)) {
     return deny('approvalLastsSeconds is not a whole number of seconds above zero');
+  }
+  if (policy.anySeller !== undefined && typeof policy.anySeller !== 'boolean') {
+    return deny('anySeller is not true or false');
   }
   const notBefore = Date.parse(policy.notBefore);
   const expiresAt = Date.parse(policy.expiresAt);
@@ -293,7 +302,7 @@ function toUnits(value: string, label: string): bigint {
 export function evaluate(policy: Policy, request: PaymentRequest, existing: readonly Payment[], approvals?: ApprovalCheck): Decision {
   if (request.agentId !== policy.agentId) return deny('policy is for a different agent');
   if (request.asset !== policy.asset) return deny(`asset ${request.asset} is not allowed`);
-  if (!policy.allowedDestinations.includes(request.destination)) {
+  if (policy.anySeller !== true && !policy.allowedDestinations.includes(request.destination)) {
     return deny(`destination ${request.destination} is not on the allowed list`);
   }
   let amount: bigint;

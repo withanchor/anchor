@@ -26,6 +26,7 @@ export const RULE_FIELDS: Record<keyof Policy, true> = {
   maxTotal: true,
   approveAbove: true,
   approvalLastsSeconds: true,
+  anySeller: true,
   allowedDestinations: true,
   notBefore: true,
   expiresAt: true,

@@ -70,6 +70,7 @@ export function readSignedPolicy(path: string): SignedPolicy {
     isUnits(policy.maxTotal) &&
     (policy.approveAbove === undefined || isUnits(policy.approveAbove)) &&
     (policy.approvalLastsSeconds === undefined || (Number.isSafeInteger(policy.approvalLastsSeconds) && (policy.approvalLastsSeconds as number) >= 1)) &&
+    (policy.anySeller === undefined || typeof policy.anySeller === 'boolean') &&
     Array.isArray(policy.allowedDestinations) &&
     policy.allowedDestinations.every(isText) &&
     isText(policy.notBefore) &&
