@@ -4,6 +4,21 @@ Every release of Anchor, the open-source payments engine. Versions follow
 [Semantic Versioning](https://semver.org/); before 1.0.0, a minor version may
 change behaviour.
 
+## Unreleased
+
+Not published yet: what 0.2.0 will hold.
+
+- **On a Node that is too old, `withanchor` says so.** Started on a Node
+  older than 22.18 it prints one sentence on standard error and exits with
+  1, before anything else runs: `withanchor: this is Node 18.20.8, and
+  Anchor needs Node 22.18 or newer; get it from https://nodejs.org and run
+  this again`. Before, Node 18 and 16 stopped on a missing `parseEnv`, and
+  Node 14 and 12 on a syntax error. **Node 20 and Node 22.0 to 22.17 are now
+  refused too.** 0.2.0-beta.1 started on them, though it was never
+  supported or tested there. On a Node older than 12.17 the error is still
+  Node's own. The entry file `main.js` now only makes this check and then
+  loads the command from `run.js` beside it.
+
 ## 0.2.0-beta.1 (2026-12-25), beta
 
 A second beta, published under npm's `beta` tag: `npx @withanchor/cli@beta`

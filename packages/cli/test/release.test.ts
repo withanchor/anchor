@@ -191,6 +191,28 @@ test('npm finds nothing to correct in a built manifest, so what is published is 
   }
 });
 
+test('the built entry file still loads on an old Node, and says there that the Node is too old (release 0.2.0 plan, step 0.1)', async () => {
+  const { Script } = await import('node:vm');
+  const { startedOn, tooOld } = await import('./stated-node.ts');
+  const main = join(built.cli!, manifestOf(built.cli!).bin!.withanchor!);
+  const text = readFileSync(main, 'utf8');
+  const code = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  // What tsc adds to a file that imports and exports nothing. Node 12.17 and newer read the file as a module, where it means nothing.
+  assert.match(text, /\nexport \{\};\n$/);
+  // Without that line the file parses as a script: it has no static import, no other export and no top-level await.
+  assert.doesNotThrow(() => new Script(text.replace(/\nexport \{\};\n$/, '\n'), { filename: main }));
+  assert.deepEqual(code.match(/\bimport\s*\([^)]*\)/g), ['import("./run.js")'], 'one load, of the command');
+  assert.doesNotMatch(code, /\bawait\b|\?\?|\?\./);
+  assert.ok(existsSync(join(main, '..', 'run.js')), 'the command it loads is beside it');
+  // The command is not loaded here: the build is outside the repository and has no dependencies installed. Nothing but the check runs.
+  for (const found of ['22.17.1', '20.20.2', '18.20.8', '12.22.12']) {
+    const run = startedOn(found, main, ['--version']);
+    assert.equal(run.stderr, `${tooOld(found)}\n`, found);
+    assert.equal(run.stdout, '', found);
+    assert.equal(run.status, 1, found);
+  }
+});
+
 test('no compiled file still imports a .ts file, in its code or its types', () => {
   const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(join(dir, entry.name)) : [join(dir, entry.name)]));
   for (const [name, dir] of Object.entries(built)) {

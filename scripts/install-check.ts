@@ -10,7 +10,7 @@
  *    Coinbase libraries the seller uses) come from the npm registry, so this
  *    needs the network.
  * 3. Run the installed command as a process: `withanchor --help`,
- *    `--version`.
+ *    `--version`, and once on a Node that says it is too old.
  * 4. Run the quickstart's command lines, read from the docs, through the
  *    installed `runCli`, with the installed signer, in a clean folder.
  * 5. Run the installed `withanchor ledger check` on the ledger it left.
@@ -122,6 +122,13 @@ export async function installCheck(origin: 'tarballs' | 'registry' = 'tarballs')
   const viaShim = spawnSync(`${JSON.stringify(shim)} --help`, { cwd: project, encoding: 'utf8', shell: true });
   assert.equal(viaShim.status, 0, viaShim.stderr);
   log(`withanchor --help and --version answer (${version.stdout.trim()})`);
+  // On a Node that says it is too old, the installed command says so in one sentence and runs nothing else.
+  const older = `data:text/javascript,${encodeURIComponent("Object.defineProperty(process.versions, 'node', { value: '20.20.2' });")}`;
+  const refused = spawnSync(process.execPath, ['--import', older, bin, '--version'], { cwd: project, encoding: 'utf8' });
+  assert.equal(refused.status, 1, refused.stderr);
+  assert.equal(refused.stdout, '');
+  assert.match(refused.stderr, /^withanchor: this is Node 20\.20\.2, and Anchor needs Node 22\.18 or newer; get it from https:\/\/nodejs\.org and run this again\r?\n$/);
+  log('withanchor on a Node stated as 20.20.2 says it is too old, and stops');
 
   // 4. The quickstart, through what was installed.
   const from = (name: string) => pathToFileURL(join(installed, name, 'dist', 'src', 'index.js')).href;

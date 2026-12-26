@@ -21,7 +21,7 @@
  *   withanchor sell refund <sale>             send a buyer's money back, once, by a person at a terminal
  *
  * `runCli` is given everything it touches, so that a test can stand in for
- * the person and for the terminal. `main.ts` gives it the real ones.
+ * the person and for the terminal. `run.ts` gives it the real ones.
  */
 import { runAlerts } from './alerts.ts';
 import { runApprove, type ApproveIo } from './approve.ts';

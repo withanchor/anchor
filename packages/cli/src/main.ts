@@ -18,33 +18,40 @@
  * that name on npm is an unrelated package, and a Solana development tool
  * installs a command of that name. In this repository `npm run withanchor --`
  * is the same.
+ *
+ * This file checks the Node that runs it and then loads `run.ts`, which is
+ * the command. On a Node older than package.json allows it says so in one
+ * sentence and stops.
+ *
+ * Keep it to what an old Node can load: plain JavaScript with no types, no
+ * static import, no export, no top-level await and none of the newer syntax
+ * (`?.`, `??`). A static import is loaded before the first line here runs,
+ * and an old Node fails on what the command imports with an error of its
+ * own: Node 18 and 16 on `parseEnv`, which their `node:util` lacks, Node 14
+ * on `??=`. `test/old-node.test.ts` holds this file to that.
+ *
+ * The sentence is given from Node 12.17 on. Older than that, Node does not
+ * load a file of a package that is `"type": "module"`, and shows its own error.
  */
-import { Interrupted, isTerminal, readLine, readSecret } from '@withanchor/signer';
-import { runCli } from './cli.ts';
-import { runSignerProcess } from './signer-process.ts';
-
-try {
-  process.exitCode = await runCli(process.argv.slice(2), {
-    out: (line) => console.log(line),
-    err: (line) => console.error(line),
-    // A passphrase is typed at a terminal, by a person, and comes from nowhere else.
-    terminal: isTerminal(),
-    secret: readSecret,
-    line: readLine,
-    env: process.env,
-    cwd: process.cwd(),
-    signer: runSignerProcess,
-    // The payment server holds no key, so it runs in this process. It is loaded only when asked for.
-    serveMcp: async (env, folder) => {
-      process.chdir(folder);
-      const { serve, HOME } = await import('@withanchor/mcp');
-      await serve({ env, home: HOME });
-      return Number(process.exitCode ?? 0);
-    },
-  });
-} catch (error) {
-  // Ctrl-C at a prompt. Anything else is the command's own to report.
-  if (!(error instanceof Interrupted)) throw error;
-  console.error('withanchor: stopped');
+const found = String(process.versions.node);
+const numbers = /^(\d+)\.(\d+)/.exec(found);
+// A version that cannot be read is let through: what runs this may not be Node, and it fails by itself if it cannot go on.
+if (numbers && (Number(numbers[1]) < 22 || (Number(numbers[1]) === 22 && Number(numbers[2]) < 18))) {
+  console.error(`withanchor: this is Node ${found}, and Anchor needs Node 22.18 or newer; get it from https://nodejs.org and run this again`);
   process.exitCode = 1;
+} else {
+  // The command waits at its top level. In the entry file Node makes an exit while that still waits a failure, code 13.
+  // Loaded from here it would be a quiet success, so this does the same: leaving before the command is done is not a success.
+  const unfinished = () => {
+    if (process.exitCode === undefined) process.exitCode = 13;
+  };
+  const finished = () => {
+    process.removeListener('exit', unfinished);
+  };
+  process.on('exit', unfinished);
+  import('./run.ts').then(finished, (error) => {
+    // Not caught by the command: Node shows it and fails, as it did when the command was this file.
+    finished();
+    throw error;
+  });
 }

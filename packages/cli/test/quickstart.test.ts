@@ -275,9 +275,10 @@ describe('the docs quickstart with a seller of its own, from a clone', () => {
     const root = JSON.parse(read('package.json'));
     assert.match(root.scripts.seller, /examples\/live\/seller\.ts$/);
     const cli = JSON.parse(read('packages', 'cli', 'package.json'));
-    // `npx @withanchor/cli` and `withanchor` run this package's one command, whose entry point hands its arguments to `runCli`.
+    // `npx @withanchor/cli` and `withanchor` run this package's one command, whose entry point loads `run.ts`, which hands its arguments to `runCli`.
     assert.equal(cli.bin.withanchor, './src/main.ts');
-    assert.match(read('packages', 'cli', 'src', 'main.ts'), /await runCli\(process\.argv\.slice\(2\), \{/);
+    assert.match(read('packages', 'cli', 'src', 'main.ts'), /import\('\.\/run\.ts'\)/);
+    assert.match(read('packages', 'cli', 'src', 'run.ts'), /await runCli\(process\.argv\.slice\(2\), \{/);
     // The seller the quickstart starts listens where the quickstart's URL points.
     const urls = LINES.filter((line) => line.startsWith('npx @withanchor/cli fetch ')).map((line) => line.split(/\s+/)[3]!);
     assert.ok(urls.length > 0);
