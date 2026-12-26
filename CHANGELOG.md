@@ -8,6 +8,38 @@ change behaviour.
 
 Not published yet: what 0.2.0 will hold.
 
+- **`withanchor wallet`: does the wallet need a refill, and where is one
+  sent.** Its first lines say yes or no for each network the settings name,
+  with what the wallet holds there. Below that are the wallet's address in
+  full, the network, the token and its contract, and where test money comes
+  from; where funds are real, it says that only this token on this network
+  reaches the balance. `--wait` stays until money arrives, says how much and
+  ends, and gives up after 15 minutes or the number given. `--json` is one
+  line for a program. `--faucet`, on Tempo's test network only, asks Tempo's
+  own faucet for test OUSD for the wallet and waits for it; it is never
+  asked where funds are real. The command holds no key, asks for no
+  passphrase, does not open the ledger, and pays, signs and sends nothing.
+  The address is the signer's own answer and never a ledger's, so with no
+  signer running it shows none. A balance that could not be read is said as
+  not read, never as nothing. `--env` and `--profile` may be given more
+  than once, one for each network.
+
+  A refill is due when the wallet holds less than a level: the new setting
+  **`ANCHOR_REFILL_BELOW`**, an amount in whole tokens (`0` for never), and
+  without it five payments at the most the signed rule allows for one.
+
+- **A low-balance alert.** With `ANCHOR_ALERT_WEBHOOK` set, the payment
+  server and `@withanchor/fetch` send one alert, `wallet.low`, when a
+  payment takes the wallet below that level. It is not sent again for the
+  payments after it, and is sent again only once the wallet has been back
+  at or above the level. No read of the chain was added for it: it uses the
+  balance each payment already reads before it signs, and after a payment
+  it says what is left as "about", the balance read less the amount paid.
+  A balance that could not be read tells nobody. A program that runs once
+  for each payment, as `withanchor fetch` does, tells of the crossing and
+  not of a wallet that was already low when it started. See
+  [What `init` makes](https://withanchor.dev/docs/init/#topping-up-the-wallet).
+
 - **`status`, `send` and the payment server say when the signer has less
   room under a rule than the ledger shows.** Two things count what is spent
   under a rule. The ledger counts money that moved or may have, and stops

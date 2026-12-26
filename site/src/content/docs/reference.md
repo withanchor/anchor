@@ -27,7 +27,7 @@ wrong with the file, and 3 means the file is sound and payments in it need
 recovery.
 
 `withanchor` is the command line: `init`, `policy`, `signer`, `quote`,
-`fetch`, `send`, `approve`, `status`, `receipt`, `alerts`, `pause`,
+`fetch`, `send`, `approve`, `status`, `wallet`, `receipt`, `alerts`, `pause`,
 `resume`, `ledger`, `mcp` and `sell`; `withanchor --help` lists them. It is
 the one command of `@withanchor/cli`, so
 `npx @withanchor/cli <command>` runs it. `npm run withanchor --` is the same
@@ -41,6 +41,9 @@ open or waiting for your approval, whether the signer answers and whether
 it is paused, what the wallet holds, and where alerts go. It only reads:
 the ledger is not opened for writing, and nothing is signed, sent or
 recovered.
+
+`withanchor wallet` says whether the wallet
+[needs a refill](/docs/init/#topping-up-the-wallet), and where one is sent.
 
 `withanchor alerts` says where alerts are sent, and `withanchor alerts test`
 sends one now. Alerts are a line in the settings file,

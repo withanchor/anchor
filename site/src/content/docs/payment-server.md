@@ -58,7 +58,7 @@ example scripts, and a server started from it does not start. (The settings
 `withanchor init` writes hold no key; they are in your own state folder, and
 `withanchor mcp` finds them from any folder.)
 
-To try it against something, the local seller (`npm run seller`) has two
+To try it, the local seller (`npm run seller`) has two
 paid pages: `http://localhost:4021/report` at 0.01 test USDC and
 `http://localhost:4021/premium` at 0.05. With the rule above the agent can
 buy the first and is refused the second. Register the server with your MCP
@@ -76,8 +76,9 @@ Settings, from the environment (`.env.example` lists them):
 | `RPC_URL` | Chain RPC. Default the network's public endpoint. Its chain ID is checked before anything is read from it |
 | `RECOVER_EVERY_SECONDS` | How often open payments are checked. Default 15 |
 | `MAX_CONTENT_BYTES` | The largest paid response handed back inline. Default 16384. A larger one is kept in a file and described |
-| `MAX_RESPONSE_BYTES` | The most of a paid response read and kept at all. Default 10485760. Reading stops there |
-| `ANCHOR_ALERT_WEBHOOK` | Optional. A webhook that is sent a message when something happens a person would want to know. See [Alerts](#alerts) |
+| `MAX_RESPONSE_BYTES` | The most of a paid response read and kept. Default 10485760. Reading stops there |
+| `ANCHOR_ALERT_WEBHOOK` | Optional. A webhook that is told what a person would want to know. See [Alerts](#alerts) |
+| `ANCHOR_REFILL_BELOW` | Optional. See [topping up](/docs/init/#topping-up-the-wallet) |
 
 `EVM_PRIVATE_KEY` and `EVM_PRIVATE_KEY_MAINNET` are not settings of the
 server. With either set it does not start, on any network.
@@ -91,20 +92,21 @@ send one HTTP POST of JSON to that URL when:
 - a payment waits for your approval, with the command that approves it;
 - a payment fails, or its outcome is not known, and again when the chain
   has said what became of it;
-- spending under the rule passes 50%, 80% and 100% of its total.
+- spending under the rule passes 50%, 80% and 100% of its total;
+- the wallet [runs low](/docs/init/#topping-up-the-wallet).
 
-The body has `text` and `content`, both the same sentence, so a Slack or a
+The body has `text` and `content`, the same sentence, so a Slack or
 Discord incoming webhook shows it as it comes. The rest is for a program:
 `event`, `at`, `network`, `real_funds`, and the payment or the budget.
 
 An alert is never in the path of a payment. It is sent after the ledger has
-the facts, nothing waits for it, and it is tried twice and then given up
+the facts, nothing waits for it, and it is tried twice, then given up
 on. The ledger is the record; an alert that did not arrive changes nothing.
 
 It carries the payment's id and state, the price, the recipient, the reason,
 and the URL paid for without its query string. Never a key, a signature or
-what was bought. The webhook must be an `https` URL. With most services the
-URL is itself a secret, so it is never logged or printed whole;
+what was bought. The webhook must be an `https` URL. The URL is usually a
+secret itself, so it is never logged or printed whole;
 `npx @withanchor/cli@beta alerts` shows only its host, and
 `npx @withanchor/cli@beta alerts test` sends one alert to try it (`alerts`
 is new since 0.1.0, so it is the beta's).

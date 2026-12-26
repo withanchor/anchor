@@ -50,7 +50,7 @@ own needs:
 
 `withanchor quote <url> --network tempo-moderato` reads a price and pays
 nothing. `withanchor fetch` and the payment server's `pay` pay with those
-settings, a GET or a POST. Tempo's faucet gives test OUSD.
+settings, a GET or a POST. `withanchor wallet --faucet` gets test OUSD.
 
 ## Who pays the network fee
 

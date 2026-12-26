@@ -32,10 +32,42 @@ A second run changes nothing and asks nothing. A keystore and a settings
 file that are already there are kept. `--dir` puts the signer's files
 somewhere else.
 
+## Topping up the wallet
+
+`withanchor wallet` answers one question first: does the wallet need a
+refill, yes or no, with what it holds. Below that are the wallet's address
+in full, the network, the token and its contract, and where test money
+comes from. It holds no key and asks for no passphrase. It sends nothing:
+you send the money, and it reads the balance from the chain. The address is
+the signer's own answer, so the signer must be running.
+
+A refill is due when the wallet holds less than five payments at the most
+your rule allows for one. To set the level yourself, add a line to the
+settings file, an amount in whole tokens; `0` means never:
+
+```bash
+ANCHOR_REFILL_BELOW=0.25
+```
+
+The payment server and `@withanchor/fetch` send a low-balance
+[alert](/docs/payment-server/#alerts) at the same level: once when a payment
+takes the wallet below it, and again only after a refill.
+
+`withanchor wallet --wait` stays until money arrives, says how much, and
+ends. It gives up after 15 minutes, or after the number of minutes you give
+it. On Tempo's test network, `withanchor wallet --faucet` asks Tempo's
+faucet for test OUSD and waits for it. The faucet for Base Sepolia is a web
+page, which the command names. `--json` prints one line for a program.
+
+The address is the same on Base and on Tempo. The money is not: what is sent
+on one network cannot pay a seller on another. Where funds are real, send
+only the token the command names, on the network it names. With settings for
+more than one network, give `--env` or `--profile` once for each.
+
 ## Where every command looks for the settings
 
-`policy create`, `fetch`, `status`, `approve`, `alerts`, `ledger check`,
-`mcp` and `mcp install` find the settings in the same order:
+`policy create`, `fetch`, `status`, `wallet`, `approve`, `alerts`,
+`ledger check`, `mcp` and `mcp install` find the settings in the same order:
 
 1. the file named with `--env <file>`;
 2. the profile named with `--profile <name>`;
