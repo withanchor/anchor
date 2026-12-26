@@ -94,9 +94,23 @@ beforeEach(() => {
 
 test('send is in the usage, and what it is given is checked before anything is asked of anyone', async () => {
   assert.match(CLI_USAGE, /^ {2}send <address> <amount>/m);
-  // One letter of the address in the other case: its checksum no longer fits.
-  const at = friend.slice(2).search(/[a-fA-F]/) + 2;
-  const slipped = friend.slice(0, at) + (friend[at] === friend[at]!.toLowerCase() ? friend[at]!.toUpperCase() : friend[at]!.toLowerCase()) + friend.slice(at + 1);
+  // One letter of the address in the other case, so that its checksum no longer fits. The letter is chosen so that
+  // small letters and capitals are both left: an address all in small letters, or all in capitals, carries no
+  // checksum and is a valid way to write it, and the command would go on to the signer. The address is random, and
+  // with its one capital made small that happened by chance twice in CI.
+  const mixed = (text: string) => /[a-f]/.test(text) && /[A-F]/.test(text);
+  const slip = (address: string) => {
+    for (let at = 2; at < address.length; at++) {
+      const letter = address[at]!;
+      if (!/[a-fA-F]/.test(letter)) continue;
+      const other = address.slice(0, at) + (letter === letter.toLowerCase() ? letter.toUpperCase() : letter.toLowerCase()) + address.slice(at + 1);
+      if (mixed(other.slice(2))) return other;
+    }
+    return undefined;
+  };
+  // An address with fewer than three letters may have no such letter: then another address is slipped, which serves as well.
+  let slipped = slip(friend);
+  while (slipped === undefined) slipped = slip(privateKeyToAccount(generatePrivateKey()).address);
   for (const args of [
     ['send'],
     ['send', friend],
