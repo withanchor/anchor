@@ -21,7 +21,7 @@ import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { Engine, intentIdFor, Ledger, signPolicy, type IntentPaymentRequest, type Payment, type SubmitRequest } from '@withanchor/core';
-import { askSaleStatus, nonceFor, paymentIdentifierFor, quote, redeliver, X402Adapter, type TypedDataSigner, type X402Options } from '../src/index.ts';
+import { askSaleStatus, fetchOnNewConnection, nonceFor, paymentIdentifierFor, quote, redeliver, X402Adapter, type TypedDataSigner, type X402Options } from '../src/index.ts';
 import { FakeChain, FakeFacilitator, IMPATIENT, NETWORK, PATIENT, startSeller, USDC, type Seller } from './fakes.ts';
 
 const PRICE = '10000'; // 0.01 USDC
@@ -57,7 +57,8 @@ const watchingFetch: typeof fetch = (input, init) => {
     ...(init?.redirect === undefined ? {} : { redirect: init.redirect }),
     paid: headers.has('PAYMENT-SIGNATURE'),
   });
-  return fetch(input, init);
+  // Sent as the adapter sends by default, on a connection of its own: a kept one that the seller is closing for being idle fails the request.
+  return fetchOnNewConnection(input, init);
 };
 
 const signer: TypedDataSigner = {

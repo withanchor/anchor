@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { Engine, Ledger, signPolicy, type Policy, type QuotedPaymentRequest } from '@withanchor/core';
-import { X402Adapter, type TypedDataSigner, type X402Options } from '../src/index.ts';
+import { fetchOnNewConnection, X402Adapter, type TypedDataSigner, type X402Options } from '../src/index.ts';
 import { FakeChain, FakeFacilitator, IMPATIENT, NETWORK, PATIENT, startSeller, USDC, type Seller } from './fakes.ts';
 
 const PRICE = '10000'; // 0.01 USDC, what /report costs
@@ -95,9 +95,10 @@ function setup(adapterOptions: Partial<X402Options> = {}) {
     chain,
     network: NETWORK,
     asset: USDC,
+    // Sent as the adapter sends by default, on a connection of its own: a kept one that the seller is closing for being idle fails the request.
     fetch: (...args) => {
       httpCalls += 1;
-      return fetch(...args);
+      return fetchOnNewConnection(...args);
     },
     ...PATIENT,
     onDelivered: async (_ref, response) => void delivered.push(await response.text()),
@@ -161,7 +162,7 @@ test('seller changes the price between quote and payment: declined, nothing sign
   // The first request (the quote) sees 0.01. Every later one sees 0.02.
   let calls = 0;
   const { engine } = setup({
-    fetch: (_input, init) => fetch((calls += 1) === 1 ? url : `${shop.origin}/report-dearer`, init),
+    fetch: (_input, init) => fetchOnNewConnection((calls += 1) === 1 ? url : `${shop.origin}/report-dearer`, init),
   });
   const { payment, reason } = await engine.payUpTo(request(), rule());
   assert.equal(payment!.state, 'failed', 'a certain "no money moved", not an unknown');
@@ -174,7 +175,7 @@ test('seller changes the price between quote and payment: declined, nothing sign
 test('seller changes the recipient between quote and payment: declined, nothing signed', async () => {
   let calls = 0;
   const { engine } = setup({
-    fetch: (_input, init) => fetch((calls += 1) === 1 ? url : `${shop.origin}/pays-a-stranger`, init),
+    fetch: (_input, init) => fetchOnNewConnection((calls += 1) === 1 ? url : `${shop.origin}/pays-a-stranger`, init),
   });
   const { payment, reason } = await engine.payUpTo(request(), rule());
   assert.equal(payment!.state, 'failed');

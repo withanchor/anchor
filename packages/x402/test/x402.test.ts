@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { nonceFor, X402Adapter, type X402Options } from '../src/index.ts';
+import { fetchOnNewConnection, nonceFor, X402Adapter, type X402Options } from '../src/index.ts';
 import { Engine, Ledger, paidNotDelivered, signPolicy, type Payment, type PaymentRequest } from '@withanchor/core';
 import { FakeChain, FakeFacilitator, IMPATIENT, NETWORK, PATIENT, startSeller, USDC, type Seller } from './fakes.ts';
 
@@ -31,9 +31,15 @@ let facilitator: FakeFacilitator;
 let shop: Seller;
 let url: string;
 let httpCalls = 0;
+/**
+ * Counts the requests, and sends each as the adapter does when it is given no `fetch`: on a connection of its own.
+ * The global `fetch` keeps connections and uses them again, and one the seller is closing for being idle at that
+ * moment fails the request: a payment declined when it is the first, unpaid one, and one not known when it is the
+ * paid one.
+ */
 const countingFetch: typeof fetch = (...args) => {
   httpCalls += 1;
-  return fetch(...args);
+  return fetchOnNewConnection(...args);
 };
 
 before(async () => {
