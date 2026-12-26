@@ -3,6 +3,11 @@
 # No secret is used, no wallet key exists here, and nothing runs on a network
 # with real funds. The tests are offline; the install check and `npm ci` reach
 # the npm registry and nothing else.
+#
+# Two jobs. `check` runs the packages' checks on every system and Node in the
+# matrix. `site` builds the website offline and runs its static tests, once:
+# they hold what the landing page and the docs say against the code, and
+# nothing in them depends on the system.
 name: ci
 
 on:
@@ -45,3 +50,36 @@ jobs:
         run: npm run bench -- --seed 1 --out "${{ runner.temp }}/bench"
       - name: Install the tarballs outside the repository and run the quickstart
         run: npm run install-check
+
+  site:
+    name: site, static tests
+    # One system and one Node. The tests read the built pages and the
+    # repository's files, and ask the same of both everywhere. Linux has the
+    # most runners. Node is the newest 22, the image the site is built with
+    # for deploy (site/deploy/Dockerfile): Astro needs a newer 22 than the
+    # packages' oldest.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Astro would send usage counts when it builds. Nothing here calls out.
+      ASTRO_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            site/package-lock.json
+      # The site's tests load the packages' source, which needs the root's packages.
+      - run: npm ci
+      - name: Install the site's own packages
+        working-directory: site
+        run: npm ci
+      # Not the browser tests: they need a browser installed, and are run by hand.
+      - name: Build the site offline and run its static tests
+        working-directory: site
+        run: npm run test:static

@@ -15,7 +15,7 @@ are kept below. Nothing here deploys it: the owner does.
 | Install Command | the default, `npm install`. `site/package-lock.json` pins every version |
 | Build Command | `npm run build` |
 | Output Directory | `dist` |
-| Node.js Version | 22.x (the site needs 22.18 or newer) |
+| Node.js Version | 22.x (the site needs 22.23.4 or newer: Astro does) |
 | Include files outside the root directory in the Build Step | On, which is the default. The build reads `packages/cli/package.json` for the version it shows |
 | Environment Variables | None. Do not set `ANCHOR_SITE_OFFLINE`: the tests set it so as not to fetch the version and the star count |
 

@@ -5,7 +5,7 @@
   "type": "module",
   "description": "The website for withanchor.dev: the landing page and the documentation. Not published.",
   "engines": {
-    "node": ">=22.18"
+    "node": ">=22.23.4"
   },
   "scripts": {
     "dev": "astro dev",

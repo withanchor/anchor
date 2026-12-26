@@ -398,7 +398,8 @@ test('the seller section, the quickstart and the README point at the example', (
   assert.deepEqual(claimed(html, 'example-real-network'), [example.realFundsNetwork]);
   assert.ok(hrefs(sellSection).includes(example.page), 'the seller section does not link the example');
   assert.ok(hrefs(page('/docs/sell/')).includes(example.page), 'the seller quickstart does not link the example');
-  const readme = readFileSync(join(REPO, 'README.md'), 'utf8');
+  // Read with LF line ends, whatever git checked it out with: on Windows that is CRLF.
+  const readme = readFileSync(join(REPO, 'README.md'), 'utf8').replace(/\r\n/g, '\n');
   const examples = readme.match(/## Examples\n([\s\S]*?)\n## /)?.[1];
   assert.ok(examples, 'the README has no Examples section');
   assert.ok(examples!.includes(`](${example.url})`), 'the README does not link the live example');
