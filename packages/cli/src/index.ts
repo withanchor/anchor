@@ -12,3 +12,4 @@ export * from './send.ts';
 export * from './sell.ts';
 export * from './settings.ts';
 export * from './status.ts';
+export * from './wallet.ts';

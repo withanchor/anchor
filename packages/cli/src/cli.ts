@@ -9,6 +9,7 @@
  *   withanchor send <address> <amount>        send tokens to an address on the rule's list
  *   withanchor approve <payment id>           a person's yes to one payment the rule holds back
  *   withanchor status                         the rule, what is spent and left, the signer, the wallet
+ *   withanchor wallet [--wait]                whether the wallet needs a refill, its address, what it holds
  *   withanchor receipt <payment>              a receipt for one payment, from the buyer's ledger
  *   withanchor alerts [test]                  where alerts are sent; or send one now
  *   withanchor pause                          stop every payment, now
@@ -36,6 +37,7 @@ import { runQuote } from './quote.ts';
 import { runReceipt } from './receipt.ts';
 import { runSend, type SendIo } from './send.ts';
 import { runStatus } from './status.ts';
+import { runWallet } from './wallet.ts';
 import { cliVersion } from './version.ts';
 
 export { cliVersion };
@@ -64,6 +66,8 @@ export const CLI_USAGE = `usage: withanchor <command> ...
                        send tokens to an address on the rule's list. Buys nothing
   approve <payment id> approve one payment that the rule asks a person about
   status               the rule in force, what is spent and left, the signer and the wallet
+  wallet               whether the wallet needs a refill, yes or no; its address in full,
+                       and what it holds. --wait stays until money arrives
   receipt <payment>    a receipt for one payment the chain confirmed, from your ledger;
                        --ask-seller or --refund <transaction> records a refund the chain shows
   alerts [test]        where alerts are sent, and how to be sent them; "test" sends one now
@@ -102,6 +106,7 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
   if (command === 'send') return runSend(rest, io);
   if (command === 'approve') return runApprove(rest, io);
   if (command === 'status') return runStatus(rest, io);
+  if (command === 'wallet') return runWallet(rest, io);
   if (command === 'receipt') return runReceipt(rest, io);
   if (command === 'alerts') return runAlerts(rest, io);
   if (command === 'pause') return runPause(rest, io);
