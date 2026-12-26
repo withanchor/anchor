@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
         # The oldest Node the packages support, and the newest with long-term
         # support. Not 'current': between releases that is an alpha build.
         node: ['22.18.0', 'lts/*']

@@ -19,8 +19,8 @@ test('every push and pull request runs the suite, the typecheck, the build, the 
   for (const script of ['typecheck', 'build', 'test:dist', 'bench', 'install-check']) assert.ok(SCRIPTS.scripts[script], `npm run ${script} does not exist`);
 });
 
-test('on Linux and Windows, on the oldest supported Node and the newest with long-term support', () => {
-  assert.match(WORKFLOW, /os: \[ubuntu-latest, windows-latest\]/);
+test('on Linux, Windows and macOS, on the oldest supported Node and the newest with long-term support', () => {
+  assert.match(WORKFLOW, /os: \[ubuntu-latest, windows-latest, macos-latest\]/);
   const oldest = SCRIPTS.engines.node.replace(/^>=/, '');
   const quoted = oldest.replaceAll('.', '\\.');
   assert.match(WORKFLOW, new RegExp(`node: \\['${quoted}(\\.0)?', 'lts/\\*'\\]`));

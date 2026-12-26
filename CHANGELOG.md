@@ -18,6 +18,11 @@ Not published yet: what 0.2.0 will hold.
   supported or tested there. On a Node older than 12.17 the error is still
   Node's own. The entry file `main.js` now only makes this check and then
   loads the command from `run.js` beside it.
+- **The checks run on macOS too.** Every push and pull request now runs
+  the tests, the build, the offline benchmark and the install check on
+  macOS as well as on Linux and Windows, each on Node 22.18.0 and on the
+  newest Node with long-term support. Until now Anchor was not tested on
+  macOS.
 
 ## 0.2.0-beta.1 (2026-12-25), beta
 
