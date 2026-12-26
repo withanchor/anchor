@@ -178,6 +178,12 @@ Check afterwards, from your own machine:
 11. Restart it (`docker restart anchor-test-seller`) and run step 10 again:
     the same two sales are there.
 
+The seller looks the front's address up when it starts, and not again. If
+the front's container is made again and gets another address, restart the
+seller (`docker restart anchor-test-seller`): until then it does not
+believe the front, names an `http://` address in its 402 answers, and
+counts every buyer as one source for its rate limit.
+
 To change an address later, give the seller a new volume as well: a sales
 ledger is bound to its network and its address for good, and the seller does
 not start on a ledger made for another. To stop it:
