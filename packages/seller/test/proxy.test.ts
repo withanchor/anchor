@@ -13,7 +13,7 @@
  */
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { after, before, beforeEach, describe, test } from 'node:test';
+import { after, before, beforeEach, describe, mock, test } from 'node:test';
 import { decodePaymentRequiredHeader, decodePaymentResponseHeader } from '@x402/core/http';
 import { x402Client, x402HTTPClient } from '@x402/core/client';
 import { registerExactEvmScheme } from '@x402/evm/exact/client';
@@ -294,14 +294,26 @@ for (const use of ['payai', 'coinbase'] as const) {
       }
     });
 
-    /** Pay `/v1/search` through a proxy started with `chain` as its latest-block reader, and time the answer. */
-    const payThrough = async (chain: { transferIn: (...args: Parameters<typeof facilitator.chain.transferIn>) => Promise<Awaited<ReturnType<typeof facilitator.chain.transferIn>> | 'no_receipt'> }, receiptMs: number) => {
+    /**
+     * Pay `/v1/search` through a proxy started with `chain` as its latest-block reader, and time the answer.
+     * `meanwhile` runs once the paid request has been sent, and is told whether its answer has come.
+     */
+    const payThrough = async (
+      chain: { transferIn: (...args: Parameters<typeof facilitator.chain.transferIn>) => Promise<Awaited<ReturnType<typeof facilitator.chain.transferIn>> | 'no_receipt'> },
+      receiptMs: number,
+      meanwhile?: (answered: () => boolean) => Promise<void>,
+    ) => {
       const other = await start(configFor(api.url, use), { limits: { receiptMs }, chain });
       try {
         const requirements = decodePaymentRequiredHeader((await fetch(`${other.url}/v1/search`)).headers.get('payment-required')!).accepts[0] as unknown as Requirements;
         const header = await payer.pay(requirements);
         const began = Date.now();
-        const response = await fetch(`${other.url}/v1/search`, { headers: { 'payment-signature': header } });
+        let answered = false;
+        const paying = fetch(`${other.url}/v1/search`, { headers: { 'payment-signature': header } }).then((response) => ((answered = true), response));
+        // If `meanwhile` throws, the proxy is closed with this request still open: that is not a second failure.
+        paying.catch(() => {});
+        await meanwhile?.(() => answered);
+        const response = await paying;
         return { response, body: await response.text(), ms: Date.now() - began };
       } finally {
         await other.close();
@@ -320,25 +332,53 @@ for (const use of ['payai', 'coinbase'] as const) {
     });
 
     test('included: a receipt the chain never shows within the time limit means no delivery', async () => {
+      // The limit is 400 ms on the proxy's clock. Timed on the machine's clock, the whole request (verify, the
+      // API, settle, the wait, the answer) had to end within 2 seconds, and on a slow machine everything but the
+      // wait took most of that: it failed at 2343 ms with the wait itself on time. So the clock here is the
+      // test's. It stands still while the proxy asks the chain, and no answer may come; then it is moved on by
+      // the limit exactly, and the proxy has to give up: it may ask once more, the read its pause was leading to.
       let reads = 0;
-      const never = { transferIn: async () => (reads++, 'no_receipt' as const) };
-      const { response, body, ms } = await payThrough(never, 400);
-      assert.equal(response.status, 402);
-      assert.match(JSON.parse(body).error, /^settlement_unconfirmed: the chain showed no receipt/);
-      assert.equal(body.includes('answer'), false, 'the API\'s answer was held back and not sent');
-      assert.ok(reads > 1, `asked more than once (${reads})`);
-      assert.ok(ms < 2000, `gave up at the limit (${ms} ms)`);
+      let readsAtLimit: number | undefined;
+      const never = {
+        transferIn: async () => {
+          reads += 1;
+          // A proxy that went on asking past its limit would never answer. This makes that a failure and not a test that hangs.
+          if (readsAtLimit !== undefined && reads > readsAtLimit + 1) throw new Error('asked again after the limit had passed');
+          return 'no_receipt' as const;
+        },
+      };
+      mock.timers.enable({ apis: ['Date'], now: Date.now() });
+      try {
+        const { response, body } = await payThrough(never, 400, async (answered) => {
+          // Short real pauses, counted, until the proxy has asked three times: only the date is the test's, and a wait that read it would never end.
+          for (let pauses = 0; reads < 3 && !answered() && pauses < 6000; pauses += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+          assert.ok(reads > 1, `asked more than once (${reads})`);
+          assert.equal(answered(), false, 'within the limit it goes on asking, and gives no answer');
+          readsAtLimit = reads;
+          mock.timers.tick(400);
+        });
+        assert.equal(response.status, 402);
+        assert.match(JSON.parse(body).error, /^settlement_unconfirmed: the chain showed no receipt/);
+        assert.equal(body.includes('answer'), false, 'the API\'s answer was held back and not sent');
+        assert.ok(reads <= readsAtLimit! + 1, `gave up at the limit (asked ${reads - readsAtLimit!} more times after it)`);
+      } finally {
+        mock.timers.reset();
+      }
     });
 
     test('included: a receipt that does not show the transfer means no delivery at once, with no second read', async () => {
+      // "At once" is: without waiting out the receipt limit. The limit here is a minute, so an answer that comes
+      // before it says just that, however slow the machine is. With a limit of 5 seconds and 2.5 allowed for the
+      // whole request, a slow machine came to 2.3 seconds with no waiting by the proxy at all.
+      const limitMs = 60_000;
       let reads = 0;
       const without = { transferIn: async () => (reads++, undefined) };
-      const { response, body, ms } = await payThrough(without, 5000);
+      const { response, body, ms } = await payThrough(without, limitMs);
       assert.equal(response.status, 402);
       assert.match(JSON.parse(body).error, /^settlement_unconfirmed: the transaction does not show this payment reaching the seller/);
       assert.equal(body.includes('answer'), false, 'the API\'s answer was held back and not sent');
       assert.equal(reads, 1);
-      assert.ok(ms < 2500, `answered without waiting out the limit (${ms} ms)`);
+      assert.ok(ms < limitMs, `answered without waiting out the limit (${ms} ms)`);
     });
 
     test('delivery "facilitator": the facilitator\'s word is enough, as that setting says', async () => {
