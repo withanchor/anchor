@@ -255,6 +255,21 @@ test('the rule decides: a recipient it does not name and a price above it are re
   assert.equal(shop.credentials, credentialsBefore, 'the seller was sent no credential');
 });
 
+test('under a rule that may pay any seller: a recipient on no list is paid over MPP, and a price above the rule is still refused', async () => {
+  const w = await world({ rule: { anySeller: true, allowedDestinations: [] } });
+  const before = signed.length;
+  const toStranger = await w.service.pay(`${shop.origin}/pays-a-stranger`, '1');
+  assert.equal(toStranger.state, 'submitted', toStranger.reason);
+  assert.equal(toStranger.pay_to, stranger);
+  assert.equal(signed.length, before + 1);
+  assert.equal(signed.at(-1)!.to.toLowerCase(), stranger.toLowerCase());
+
+  const dear = await w.service.pay(`${shop.origin}/dear`, '1');
+  assert.equal(dear.state, 'rejected');
+  assert.match(dear.reason!, /per-payment limit/);
+  assert.equal(signed.length, before + 1);
+});
+
 test('a seller that does not pay the fee: the price holds the most the fee can cost, and the maximum, the rule, the signer and the ledger count it', async () => {
   const url = `${shop.origin}/buyer-pays-fee`;
   // A rule with room for the price and one unit too little for the fee.

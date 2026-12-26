@@ -219,8 +219,12 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
   });
   log(
     `rule ${policy.id}, version ${policy.version}: up to ${amount(policy.maxPerPayment)} per payment, ${amount(policy.maxTotal)} in total, ` +
-      `to ${policy.allowedDestinations.join(', ')}, until ${policy.expiresAt}`,
+      `to ${policy.anySeller === true ? 'any seller' : policy.allowedDestinations.join(', ')}, until ${policy.expiresAt}`,
   );
+  // Said at start so nobody reads this rule as one that names who is paid.
+  if (policy.anySeller === true) {
+    log('rule: it may pay any seller. Whatever address a paid URL names is paid, within those amounts and until that date: what is left of the total is the limit');
+  }
   log(alerts ? `alerts: sent to the webhook at ${alerts.destination}` : 'alerts: none. Name a webhook in ANCHOR_ALERT_WEBHOOK to be told of refusals, failures and spending');
   if (policy.approveAbove !== undefined) {
     log(

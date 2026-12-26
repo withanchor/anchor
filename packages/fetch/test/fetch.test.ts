@@ -397,6 +397,24 @@ test('what the rule does not allow is not paid: another recipient, or more than 
   assert.equal(chain.transfers, 0);
 });
 
+test('under a rule that may pay any seller: a recipient on no list is paid, and more than the rule is still refused', async () => {
+  const w = await world({ rule: { anySeller: true, allowedDestinations: [] } });
+  const paid = await w.anchor.fetch(`${shop.origin}/pays-a-stranger`, { maxAmount: '1' });
+  assert.equal(paid.status, 200);
+  assert.ok(paid.payment, 'nothing was paid');
+  assert.equal(w.payments().at(-1)!.request.destination, stranger);
+  assert.equal(signatures, 1);
+  assert.equal(chain.transfers, 1);
+
+  // 0.05 is within the caller's maximum and above the rule's 0.02 a payment.
+  await rejects(w.anchor.fetch(`${shop.origin}/pricey`, { maxAmount: '1' }), (error) => {
+    assert.equal(error.state, 'rejected');
+    assert.match(error.reason ?? '', /per-payment limit/);
+  });
+  assert.equal(signatures, 1);
+  assert.equal(chain.transfers, 1);
+});
+
 test('a large response and a response that is not JSON come back whole', async () => {
   const w = await world();
   const big = await w.anchor.fetch(`${shop.origin}/big`, { maxAmount: '0.05', intentId: 'big-one' });

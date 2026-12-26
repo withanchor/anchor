@@ -455,6 +455,104 @@ test('a refusal returns the reason and signs nothing', async () => {
   await client.close();
 });
 
+// ---------------------------------------------------------------------------
+// A rule that may pay any seller
+// ---------------------------------------------------------------------------
+
+/** What makes a rule one that may pay any seller, with nobody on its list. */
+const OPEN: Partial<Policy> = { anySeller: true, allowedDestinations: [] };
+/** A payment the seller reported, whether or not the chain has confirmed it yet, is paid. Any other state is said as it is. */
+const paidOrNot = (state: string) => (state === 'submitted' || state === 'completed' ? 'paid' : state);
+
+test('under a rule that may pay any seller: a seller on no list is paid, through the signer, and the answer names who was paid', async () => {
+  const { service, ledger, signer } = await world({ rule: OPEN });
+  const client = await connect(service);
+
+  const quoted = await call(client, 'quote', { url: `${shop.origin}/pays-a-stranger` });
+  assert.equal(quoted.json.pay_to, stranger);
+  const paid = await call(client, 'pay', { url: `${shop.origin}/pays-a-stranger`, max_amount: '0.01' });
+  assert.equal(paid.isError, false, paid.text);
+  assert.equal(paid.json.state, 'submitted', paid.text);
+  assert.equal(paid.json.pay_to, stranger);
+  assert.equal(paid.json.delivered, true);
+  // The seller every other test pays is on no list here either.
+  assert.equal((await call(client, 'pay', { url: report, max_amount: '0.01' })).json.state, 'submitted');
+
+  assert.equal(signatures, 2);
+  assert.equal(chain.transfers, 2);
+  assert.deepEqual(signer.journal.entries.map((entry) => [entry.to, entry.value, entry.policyId]), [[stranger, '10000', 'pol_agent'], [seller, '10000', 'pol_agent']]);
+  // Paid: reported by the seller, and by now perhaps confirmed from the chain.
+  assert.deepEqual(ledger.all().map((p) => [paidOrNot(p.state), p.request.destination]), [['paid', stranger], ['paid', seller]]);
+  await client.close();
+});
+
+test('under a rule that may pay any seller: the price for one payment, the total, the end date and the agent\'s own maximum refuse as before', async () => {
+  // 0.02 a payment and 0.02 in all.
+  const { service, ledger } = await world({ rule: { ...OPEN, maxTotal: '20000' } });
+  const client = await connect(service);
+  const toStranger = `${shop.origin}/pays-a-stranger`;
+
+  const overMaximum = await call(client, 'pay', { url: toStranger, max_amount: '0.009' });
+  assert.equal(overMaximum.json.state, 'rejected');
+  assert.match(overMaximum.json.reason, /above your maximum of 0\.009 USDC/);
+  const overRule = await call(client, 'pay', { url: `${shop.origin}/pricey`, max_amount: '1' });
+  assert.equal(overRule.json.state, 'rejected');
+  assert.match(overRule.json.reason, /per-payment limit/);
+  nothingSigned();
+
+  // Two payments of 0.01, to two addresses, are the whole total. A third, to either, is refused.
+  assert.equal((await call(client, 'pay', { url: toStranger, max_amount: '0.01', intent_id: 'one' })).json.state, 'submitted');
+  assert.equal((await call(client, 'pay', { url: report, max_amount: '0.01', intent_id: 'two' })).json.state, 'submitted');
+  for (const [url, intent] of [[toStranger, 'three'], [`${shop.origin}/big`, 'four']] as const) {
+    const over = await call(client, 'pay', { url, max_amount: '0.01', intent_id: intent });
+    assert.equal(over.json.state, 'rejected', over.text);
+    assert.match(over.json.reason, /would exceed the total budget/);
+  }
+  assert.equal(signatures, 2);
+  assert.equal(chain.transfers, 2);
+  assert.deepEqual(ledger.all().map((p) => paidOrNot(p.state)), ['rejected', 'rejected', 'paid', 'paid', 'rejected', 'rejected']);
+  await client.close();
+
+  // A rule that has run out pays nobody, whoever it could have paid.
+  const late = await world({ rule: { ...OPEN, notBefore: '2026-01-01T00:00:00Z', expiresAt: '2026-06-01T00:00:00Z' } });
+  const lateClient = await connect(late.service);
+  const expired = await call(lateClient, 'pay', { url: toStranger, max_amount: '0.01' });
+  assert.equal(expired.json.state, 'rejected', expired.text);
+  assert.match(expired.json.reason, /policy has expired/);
+  assert.equal(signatures, 2);
+  await lateClient.close();
+});
+
+test('under a rule that may pay any seller: above the approval amount a person is asked, and no seller is paid until they approve', async () => {
+  const { service, ledger } = await world({ rule: { ...OPEN, approveAbove: '5000' } });
+  const client = await connect(service);
+  const held = await call(client, 'pay', { url: `${shop.origin}/pays-a-stranger`, max_amount: '0.01' });
+  assert.equal(held.isError, true);
+  assert.equal(held.json.state, 'rejected', held.text);
+  assert.equal(held.json.approval_needed, true);
+  assert.match(held.json.approve_with, /approve /);
+  assert.equal(held.json.pay_to, stranger);
+  nothingSigned();
+  assert.deepEqual(ledger.all().map((p) => p.state), ['rejected']);
+  await client.close();
+});
+
+test('the signer is asked under the rule the server holds: with a list there and an open rule here, a stranger is not signed for', async () => {
+  // The server's own check is taken away by handing the service an open rule that the signer's pinned key did not sign.
+  // The signer checks the rule it is sent, by its own key, and refuses: an open rule is one the developer signed, or it is nothing.
+  const other = generateKeyPairSync('ed25519');
+  const forged = signPolicy({ ...rule().policy, ...OPEN }, other.privateKey);
+  const { service, ledger } = await world({ service: { signedPolicy: forged, developerPublicKey: other.publicKey } });
+  const client = await connect(service);
+  const answer = await call(client, 'pay', { url: `${shop.origin}/pays-a-stranger`, max_amount: '0.01' });
+  assert.notEqual(answer.json.state, 'submitted', answer.text);
+  assert.notEqual(answer.json.delivered, true);
+  assert.equal(signatures, 0);
+  assert.equal(chain.transfers, 0);
+  assert.ok(ledger.all().every((p) => p.state === 'failed' || p.state === 'rejected'), JSON.stringify(ledger.all().map((p) => p.state)));
+  await client.close();
+});
+
 test('a seller that prices a GET and declares POST: quote says so, pay refuses, and nothing is signed or recorded', async () => {
   const { service, ledger } = await world();
   const client = await connect(service);
@@ -1654,6 +1752,31 @@ test('the real process starts with no signer running, and says so', REAL_PROCESS
   assert.match(child.stderr, /signer: asked at http:\/\/127\.0\.0\.1:9 before every payment/);
   assert.match(child.stderr, /serving the tools quote, pay and read/);
   assertNoSecret(child.stderr, f, 'the server log');
+});
+
+test('the real process says at start who the rule may pay: the addresses on its list, or any seller', REAL_PROCESS, async () => {
+  const rpc = await deadRpc();
+  const listed = files();
+  const withList = runToEnd(process.execPath, [MAIN], { env: { ...process.env, ...env(listed, rpc) }, input: '' });
+  assert.equal(withList.status, 0, withList.stderr);
+  assert.match(withList.stderr, new RegExp(`rule pol_agent, version 1: up to 0\\.02 USDC per payment, 1 USDC in total, to ${seller}, until 2100-01-01T00:00:00Z`));
+  assert.doesNotMatch(withList.stderr, /any seller/);
+
+  // An open rule that keeps a list all the same: the list is not what the server says it pays.
+  const opened = files(rule({ anySeller: true }));
+  const open = runToEnd(process.execPath, [MAIN], { env: { ...process.env, ...env(opened, rpc) }, input: '' });
+  assert.equal(open.status, 0, open.stderr);
+  assert.match(open.stderr, /rule pol_agent, version 1: up to 0\.02 USDC per payment, 1 USDC in total, to any seller, until 2100-01-01T00:00:00Z/);
+  assert.match(open.stderr, /rule: it may pay any seller\. Whatever address a paid URL names is paid, within those amounts and until that date: what is left of the total is the limit/);
+  assert.ok(!open.stderr.includes(seller), 'the list was shown as who is paid');
+  assertNoSecret(open.stderr, opened, 'the server log');
+
+  // Anything but true or false in its place: the server does not start.
+  const odd = files(signPolicy({ ...rule().policy, anySeller: 'true' } as unknown as Policy, developer.privateKey));
+  const refused = runToEnd(process.execPath, [MAIN], { env: { ...process.env, ...env(odd, rpc) }, input: '' });
+  assert.equal(refused.status, 1, refused.stderr);
+  assert.match(refused.stderr, /is not a signed policy/);
+  assert.equal(refused.stdout, '');
 });
 
 test('the real process refuses to start with a rule or a key it should not use', REAL_PROCESS, async () => {
