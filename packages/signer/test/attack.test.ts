@@ -495,7 +495,11 @@ test('attempt: delete the ledger. The server counts nothing and lets the payment
     // A second report, which the agent names as a purchase of its own: the first one is still open.
     const answer = await behind.pay(`${shop.origin}/report`, '1', 'a-second-report');
     assert.equal(answer.state, 'failed', JSON.stringify(answer));
-    assert.match(answer.reason!, /signer refused: .*would exceed the total budget/);
+    // Said to the agent as what it is: the signer's own count, which no ledger changes.
+    assert.equal(answer.reason, "the signer refused it: by its own count, this payment would pass the rule's total");
+    assert.match(answer.note, /The signer counts everything it has signed for under a rule, for good/);
+    // And the ledger records the signer's own words for it.
+    assert.match(readFileSync(ledgerFile, 'utf8'), /could not sign the authorisation: signer refused: amount would exceed the total budget/);
   } finally {
     await behind.close();
   }
@@ -506,7 +510,11 @@ test('attempt: delete the ledger. The server counts nothing and lets the payment
   try {
     const answer = await afterDelete.pay(`${shop.origin}/report`);
     assert.equal(answer.state, 'failed', JSON.stringify(answer));
-    assert.match(answer.reason!, /signer refused: .*would exceed the total budget/);
+    // Said to the agent as what it is: the signer's own count, which no ledger changes.
+    assert.equal(answer.reason, "the signer refused it: by its own count, this payment would pass the rule's total");
+    assert.match(answer.note, /The signer counts everything it has signed for under a rule, for good/);
+    // And the ledger records the signer's own words for it.
+    assert.match(readFileSync(ledgerFile, 'utf8'), /could not sign the authorisation: signer refused: amount would exceed the total budget/);
     assert.match(answer.note, /No money moved/);
   } finally {
     await afterDelete.close();
