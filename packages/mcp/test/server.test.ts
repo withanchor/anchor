@@ -34,7 +34,7 @@ import { Ledger, LedgerLocked, LOCK_SUFFIX, signApproval, signPolicy, type Appro
 import { NETWORKS, networkNamed, nonceFor, type TypedDataSigner, type X402Network } from '@withanchor/x402';
 import { FakeChain, FakeFacilitator, NETWORK, OTHER_NETWORK, startSeller, USDC, type Seller } from '@withanchor/x402/testing';
 import { fingerprintOf, Journal, listen, Signer, type Listening } from '@withanchor/signer';
-import { approvalsDir, ConfigError, countedOnOtherNetworks, ledgerNameFor, loadConfig, PaymentService, readApprovals, runServer, signerLink, StandbyService, type PaymentServiceOptions, type ToolService } from '../src/index.ts';
+import { approvalsDir, ConfigError, countedOnOtherNetworks, ledgerNameFor, loadConfig, PaymentService, readApprovals, runServer, signerLink, signerRefusedForTotal, StandbyService, type PaymentServiceOptions, type ToolService } from '../src/index.ts';
 import { endChildren, onEnd, REAL_PROCESS, runToEnd } from './processes.ts';
 
 const walletKey = generatePrivateKey();
@@ -1459,17 +1459,121 @@ test('a slow signer is a certain "not sent": the payment ends failed, never unkn
   await client.close();
 });
 
-test("the server's ledger is new and the signer's count is not: the signer refuses, and the payment ends failed", async () => {
+// ---- The two counts under a rule: the ledger's, and the signer's.
+
+/** What a payment ends with when the signer refuses it for the rule's total, as the engine records it. */
+const SIGNER_SAID = 'could not sign the authorisation: signer refused: amount would exceed the total budget';
+
+test("the ledger shows room and the signer's count has none: the answer says whose count it was, why they differ and what to do", async () => {
   // The signer has counted the whole of the rule's total. The ledger the server was started with has counted nothing.
   const { service, ledger, signer } = await world({ rule: { maxTotal: '20000' }, signer: { counted: [{ value: '10000' }, { value: '10000' }] } });
   const client = await connect(service);
   const answer = await call(client, 'pay', { url: report, max_amount: '0.01' });
+  assert.equal(answer.isError, true);
   assert.equal(answer.json.state, 'failed', answer.text);
-  assert.match(answer.json.reason, /could not sign the authorisation: signer refused: .*total/);
-  assert.equal(ledger.all()[0]!.state, 'failed');
+  assert.equal(answer.json.ask_again, 'safe');
+  assert.equal(answer.json.delivered, false);
+
+  // In plain words: it is the signer's count, and nothing the ledger shows.
+  assert.equal(answer.json.reason, "the signer refused it: by its own count, this payment would pass the rule's total");
+  assert.match(answer.json.note, /^Not paid\. No money moved\. The signer counts everything it has signed for under a rule, for good, payments that failed afterwards included\./);
+  assert.match(answer.json.note, /This server's ledger does not count those, so it allowed a payment the signer has no room for\./);
+  // Nothing an agent can do, and what a person does.
+  assert.match(answer.json.note, /Nothing this caller can do changes that, and asking again will be refused the same way: only a person can sign a rule\./);
+  assert.match(answer.json.note, /"npx @withanchor\/cli status", run at a terminal, shows what is counted and the command that signs a rule under a new id\./);
+  // Asking again is not offered as the next thing to do.
+  assert.match(answer.json.ask_again_note, /^No money moved\. Asking again will be refused the same way: the signer's count does not go down\. Tell a person instead/);
+  assert.doesNotMatch(answer.text, /total budget|Safe to ask again|attempt 2 of/);
+
+  // The ledger keeps what happened, in the words it happened in. Nothing was signed, sent or counted.
+  const [payment] = ledger.all();
+  assert.equal(payment!.state, 'failed');
+  assert.equal(payment!.history.at(-1)!.note, SIGNER_SAID);
   assert.equal(signer.journal.entries.length, 2, 'a refusal is not counted');
+  assert.equal(facilitator.settleCalls, 0);
+  nothingSigned();
+
+  // Asked again, and again: the same words each time, and nothing sent.
+  for (const _ of [2, 3]) {
+    const again = await call(client, 'pay', { url: report, max_amount: '0.01' });
+    assert.equal(again.json.state, 'failed', again.text);
+    assert.equal(again.json.reason, answer.json.reason);
+    assert.match(again.json.ask_again_note, /Asking again will be refused the same way/);
+  }
+  // Its three attempts are used. What is said of it is still the signer's count, not "give a new intent id".
+  const used = await call(client, 'pay', { url: report, max_amount: '0.01' });
+  assert.equal(used.json.replayed, true, used.text);
+  assert.equal(used.json.reason, answer.json.reason);
+  assert.match(used.json.note, /The signer counts everything it has signed for under a rule/);
+  assert.match(used.json.ask_again_note, /Asking again will be refused the same way/);
+  assert.doesNotMatch(used.text, /total budget|Give a new intent id/);
+  assert.equal(ledger.all().length, 3);
+
+  // And the same of the payment asked about by its reference.
+  const about = service.about(payment!.id)!;
+  assert.equal(about.reason, answer.json.reason);
+  assert.match(about.note, /The signer counts everything it has signed for under a rule/);
+  assert.match(about.ask_again_note, /Asking again will be refused the same way/);
   nothingSigned();
   await client.close();
+});
+
+test('the same when payments that failed used the room: the ledger stops counting them, and the signer does not', async () => {
+  const { service, ledger, signer } = await world({ rule: { maxTotal: '20000' } });
+  // Two payments signed for and handed to a facilitator that fails. The chain's clock is past the end of each
+  // authorisation, so the chain shows that neither was made, and the ledger stops counting them.
+  facilitator.mode = 'settle_fails';
+  chain.now += 600;
+  for (const name of ['first', 'second']) {
+    const lost = await service.pay(report, '0.01', { intentId: name });
+    assert.ok(lost.state === 'unknown' || lost.state === 'failed', JSON.stringify(lost));
+    await service.recover();
+  }
+  facilitator.mode = 'ok';
+  chain.now -= 600;
+  assert.deepEqual(ledger.all().map((payment) => payment.state), ['failed', 'failed']);
+  assert.equal(chain.transfers, 0);
+  assert.equal(signer.journal.entries.length, 2, 'the signer counts what it signed for');
+  assert.equal(signatures, 2);
+
+  // By the ledger nothing is spent, so the payment is allowed and goes to the signer, which has no room.
+  const refused = await service.pay(report, '0.01', { intentId: 'third' });
+  assert.equal(refused.state, 'failed', JSON.stringify(refused));
+  assert.equal(refused.reason, "the signer refused it: by its own count, this payment would pass the rule's total");
+  assert.match(refused.note, /payments that failed afterwards included/);
+  assert.equal(signatures, 2);
+  assert.equal(signer.journal.entries.length, 2);
+  assert.equal(chain.transfers, 0);
+  service.stop();
+});
+
+test("only the signer's own sentence is taken for its refusal: a part of it, or the words inside other words, is not", () => {
+  assert.equal(signerRefusedForTotal(SIGNER_SAID), true);
+  assert.equal(signerRefusedForTotal('could not sign the transaction: signer refused: amount would exceed the total budget'), true);
+  for (const other of [
+    undefined,
+    '',
+    'amount would exceed the total budget', // the rule's refusal from the ledger's own count: nothing was asked of the signer
+    'signer refused: amount would exceed the total budget',
+    `${SIGNER_SAID} `,
+    `${SIGNER_SAID}. more`,
+    `the seller refused the payment: ${SIGNER_SAID}`,
+    'could not sign the authorisation: signer refused: amount would exceed the per-payment limit',
+    'could not sign the authorisation: the signer at http://127.0.0.1:4025 does not answer',
+  ]) {
+    assert.equal(signerRefusedForTotal(other), false, String(other));
+  }
+});
+
+test("the rule's total used up by the ledger's own count is refused before the signer is asked, and is not called the signer's refusal", async () => {
+  const { service, signer } = await world({ rule: { maxTotal: '10000' } });
+  assert.equal((await service.pay(report, '0.01')).state, 'submitted');
+  const over = await service.pay(report, '0.01', { intentId: 'one-more' });
+  assert.equal(over.state, 'rejected', JSON.stringify(over));
+  assert.match(over.reason!, /total budget/);
+  assert.doesNotMatch(JSON.stringify(over), /the signer refused|by its own count/);
+  assert.equal(signer.journal.entries.length, 1);
+  service.stop();
 });
 
 test('a payment through the signer is counted by the signer, with what was signed', async () => {

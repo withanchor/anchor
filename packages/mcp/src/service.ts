@@ -359,6 +359,46 @@ const NOTES: Record<PayAnswer['state'], string> = {
   completed: 'Paid, and confirmed on the chain.',
 };
 
+/**
+ * How a payment's failure reads when the signer, and nothing else, refused
+ * it for the rule's total. This server counts spending from its ledger,
+ * where a payment that failed for certain stops counting. The signer counts
+ * every signature it gave, for good. So the ledger can show room that the
+ * signer does not have, and the payment then fails here, at the signer.
+ *
+ * The whole sentence, never a part of it: a reason can hold a seller's own
+ * words, and no words of a stranger's may make this server say what follows.
+ * The first is how a purchase over x402 and a transfer end, the second a
+ * purchase over MPP.
+ */
+const SIGNER_TOTAL_REFUSALS: ReadonlySet<string> = new Set([
+  'could not sign the authorisation: signer refused: amount would exceed the total budget',
+  'could not sign the transaction: signer refused: amount would exceed the total budget',
+]);
+
+/** Whether a failed payment's reason is the signer's refusal for the rule's total, by the signer's own count. */
+export function signerRefusedForTotal(reason: string | undefined): boolean {
+  return reason !== undefined && SIGNER_TOTAL_REFUSALS.has(reason);
+}
+
+/** That refusal in plain words, of a payment or of a transfer. */
+export function signerTotalReason(what: 'payment' | 'transfer'): string {
+  return `the signer refused it: by its own count, this ${what} would pass the rule's total`;
+}
+
+/** Why the signer's count and a ledger's differ, in the words every place that says it uses. */
+export const SIGNER_COUNTS = 'The signer counts everything it has signed for under a rule, for good, payments that failed afterwards included.';
+
+/** Added to what is said of a payment the signer refused for the rule's total. */
+const SIGNER_HAS_NO_ROOM =
+  ` ${SIGNER_COUNTS} This server's ledger does not count those, so it allowed a payment the signer has no room for. ` +
+  'Nothing this caller can do changes that, and asking again will be refused the same way: only a person can sign a rule. ' +
+  'Tell them that "npx @withanchor/cli status", run at a terminal, shows what is counted and the command that signs a rule under a new id.';
+/** And whether to ask again: no money moved, and asking again is no use. */
+const SIGNER_HAS_NO_ROOM_ASK_AGAIN =
+  "No money moved. Asking again will be refused the same way: the signer's count does not go down. Tell a person instead: only a person can sign a rule the signer has room under, " +
+  'and "npx @withanchor/cli status" shows them the command.';
+
 /** What the engine said after its first sentence, which the service says again in whole tokens. */
 function afterFirstSentence(reason: string | undefined): string {
   const at = reason?.indexOf('. ') ?? -1;
@@ -990,9 +1030,12 @@ export class PaymentService {
 
   /** What the ledger already holds for an intent, as an answer. Nothing was asked of anyone and nothing was sent. */
   private replay(payment: Payment, result: Pick<IntentPayResult, 'intentId' | 'derived' | 'outcome' | 'reason'>): PayAnswer {
-    const reason = [...payment.history].reverse().find((event) => event.note !== undefined)?.note;
+    const recorded = [...payment.history].reverse().find((event) => event.note !== undefined)?.note;
     const notPaid = payment.state === 'rejected' || payment.state === 'failed' || payment.state === 'unknown';
     const ask = askAgain(payment);
+    // The signer refused it for the rule's total: said in plain words, as it was when it happened.
+    const noRoom = payment.state === 'failed' && signerRefusedForTotal(recorded);
+    const reason = noRoom ? signerTotalReason('payment') : recorded;
     const why =
       result.outcome === 'in-progress'
         ? 'A payment for this is still in progress.'
@@ -1007,9 +1050,9 @@ export class PaymentService {
       ...(result.intentId ? { intent_id: result.intentId } : {}),
       attempt: this.attemptOf(payment),
       ask_again: ask,
-      ask_again_note: askAgainNote(ask, { derived: result.derived, attempt: this.attemptOf(payment), used: result.outcome === 'attempts-used' }),
+      ask_again_note: noRoom ? SIGNER_HAS_NO_ROOM_ASK_AGAIN : askAgainNote(ask, { derived: result.derived, attempt: this.attemptOf(payment), used: result.outcome === 'attempts-used' }),
       ...(notPaid && reason ? { reason } : {}),
-      note: `${why ? `${why} ` : ''}${NOTES[payment.state]} This is the payment already recorded for this purchase; nothing was sent now.`,
+      note: `${why ? `${why} ` : ''}${NOTES[payment.state]}${noRoom ? SIGNER_HAS_NO_ROOM : ''} This is the payment already recorded for this purchase; nothing was sent now.`,
       reference: payment.id,
       ...(payment.verifiedRef ?? payment.providerRef ? { provider_reference: payment.verifiedRef ?? payment.providerRef } : {}),
       price: this.human(payment.request.amount),
@@ -1235,11 +1278,15 @@ export class PaymentService {
     // Refused for want of a person's approval, and for nothing else. Said in the amounts people write.
     const { approveAbove } = this.signedPolicy.policy;
     const needsPerson = payment.state === 'rejected' && result.approvalNeeded === true && approveAbove !== undefined;
+    // The ledger had room under the rule's total and the signer, by its own count, had none.
+    const noRoom = payment.state === 'failed' && signerRefusedForTotal(result.reason);
     const reason = overMaximum
       ? `price ${this.human(payment.request.amount)} ${this.assetLabel} is above your maximum of ${this.human(maxUnits)} ${this.assetLabel}`
       : needsPerson
         ? `price ${this.human(payment.request.amount)} ${this.assetLabel} is above ${this.human(approveAbove)} ${this.assetLabel}, the most this rule pays without a person's approval.${afterFirstSentence(result.reason)}`
-        : result.reason;
+        : noRoom
+          ? signerTotalReason('payment')
+          : result.reason;
     const paid = payment.state === 'submitted' || payment.state === 'completed';
     const about = delivered ? describe(delivery, this.inlineBytes, this.ceilingBytes) : undefined;
     const ask = result.askAgain ?? askAgain(payment);
@@ -1249,12 +1296,13 @@ export class PaymentService {
       ...intent,
       ...(refused ? {} : { attempt: result.attempt }),
       ask_again: ask,
-      ask_again_note: askAgainNote(ask, { derived: result.derived, ...(refused ? { nothingRecorded: true } : { attempt: result.attempt }) }),
+      ask_again_note: noRoom ? SIGNER_HAS_NO_ROOM_ASK_AGAIN : askAgainNote(ask, { derived: result.derived, ...(refused ? { nothingRecorded: true } : { attempt: result.attempt }) }),
       ...(reason ? { reason } : {}),
       ...(needsPerson ? { approval_needed: true, approve_with: `npx @withanchor/cli approve ${payment.id}` } : {}),
       note:
         NOTES[payment.state] +
         (needsPerson ? NEEDS_A_PERSON : '') +
+        (noRoom ? SIGNER_HAS_NO_ROOM : '') +
         (paid && !delivered ? ' The content did not arrive; paying again would pay twice.' : '') +
         // Said only when there is something to ask again with. Whether the seller keeps answers is the seller's to say.
         (!delivered && this.lostAnswer(payment)
