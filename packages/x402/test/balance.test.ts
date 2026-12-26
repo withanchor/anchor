@@ -23,7 +23,7 @@ import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { Engine, Ledger, signPolicy, type PaymentRequest } from '@withanchor/core';
-import { chainReaderFor, networkNamed, X402Adapter, type ChainReader, type TypedDataSigner, type X402Options } from '../src/index.ts';
+import { chainReaderFor, fetchOnNewConnection, networkNamed, X402Adapter, type ChainReader, type TypedDataSigner, type X402Options } from '../src/index.ts';
 import { FakeChain, FakeFacilitator, FakeRpc, NETWORK, PATIENT, startSeller, USDC, type Seller } from './fakes.ts';
 
 const PRICE = 10_000n; // 0.01 USDC
@@ -47,10 +47,14 @@ const countingSigner: TypedDataSigner = {
     return buyer.signTypedData(args as never);
   },
 };
-/** Counts the requests that carry a payment. */
+/**
+ * Counts the requests that carry a payment, and sends each as the adapter does when it is given no `fetch`: on a
+ * connection of its own. The global `fetch` keeps connections and uses them again, and one the seller is closing
+ * for being idle at that moment fails the request, which for the first, unpaid one is a payment declined.
+ */
 const countingFetch: typeof fetch = (input, init) => {
   if (new Headers(init?.headers).has('PAYMENT-SIGNATURE')) paidRequests += 1;
-  return fetch(input, init);
+  return fetchOnNewConnection(input, init);
 };
 
 before(async () => {
@@ -129,8 +133,8 @@ test('an empty wallet is said to hold 0', async () => {
 test('a wallet that holds exactly the price pays', async () => {
   chain.balance = PRICE;
   const { engine } = setup();
-  const { payment } = await engine.pay(request(), policy());
-  assert.equal(payment.state, 'submitted');
+  const { payment, reason } = await engine.pay(request(), policy());
+  assert.equal(payment.state, 'submitted', reason);
   assert.equal(chain.balanceReads, 1, 'asked once, before signing');
   assert.equal(signatures, 1);
   assert.equal(chain.transfers, 1);
@@ -139,8 +143,8 @@ test('a wallet that holds exactly the price pays', async () => {
 test('a balance that cannot be read stops nothing: the payment goes on as before', async () => {
   chain.balanceRead = 'fails';
   const { engine } = setup();
-  const { payment } = await engine.pay(request(), policy());
-  assert.equal(payment.state, 'submitted');
+  const { payment, reason } = await engine.pay(request(), policy());
+  assert.equal(payment.state, 'submitted', reason);
   assert.equal(chain.balanceReads, 1);
   assert.equal(chain.transfers, 1);
 });
