@@ -291,6 +291,7 @@ only after they say yes to that payment, and ask again before the next one.
 | "there is no signer to sign it" | Ask the person to start it with `withanchor signer`, in a terminal of its own |
 | "is not on the allowed list" | The rule does not include this recipient. Tell the person; only they can sign a new rule |
 | "has expired" | The rule is out of date. Tell the person; only they can sign a new one |
+| "the signer refused it: by its own count" | The signer counts every payment it signed for under the rule, those that failed afterwards too, so it has less room than the ledger shows. Asking again will be refused the same way. Tell the person to run `withanchor status`: it shows the command for a new rule, and only they can sign one |
 | The answer says another payment server has this ledger open, or a lock file is reported | Another session is paying from the same record. Tell the person exactly what the message says. Do not delete files yourself |
 
 Documentation: https://withanchor.dev/docs/ (each page has a Markdown copy,

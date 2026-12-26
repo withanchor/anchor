@@ -126,3 +126,23 @@ address, where what arrives is credited to an account: any URL the agent is
 given could have the wallet pay into another person's account there, and
 the rule would allow it. A rule that may pay any seller allows every such
 address.
+
+## What is left
+
+Two things count what is spent under a rule, and they can differ.
+
+The ledger counts money that moved or may have: a payment the chain shows
+to have failed stops counting. `withanchor status` shows that count. The
+signer keeps its own: every amount it has signed for under the rule's id,
+for good. It cannot know that a payment failed, and nothing may tell it so.
+The signer's count decides.
+
+So after payments that were signed for and then failed, `status` shows
+room that the signer does not have, and the signer refuses the next
+payment. `status`, `send` and the payment server's answer say so.
+`status` also shows the command that signs a rule like this one under a
+new id.
+
+A new id starts a count of its own: a new total on top of what was signed
+for before. A new version of the same id makes no room unless its total is
+larger.

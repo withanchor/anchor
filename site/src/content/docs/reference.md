@@ -35,10 +35,12 @@ thing, and so are the older
 `npm run policy --`, `npm run signer --` and `npm run ledger --`.
 
 `withanchor status` shows how things stand, on one screen: the rule in force
-and when it ends, what is spent and left under it, payments that are open
-or waiting for your approval, whether the signer answers and whether it is
-paused, what the wallet holds, and where alerts go. It only reads: the
-ledger is not opened for writing, and nothing is signed, sent or recovered.
+and when it ends, what is spent and left under it by the ledger's count
+([the signer keeps its own](/docs/rules/#what-is-left)), payments that are
+open or waiting for your approval, whether the signer answers and whether
+it is paused, what the wallet holds, and where alerts go. It only reads:
+the ledger is not opened for writing, and nothing is signed, sent or
+recovered.
 
 `withanchor alerts` says where alerts are sent, and `withanchor alerts test`
 sends one now. Alerts are a line in the settings file,

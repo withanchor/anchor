@@ -8,6 +8,32 @@ change behaviour.
 
 Not published yet: what 0.2.0 will hold.
 
+- **`status`, `send` and the payment server say when the signer has less
+  room under a rule than the ledger shows.** Two things count what is spent
+  under a rule. The ledger counts money that moved or may have, and stops
+  counting a payment the chain shows to have failed. The signer counts
+  every amount it signed for under the rule's id, for good. After payments
+  that were signed for and then failed, the ledger showed room that the
+  signer did not have: the next payment failed with "signer refused:
+  amount would exceed the total budget" and was called safe to ask again.
+  **`withanchor status`** now says that what it shows is the ledger's count
+  and that the signer's decides. It names the payments that failed after
+  the signer may have signed for them and what is left counting those, says
+  when the signer has refused a payment for the rule's total, and then
+  shows the command that signs a rule like the one in force under a new id.
+  **`withanchor send` and the payment server's `pay`** (and so
+  `withanchor fetch` and the `fetch` wrapper) say that the signer refused
+  by its own count, why the two counts differ, that asking again will be
+  refused the same way, and that only a person can sign a rule. The state
+  (`failed`) and `ask_again` (`safe`) are as they were; `reason`, `note`
+  and `ask_again_note` are new words, and the ledger keeps the old ones.
+  **Nothing about the signer changes**: what it counts, keeps and answers
+  is as it was. It tells nobody its count, so `status` shows what the
+  ledger can tell of it and not the signer's own number. A rule under a new
+  id is a new total on top of what was signed for before; a new version of
+  the same id makes no room unless its total is larger. See
+  [Spending rules](https://withanchor.dev/docs/rules/#what-is-left).
+
 - **A rule may pay any seller.** `withanchor policy create --any-seller`
   signs a rule that names no seller: an agent can pay whatever address a
   paid URL names, over x402 or MPP. `--destination` is then not required.
