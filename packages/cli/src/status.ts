@@ -9,6 +9,15 @@
  * whether the signer is there and whether it is paused, what the wallet
  * holds, and whether anybody is told when something happens.
  *
+ * What is spent and left is the ledger's count, and the signer keeps a
+ * count of its own that decides: everything it signed for under the rule,
+ * for good, payments that failed afterwards included. The signer tells
+ * nobody that count, so this command cannot show it. It says that the count
+ * exists and why it can be higher, and it shows what the ledger knows of it:
+ * the payments that failed after the signer may have signed for them, and a
+ * payment the signer refused for the rule's total. Then it shows the command
+ * that signs a rule under a new id, which is the way out (new-rule.ts).
+ *
  * It only reads. The ledger is not opened for writing, nothing is signed,
  * sent, recovered or repaired, and the signer is asked what it is and
  * nothing else. So it is safe to run beside a payment server that is
@@ -26,10 +35,11 @@ import { existsSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { findSettings, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
 import { approvalSeconds, COUNTS_AS_SPENT, decimalFromUnits, hardCapFor, Ledger, NEEDS_RECOVERY, readPublicKey, readSignedPolicy, verifyPolicy, type Payment, type SignedPolicy } from '@withanchor/core';
-import { ConfigError, loadConfig, protocolOf, webhookAlerts } from '@withanchor/mcp';
+import { ConfigError, loadConfig, protocolOf, signerRefusedForTotal, webhookAlerts } from '@withanchor/mcp';
 import { fingerprintOf, signerControl, type SignerInfo } from '@withanchor/signer';
 import { tempoChainReaderFor, type MppNetwork } from '@withanchor/mpp';
 import { chainReaderFor, type ChainReader, type X402Network } from '@withanchor/x402';
+import { newRuleLines } from './new-rule.ts';
 import type { Io } from './policy.ts';
 
 export interface StatusIo extends Io {
@@ -53,6 +63,14 @@ class Usage extends Error {}
 
 /** Text from a file or from another program, as it may be shown at a terminal. */
 const plain = (text: string, longest = 200): string => text.slice(0, longest).replace(/[^\x20-\x7e]/g, '?') + (text.length > longest ? '...' : '');
+
+/**
+ * How a payment over MPP ends when it was signed for and then not sent:
+ * what the signer handed back was not the payment asked for. The signer has
+ * counted it all the same. These are the adapter's own words, from their
+ * first letter.
+ */
+const SIGNED_AND_NOT_SENT = ['the transaction was not signed by the wallet ', 'the signed transaction '];
 
 /** How long from now, in the largest unit that fits. */
 function lasting(ms: number): string {
@@ -83,8 +101,8 @@ async function soon<T>(promise: Promise<T>, ms: number): Promise<T | undefined> 
 export async function runStatus(args: string[], io: StatusIo): Promise<number> {
   let found: FoundSettings;
   let config;
+  const named: { env?: string; profile?: string } = {};
   try {
-    const named: { env?: string; profile?: string } = {};
     for (let i = 0; i < args.length; i++) {
       const arg = args[i]!;
       if (!arg.startsWith('--')) throw new Usage('unexpected argument');
@@ -172,6 +190,47 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
       const left = total > spent ? total - spent : 0n;
       io.out(`spent      ${amount(spent)} of ${amount(total)} under this rule; ${amount(left)} left${left === 0n ? '. Nothing more is paid under it' : ''}`);
       more('A payment whose money may have moved counts as spent until the chain says it did not.');
+      more("That is this ledger's count. The signer keeps its own, and its count decides: it may allow less than is shown here.");
+      more('The signer counts everything it has signed for under this rule, for good, payments that failed afterwards included.');
+
+      // What this ledger knows of the signer's count. Both count by the rule's id, across its versions.
+      const steps = (payment: Payment) => payment.history.filter((event) => event.kind === undefined);
+      const went = (payment: Payment, state: Payment['state']) => steps(payment).some((event) => event.to === state);
+      const under = payments.filter((payment) => payment.policyId === policy.id);
+      // Failed, and handed on before it failed or signed and held back: the signer signed for it, or may have.
+      const signedFor = under.filter((payment) => {
+        if (payment.state !== 'failed') return false;
+        const note = steps(payment).at(-1)?.note ?? '';
+        return went(payment, 'unknown') || went(payment, 'submitted') || SIGNED_AND_NOT_SENT.some((start) => note.startsWith(start));
+      });
+      let failedAfter = 0n;
+      for (const payment of signedFor) failedAfter += BigInt(payment.request.amount);
+      const counting = left > failedAfter ? left - failedAfter : 0n;
+      if (signedFor.length > 0) {
+        const [they, them] = signedFor.length === 1 ? ['1 payment', 'it'] : [`${signedFor.length} payments`, 'them'];
+        more(
+          `${they} under this rule failed after the signer may have signed for ${them}: ${amount(failedAfter)} in all. ` +
+            `Counting ${signedFor.length === 1 ? 'it' : 'those'}, ${amount(counting)} is left, not ${amount(left)}.`,
+        );
+      }
+      // The signer's last word under this rule as it stands: a refusal for its total, unless it has signed since.
+      let refused: Payment | undefined;
+      for (const payment of under.filter((one) => one.policyVersion === policy.version && went(one, 'submitting')).reverse()) {
+        const last = steps(payment).at(-1);
+        if (payment.state === 'failed' && signerRefusedForTotal(last?.note)) refused = payment;
+        // Failed before the signer answered, as when it was not running: that says nothing of its count.
+        else if (payment.state === 'failed' && !signedFor.includes(payment)) continue;
+        break;
+      }
+      if (refused) {
+        more(`THE SIGNER REFUSED a payment of ${amount(refused.request.amount)} under this rule at ${plain(steps(refused).at(-1)?.at ?? '', 40)}: by its own count, less than that is left.`);
+      }
+      // The way out, where the signer has said it has no room or the ledger shows it cannot have any. An expired rule is signed again anyway.
+      const inForce = Date.parse(policy.expiresAt) > now.getTime();
+      if (inForce && (refused !== undefined || (signedFor.length > 0 && counting === 0n && left > 0n))) {
+        for (const line of newRuleLines(policy, found, named, now)) more(line);
+        more("The signer's terminal shows each refusal, and its count when it starts.");
+      }
     }
 
     const counts = new Map<string, number>();

@@ -80,7 +80,10 @@ import {
   recordLedgerSize,
   registerAtStart,
   sharedTotal,
+  SIGNER_COUNTS,
   signerLink,
+  signerRefusedForTotal,
+  signerTotalReason,
   type ServerConfig,
 } from '@withanchor/mcp';
 import {
@@ -99,6 +102,7 @@ import {
   type X402Network,
 } from '@withanchor/x402';
 import type { FetchIo } from './fetch.ts';
+import { newRuleLines } from './new-rule.ts';
 import { findSettings, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
 
 export interface SendIo extends FetchIo {
@@ -597,6 +601,23 @@ export async function runSend(args: string[], io: SendIo): Promise<number> {
 
     if (payment.state === 'failed') {
       const ended = payment.history.filter((event) => event.kind === undefined).at(-1);
+      // The ledger had room under the rule's total and the signer, by its own count, had none. Running this
+      // again changes nothing, so it is not offered: what is said is whose count it was, why, and what a person does.
+      if (signerRefusedForTotal(ended?.note)) {
+        const reason = signerTotalReason('transfer');
+        return say(
+          1,
+          [
+            `nothing was sent: ${reason}`,
+            line,
+            `${SIGNER_COUNTS} The ledger does not count those, so it showed room the signer does not have.`,
+            "No money moved. Running this again will be refused the same way: the signer's count does not go down.",
+            ...newRuleLines(policy, found, named, io.now?.() ?? new Date()),
+            `What the ledger counts under this rule: npx @withanchor/cli status${rerun}`,
+          ],
+          { ...answer(reason), sent_now: false },
+        );
+      }
       const byChain = ended?.source === 'verified';
       const used = result.outcome === 'attempts-used' || (attempt !== undefined && attempt >= MAX_ATTEMPTS);
       const reason = result.outcome === 'attempts-used' ? plain(result.reason ?? 'its attempts are used') : byChain ? 'the chain shows the transfer was not made, and its authorisation can no longer be used' : plain(result.reason ?? ended?.note ?? 'it was not sent');
