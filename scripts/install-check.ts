@@ -31,7 +31,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
@@ -80,7 +80,9 @@ function quickstartLines(): string[] {
  * instead: the check after publishing, of what anyone would get.
  */
 export async function installCheck(origin: 'tarballs' | 'registry' = 'tarballs'): Promise<void> {
-  const top = mkdtempSync(join(tmpdir(), 'anchor-install-check-'));
+  // The folder by its real path. Node names a loaded module by its real path, and the checks below compare those names with this folder.
+  // On macOS the temporary folder is reached through a link (/var is /private/var), so the path as given would match none of them.
+  const top = realpathSync(mkdtempSync(join(tmpdir(), 'anchor-install-check-')));
   assert.ok(!isInside(REPO, top), 'the check folder is outside the repository');
 
   // 1. Build and pack, or name the published versions.
