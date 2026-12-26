@@ -17,7 +17,7 @@
  * transfer (`signTempo`).
  */
 import type { KeyObject } from 'node:crypto';
-import { decimalFromUnits } from '@withanchor/core';
+import { decimalFromUnits, type SignedPolicy } from '@withanchor/core';
 import { MPP_NETWORKS, type TempoTransfer } from '@withanchor/mpp';
 import { AUTHORIZATION_TYPES, NETWORKS, type TypedDataSigner } from '@withanchor/x402';
 import { decide, decideTempo, parseRequest, parseTempoRequest } from './decide.ts';
@@ -67,6 +67,14 @@ export type SignAnswer =
   | { outcome: 'refused'; reason: string }
   | { outcome: 'malformed'; reason: string }
   | { outcome: 'error'; reason: string };
+
+/**
+ * Said on the line of each signature given under a rule that may pay any
+ * seller. Whoever reads the signer's terminal sees that the address was not
+ * held to a list: the rule's amounts, its dates and its approval amount were
+ * the limits.
+ */
+const anyAddress = (rule: SignedPolicy): string => (rule.policy.anySeller === true ? ', a rule that pays any address' : '');
 
 export class Signer {
   private readonly parts: SignerParts;
@@ -168,7 +176,7 @@ export class Signer {
       return { outcome: 'error', reason: 'the signature could not be made' };
     }
     const shown = `${decimalFromUnits(decision.entry.value, network.token.decimals)} ${network.token.label}`;
-    this.log(`signed: ${shown} to ${decision.entry.to} on ${network.name} under ${rule.policy.id} v${rule.policy.version}, nonce ${auth.nonce.slice(0, 10)}${decision.entry.approvalId ? `, on a person's approval ${decision.entry.approvalId.slice(0, 60)}` : ''}`);
+    this.log(`signed: ${shown} to ${decision.entry.to} on ${network.name} under ${rule.policy.id} v${rule.policy.version}${anyAddress(rule)}, nonce ${auth.nonce.slice(0, 10)}${decision.entry.approvalId ? `, on a person's approval ${decision.entry.approvalId.slice(0, 60)}` : ''}`);
     return { outcome: 'signed', signature, address: this.parts.address };
   }
 
@@ -233,7 +241,7 @@ export class Signer {
     const units = (amount: bigint | string) => `${decimalFromUnits(amount.toString(), network.token.decimals)} ${network.token.label}`;
     // What is counted is what is shown. Where the wallet pays the fee, that is more than the transfer, and the line says of what it is made.
     const fee = decision.transfer.form === 'self-paid' ? `, the wallet pays the fee: ${units(decision.transfer.value)} and a fee of at most ${units(BigInt(decision.entry.value) - decision.transfer.value)}` : '';
-    this.log(`signed: ${units(decision.entry.value)} to ${decision.entry.to} on ${network.name} under ${rule.policy.id} v${rule.policy.version}, Tempo nonce ${asked.nonce}${decision.entry.approvalId ? `, on a person's approval ${decision.entry.approvalId.slice(0, 60)}` : ''}${fee}`);
+    this.log(`signed: ${units(decision.entry.value)} to ${decision.entry.to} on ${network.name} under ${rule.policy.id} v${rule.policy.version}${anyAddress(rule)}, Tempo nonce ${asked.nonce}${decision.entry.approvalId ? `, on a person's approval ${decision.entry.approvalId.slice(0, 60)}` : ''}${fee}`);
     return { outcome: 'signed', signature: signature.toLowerCase() as Hex, address: this.parts.address };
   }
 }

@@ -140,6 +140,8 @@ function ruleProblem(rule: unknown, approval: unknown): string | undefined {
     isUnits(policy.maxTotal) &&
     (policy.approveAbove === undefined || isUnits(policy.approveAbove)) &&
     (policy.approvalLastsSeconds === undefined || (Number.isSafeInteger(policy.approvalLastsSeconds) && (policy.approvalLastsSeconds as number) >= 1)) &&
+    // Whether any seller may be paid is said with true or false. Anything else in its place is not read as either.
+    (policy.anySeller === undefined || typeof policy.anySeller === 'boolean') &&
     Array.isArray(policy.allowedDestinations) &&
     policy.allowedDestinations.every(isText) &&
     isText(policy.notBefore) &&

@@ -256,6 +256,32 @@ test('start: signs under a rule made with the pinned key, and the count is there
   assert.match(second.out, /pol_main/);
 });
 
+test('start: it says what a rule that may pay any seller means here, and each signature under one says so on its line', async () => {
+  const dir = join(folder(), 'state');
+  assert.equal((await run(['init', '--dir', dir])).code, 0);
+  const withList = ruleFrom(dir);
+  const open = ruleFrom(dir, { id: 'pol_open', anySeller: true, allowedDestinations: [] });
+
+  const ran = await run(['start', '--dir', dir, '--port', '0'], {
+    while: async (url) => {
+      // The rule with a list: the stranger is refused. The open rule: the stranger is signed for.
+      assert.equal((await ask(url, withList, { to: stranger })).status, 403);
+      assert.equal((await ask(url, withList)).status, 200);
+      assert.equal((await ask(url, open, { to: stranger })).status, 200);
+    },
+  });
+  assert.equal(ran.code, 0, ran.out);
+  // Said at every start, before anything is signed: a rule comes with each request, so the signer cannot know which is in force.
+  const [atStart] = ran.out.split('listening');
+  assert.match(atStart!, /A rule may say that any seller may be paid\. Under one, this signer signs for any address, a plain transfer included/);
+  assert.match(atStart!, /what is left of that rule's total is the limit/);
+  // And on the line of the one signature given under the open rule, and of no other.
+  const signedLines = ran.out.split('\n').filter((line) => /  signed: /.test(line));
+  assert.equal(signedLines.length, 2, ran.out);
+  assert.ok(!/any address/.test(signedLines[0]!), signedLines[0]);
+  assert.match(signedLines[1]!, new RegExp(`to ${stranger} on base-sepolia under pol_open v1, a rule that pays any address`));
+});
+
 test('start: a wrong passphrase starts nothing', async () => {
   const dir = join(folder(), 'state');
   assert.equal((await run(['init', '--dir', dir])).code, 0);

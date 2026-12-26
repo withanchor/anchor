@@ -251,6 +251,9 @@ async function start(options: Options, io: SignerIo): Promise<number> {
     io.out(`wallet     ${keystore.address}${keystore.realFunds ? '  REAL FUNDS' : '  (test networks only)'}`);
     io.out(`rule key   ${spaced(keystore.fingerprint)}`);
     io.out('           Rules signed by this key are obeyed, and no others. It was sealed in the keystore; no file changes it.');
+    // Which rule is in force is not known here: a rule comes with each request. So what an open rule means is said once, at every start.
+    io.out('           A rule may say that any seller may be paid. Under one, this signer signs for any address, a plain transfer included:');
+    io.out('           what is left of that rule\'s total is the limit, with its amount for one payment, its end date and its approval amount.');
     if (keystore.realFunds) {
       const untested = Object.values(NETWORKS).filter((network) => network.support === 'untested').map((network) => network.name);
       if (untested.length > 0) {
