@@ -85,14 +85,14 @@ export async function startApi() {
   const api = {
     requests,
     url: '',
-    /** How to answer a request. Returning undefined answers as by default. */
-    answer: undefined as undefined | ((request: ApiRequest) => ApiAnswer | undefined),
+    /** How to answer a request. Returning undefined answers as by default. It may take its time: an answer that is awaited is held until then. */
+    answer: undefined as undefined | ((request: ApiRequest) => ApiAnswer | undefined | Promise<ApiAnswer | undefined>),
     close: () => shut(server),
   };
   const server = createServer(async (req, res) => {
     const request = { method: req.method ?? '', url: req.url ?? '', headers: req.headers, body: await readBody(req) };
     requests.push(request);
-    const answer = api.answer?.(request) ?? { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ answer: 42, path: request.url }) };
+    const answer = (await api.answer?.(request)) ?? { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ answer: 42, path: request.url }) };
     if (answer.delayMs) await new Promise((resolve) => setTimeout(resolve, answer.delayMs));
     res.writeHead(answer.status, answer.headers ?? {});
     res.end(answer.body ?? '');

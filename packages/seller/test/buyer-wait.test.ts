@@ -17,8 +17,8 @@
  *
  * Real here: the proxy, Anchor's x402 adapter, the engine, both ledgers,
  * HTTP, EIP-712 signing. Faked: the facilitator and the chain. No network is
- * touched. The times are scaled down: the buyer waits 400 ms, and the API
- * takes 1.2 seconds.
+ * touched. The buyer's wait is scaled down to 400 ms, and the API answers
+ * when the test lets it: once the buyer has gone.
  */
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
@@ -29,7 +29,7 @@ import { afterEach, test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { checkSaleLedger, Engine, Ledger, SaleLedger, signPolicy, type Sale } from '@withanchor/core';
 import { decodePaymentRequiredHeader } from '@x402/core/http';
-import { DEFAULT_HTTP_TIMEOUT_MS, DEFAULT_MAX_VALIDITY_SECONDS, X402Adapter } from '@withanchor/x402';
+import { DEFAULT_HTTP_TIMEOUT_MS, DEFAULT_MAX_VALIDITY_SECONDS, fetchOnNewConnection, X402Adapter } from '@withanchor/x402';
 import {
   BUYER_VALIDITY_SECONDS,
   DEFAULT_UPSTREAM_LIMITS,
@@ -50,11 +50,10 @@ const developer = generateKeyPairSync('ed25519');
 const PRICE = '10000'; // 0.01 USDC
 
 /**
- * The buyer's wait and the API's time, scaled down. This buyer is given a limit of its own, as a caller may, and so
- * leaves while its authorisation can still be used. Left to itself, Anchor's buyer waits until the authorisation expires.
+ * The buyer's wait, scaled down. This buyer is given a limit of its own, as a caller may, and so leaves while its
+ * authorisation can still be used. Left to itself, Anchor's buyer waits until the authorisation expires.
  */
 const BUYER_WAITS_MS = 400;
-const API_TAKES_MS = 1200;
 
 const file = (timeoutSeconds?: number) => ({
   version: 1,
@@ -148,7 +147,9 @@ async function world(now?: () => number): Promise<World> {
 const sales = (w: World) => SaleLedger.read(w.salesFile, { network: { id: NETWORK.id, realFunds: false }, payTo: PAY_TO });
 /** The states a sale went through, and its facts, in the order written. */
 const pathOf = (sale: Sale) => sale.history.map((event) => (event.kind ? `+${event.kind}` : event.to));
-const slowly = (ms: number) => () => ({ status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ posts: ['what was paid for'] }), delayMs: ms });
+const WHAT_WAS_PAID_FOR = { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ posts: ['what was paid for'] }) };
+/** How many connections to the proxy are open. A connection counts until the proxy's end of it has closed. */
+const openConnections = (w: World) => new Promise<number>((resolve, reject) => w.seller.server.getConnections((error, count) => (error ? reject(error) : resolve(count))));
 
 /** What a route asks for, from its 402 answer. */
 async function required(w: World, path: string): Promise<Requirements> {
@@ -168,8 +169,34 @@ async function sendAndLeave(w: World, path: string, header: string, when: () => 
 }
 
 test('end to end: Anchor\'s buyer stops waiting before the API has answered, and it is not charged', async () => {
+  // Who is first, the buyer leaving or the API answering, is what this test is about, so it is not left to the
+  // clock. It was: the API took 1.2 seconds and the buyer's whole payment (its ledger, reading the price, signing,
+  // then the 400 ms wait) was timed against that, and on a slow machine the payment took 1.4 seconds with the wait
+  // itself on time. Now the API holds its answer until the test lets it go, which it does once the buyer has given
+  // up and the proxy's end of the buyer's connection has closed.
   const w = await world();
-  w.api.answer = slowly(API_TAKES_MS);
+  let letTheApiAnswer!: () => void;
+  const buyerHasGone = new Promise<void>((resolve) => (letTheApiAnswer = resolve));
+  let apiAnswered = false;
+  w.api.answer = async () => {
+    await buyerHasGone;
+    apiAnswered = true;
+    return WHAT_WAS_PAID_FOR;
+  };
+
+  // The buyer reaches the seller as the adapter does by default, on a new connection for each request, with two
+  // things kept from the clock. Its limit is the wait for the paid answer, so reading the price is not held to it:
+  // a price read that took longer would end the payment before anything was sent. And when the limit ends the
+  // wait, the buyer leaves once the API has the request: this is a buyer that did not wait for the API, not one
+  // that left before the proxy had called it.
+  const reach: typeof fetch = (input, init) => {
+    if (!new Headers(init?.headers).has('PAYMENT-SIGNATURE')) return fetchOnNewConnection(input, { ...init, signal: null });
+    const limit = init!.signal!;
+    const leaving = new AbortController();
+    const leave = () => leaving.abort(limit.reason);
+    limit.addEventListener('abort', () => void until(() => w.api.requests.length === 1, 30_000).then(leave, leave), { once: true });
+    return fetchOnNewConnection(input, { ...init, signal: leaving.signal });
+  };
 
   const received: string[] = [];
   const adapter = new X402Adapter({
@@ -177,6 +204,7 @@ test('end to end: Anchor\'s buyer stops waiting before the API has answered, and
     chain: w.facilitator.chain,
     network: NETWORK.id,
     asset: USDC,
+    fetch: reach,
     httpTimeoutMs: BUYER_WAITS_MS,
     onDelivered: async (_reference, response) => void received.push(await response.text()),
   });
@@ -187,16 +215,21 @@ test('end to end: Anchor\'s buyer stops waiting before the API has answered, and
     developer.privateKey,
   );
 
-  const started = Date.now();
   const { payment } = await engine.pay({ idempotencyKey: randomUUID(), agentId: 'agent_1', destination: PAY_TO, amount: PRICE, asset: 'USDC', resource: `${w.seller.url}/v1/slow` }, rule);
-  const waited = Date.now() - started;
 
   // The buyer: it gave up, and says it does not know. That is the rule, and it holds.
   assert.equal(payment.state, 'unknown');
   assert.equal(payment.submissions, 1);
-  assert.ok(waited < API_TAKES_MS, `the buyer had gone (${waited} ms) before the API answered (${API_TAKES_MS} ms)`);
+  assert.equal(w.api.requests.length, 1, 'the API had the request when the buyer gave up');
+  assert.equal(apiAnswered, false, 'the buyer had gone before the API answered');
 
   // The seller: its API answers, it finds the buyer gone, and it does not settle.
+  // The buyer's was the only connection to the proxy: none is left once the proxy's end of it has closed.
+  for (let pauses = 0; (await openConnections(w)) > 0; pauses += 1) {
+    if (pauses === 6000) assert.fail("the proxy's end of the buyer's connection did not close");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  letTheApiAnswer();
   await until(() => sales(w).some((sale) => sale.state === 'cancelled'));
   const [sale] = sales(w);
   assert.equal(sales(w).length, 1);
