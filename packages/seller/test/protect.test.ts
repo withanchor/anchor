@@ -23,7 +23,7 @@ import { createServer, request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, test } from 'node:test';
+import { afterEach, mock, test } from 'node:test';
 import { SaleLedger, type Sale } from '@withanchor/core';
 import { saleKey } from '@withanchor/x402';
 import { decodePaymentRequiredHeader, decodePaymentSignatureHeader, encodePaymentSignatureHeader } from '@x402/core/http';
@@ -302,15 +302,25 @@ test('per buyer: past the limit a payment is answered 429 before the facilitator
 });
 
 test('per buyer: a payment the limit refused is not used, and buys once when sent again later', async () => {
-  const w = await world((f) => (f.limits = { perSource: false, perBuyer: { requests: 1, seconds: 1 } }));
-  const requirements = await required(w);
-  const payer = buyer();
-  assert.equal((await send(w, { payment: await payer.pay(requirements) })).status, 200);
-  const later = await payer.pay(requirements);
-  assert.equal((await send(w, { payment: later })).status, 429);
-  await new Promise((resolve) => setTimeout(resolve, 1100));
-  assert.equal((await send(w, { payment: later })).status, 200);
-  assert.equal(sold(w), 2);
+  // The limit is one payment a second, counted by the clock. On the machine's own clock the second payment is
+  // refused only if it arrives within a second of the first, which a slow machine does not promise: it was let
+  // through, 200 where 429, when that took longer. So the clock here is the test's. It is set before the proxy
+  // starts, because the limit takes its clock when it is made, and it stands still until the test moves it on:
+  // the second payment arrives in the same instant as the first, and the third 1.1 seconds later, exactly.
+  mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  try {
+    const w = await world((f) => (f.limits = { perSource: false, perBuyer: { requests: 1, seconds: 1 } }));
+    const requirements = await required(w);
+    const payer = buyer();
+    assert.equal((await send(w, { payment: await payer.pay(requirements) })).status, 200);
+    const later = await payer.pay(requirements);
+    assert.equal((await send(w, { payment: later })).status, 429);
+    mock.timers.tick(1100);
+    assert.equal((await send(w, { payment: later })).status, 200);
+    assert.equal(sold(w), 2);
+  } finally {
+    mock.timers.reset();
+  }
 });
 
 test('per buyer: only a signature proves a buyer, so forged payments and replays never use up a buyer\'s allowance', async () => {
