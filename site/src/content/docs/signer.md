@@ -68,8 +68,9 @@ What it checks on every request, whoever sends it:
   there when the keystore was made, from the sealed rule key and never from
   a public key file. No file, setting or request changes it; replacing
   `public-key.pem` changes nothing, now or after a restart.
-- **The rule allows it:** the recipient, the amount, the dates, and no older
-  version of a rule than one already used.
+- **The rule allows it:** the recipient
+  ([any, if the rule says so](/docs/signer-limits/)), the amount, the dates,
+  and no older version of a rule than one already used.
 - **The totals, from its own count.** It keeps a journal of every signature
   it has given, written to disk before the signature is made, and counts
   from that and not from a ledger. Deleting or replacing a ledger makes no

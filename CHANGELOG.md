@@ -8,6 +8,32 @@ change behaviour.
 
 Not published yet: what 0.2.0 will hold.
 
+- **A rule may pay any seller.** `withanchor policy create --any-seller`
+  signs a rule that names no seller: an agent can pay whatever address a
+  paid URL names, over x402 or MPP. `--destination` is then not required.
+  The rule's other limits are unchanged and the signer holds each of them
+  as before: the most for one payment, the most in all, the end date, the
+  amount above which a person approves, and the hard caps where funds are
+  real. There is no default: a rule pays any seller only when it is asked
+  for by name, and `create` says what that means in one sentence before it
+  asks for the passphrase. A rule that lists its sellers means what it
+  always did. In the rule file it is one new field, `anySeller`.
+  **Under such a rule the total is the whole protection.** The signer signs
+  an amount to an address and cannot tell a purchase from a plain transfer,
+  so an agent that asks it directly can move what is left of the rule's
+  total to any address. The signer says so when it starts, and marks every
+  signature it gives under such a rule.
+  **`withanchor send` still goes only to an address the rule lists**, and
+  with none listed it goes nowhere. Under a rule that may pay any seller
+  the command makes that check itself, before the signer is asked; the
+  signer cannot. `sell refund` sends the same way, so a refund needs a
+  rule that lists the buyer. `status`, `policy show` and the payment
+  server's first lines say when a rule may pay any seller.
+  **An older version refuses such a rule.** The signer of 0.1.0 and of
+  0.2.0-beta.1 answers that `anySeller` is a field it does not know and
+  signs nothing, and the payment server of either does not start with one.
+  See [Spending rules](https://withanchor.dev/docs/rules/#any-seller).
+
 - **On a Node that is too old, `withanchor` says so.** Started on a Node
   older than 22.18 it prints one sentence on standard error and exits with
   1, before anything else runs: `withanchor: this is Node 18.20.8, and

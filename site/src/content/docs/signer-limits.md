@@ -27,6 +27,16 @@ description: "What the signer and the rule do not protect against."
   being used. A leaked policy stays valid until its expiry. To the signer,
   every signed rule that has not expired is a grant, not only the one the
   server was started with.
+- **Under a rule that may pay any seller, the signer signs for any
+  address.** It is sent an address and an amount, not what they are for, so
+  it cannot tell a purchase from a plain transfer. An agent with a shell
+  that asks it directly can move what is left of that rule's total to any
+  address, with nothing bought. What holds is the rule's total, its amount
+  for one payment, its end date and its approval amount, each counted by
+  the signer itself. `withanchor send` keeps to the rule's list, and that
+  is the command's doing: the signer does not hold it. Under a rule with a
+  list, the signer refuses every other address
+  ([Any seller](/docs/rules/#any-seller)).
 - **A rule does not say what a payment buys.** It binds the recipient and
   the amount, not the order or the customer the recipient credits. A URL
   can ask for a payment to a listed recipient for an order that is someone

@@ -21,7 +21,9 @@ money behind it. Each point is stated plainly because it is true today; the
 - **What the signer protects against, and what it does not.** It stops an
   agent from paying outside the rule you signed: another recipient, a larger
   amount, a larger total, after the rule expires. An agent cannot write or
-  widen a rule. It does not protect against someone who knows the
+  widen a rule. A rule that says any seller may be paid has no other
+  recipient to refuse: under one, what is left of its total can go to any
+  address. It does not protect against someone who knows the
   passphrase, who can read the signer's memory, or who can change the code
   the signer starts from. If the agent runs as the same operating-system user
   as the signer, assume it could do the last two.

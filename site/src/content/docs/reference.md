@@ -45,9 +45,9 @@ sends one now. Alerts are a line in the settings file,
 [`ANCHOR_ALERT_WEBHOOK`](/docs/payment-server/#alerts).
 
 `withanchor send <address> <amount>` sends tokens to an address, with
-nothing bought. The rule decides as it does for a purchase: the address must
-be on its list and the amount within its limits, and the signer checks
-again. `--label <text>` records what the transfer is for, and
+nothing bought. The address must be on the rule's list, also under a rule
+that may pay [any seller](/docs/rules/#any-seller), and the amount within
+its limits; the signer checks again. `--label <text>` records what the transfer is for, and
 `--intent <name>` names it: one name is one transfer, however often the
 command is run. Without a name, running it again while a transfer is open
 sends nothing, and running it again after that one is confirmed sends

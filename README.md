@@ -35,8 +35,8 @@ account, no hosted service.
 
 ## Why Anchor
 
-- **Rules you sign.** Recipient, amount per payment, total, expiry, and when to
-  ask you first. An agent cannot change its own rule.
+- **Rules you sign.** Who may be paid, amount per payment, total, expiry, and
+  when to ask you first. An agent cannot change its own rule.
 - **Your key stays out of reach.** A separate signer holds the wallet key and
   checks the rule before every signature.
 - **It never pays twice.** Every payment is on disk before money moves. After a

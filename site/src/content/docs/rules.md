@@ -1,9 +1,10 @@
 ---
 title: "Spending rules"
-description: "Writing and signing a rule: who may be paid, how much, and until when."
+description: "Writing and signing a rule: who may be paid, how much, and until when. A rule may list its sellers or allow any."
 ---
 
-A spending rule says who may be paid, how much a payment, how much in all,
+A spending rule says who may be paid (the addresses it lists, or
+[any seller](#any-seller)), how much a payment, how much in all,
 and until when; it may also hold back payments above an amount until a
 person approves each one ([Approval above a set amount](/docs/approval/)).
 The developer signs it at a terminal, with a key sealed under a passphrase
@@ -68,6 +69,50 @@ the loader a server uses
 (`loadPolicyForStart`) refuses a private key handed to it in place of the
 public one.
 
+## Any seller
+
+A rule lists the addresses that may be paid. It may say instead that any
+seller may be paid:
+
+```bash
+withanchor policy create --asset USDC --max-per-payment 10000 --max-total 50000 --any-seller --expires-in 1d
+```
+
+With `--any-seller` no `--destination` is needed: an agent can pay
+whatever address a paid URL names. `create` says so in one sentence before
+it asks for the passphrase. There is no default: such a rule is made only
+when you ask for it by name, on a test network and with real funds alike.
+
+**What still limits it:** the most for one payment, the most in all, the
+end date, the amount above which you approve each payment, the hard caps
+where funds are real, and the signer's own count. None of these changes.
+
+**What it no longer limits:**
+
+- A seller is any URL that answers with an address, so "any seller" is "any
+  address". A page or a paid answer that talks an agent into paying a URL
+  can cost what is left of the rule's total, and no more.
+- The signer signs an amount to an address and cannot tell a purchase from
+  a plain transfer. An agent with a shell that asks the signer directly can
+  move what is left of the total to any address, with nothing bought. Under
+  a rule with a list it cannot.
+
+So under such a rule the total is the whole protection. Set it to what you
+are ready to lose, and keep the end date near.
+
+`withanchor send` is not opened by it. A transfer has no seller, so
+`send` goes only to an address the rule lists: give `--destination`
+beside `--any-seller` for that, and with none listed `send` goes
+nowhere. The command holds this, not the signer.
+[A refund](/docs/sell-refunds/) is sent the same way, so it needs a rule
+that lists the buyer.
+
+A version of Anchor from before 0.2.0 does not use such a rule. Its signer
+refuses it and its payment server does not start, and each says that
+`anySeller` is a field it does not know.
+
+## Recipients
+
 Write recipients the way the seller will state them. For x402 that is the
 checksummed form of the address: the rule compares recipients as exact text.
 
@@ -79,4 +124,5 @@ sell to whoever pays, where a payment buys the answer and nothing else.
 Never list an address shared among customers, such as an exchange's deposit
 address, where what arrives is credited to an account: any URL the agent is
 given could have the wallet pay into another person's account there, and
-the rule would allow it.
+the rule would allow it. A rule that may pay any seller allows every such
+address.

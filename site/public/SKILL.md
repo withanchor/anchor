@@ -83,7 +83,9 @@ withanchor policy create --asset USDC --max-per-payment 10000 --max-total 50000 
 Signs a spending rule with the rule key, and asks for its passphrase. The
 rule is written where the settings name it, beside them. Amounts are in USDC's smallest unit (six decimal places): 10000 is 0.01 USDC
 a payment, 50000 is 0.05 USDC in all. The rule pays only the addresses given
-with `--destination`, and lasts a day. The address above is the x402
+with `--destination`, and lasts a day. A person may sign a rule that pays
+any seller instead, with `--any-seller`: that is theirs to choose, so do
+not suggest it or write it into a command for them unless they ask for it. The address above is the x402
 project's own test seller, https://x402.org/protected, which charges 0.01
 test USDC on Base Sepolia: it is there so that the first payment can be
 tried at once. The person chooses the limits and the recipients. To find a
@@ -225,7 +227,8 @@ You should now have three tools: `quote`, `pay` and `read`.
 2. Call `quote` with the URL `https://x402.org/protected`, or a paid URL the
    person names. It pays nothing.
 3. Tell the person the price and the recipient, and whether the rule allows
-   them.
+   them. Under a rule that pays any seller it allows every recipient, so
+   say who would be paid: the rule no longer checks that for you.
 4. Call `pay` only if the person asks you to. For the test seller that is
    `url` `https://x402.org/protected` and `max_amount` `"0.01"`.
 
