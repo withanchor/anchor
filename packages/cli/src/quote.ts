@@ -5,8 +5,9 @@
  * It reads the seller's price and nothing else: no rule, no signer, no
  * wallet and no ledger are needed, nothing is signed, written or paid. So
  * it is the step before a rule is signed: the rule names the recipient this
- * prints. Reading a price on a network with real funds is allowed whether or
- * not that network is proven; paying there is another matter.
+ * prints, unless it is a rule that may pay any seller. Reading a price on
+ * a network with real funds is allowed whether or not that network is
+ * proven; paying there is another matter.
  *
  * The URL is asked with GET, or with POST and a body (`--method`, `--data`,
  * `--data-file`, `--content-type`: see call.ts). A seller may price a POST

@@ -136,7 +136,10 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
     const { policy } = signed;
     const usable = verifyPolicy(signed, publicKey, now, 0);
     io.out(`rule       ${plain(policy.id, 60)}, version ${policy.version}${usable.allowed ? '' : `. IT CANNOT BE USED: ${plain(usable.reason)}`}`);
-    more(`up to ${amount(policy.maxPerPayment)} a payment, ${amount(policy.maxTotal)} in total, to ${policy.allowedDestinations.map((to) => plain(to, 60)).join(', ')}`);
+    // A rule that may pay any seller is said as that. What it lists is then only where a transfer may go.
+    const listed = policy.allowedDestinations.map((to) => plain(to, 60)).join(', ');
+    more(`up to ${amount(policy.maxPerPayment)} a payment, ${amount(policy.maxTotal)} in total, to ${policy.anySeller === true ? 'any seller' : listed}`);
+    if (policy.anySeller === true) more(listed === '' ? '"withanchor send" goes nowhere: this rule lists no address' : `"withanchor send" goes only to ${listed}`);
     if (policy.approveAbove !== undefined) more(`above ${amount(policy.approveAbove)} it asks for your approval, which is good for ${lasting(approvalSeconds(policy) * 1000)}`);
     const expires = Date.parse(policy.expiresAt);
     if (!Number.isNaN(expires)) more(expires > now.getTime() ? `until ${plain(policy.expiresAt, 40)}, ${lasting(expires - now.getTime())} from now` : `it expired at ${plain(policy.expiresAt, 40)}. Sign another with: npx @withanchor/cli policy create`);

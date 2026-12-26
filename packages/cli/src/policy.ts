@@ -35,7 +35,15 @@
  * `.anchor/` in the folder the command is run in, as it did before there
  * were profiles.
  *
- * Who the rule may pay is checked before anybody is asked for anything. A
+ * Who the rule may pay is said on the command line and is never assumed:
+ * the addresses, each with `--destination`, or any seller, with
+ * `--any-seller`. Under a rule that may pay any seller no address is asked
+ * about, so the amounts and the end date are its limits; `create` says that
+ * in one sentence before it asks for the passphrase that signs. The two may
+ * be given together: any seller may then be paid, and the addresses are
+ * where `withanchor send` may send, which goes to a listed address only.
+ *
+ * An address is checked before anybody is asked for anything. A
  * rule signed for something that is no address pays nobody, and says so
  * only when a payment is refused. Where the settings found say which network
  * the payment server pays on, each `--destination` must be an address
@@ -50,7 +58,7 @@ import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, writeFile
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { approvalSeconds, canonical, decimalFromUnits, PolicyNotUsable, readPublicKey, readSignedPolicy, signPolicy, type Policy } from '@withanchor/core';
 import { fingerprintOf, MIN_PASSPHRASE_LENGTH, openRuleKey, readSealed, RULE_KEY_FILE, SealError, sealRuleKey, spaced, stateDir, writeSealed } from '@withanchor/signer';
-import { findSettings, networkOf, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
+import { findSettings, namesRealFunds, networkOf, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
 
 export interface Io {
   out: (line: string) => void;
@@ -74,7 +82,7 @@ export interface PolicyIo extends Io {
 
 const USAGE = `usage:
   policy create --asset <label> --max-per-payment <units> --max-total <units>
-                --destination <address> [--destination <address> ...]
+                (--destination <address> [--destination <address> ...] | --any-seller)
                 (--expires-in <30m|12h|7d> | --expires-at <ISO time>)
                 [--approve-above <units>] [--approval-lasts <15m|1h>]
                 [--agent <id>] [--id <policy id>] [--version <n>] [--not-before <ISO time>]
@@ -98,6 +106,13 @@ A rule already at --out is not replaced unless --replace is given, or it has
 expired and you type "replace" when asked. The rule it replaces, and the
 public key if the signing key changes, are kept beside the new ones under a
 dated name.
+Who may be paid is yours to say: there is no default. --destination names
+an address, and may be given more than once; only those are paid. With
+--any-seller the rule names nobody: an agent can pay whatever address a paid
+URL names, within the amounts, until the rule expires. The total is then the
+limit on what an agent can be talked into paying, so choose it as that.
+--destination may be given with --any-seller: "withanchor send" goes only to
+an address the rule lists, whatever the rule says about sellers.
 Each --destination is checked before anything is asked. Where settings were
 found, it must be an address on the network they name (base-sepolia when
 they name none): 0x and 40 hexadecimal digits. With no settings read, only a
@@ -310,6 +325,7 @@ async function create(args: string[], io: PolicyIo): Promise<number> {
     '--approve-above': 'one',
     '--approval-lasts': 'one',
     '--destination': 'many',
+    '--any-seller': 'flag',
     '--expires-in': 'one',
     '--expires-at': 'one',
     '--not-before': 'one',
@@ -321,7 +337,10 @@ async function create(args: string[], io: PolicyIo): Promise<number> {
   const now = io.now?.() ?? new Date();
 
   // ---- Everything is checked before anything is written.
-  const missing = ['--asset', '--max-per-payment', '--max-total', '--destination'].filter((name) => !options.has(name));
+  const missing = ['--asset', '--max-per-payment', '--max-total'].filter((name) => !options.has(name));
+  // Who may be paid is never assumed, on a test network or where funds are real: a list, or any seller asked for by name.
+  const anySeller = options.has('--any-seller');
+  if (!options.has('--destination') && !anySeller) missing.push('--destination or --any-seller');
   if (!options.has('--expires-in') && !options.has('--expires-at')) missing.push('--expires-in or --expires-at');
   if (missing.length > 0) throw new Usage(`missing ${missing.join(', ')}`);
   if (options.has('--expires-in') && options.has('--expires-at')) throw new Usage('give --expires-in or --expires-at, not both');
@@ -331,7 +350,8 @@ async function create(args: string[], io: PolicyIo): Promise<number> {
   const publicKeyPath = one('--public-key', place.publicKey);
   const outPath = one('--out', place.policy);
   if (new Set([signingKeyPath, publicKeyPath, outPath]).size < 3) throw new Usage('the signing key, the public key and the rule must be three different files');
-  for (const destination of options.get('--destination')!) {
+  const destinations = options.get('--destination') ?? [];
+  for (const destination of destinations) {
     const problem = destinationProblem(destination, place.settings);
     if (problem !== undefined) throw new Usage(`--destination ${typed(destination)} ${problem}. Nothing was signed`);
   }
@@ -375,7 +395,8 @@ async function create(args: string[], io: PolicyIo): Promise<number> {
     maxTotal,
     ...(approveAbove === undefined ? {} : { approveAbove }),
     ...(approvalLastsSeconds === undefined ? {} : { approvalLastsSeconds }),
-    allowedDestinations: options.get('--destination')!,
+    ...(anySeller ? { anySeller: true } : {}),
+    allowedDestinations: destinations,
     notBefore: notBefore.toISOString(),
     expiresAt: expiresAt.toISOString(),
   };
@@ -401,6 +422,9 @@ async function create(args: string[], io: PolicyIo): Promise<number> {
   if ((existing !== undefined || keyChanges) && !options.has('--replace')) {
     await mayReplace({ io, now, outPath, existing, publicKeyPath, oldKey, keyChanges });
   }
+
+  // ---- What an open rule is, in one sentence, before the passphrase that signs it is asked for.
+  if (anySeller) io.out(anySellerSentence(policy, place.settings));
 
   let signingKey: KeyObject;
   if (sealedKey === undefined) {
@@ -450,6 +474,22 @@ async function create(args: string[], io: PolicyIo): Promise<number> {
     io.out('A payment server that is running also checks rules with the old key until it is restarted.');
   }
   return 0;
+}
+
+/**
+ * What a rule that may pay any seller is, in one sentence: said to the
+ * person before they type the passphrase that signs it. `settings` is the
+ * settings file the command found, when it found one: where it names a
+ * network with real funds, the sentence says that funds are real.
+ */
+function anySellerSentence(policy: Policy, settings: FoundSettings | undefined): string {
+  const real = settings === undefined ? undefined : namesRealFunds(settings.settings);
+  const where = real === undefined ? '' : `, on ${real}, where FUNDS ARE REAL`;
+  const person = policy.approveAbove === undefined ? '' : `, with your approval for each payment above ${policy.approveAbove}`;
+  return (
+    `Any seller may be paid under this rule${where}: an agent can pay whatever address a paid URL names, ` +
+    `up to ${policy.maxPerPayment} a payment and ${policy.maxTotal} in total (smallest units of ${typed(policy.asset).slice(1, -1)})${person}, until ${policy.expiresAt}.`
+  );
 }
 
 /** The fingerprint of the public key in a file, or 'unreadable'. Never what the file holds. */
@@ -527,8 +567,17 @@ function describe(policy: Policy, io: Io, now: Date, decimals?: number): { live:
     const seconds = approvalSeconds(policy);
     io.out(`approve above    ${amount(policy.approveAbove)}: a person approves each payment above this, and an approval is good for ${seconds % 60 === 0 ? `${seconds / 60} min` : `${seconds} s`}`);
   }
-  for (const [i, destination] of policy.allowedDestinations.entries()) {
-    io.out(`${i === 0 ? 'may pay         ' : '                '} ${destination}`);
+  if (policy.anySeller === true) {
+    // No address is asked about. The list, if there is one, is where a transfer with no seller may go.
+    io.out('may pay          any seller: whatever address a paid URL names, within the limits above');
+    if (policy.allowedDestinations.length === 0) io.out('send may go to   nobody: this rule lists no address, and "withanchor send" goes only to a listed one');
+    for (const [i, destination] of policy.allowedDestinations.entries()) {
+      io.out(`${i === 0 ? 'send may go to  ' : '                '} ${destination}`);
+    }
+  } else {
+    for (const [i, destination] of policy.allowedDestinations.entries()) {
+      io.out(`${i === 0 ? 'may pay         ' : '                '} ${destination}`);
+    }
   }
   io.out(`not before       ${policy.notBefore}${early ? ' (NOT YET VALID)' : ''}`);
   io.out(`expires          ${policy.expiresAt} (${expired ? 'EXPIRED' : `in ${remaining(expiresAt - now.getTime())}`})`);

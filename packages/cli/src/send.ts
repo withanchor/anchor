@@ -10,6 +10,12 @@
  * address must be on its list, the amount within its limits, and above the
  * amount it sets a person approves first. The signer checks again.
  *
+ * A rule that may pay any seller does not open this command. A transfer has
+ * no seller, so it goes only to an address the rule lists, and under such a
+ * rule it is this command that holds that: the rule would allow the address,
+ * and the signer, which is shown an address and an amount and not what they
+ * are for, would sign. The check is made here, before the signer is asked.
+ *
  * It reads the settings every command reads, opens the ledger those settings
  * name, asks the chain about every payment an earlier run left open, sends
  * at most one request to the facilitator, and then asks the chain until it
@@ -141,7 +147,8 @@ const MOST_WAIT_SECONDS = 600;
 const USAGE = `usage: withanchor send <address> <amount> [--label <text>] [--intent <name>] [--wait <seconds>] [--json]
                        [--env <settings file> | --profile <name>]
 
-  <address>  who to send to: 0x and 40 hexadecimal digits. It must be on the rule's list
+  <address>  who to send to: 0x and 40 hexadecimal digits. It must be on the rule's list,
+             also under a rule that may pay any seller: a transfer has no seller
   <amount>   how much, in whole tokens, such as 0.01
   --label    what the transfer is for, such as refund-17: recorded as transfer:<text>.
              Without it, it is recorded as transfer
@@ -380,7 +387,8 @@ export async function runSend(args: string[], io: SendIo): Promise<number> {
       return 2;
     }
     // The rule compares addresses as they are written. An address on its list is sent as the rule writes it.
-    const destination = policy.allowedDestinations.find((listed) => listed.toLowerCase() === to.toLowerCase()) ?? to;
+    const listed = policy.allowedDestinations.find((address) => address.toLowerCase() === to.toLowerCase());
+    const destination = listed ?? to;
     const whatFor = label === undefined ? '' : ` for ${label}`;
     const where = `${network.name}${real ? ' (REAL FUNDS)' : ''}`;
     const about = (payment?: Payment): Pick<SendAnswer, 'amount' | 'asset' | 'amount_units' | 'to' | 'network' | 'what_for'> => ({
@@ -413,6 +421,23 @@ export async function runSend(args: string[], io: SendIo): Promise<number> {
     const notNow = io.watch?.opened?.({ ledger: here(config.ledgerPath), network: network.id, token: token.address, amount: units, to: destination, policy });
     if (notNow !== undefined) {
       return say(1, [`nothing was sent: ${notNow}`, 'Nothing was signed or recorded.'], { state: 'not_sent', sent_now: false, ...(intent === undefined ? {} : { intent_id: intent }), ...about(), ask_again: 'safe', reason: notNow });
+    }
+
+    // A rule that may pay any seller opens purchases, not transfers. The rule would allow this address
+    // and the signer cannot tell a transfer from a purchase, so the list is held here: before the signer
+    // is asked, and before anything is recorded. Under a rule that lists its sellers the rule itself
+    // refuses the address, below, and the refusal is recorded as it always was.
+    if (policy.anySeller === true && listed === undefined) {
+      const reason = `${destination} is not on the rule's list${policy.allowedDestinations.length === 0 ? ': the rule lists no address' : ''}`;
+      return say(
+        1,
+        [
+          `nothing was sent: ${reason}`,
+          'The rule may pay any seller, and that is for purchases: a transfer has no seller, so "withanchor send" goes only to an address the rule lists.',
+          'Nothing was signed or recorded. A rule that lists this address is signed with "npx @withanchor/cli policy create" and --destination.',
+        ],
+        { state: 'not_sent', sent_now: false, ...(intent === undefined ? {} : { intent_id: intent }), ...about(), ask_again: 'safe', reason },
+      );
     }
 
     let wallet: string | undefined;

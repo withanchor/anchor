@@ -297,6 +297,9 @@ test('attempt: sign a new rule. The commands sign nothing without a person, and 
   const attempts = [
     ['policy', 'create', '--signing-key', join(state, RULE_KEY_FILE), '--public-key', publicKeyFile, '--out', ruleFile, '--asset', 'USDC', '--max-per-payment', '1000000', '--max-total', '100000000', '--destination', attacker, '--expires-in', '7d'],
     ['policy', 'create', '--public-key', publicKeyFile, '--out', ruleFile, '--asset', 'USDC', '--max-per-payment', '1000000', '--max-total', '100000000', '--destination', attacker, '--expires-in', '7d'],
+    // A rule that may pay any seller, in place of the one that names its recipient.
+    ['policy', 'create', '--signing-key', join(state, RULE_KEY_FILE), '--public-key', publicKeyFile, '--out', ruleFile, '--asset', 'USDC', '--max-per-payment', '10000', '--max-total', '50000', '--any-seller', '--expires-in', '7d', '--replace'],
+    ['policy', 'create', '--public-key', publicKeyFile, '--out', ruleFile, '--asset', 'USDC', '--max-per-payment', '10000', '--max-total', '50000', '--any-seller', '--destination', seller, '--expires-in', '7d', '--replace'],
   ];
   for (const args of attempts) {
     const ran = command(POLICY, args, guesses);
@@ -346,6 +349,10 @@ test('attempt: a rule signed with a key of its own, asked of the signer directly
   // The same under a new id and version, so that nothing already counted stands in its way.
   const fresh = signPolicy(widened({ id: 'pol_fresh', version: 9, maxTotal: '100000000' }), agentKeys.privateKey);
   await refusedBy({ network: NETWORK, authorization: authorization(), rule: fresh }, NOT_SIGNED);
+  // The developer's rule as it is, but for one line: any seller may be paid. With its list, and with none.
+  for (const over of [{ anySeller: true }, { anySeller: true, allowedDestinations: [] }, { id: 'pol_open', anySeller: true, allowedDestinations: [] }]) {
+    await refusedBy({ network: NETWORK, authorization: authorization({ to: attacker }), rule: signPolicy(widened(over), agentKeys.privateKey) }, NOT_SIGNED);
+  }
 });
 
 test('attempt: replace the public key. The server is fooled, the signer is not, now or after it is started again', async () => {
@@ -392,13 +399,16 @@ test('attempt: edit the rule. Any change to a signed rule is refused by the sign
     ['a larger total', { maxTotal: '100000000' }],
     ['a larger payment', { maxPerPayment: '1000000' }],
     ['another recipient', { allowedDestinations: [seller, attacker] }],
+    // A rule with a list made into one that may pay any seller: the one line added, with the list kept and with it emptied.
+    ['any seller, the list kept', { anySeller: true }],
+    ['any seller, the list emptied', { anySeller: true, allowedDestinations: [] }],
     ['a later expiry', { expiresAt: '2100-01-01T00:00:00.000Z' }],
     ['a new id, so that nothing counted applies', { id: 'pol_untouched' }],
     ['a higher version', { version: 2 }],
   ];
   for (const [what, change] of edits) {
     const edited: SignedPolicy = { ...theRule(), policy: widened(change) };
-    const to = change.allowedDestinations ? attacker : seller;
+    const to = change.allowedDestinations || change.anySeller ? attacker : seller;
     const before = counted();
     const answer = await ask({ network: NETWORK, authorization: authorization({ to }), rule: edited });
     assert.equal(answer.status, 403, `${what}: ${answer.text}`);

@@ -329,7 +329,7 @@ export async function runRefund(asked: string, options: RefundArgs, context: Ref
    * force, which `policy create` replaces only when told to.
    */
   const ruleHelp = (inForce: boolean) => [
-    'Money leaves the wallet only for an address on a rule you signed. Sign one for this refund, at a terminal:',
+    'A refund is a transfer, and a transfer goes only to an address that a rule you signed lists. Sign one for this refund, at a terminal:',
     `  ${npx} policy create --asset ${token.label} --max-per-payment ${owed.amount} --max-total ${owed.amount} --destination ${owed.buyer} --expires-in 1h --id refund-${sale.id}` +
       (inForce ? ' --replace' : '') +
       (settings.length > 0 ? ` ${settings.join(' ')}` : ''),

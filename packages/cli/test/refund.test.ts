@@ -328,6 +328,42 @@ test('no rule for the buyer: nothing is sent, and the policy create line it prin
   await allowBuyer();
 });
 
+test('a rule that may pay any seller is not a rule for a refund: the buyer must be on its list, and then the refund is sent once', async () => {
+  const sale = await w.sale();
+  const open = (id: string, ...listed: string[]) =>
+    w.sell(['policy', 'create', '--asset', 'USDC', '--max-per-payment', '20000', '--max-total', '500000', '--any-seller', ...listed.flatMap((to) => ['--destination', to]), '--expires-in', '1h', '--id', id, '--replace']);
+
+  // Any seller may be paid, and the buyer is on no list: once with a friend listed, once with nobody.
+  const before = state();
+  for (const listed of [[friend], []]) {
+    assert.equal((await open(`open-${listed.length}`, ...listed)).code, 0);
+    const stopped = await w.sell(['sell', 'refund', sale.id, '--wait', '0'], ['refund']);
+    assert.equal(stopped.code, 1, stopped.all);
+    assert.match(stopped.err, /does not list the buyer's address/);
+    assert.match(stopped.err, /A refund is a transfer, and a transfer goes only to an address that a rule you signed lists/);
+    assert.match(stopped.err, /Nothing was signed or recorded/);
+    assert.ok(stopped.err.includes(`--destination ${buyerAddress} --expires-in 1h --id refund-${sale.id} --replace`), 'the line that signs a rule for this refund');
+    assert.deepEqual(state(), before);
+    assert.equal(w.file(sale.id), undefined, 'no refund file: nothing was started');
+  }
+
+  // The same rule with the buyer on its list.
+  assert.equal((await open('open-with-the-buyer', buyerAddress)).code, 0);
+  const sent = await w.sell(['sell', 'refund', sale.id], ['refund']);
+  assert.equal(sent.code, 0, sent.all);
+  assert.match(sent.out, /Refund sent: 0\.01 USDC to /);
+  assert.equal(w.settles(), before.settles + 1);
+  assert.equal(w.chain.transfers, before.transfers + 1);
+  const [payment, ...others] = sentFor(sale);
+  assert.deepEqual(others, []);
+  assert.deepEqual([payment!.state, payment!.request.amount, payment!.request.destination.toLowerCase()], ['completed', PRICE, buyerAddress.toLowerCase()]);
+
+  await w.proxy.confirm();
+  assert.deepEqual(refundFacts(sale), ['refund_sent', 'refunded']);
+  clean();
+  await allowBuyer();
+});
+
 test('a second refund from another ledger, or with another wallet, is refused before the signer is asked for anything', async () => {
   const sale = await w.sale();
   // The first run: the facilitator fails, and whether the transfer was sent is not known.

@@ -604,6 +604,199 @@ test('policy create: bad input writes nothing and asks nothing', async () => {
   assert.equal((await run([])).code, 2);
 });
 
+// ---------------------------------------------------------------------------
+// A rule that may pay any seller
+// ---------------------------------------------------------------------------
+
+/** `createArgs` without the address: who may be paid is then said by the test. */
+const createWithout = (w: ReturnType<typeof workspace>, extra: string[] = []) => {
+  const args = createArgs(w);
+  const at = args.indexOf('--destination');
+  return [...args.slice(0, at), ...args.slice(at + 2), ...extra];
+};
+
+/** Run `policy create` and keep what was printed and what was asked in the order it happened. */
+async function inOrder(args: string[], env: Record<string, string> = {}) {
+  const events: Array<['out' | 'err' | 'asked', string]> = [];
+  const code = await runPolicy(args, {
+    out: (line) => events.push(['out', line]),
+    err: (line) => events.push(['err', line]),
+    now: () => T0,
+    terminal: true,
+    secret: async (question) => {
+      events.push(['asked', question]);
+      return PASSPHRASE;
+    },
+    line: async (question) => {
+      events.push(['asked', question]);
+      return '';
+    },
+    env,
+  });
+  return { code, events, text: events.map(([, line]) => line).join('\n') };
+}
+
+const ANY_SELLER = /^Any seller may be paid under this rule: an agent can pay whatever address a paid URL names, up to 10000 a payment and 50000 in total \(smallest units of USDC\), until 2026-12-05T13:00:00\.000Z\.$/;
+
+test('policy create --any-seller: the rule names nobody, says so in one sentence before the passphrase is asked, and pays an address on no list', async () => {
+  const w = workspace();
+  const made = await inOrder(createWithout(w, ['--any-seller']));
+  assert.equal(made.code, 0, made.text);
+
+  const signed = JSON.parse(readFileSync(w.policy, 'utf8')) as SignedPolicy;
+  assert.deepEqual(signed.policy, {
+    id: 'pol_research-agent',
+    version: 1,
+    agentId: 'research-agent',
+    asset: 'USDC',
+    maxPerPayment: '10000',
+    maxTotal: '50000',
+    anySeller: true,
+    allowedDestinations: [],
+    notBefore: '2026-12-05T12:00:00.000Z',
+    expiresAt: '2026-12-05T13:00:00.000Z',
+  });
+  assert.deepEqual(verifyPolicy(signed, readPublicKey(w.publicKey), T0, 0), { allowed: true });
+  assert.deepEqual(loadPolicyForStart({ policyPath: w.policy, publicKeyPath: w.publicKey, now: T0 }).signedPolicy, signed);
+
+  // The sentence comes before the first thing the person is asked: they read it, and then they type.
+  const said = made.events.findIndex(([kind, line]) => kind === 'out' && ANY_SELLER.test(line));
+  const asked = made.events.findIndex(([kind]) => kind === 'asked');
+  assert.ok(said >= 0, `the sentence was not said:\n${made.text}`);
+  assert.ok(asked > said, 'the passphrase was asked for before the sentence was shown');
+  assert.equal(made.events.filter(([, line]) => ANY_SELLER.test(line)).length, 1);
+  // And after signing, the rule as it stands says the same, and what it means for a transfer.
+  const after = made.events.slice(asked).map(([, line]) => line).join('\n');
+  assert.match(after, /may pay\s+any seller: whatever address a paid URL names, within the limits above/);
+  assert.match(after, /send may go to\s+nobody: this rule lists no address, and "withanchor send" goes only to a listed one/);
+  assertNoSecret(made.text, w.signingKey);
+
+  // What the engine does with it: an address nobody named is paid, and the limits hold.
+  const ledger = new Ledger(join(w.dir, 'test.ledger.jsonl'));
+  const provider = new MockProvider();
+  const engine = new Engine({ ledger, provider, developerPublicKey: readPublicKey(w.publicKey), submitTimeoutMs: 30, now: () => T0 });
+  const request = (amount: string) => ({ idempotencyKey: randomUUID(), agentId: 'research-agent', destination: '0xNobodyNamedThis', amount, asset: 'USDC' });
+  assert.equal((await engine.pay(request('10000'), signed)).payment.state, 'completed');
+  const over = await engine.pay(request('10001'), signed);
+  assert.equal(over.payment.state, 'rejected');
+  assert.match(over.reason!, /per-payment limit/);
+  ledger.close();
+});
+
+test('policy create: who may be paid is never assumed. With no --destination and no --any-seller nothing is signed, and a rule with a list says nothing of any seller', async () => {
+  const w = workspace();
+  const neither = await run(createWithout(w));
+  assert.equal(neither.code, 2);
+  assert.match(neither.err, /missing --destination or --any-seller/);
+  assert.equal(neither.asked.length, 0);
+  assert.ok(!existsSync(w.policy) && !existsSync(w.signingKey) && !existsSync(w.publicKey));
+
+  // --any-seller is a word on its own. A value after it is not read as agreement.
+  for (const extra of [['--any-seller=true'], ['--any-seller=no'], ['--any-seller', 'yes']]) {
+    const odd = await run(createWithout(w, extra));
+    assert.equal(odd.code, 2, extra.join(' '));
+    assert.match(odd.err, /--any-seller takes no value|unexpected argument yes/, extra.join(' '));
+    assert.equal(odd.asked.length, 0);
+    assert.ok(!existsSync(w.policy), extra.join(' '));
+  }
+
+  // The rule with a list, as before: no field for any seller in it, and no sentence about one.
+  const listed = await run(createArgs(w));
+  assert.equal(listed.code, 0, listed.err);
+  const signed = JSON.parse(readFileSync(w.policy, 'utf8')) as SignedPolicy;
+  assert.ok(!('anySeller' in signed.policy), 'a rule with a list carries the field');
+  assert.deepEqual(signed.policy.allowedDestinations, [DESTINATION]);
+  assert.doesNotMatch(listed.out, /[Aa]ny seller/);
+  assert.match(listed.out, new RegExp(`may pay\\s+${DESTINATION}`));
+});
+
+test('policy create --any-seller with --destination: any seller may be paid, and the list is where a transfer may go', async () => {
+  const w = workspace();
+  const made = await run(createWithout(w, ['--any-seller', '--destination', DESTINATION]));
+  assert.equal(made.code, 0, made.err);
+  const signed = JSON.parse(readFileSync(w.policy, 'utf8')) as SignedPolicy;
+  assert.equal(signed.policy.anySeller, true);
+  assert.deepEqual(signed.policy.allowedDestinations, [DESTINATION]);
+  assert.match(made.out, /may pay\s+any seller/);
+  assert.match(made.out, new RegExp(`send may go to\\s+${DESTINATION}`));
+
+  // The address is still checked: an open rule is no reason to sign a placeholder into the list.
+  const placeholder = await run(createWithout(workspace(), ['--any-seller', '--destination', '<address>']));
+  assert.equal(placeholder.code, 2);
+  assert.match(placeholder.err, /--destination "<address>".*Nothing was signed/);
+  assert.equal(placeholder.asked.length, 0);
+});
+
+test('policy create --any-seller needs a person like any rule, and replaces a rule with a list only when told to', async () => {
+  const w = workspace();
+  const nobody = await run(createWithout(w, ['--any-seller']), T0, { terminal: false });
+  assert.equal(nobody.code, 2);
+  assert.match(nobody.err, /needs a person at a terminal/);
+  assert.equal(nobody.asked.length, 0);
+  assert.ok(!existsSync(w.policy) && !existsSync(w.signingKey));
+  assert.doesNotMatch(nobody.out, /Any seller may be paid/, 'the sentence was said to nobody');
+
+  // A rule with a list is in force. Opening it is replacing it: not without --replace.
+  assert.equal((await run(createArgs(w))).code, 0);
+  const before = readFileSync(w.policy, 'utf8');
+  const refused = await run(createWithout(w, ['--any-seller']));
+  assert.equal(refused.code, 1);
+  assert.match(refused.err, /already holds a rule/);
+  assert.equal(refused.asked.length, 0);
+  assert.equal(readFileSync(w.policy, 'utf8'), before);
+
+  const replaced = await inOrder(createWithout(w, ['--any-seller', '--replace']));
+  assert.equal(replaced.code, 0, replaced.text);
+  const signed = JSON.parse(readFileSync(w.policy, 'utf8')) as SignedPolicy;
+  assert.equal(signed.policy.version, 2);
+  assert.equal(signed.policy.anySeller, true);
+  const said = replaced.events.findIndex(([, line]) => ANY_SELLER.test(line));
+  assert.ok(said >= 0 && said < replaced.events.findIndex(([kind]) => kind === 'asked'), replaced.text);
+  // The rule it replaces is kept beside it, with its list.
+  const kept = readdirSync(join(w.dir, 'server')).filter((name) => name.startsWith('policy.json.replaced-'));
+  assert.equal(kept.length, 1);
+  assert.equal(readFileSync(join(w.dir, 'server', kept[0]!), 'utf8'), before);
+});
+
+test('policy create --any-seller where the settings name a network with real funds: the sentence says that funds are real', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'policy-real-'));
+  const env = join(dir, 'settings.env');
+  writeFileSync(env, ['ANCHOR_NETWORK=base-mainnet', `POLICY_FILE=${join(dir, 'policy.json')}`, `POLICY_PUBLIC_KEY_FILE=${join(dir, 'public-key.pem')}`, ''].join('\n'));
+  const args = ['create', '--signing-key', join(dir, 'keys', 'rule-key.sealed.json'), '--env', env, '--asset', 'USDC', '--max-per-payment', '10000', '--max-total', '50000', '--expires-in', '1h'];
+
+  // Nothing is assumed there either: no word about who may be paid, no rule.
+  const neither = await run(args);
+  assert.equal(neither.code, 2);
+  assert.match(neither.err, /missing --destination or --any-seller/);
+  assert.ok(!existsSync(join(dir, 'policy.json')));
+
+  const made = await inOrder([...args, '--any-seller']);
+  assert.equal(made.code, 0, made.text);
+  const sentence = made.events.findIndex(([kind, line]) => kind === 'out' && /^Any seller may be paid under this rule, on base-mainnet, where FUNDS ARE REAL: an agent can pay whatever address a paid URL names, up to 10000 a payment and 50000 in total \(smallest units of USDC\), until 2026-12-05T13:00:00\.000Z\.$/.test(line));
+  assert.ok(sentence >= 0, made.text);
+  assert.ok(sentence < made.events.findIndex(([kind]) => kind === 'asked'));
+  assert.equal((JSON.parse(readFileSync(join(dir, 'policy.json'), 'utf8')) as SignedPolicy).policy.anySeller, true);
+});
+
+test('policy show says who a rule may pay: any seller, or the addresses on its list', async () => {
+  const w = workspace();
+  assert.equal((await run(createWithout(w, ['--any-seller', '--approve-above', '5000']))).code, 0);
+  const open = await run(['show', '--policy', w.policy, '--public-key', w.publicKey, '--decimals', '6']);
+  assert.equal(open.code, 0, open.err);
+  assert.match(open.out, /may pay\s+any seller: whatever address a paid URL names, within the limits above/);
+  assert.match(open.out, /send may go to\s+nobody/);
+  assert.match(open.out, /approve above\s+5000 \(0\.005 USDC\)/);
+  assert.match(open.out, /signature\s+valid/);
+
+  // A file where the word is not true or false is not shown as a rule at all.
+  const signed = JSON.parse(readFileSync(w.policy, 'utf8')) as SignedPolicy;
+  writeFileSync(w.policy, JSON.stringify({ ...signed, policy: { ...signed.policy, anySeller: 'true' } }));
+  const odd = await run(['show', '--policy', w.policy]);
+  assert.equal(odd.code, 1);
+  assert.match(odd.err, /is not a signed policy/);
+  assert.doesNotMatch(odd.out, /may pay/);
+});
+
 test('as a real process with no terminal: create and seal-key sign and write nothing, and show still reads a rule', async () => {
   const w = workspace();
   const main = join(import.meta.dirname, '..', 'src', 'main.ts');
