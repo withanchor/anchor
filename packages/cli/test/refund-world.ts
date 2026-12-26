@@ -119,6 +119,15 @@ export async function makeRefundWorld(): Promise<RefundWorld> {
   const home = process.cwd();
   const buyer = await makeWorld([]);
   const seller = await makeWorld([]);
+  // The shared world gives every command 1.5 seconds for a payment and 2 for a request, for the tests in which a
+  // seller is made to hang. Nothing hangs in this world, and a purchase here is a whole sale through the real
+  // proxy: verify, the API, settle and the receipt. On a slow machine that took longer than 1.5 seconds; the
+  // payment was then rightly recorded as not known, and a test that went on to read it as paid failed by chance.
+  // So both sides wait here as the commands do for a person: by their own limits.
+  for (const side of [buyer, seller]) {
+    const { httpTimeoutMs: _request, submitTimeoutMs: _payment, ...reach } = side.io.reach!;
+    side.io.reach = reach;
+  }
   // One chain and one facilitator for both sides.
   const { chain, facilitator } = buyer;
   seller.io.reach = { ...seller.io.reach, chain };
