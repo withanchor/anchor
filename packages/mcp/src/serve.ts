@@ -174,6 +174,7 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
       // What a person approved at a terminal, in the folder beside the rule. Read before each payment.
       approvals: () => readApprovals(approvalsDir(config.policyFile)),
       ...(alerts ? { alerts } : {}),
+      ...(config.refillBelow === undefined ? {} : { refillBelow: config.refillBelow }),
       ...shared,
       log,
     });

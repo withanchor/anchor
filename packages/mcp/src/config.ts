@@ -27,6 +27,11 @@
  *                           50%, 80% and 100% of its total. An https URL. See
  *                           alerts.ts. Its value is never logged: with most
  *                           services the URL is the secret.
+ *   ANCHOR_REFILL_BELOW     optional. The amount, in whole tokens (`0.05`), below
+ *                           which the wallet needs a refill: `withanchor wallet`
+ *                           says so, and one alert is sent when the wallet falls
+ *                           below it. Left out, five payments at the most the
+ *                           rule allows for one. See low-balance.ts.
  *
  * No key is among these, on purpose.
  *
@@ -61,7 +66,9 @@ import { fileURLToPath } from 'node:url';
 import { MPP_NETWORKS, type MppNetwork } from '@withanchor/mpp';
 import { networkNamed, UnknownNetwork, UntestedNetwork, usableNetwork, type X402Network } from '@withanchor/x402';
 import { DEFAULT_SIGNER_URL, signerOrigin } from '@withanchor/signer/client';
+import { unitsFromDecimal } from '@withanchor/core';
 import { alertWebhookProblem } from './alerts.ts';
+import { REFILL_SETTING } from './low-balance.ts';
 import { ledgerNameFor, OLD_MAINNET_LEDGER, realFundsLedgers } from './ledgers.ts';
 import { DEFAULT_CEILING_BYTES, DEFAULT_INLINE_BYTES } from './responses.ts';
 
@@ -127,6 +134,8 @@ export interface ServerConfig {
   responsesDir: string;
   /** Where alerts are sent, when the developer named a webhook. Never logged or shown whole. */
   alertWebhook?: string;
+  /** The level below which the wallet needs a refill, when one was set, in the token's smallest units. Left out, the rule gives it: see `refillLevel`. */
+  refillBelow?: string;
 }
 
 /** The server was configured wrongly. The message is safe to print: it never quotes a value that could be a key. */
@@ -237,6 +246,17 @@ export function loadConfig(env: Env, home: string = HOME): ServerConfig {
   const unusable = alertWebhook === undefined ? undefined : alertWebhookProblem(alertWebhook);
   if (unusable !== undefined) throw new ConfigError(`ANCHOR_ALERT_WEBHOOK cannot be used: ${unusable}`);
 
+  // The level a wallet is refilled at, as a person writes an amount. Kept in the token's smallest units.
+  let refillBelow: string | undefined;
+  if (env[REFILL_SETTING]) {
+    try {
+      refillBelow = unitsFromDecimal(env[REFILL_SETTING], network.token.decimals);
+    } catch (error) {
+      // The parser's own words, which quote nothing they were given.
+      throw new ConfigError(`${REFILL_SETTING} must be an amount in whole ${network.token.label}, such as 0.05: ${(error as Error).message}`);
+    }
+  }
+
   const required = (name: string): string => {
     const value = env[name];
     if (!value) throw new ConfigError(`${name} is not set`);
@@ -254,5 +274,6 @@ export function loadConfig(env: Env, home: string = HOME): ServerConfig {
     maxResponseBytes: wholeNumber(env, 'MAX_RESPONSE_BYTES', DEFAULT_CEILING_BYTES, 1, 1024 * 1024 * 1024),
     responsesDir: withRealFunds ? join(home, RESPONSES_FOLDER) : RESPONSES_FOLDER,
     ...(alertWebhook === undefined ? {} : { alertWebhook }),
+    ...(refillBelow === undefined ? {} : { refillBelow }),
   };
 }

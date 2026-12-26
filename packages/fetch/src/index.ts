@@ -350,6 +350,7 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
       // What a person approved at a terminal, in the folder beside the rule. Read before each payment.
       approvals: () => readApprovals(approvalsDir(config.policyFile)),
       ...(alerts ? { alerts } : {}),
+      ...(config.refillBelow === undefined ? {} : { refillBelow: config.refillBelow }),
       fetch: doFetch,
       ...(options.httpTimeoutMs ? { httpTimeoutMs: options.httpTimeoutMs } : {}),
       ...(options.submitTimeoutMs ? { submitTimeoutMs: options.submitTimeoutMs } : {}),

@@ -9,6 +9,8 @@
  *   payment.unknown          a payment whose money may have moved; the chain is being asked
  *   payment.resolved         a payment that was unknown, and is now confirmed paid
  *   budget.threshold         spending under the rule passed 50%, 80% or 100% of its total
+ *   wallet.low               the wallet fell below the level it is to be refilled at. Once
+ *                            when the level is crossed, not for each payment after it
  *   test                     sent by `withanchor alerts test`
  *
  * One channel: a webhook. Each alert is one HTTP POST of JSON to the URL in
@@ -23,7 +25,8 @@
  *
  * What an alert carries: the payment's id and state, the price, the
  * recipient, the reason, and the URL paid for WITHOUT its query string,
- * which is where a URL keeps what is private. Never a key, never a
+ * which is where a URL keeps what is private. The one about the wallet
+ * carries its address, what it holds and the level. Never a key, never a
  * signature, never the content that was bought.
  *
  * The webhook URL is itself a secret with most services (whoever has it can
@@ -31,7 +34,7 @@
  * anywhere but to itself.
  */
 
-export type AlertKind = 'payment.refused' | 'payment.approval_needed' | 'payment.failed' | 'payment.unknown' | 'payment.resolved' | 'budget.threshold' | 'test';
+export type AlertKind = 'payment.refused' | 'payment.approval_needed' | 'payment.failed' | 'payment.unknown' | 'payment.resolved' | 'budget.threshold' | 'wallet.low' | 'test';
 
 export interface Alert {
   event: AlertKind;

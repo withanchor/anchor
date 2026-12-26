@@ -48,6 +48,7 @@ import {
 import { MppAdapter, type MppOffer, type TempoChainReader, type TempoSigner } from '@withanchor/mpp';
 import { checkRefund, redeliver, X402Adapter, type ChainReader, type Offer, type Redelivery, type RefundPointer, type TypedDataSigner } from '@withanchor/x402';
 import { withoutQuery, type Alerts } from './alerts.ts';
+import { refillLevel, watchingBalance } from './low-balance.ts';
 import { otherRequest, requestFor, requestOf, sameRequest, type AskedRequest, type CallOptions } from './request.ts';
 import { DEFAULT_CEILING_BYTES, DEFAULT_INLINE_BYTES, isText, keepResponse, keptFileFor, mediaTypeOfKept, previewOf, readKept, type KeptResponse } from './responses.ts';
 import type { NotReady } from './signer.ts';
@@ -154,6 +155,13 @@ export interface PaymentServiceOptions {
    * has the facts, and never waited for. Left out, nobody is told.
    */
   alerts?: Alerts;
+  /**
+   * The level below which the wallet needs a refill, in the token's smallest
+   * units, when a person set one. Left out, five payments at the most the
+   * rule allows for one. One alert is sent when the wallet falls below it:
+   * see `alertLow`. Without `alerts` it is not used.
+   */
+  refillBelow?: string;
   /** Where log lines go. Never the protocol stream, and never a key. */
   log?: (line: string) => void;
   /** When a seller is asked again for an answer that did not arrive. Default `REDELIVER_AFTER_MS`. */
@@ -487,6 +495,17 @@ export class PaymentService {
   private readonly signerReady?: () => Promise<string | NotReady | undefined>;
   private readonly approvals?: () => readonly SignedApproval[];
   private readonly alerts?: Alerts;
+  /** The level below which the wallet needs a refill, in smallest units. */
+  private readonly refillBelow: bigint;
+  /**
+   * What the wallet was last known to hold, in smallest units: the balance
+   * an adapter read before signing a payment, or that balance less a payment
+   * whose money moved or may have. In hand only. Undefined until a balance
+   * has been read in this process.
+   */
+  private lastHeld?: bigint;
+  /** The balance the adapter read last, with the count of reads so far: a payment knows by the count whether the read was its own. */
+  private lastRead?: { held: bigint; wallet: string; count: number };
   /** Payments whose outcome, once the chain gave it, has been told. Two passes that share one answer tell it once. */
   private readonly toldResolved = new Set<string>();
   /** What was kept of each paid response, by payment id, between the seller answering and `pay` returning. */
@@ -531,6 +550,7 @@ export class PaymentService {
     this.signerReady = options.signerReady;
     this.approvals = options.approvals;
     this.alerts = options.alerts;
+    this.refillBelow = refillLevel(options.signedPolicy.policy, options.refillBelow) ?? 0n;
     this.reading = { network: options.network, asset: options.asset, ...(options.fetch ? { fetch: options.fetch } : {}), ...(options.httpTimeoutMs ? { httpTimeoutMs: options.httpTimeoutMs } : {}) };
     this.chain = options.chain;
     this.redeliverAfterMs = options.redeliverAfterMs ?? REDELIVER_AFTER_MS;
@@ -538,6 +558,11 @@ export class PaymentService {
     const submitTimeoutMs = options.submitTimeoutMs ?? SUBMIT_TIMEOUT_MS;
     const { mpp } = options;
     if (!mpp && (!options.signer || !options.chain)) throw new TypeError('a payment service is given a signer and a chain, or what it pays over MPP with');
+    // When somebody is to be told of a wallet that runs low: the look at the balance that a payment already
+    // takes is listened in on. Nothing more is read from the chain, and the adapter is answered as it would be.
+    // What was read is used after the payment is over, never during it.
+    const watched = <Chain extends { balanceOf?(token: `0x${string}`, owner: `0x${string}`): Promise<bigint> }>(chain: Chain): Chain =>
+      this.alerts ? watchingBalance(chain, (held, wallet) => this.balanceRead(held, wallet)) : chain;
     const shared = {
       // The look at the wallet's balance, before anything is signed, is given a small share of the time a
       // payment has: a chain that is slow to answer must never be what leaves a payment's outcome unknown.
@@ -557,8 +582,8 @@ export class PaymentService {
       },
     };
     this.adapter = mpp
-      ? new MppAdapter({ signer: mpp.signer, chain: mpp.chain, network: options.network, asset: options.asset, ...shared })
-      : new X402Adapter({ signer: options.signer!, chain: options.chain!, network: options.network, asset: options.asset, ...shared });
+      ? new MppAdapter({ signer: mpp.signer, chain: watched(mpp.chain), network: options.network, asset: options.asset, ...shared })
+      : new X402Adapter({ signer: options.signer!, chain: watched(options.chain!), network: options.network, asset: options.asset, ...shared });
     this.engine = new Engine({
       ledger: options.ledger,
       provider: this.adapter,
@@ -1159,6 +1184,7 @@ export class PaymentService {
       }
     }
     const approvals = this.approvalsFor(url);
+    const readsBefore = this.lastRead?.count ?? 0;
     const result = await this.engine.payIntent(
       { agentId: this.signedPolicy.policy.agentId, asset: this.assetLabel, resource: url, maxAmount: maxUnits, ...asked.fields, ...(intentId === undefined ? {} : { intentId }), ...(approvals.length > 0 ? { approvals } : {}) },
       this.signedPolicy,
@@ -1166,6 +1192,7 @@ export class PaymentService {
     const answer = this.answer(asked, maxUnits, result);
     // After the ledger has it, and without waiting: an alert is never in the path of a payment.
     if (result.outcome === 'paid' && result.payment) this.alertPaid(result.payment, answer, maxUnits);
+    if (result.outcome === 'paid' && result.payment) this.balanceAfter(result.payment, readsBefore);
     // Do not make the caller wait for the chain, and do not leave it to the timer either.
     void this.recover();
     return answer;
@@ -1229,6 +1256,70 @@ export class PaymentService {
           `spending under rule ${this.signedPolicy.policy.id.slice(0, 60)} has reached ${passed}% of its total: ${this.human(after.toString())} of ${this.human(total.toString())} ${this.assetLabel}, ` +
           `${this.human(left.toString())} left${passed === 100n ? '. Nothing more is paid under this rule' : ''}`,
         details: { budget: { rule: this.signedPolicy.policy.id, percent: Number(passed), spent: this.human(after.toString()), total: this.human(total.toString()), left: this.human(left.toString()), asset: this.assetLabel } },
+      });
+    } catch (error) {
+      this.log(`alerts: an alert could not be made (${(error as Error).message})`);
+    }
+  }
+
+  /**
+   * An adapter read the wallet's balance before signing a payment. Called
+   * from inside that read, in the middle of a payment, so it keeps the
+   * number and does nothing else: nobody is told anything until the payment
+   * is over and the ledger has it.
+   */
+  private balanceRead(held: bigint, wallet: string): void {
+    this.lastRead = { held, wallet, count: (this.lastRead?.count ?? 0) + 1 };
+  }
+
+  /**
+   * A payment is over and the ledger has it. Take in the balance that was
+   * read for it, and then, if its money moved or may have, that balance less
+   * the payment: worked out, not read, and said as that. A payment whose
+   * balance could not be read in time changes nothing that is known, and one
+   * that moved nothing takes nothing off. Never throws.
+   */
+  private balanceAfter(payment: Payment, readsBefore: number): void {
+    const read = this.lastRead;
+    if (!this.alerts || !read || read.count === readsBefore) return;
+    this.alertLow(read.held, read.wallet);
+    if (!COUNTS_AS_SPENT.has(payment.state)) return;
+    const paid = BigInt(payment.request.amount);
+    this.alertLow(read.held > paid ? read.held - paid : 0n, read.wallet, paid);
+  }
+
+  /**
+   * Take in what the wallet now holds, and tell whoever asked to be told
+   * when that is below the refill level and what was known before was not:
+   * once when the level is crossed, not for each payment after it, and again
+   * only after the wallet has been back at or above the level. A process
+   * that has known no balance yet tells nobody: a program that runs once for
+   * each payment then says it at the payment that crosses the level, and at
+   * no other. `paid` is given when the amount was worked out from a payment.
+   * Never throws.
+   */
+  private alertLow(held: bigint, wallet: string, paid?: bigint): void {
+    const before = this.lastHeld;
+    this.lastHeld = held;
+    if (!this.alerts || before === undefined || before < this.refillBelow || held >= this.refillBelow) return;
+    try {
+      const shown = (units: bigint) => `${this.human(units.toString())} ${this.assetLabel}`;
+      this.alerts.send({
+        event: 'wallet.low',
+        text:
+          `the wallet ${wallet} holds ${paid === undefined ? shown(held) : `about ${shown(held)} after a payment of ${shown(paid)}`}, less than the ${shown(this.refillBelow)} it is to be refilled at. ` +
+          'Payments go on until it holds less than a price. Where to send more, and what it holds now: npx @withanchor/cli wallet',
+        details: {
+          wallet: {
+            address: wallet,
+            holds: this.human(held.toString()),
+            holds_units: held.toString(),
+            estimated: paid !== undefined,
+            refill_below: this.human(this.refillBelow.toString()),
+            refill_below_units: this.refillBelow.toString(),
+            asset: this.assetLabel,
+          },
+        },
       });
     } catch (error) {
       this.log(`alerts: an alert could not be made (${(error as Error).message})`);

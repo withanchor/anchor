@@ -27,7 +27,7 @@ import { FakeTempo, MODERATO, NETWORK as TEMPO, OUSD, startMppSeller, type MppSe
 import { networkNamed } from '@withanchor/x402';
 import { FakeChain, FakeFacilitator, NETWORK as BASE_SEPOLIA, startSeller, USDC, type Seller } from '@withanchor/x402/testing';
 import { Journal, listen, Signer, type Listening } from '@withanchor/signer';
-import { ConfigError, loadConfig, PaymentService, protocolOf, servedOverMpp, signerLink, tempoSignerLink, toolDefinitions, type PaymentServiceOptions } from '../src/index.ts';
+import { ConfigError, loadConfig, PaymentService, protocolOf, servedOverMpp, signerLink, tempoSignerLink, toolDefinitions, type Alert, type Alerts, type PaymentServiceOptions } from '../src/index.ts';
 import { endChildren, onEnd, REAL_PROCESS, runToEnd } from './processes.ts';
 
 const walletKey = generatePrivateKey();
@@ -237,6 +237,30 @@ test('pay: one payment over MPP, signed by the signer, delivered, and confirmed 
   assert.equal(second.state, 'submitted');
   assert.equal(chain.included.length, 2);
   assert.notEqual(chain.included[1]!.transfer.nonce, chain.included[0]!.transfer.nonce);
+});
+
+test('a wallet that runs low on Tempo: one alert when a payment takes it below the level, from the balance each payment already reads', async () => {
+  const sent: Alert[] = [];
+  const alerts: Alerts = { send: (alert) => void sent.push(alert), deliver: async () => ({ delivered: true }), flush: async () => {}, destination: 'hooks.example.com' };
+  // 0.105 OUSD, and the rule allows 0.02 a payment: the level is five of those, 0.1. This chain takes each payment off what the wallet holds.
+  chain.balances.set(buyer.address.toLowerCase(), 105_000n);
+  try {
+    const w = await world({ service: { alerts } });
+    for (const order of ['first', 'second', 'third']) {
+      const answer = await w.service.pay(report, '0.02', { intentId: `low-${order}` });
+      assert.ok(answer.state === 'submitted' || answer.state === 'completed', `${order}: ${answer.state}`);
+    }
+    assert.equal(chain.balances.get(buyer.address.toLowerCase()), 75_000n);
+    const low = sent.filter((alert) => alert.event === 'wallet.low');
+    assert.equal(low.length, 1, 'one alert for the crossing, not one for each payment after it');
+    assert.equal(
+      low[0]!.text,
+      `the wallet ${buyer.address} holds about 0.095 OUSD after a payment of 0.01 OUSD, less than the 0.1 OUSD it is to be refilled at. ` +
+        'Payments go on until it holds less than a price. Where to send more, and what it holds now: npx @withanchor/cli wallet',
+    );
+  } finally {
+    chain.balances.delete(buyer.address.toLowerCase());
+  }
 });
 
 test('the rule decides: a recipient it does not name and a price above it are refused, and nothing is signed', async () => {
