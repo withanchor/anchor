@@ -23,6 +23,7 @@ import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
+import { SALE_TERMINAL, SaleLedger } from '@withanchor/core';
 import { parseSellerConfig, startSeller as startAnchorSeller, type RunningSeller } from '@withanchor/seller';
 import { rpcChainReader } from '@withanchor/x402';
 import { FakeChain, FakeFacilitator, FakeRpc, NETWORK, startSeller, type Auth, type Seller } from '@withanchor/x402/testing';
@@ -140,6 +141,16 @@ class LaneFacilitator extends FakeFacilitator {
 /** How far the clock may be moved on while Anchor's seller runs in a lane: half the time it keeps an answer for. */
 const LONGEST_MOVED_CLOCK_SECONDS = 12 * 3600;
 
+/**
+ * How long Anchor's seller in a lane is given, by this machine's clock, to
+ * finish the requests it still has in hand once time has passed on the chain.
+ * Its own limits for one request are 20 seconds for a settlement and 10 for a
+ * receipt, so this is reached only by a seller that hangs, and then the run
+ * stops and says so.
+ */
+const LONGEST_IN_HAND_MS = 60_000;
+const IN_HAND_PAUSE_MS = 100;
+
 async function listening(server: Server): Promise<string> {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -154,6 +165,8 @@ export class Lane {
   salesLedger?: string;
   private anchor?: RunningSeller;
   private restartAnchor?: () => Promise<void>;
+  /** With Anchor's seller: how many sales in its ledger have not ended. Read as a reader that writes nothing. */
+  private salesNotEnded?: () => number;
   private readonly servers: Server[] = [];
   /** The payer process running against this lane now, if there is one. */
   payer?: ChildProcess;
@@ -234,6 +247,7 @@ export class Lane {
         {},
       );
       if (config.network.realFunds || config.network.id !== NETWORK) throw new Error('the benchmark runs on its fake of Base Sepolia and on nothing else');
+      this.salesNotEnded = () => SaleLedger.read(ledger, { network: config.network, payTo }).filter((sale) => !SALE_TERMINAL.has(sale.state)).length;
       const reader = (blockTag: 'latest' | 'finalized') => rpcChainReader(this.chain.rpc.url, { chainId: config.network.chainId, chainName: config.network.name, logRange: config.network.logRange, blockTag });
       const running = await startAnchorSeller(config, {
         env: {},
@@ -259,12 +273,24 @@ export class Lane {
   }
 
   /**
-   * Time has passed on the chain. Anchor's seller makes one pass of its
-   * confirmer, as it does every minute by itself. If it has then stopped
-   * taking payments, which it does when a settlement its facilitator
-   * claimed is never shown by the chain, it is started again on the same
-   * ledger and port, as the person it waits for would. True when it was.
-   * The official middleware has nothing that runs later.
+   * Time has passed on the chain: long enough for every authorisation to
+   * have expired, so the chain can now decide every sale. Anchor's seller
+   * makes a pass of its confirmer, as it does every minute by itself. If it
+   * has then stopped taking payments, which it does when a settlement its
+   * facilitator claimed is never shown by the chain, it is started again on
+   * the same ledger and port, as the person it waits for would. True when
+   * it was. The official middleware has nothing that runs later.
+   *
+   * One pass does not always stand for the hour. The confirmer leaves alone
+   * a sale whose request the proxy still has in hand, and the proxy waits
+   * for a receipt by this machine's clock, up to ten seconds, which no move
+   * of the chain's clock shortens. A payer gives up after five. So a pass
+   * made within ten seconds of a settlement the facilitator lied about
+   * skipped that sale, and a run whose last pass came that soon ended with
+   * the sale still `claimed`: the count of unconfirmed sales then depended
+   * on how fast the machine was. The seller's own passes would come back to
+   * such a sale within the minute. So does this: it makes passes until no
+   * sale in the lane's ledger is left open.
    */
   async timePasses(): Promise<boolean> {
     if (!this.anchor) return false;
@@ -273,11 +299,19 @@ export class Lane {
     // change nothing. A day of it would make every kept answer look older than the 24 hours it is
     // kept for, and the table would be wrong, so a run that long stops here instead.
     if (this.chain.ahead > LONGEST_MOVED_CLOCK_SECONDS) throw new Error(`benchmark fault: the clock was moved on by more than ${LONGEST_MOVED_CLOCK_SECONDS / 3600} hours with Anchor's seller in the lanes`);
-    await this.anchor.confirm();
-    if (this.anchor.stopped() === undefined) return false;
-    await this.anchor.close();
-    await this.restartAnchor!();
-    return true;
+    let restarted = false;
+    for (const limit = Date.now() + LONGEST_IN_HAND_MS; ; ) {
+      await this.anchor.confirm();
+      if (this.anchor.stopped() !== undefined) {
+        await this.anchor.close();
+        await this.restartAnchor!();
+        restarted = true;
+      }
+      const open = this.salesNotEnded!();
+      if (open === 0) return restarted;
+      if (Date.now() >= limit) throw new Error(`benchmark fault: ${open} of a lane's sales had not ended ${LONGEST_IN_HAND_MS / 1000} seconds after every authorisation had expired on the chain`);
+      await new Promise((done) => setTimeout(done, IN_HAND_PAUSE_MS));
+    }
   }
 
   /** Start a new intended payment on this lane, with the fault it is to meet. The seller is up again if it was down. */
