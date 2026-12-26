@@ -14,7 +14,7 @@
  * The ledgers are in temporary folders; the real ones are never opened.
  */
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -30,7 +30,7 @@ import { NETWORKS, networkNamed, type TypedDataSigner, type X402Network } from '
 import { FakeChain, FakeRpc } from '@withanchor/x402/testing';
 import { Journal, listen, Signer } from '@withanchor/signer';
 import { ledgerNameFor, PaymentService, sharedTotal, TOTAL_LOCK } from '../src/index.ts';
-import { endChildren, own, REAL_PROCESS, SYNC_LIMIT } from './processes.ts';
+import { endChildren, own, REAL_PROCESS, runToEnd } from './processes.ts';
 
 const REPO = join(import.meta.dirname, '..', '..', '..');
 const SERVE = join(import.meta.dirname, '..', 'src', 'serve.ts');
@@ -45,7 +45,7 @@ const developer = generateKeyPairSync('ed25519');
 const allowed = privateKeyToAccount(generatePrivateKey()).address;
 const stranger = privateKeyToAccount(generatePrivateKey()).address;
 const tmp = (prefix: string) => mkdtempSync(join(tmpdir(), prefix));
-const hasGit = spawnSync('git', ['-C', REPO, 'rev-parse', '--is-inside-work-tree'], { encoding: 'utf8', timeout: SYNC_LIMIT }).stdout?.trim() === 'true';
+const hasGit = runToEnd('git', ['-C', REPO, 'rev-parse', '--is-inside-work-tree']).stdout?.trim() === 'true';
 
 // Whatever a test started and left running is ended when it ends, however it ended. See processes.ts.
 afterEach(endChildren);
@@ -182,7 +182,7 @@ test('a lock that stays held is waited for, then given up on: the section does n
 
 /** The id of a process that has ended. */
 function endedProcess(): number {
-  const ended = spawnSync(process.execPath, ['-e', ''], { timeout: SYNC_LIMIT });
+  const ended = runToEnd(process.execPath, ['-e', '']);
   assert.equal(ended.status, 0);
   return ended.pid;
 }
@@ -326,7 +326,7 @@ test('on a network without real funds there is no total to share, and no lock', 
 
 test('the lock file is ignored by git, by name', { ...REAL_PROCESS, skip: !hasGit && 'not a git checkout' }, () => {
   assert.equal(TOTAL_LOCK, 'real-funds.lock');
-  assert.equal(spawnSync('git', ['-C', REPO, 'check-ignore', '-q', TOTAL_LOCK], { timeout: SYNC_LIMIT }).status, 0);
+  assert.equal(runToEnd('git', ['-C', REPO, 'check-ignore', '-q', TOTAL_LOCK]).status, 0);
   assert.ok(readFileSync(join(REPO, '.gitignore'), 'utf8').split(/\r?\n/).includes(TOTAL_LOCK));
 });
 

@@ -13,7 +13,6 @@
  * touched, and nothing here says how Tempo or a real seller behaves.
  */
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -29,7 +28,7 @@ import { networkNamed } from '@withanchor/x402';
 import { FakeChain, FakeFacilitator, NETWORK as BASE_SEPOLIA, startSeller, USDC, type Seller } from '@withanchor/x402/testing';
 import { Journal, listen, Signer, type Listening } from '@withanchor/signer';
 import { ConfigError, loadConfig, PaymentService, protocolOf, servedOverMpp, signerLink, tempoSignerLink, toolDefinitions, type PaymentServiceOptions } from '../src/index.ts';
-import { endChildren, onEnd, REAL_PROCESS } from './processes.ts';
+import { endChildren, onEnd, REAL_PROCESS, runToEnd } from './processes.ts';
 
 const walletKey = generatePrivateKey();
 const buyer = privateKeyToAccount(walletKey);
@@ -517,14 +516,14 @@ test('the real process on Tempo: an MCP client quotes and pays over MPP, and no 
 
 test('the real process on Tempo does not start with a rule for another asset, or on a ledger of another network', REAL_PROCESS, () => {
   const usdc = files(rule({ asset: 'USDC' }));
-  const wrongRule = spawnSync(process.execPath, [MAIN], { env: env(usdc), input: '', encoding: 'utf8', timeout: 20_000 });
+  const wrongRule = runToEnd(process.execPath, [MAIN], { env: env(usdc), input: '' });
   assert.equal(wrongRule.status, 1);
   assert.match(wrongRule.stderr, /the rule is for the asset USDC, but this server pays in OUSD/);
 
   // A ledger that was bound to Base Sepolia by an x402 server is not taken over by a Tempo one.
   const f = files();
   new Ledger(f.ledgerPath, networkNamed('base-sepolia')).close();
-  const wrongLedger = spawnSync(process.execPath, [MAIN], { env: env(f), input: '', encoding: 'utf8', timeout: 20_000 });
+  const wrongLedger = runToEnd(process.execPath, [MAIN], { env: env(f), input: '' });
   assert.equal(wrongLedger.status, 1);
   assert.match(wrongLedger.stderr, /not started/);
   assert.match(wrongLedger.stderr, /eip155:84532|base-sepolia/);

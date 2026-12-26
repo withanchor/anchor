@@ -14,7 +14,7 @@
  * opened.
  */
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -40,6 +40,7 @@ import {
   sharedTotal,
   TOTAL_LOCK,
 } from '../src/index.ts';
+import { runToEnd } from './processes.ts';
 
 const REPO = join(import.meta.dirname, '..', '..', '..');
 const SERVE = join(import.meta.dirname, '..', 'src', 'serve.ts');
@@ -52,7 +53,7 @@ const developer = generateKeyPairSync('ed25519');
 const allowed = privateKeyToAccount(generatePrivateKey()).address;
 const stranger = privateKeyToAccount(generatePrivateKey()).address;
 const tmp = (prefix: string) => mkdtempSync(join(tmpdir(), prefix));
-const hasGit = spawnSync('git', ['-C', REPO, 'rev-parse', '--is-inside-work-tree'], { encoding: 'utf8' }).stdout?.trim() === 'true';
+const hasGit = runToEnd('git', ['-C', REPO, 'rev-parse', '--is-inside-work-tree']).stdout?.trim() === 'true';
 
 const ledgerOf = (home: string, network: X402Network) => join(home, ledgerNameFor(network));
 const recordOf = (home: string, network: X402Network) => join(home, LEDGER_REGISTRY, `${network.name}.json`);
@@ -299,7 +300,7 @@ test('an unfinished last line is not counted in the record, so taking it out on 
 
 test('the registry is ignored by git, by name', { skip: !hasGit && 'not a git checkout' }, () => {
   assert.equal(LEDGER_REGISTRY, 'real-funds.registry');
-  assert.equal(spawnSync('git', ['-C', REPO, 'check-ignore', '-q', `${LEDGER_REGISTRY}/base-mainnet.json`]).status, 0);
+  assert.equal(runToEnd('git', ['-C', REPO, 'check-ignore', '-q', `${LEDGER_REGISTRY}/base-mainnet.json`]).status, 0);
   assert.ok(readFileSync(join(REPO, '.gitignore'), 'utf8').split(/\r?\n/).includes(`${LEDGER_REGISTRY}/`));
 });
 

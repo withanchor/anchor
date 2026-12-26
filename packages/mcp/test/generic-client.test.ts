@@ -15,7 +15,6 @@
  * every key and passphrase is made for the run.
  */
 import assert from 'node:assert/strict';
-import { execFile, spawnSync } from 'node:child_process';
 import { appendFileSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -31,6 +30,7 @@ import { JOURNAL_FILE, runSigner, stateDir } from '@withanchor/signer';
 import { networkNamed } from '@withanchor/x402';
 import { FakeChain, FakeFacilitator, startSeller, type Seller } from '@withanchor/x402/testing';
 import { toolDefinitions, type PaymentService } from '../src/index.ts';
+import { ranToEnd, runToEnd, SYNC_LIMIT } from './processes.ts';
 
 const REPO = join(import.meta.dirname, '..', '..', '..');
 const DOCS = readFileSync(join(REPO, 'docs', 'mcp-clients.md'), 'utf8');
@@ -38,6 +38,8 @@ const DOCS = readFileSync(join(REPO, 'docs', 'mcp-clients.md'), 'utf8');
 const DOCS_VERSION = cliVersion();
 const EXAMPLE = join(REPO, 'examples', 'mcp-client.ts');
 const CLI_MAIN = join(REPO, 'packages', 'cli', 'src', 'main.ts');
+/** The example client starts the payment server itself and pays through it: two starts, so twice the limit of one, as before. */
+const CLIENT_LIMIT = 2 * SYNC_LIMIT;
 
 const RULE_PASSPHRASE = 'made up for the rule key in this test';
 const WALLET_PASSPHRASE = 'made up for the wallet in this test';
@@ -267,11 +269,7 @@ test('the code block in the docs is the example client, and the example client r
 
   const before = { signed: counted(), moved: chain.transfers };
   // Not waited for in one piece: the signer and the seller it needs live in this process.
-  const ran = await new Promise<{ status: number; stdout: string; stderr: string }>((done) => {
-    execFile(process.execPath, [EXAMPLE, envFile, `${shop.origin}/a-third-report`, '0.01'], { encoding: 'utf8', cwd: tmpdir(), timeout: 60_000 }, (error, stdout, stderr) =>
-      done({ status: error ? 1 : 0, stdout, stderr }),
-    );
-  });
+  const ran = await ranToEnd(process.execPath, [EXAMPLE, envFile, `${shop.origin}/a-third-report`, '0.01'], { cwd: tmpdir(), limit: CLIENT_LIMIT });
   assert.equal(ran.status, 0, ran.stderr);
   assert.match(ran.stdout, /^tools: quote, pay, read$/m);
   assert.match(ran.stdout, /^quote: \{/m);
@@ -282,7 +280,7 @@ test('the code block in the docs is the example client, and the example client r
   assert.equal(chain.transfers, before.moved + 1);
 
   // Without its arguments it says how it is run, and starts nothing.
-  const bare = spawnSync(process.execPath, [EXAMPLE], { encoding: 'utf8' });
+  const bare = runToEnd(process.execPath, [EXAMPLE]);
   assert.equal(bare.status, 2);
   assert.match(bare.stderr, /usage:/);
 });
@@ -291,12 +289,7 @@ test('the example client pays for a POST with the body in a file, once, however 
   const question = '{"query":"what is the answer","numResults":1}';
   const bodyFile = join(project, 'question.json');
   writeFileSync(bodyFile, question);
-  const run = (...extra: string[]) =>
-    new Promise<{ status: number; stdout: string; stderr: string }>((done) => {
-      execFile(process.execPath, [EXAMPLE, envFile, `${shop.origin}/ask`, '0.01', ...extra], { encoding: 'utf8', cwd: tmpdir(), timeout: 60_000 }, (error, stdout, stderr) =>
-        done({ status: error ? 1 : 0, stdout, stderr }),
-      );
-    });
+  const run = (...extra: string[]) => ranToEnd(process.execPath, [EXAMPLE, envFile, `${shop.origin}/ask`, '0.01', ...extra], { cwd: tmpdir(), limit: CLIENT_LIMIT });
   const said = (stdout: string, tool: 'quote' | 'pay') => {
     const from = stdout.indexOf(`${tool}: `) + tool.length + 2;
     const to = tool === 'quote' ? stdout.indexOf('\npay: ') : stdout.length;

@@ -16,7 +16,6 @@
  * Faked: the facilitator and the chain. No network is touched.
  */
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, type KeyObject } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -36,7 +35,7 @@ import { NETWORKS, networkNamed, nonceFor, type TypedDataSigner, type X402Networ
 import { FakeChain, FakeFacilitator, NETWORK, OTHER_NETWORK, startSeller, USDC, type Seller } from '@withanchor/x402/testing';
 import { fingerprintOf, Journal, listen, Signer, type Listening } from '@withanchor/signer';
 import { approvalsDir, ConfigError, countedOnOtherNetworks, ledgerNameFor, loadConfig, PaymentService, readApprovals, runServer, signerLink, StandbyService, type PaymentServiceOptions, type ToolService } from '../src/index.ts';
-import { endChildren, onEnd, REAL_PROCESS } from './processes.ts';
+import { endChildren, onEnd, REAL_PROCESS, runToEnd } from './processes.ts';
 
 const walletKey = generatePrivateKey();
 const buyer = privateKeyToAccount(walletKey);
@@ -1648,7 +1647,7 @@ test('the real process has no key in its environment: it pays through the signer
 
 test('the real process starts with no signer running, and says so', REAL_PROCESS, async () => {
   const f = files();
-  const child = spawnSync(process.execPath, [MAIN], { env: { ...process.env, ...env(f, await deadRpc()) }, input: '', encoding: 'utf8', timeout: 20_000 });
+  const child = runToEnd(process.execPath, [MAIN], { env: { ...process.env, ...env(f, await deadRpc()) }, input: '' });
   assert.equal(child.status, 0, child.stderr);
   assert.match(child.stderr, /on base-sepolia \(eip155:84532\)/);
   assert.match(child.stderr, /holds no wallet key/);
@@ -1660,7 +1659,7 @@ test('the real process starts with no signer running, and says so', REAL_PROCESS
 test('the real process refuses to start with a rule or a key it should not use', REAL_PROCESS, async () => {
   const rpc = await deadRpc();
   const start = (f: ReturnType<typeof files>, more: Record<string, string> = {}) =>
-    spawnSync(process.execPath, [MAIN], { env: { ...process.env, ...env(f, rpc, more) }, input: '', encoding: 'utf8', timeout: 20_000 });
+    runToEnd(process.execPath, [MAIN], { env: { ...process.env, ...env(f, rpc, more) }, input: '' });
 
   const cases: Array<[name: string, f: ReturnType<typeof files>, more: Record<string, string>, message: RegExp]> = [];
   cases.push(['an expired rule', files(rule({ expiresAt: '2026-06-01T00:00:00Z' })), {}, /policy has expired/]);
@@ -1764,7 +1763,7 @@ test('an unknown network is rejected at start', REAL_PROCESS, async () => {
   }
 
   // The real process: it says so and serves nothing. It has not touched the ledger either.
-  const child = spawnSync(process.execPath, [MAIN], { env: { ...process.env, ...env(f, rpc, { ANCHOR_NETWORK: 'dogecoin' }) }, input: '', encoding: 'utf8', timeout: 20_000 });
+  const child = runToEnd(process.execPath, [MAIN], { env: { ...process.env, ...env(f, rpc, { ANCHOR_NETWORK: 'dogecoin' }) }, input: '' });
   assert.equal(child.status, 1, child.stderr);
   assert.match(child.stderr, /not started: unknown network "dogecoin"/);
   assert.equal(child.stdout, '');
@@ -1775,7 +1774,7 @@ test('an unknown network is rejected at start', REAL_PROCESS, async () => {
 test('the real process binds its ledger to the network, and refuses a ledger that belongs to another', REAL_PROCESS, async () => {
   const rpc = await deadRpc();
   const start = (f: ReturnType<typeof files>, more: Record<string, string> = {}) =>
-    spawnSync(process.execPath, [MAIN], { env: { ...process.env, ...env(f, rpc, more) }, input: '', encoding: 'utf8', timeout: 20_000 });
+    runToEnd(process.execPath, [MAIN], { env: { ...process.env, ...env(f, rpc, more) }, input: '' });
   const firstLine = (path: string) => JSON.parse(readFileSync(path, 'utf8').split('\n')[0]!) as { ledger?: { network: string } };
 
   // A new ledger: bound to the test network before anything is served.

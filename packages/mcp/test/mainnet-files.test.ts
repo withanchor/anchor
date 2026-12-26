@@ -17,7 +17,7 @@
  * opened, and the last test checks that they were not touched.
  */
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -31,7 +31,7 @@ import { Ledger, signPolicy, TORN_SUFFIX } from '@withanchor/core';
 import { NETWORKS, networkNamed } from '@withanchor/x402';
 import { FakeRpc } from '@withanchor/x402/testing';
 import { ConfigError, countedOnOtherNetworks, fundsHomeFor, HOME, ledgerNameFor, loadConfig, realFundsLedgers, RESPONSES_FOLDER } from '../src/index.ts';
-import { endChildren, own, REAL_PROCESS, SYNC_LIMIT } from './processes.ts';
+import { endChildren, own, REAL_PROCESS, runToEnd } from './processes.ts';
 
 const REPO = join(import.meta.dirname, '..', '..', '..');
 const MAIN = join(import.meta.dirname, '..', 'src', 'main.ts');
@@ -52,7 +52,7 @@ const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const tmp = (prefix: string) => mkdtempSync(join(tmpdir(), prefix));
 /** Where no signer listens. No server started here reaches a signer a person may be running. */
 const NO_SIGNER = 'http://127.0.0.1:9';
-const hasGit = spawnSync('git', ['-C', REPO, 'rev-parse', '--is-inside-work-tree'], { encoding: 'utf8', timeout: SYNC_LIMIT }).stdout?.trim() === 'true';
+const hasGit = runToEnd('git', ['-C', REPO, 'rev-parse', '--is-inside-work-tree']).stdout?.trim() === 'true';
 
 /** The keys from before the signer, out of use since PLAN-3 task 1.1: renamed, never read, never deleted. */
 const RETIRED = ['.env.mainnet.retired', '.anchor/signing-key.mainnet.pem.retired'];
@@ -110,7 +110,7 @@ async function deadRpc(): Promise<string> {
 // The wallet script
 // ---------------------------------------------------------------------------
 
-const runScript = (cwd: string, args: string[] = []) => spawnSync(process.execPath, [SCRIPT, ...args], { cwd, env: clean(), encoding: 'utf8', timeout: SYNC_LIMIT });
+const runScript = (cwd: string, args: string[] = []) => runToEnd(process.execPath, [SCRIPT, ...args], { cwd, env: clean() });
 
 // Whatever a test started and left running is ended when it ends, however it ended. See processes.ts.
 afterEach(endChildren);
@@ -217,7 +217,7 @@ test('with no argument the wallet script writes .env.mainnet in the folder it is
 
 test('the wallet script will not write a key into a file git could commit', { ...REAL_PROCESS, skip: !hasGit && 'git is not available' }, () => {
   const dir = tmp('wallet-git-');
-  assert.equal(spawnSync('git', ['init', '-q'], { cwd: dir, timeout: SYNC_LIMIT }).status, 0);
+  assert.equal(runToEnd('git', ['init', '-q'], { cwd: dir }).status, 0);
 
   const exposed = runScript(dir, ['.env.mainnet']);
   assert.equal(exposed.status, 1);
@@ -235,7 +235,7 @@ test('the wallet script will not write a key into a file git could commit', { ..
 // ---------------------------------------------------------------------------
 
 test('the mainnet env file and the ledger of every network with real funds are ignored by git', { ...REAL_PROCESS, skip: !hasGit && 'not a git checkout' }, () => {
-  const ignored = (path: string) => spawnSync('git', ['-C', REPO, 'check-ignore', '-q', path], { timeout: SYNC_LIMIT }).status === 0;
+  const ignored = (path: string) => runToEnd('git', ['-C', REPO, 'check-ignore', '-q', path]).status === 0;
   assert.equal(HOME.replace(/[\\/]+$/, '').toLowerCase(), REPO.replace(/[\\/]+$/, '').toLowerCase(), 'the server keeps those ledgers at the root of the repository');
   // Installed from npm there is no repository: the ledgers go to the per-user state folder the signer uses too, never into node_modules.
   const installed = join(tmp('installed-'), 'node_modules', '@withanchor', 'mcp', 'dist', 'src');
@@ -275,7 +275,7 @@ test('the mainnet env file and the ledger of every network with real funds are i
   for (const name of [...RETIRED, '*.retired']) assert.ok(rules.includes(name), `${name} is not named in .gitignore`);
 
   // And none is tracked.
-  const tracked = spawnSync('git', ['-C', REPO, 'ls-files', '--', '.env.mainnet', ...RETIRED, ...ledgers], { encoding: 'utf8', timeout: SYNC_LIMIT }).stdout;
+  const tracked = runToEnd('git', ['-C', REPO, 'ls-files', '--', '.env.mainnet', ...RETIRED, ...ledgers]).stdout;
   assert.equal(tracked.trim(), '');
 });
 
@@ -480,7 +480,7 @@ test('the server refuses to start from an env file that holds a wallet key, on a
   const testEnvFile = join(f.dir, '.env');
   writeFileSync(testEnvFile, `EVM_PRIVATE_KEY=${testKey}\nPAY_TO=${seller}\n${serverSettings}`);
   const start = (envFiles: string[], more: Record<string, string> = {}) =>
-    spawnSync(process.execPath, [...envFiles.map((file) => `--env-file=${file}`), MAIN], { env: clean(more), input: '', encoding: 'utf8', timeout: 20_000 });
+    runToEnd(process.execPath, [...envFiles.map((file) => `--env-file=${file}`), MAIN], { env: clean(more), input: '' });
   const quiet = (child: { stdout: string; stderr: string }) => {
     assert.equal(child.stdout, '');
     assert.ok(!child.stderr.includes(testKey.slice(2)), 'the refusal contains the key');
