@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { DEFAULT_FACILITATOR_URL, defaultFacilitatorFor, FACILITATOR_URLS, facilitatorUrlProblem, networkNamed, nonceFor, TransferAdapter, transferRecipient, transferResource, type TransferOptions, type TypedDataSigner } from '../src/index.ts';
+import { DEFAULT_FACILITATOR_URL, defaultFacilitatorFor, FACILITATOR_URLS, facilitatorUrlProblem, fetchOnNewConnection, networkNamed, nonceFor, TransferAdapter, transferRecipient, transferResource, type TransferOptions, type TypedDataSigner } from '../src/index.ts';
 import { Engine, Ledger, signPolicy, type Payment, type PaymentRequest, type Policy } from '@withanchor/core';
 import { FakeChain, FakeFacilitator, IMPATIENT, NETWORK, PATIENT, startFacilitator, USDC, type FacilitatorServer } from './fakes.ts';
 
@@ -31,9 +31,14 @@ let chain: FakeChain;
 let facilitator: FakeFacilitator;
 let relay: FacilitatorServer;
 let httpCalls = 0;
+/**
+ * Counts the requests, and sends each as the adapter does when it is given no `fetch`: on a connection of its own.
+ * The global `fetch` keeps connections and uses them again, and one the facilitator is closing for being idle at
+ * that moment loses the request: the facilitator never reads it, and the payment is `unknown` with nothing settled.
+ */
 const countingFetch: typeof fetch = (...args) => {
   httpCalls += 1;
-  return fetch(...args);
+  return fetchOnNewConnection(...args);
 };
 
 before(async () => {
