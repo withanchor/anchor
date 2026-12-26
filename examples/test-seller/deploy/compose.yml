@@ -1,0 +1,49 @@
+# Anchor's test seller on a server that already has an HTTPS front (Traefik,
+# as on the server the site runs on). Modelled on site/deploy/compose.yml.
+#
+#   docker compose -f examples/test-seller/deploy/compose.yml up -d --build
+#
+# It publishes no port on the host. The front reaches it on the shared
+# network, at http://anchor-test-seller:4021, and is the only way in.
+#
+# The settings are in `.env` beside this file, on the server, made from
+# ../.env.example: the two receiving addresses, and nothing secret. That
+# file is never committed.
+
+name: anchor-test-seller
+
+services:
+  seller:
+    build:
+      context: ../../..
+      dockerfile: examples/test-seller/deploy/Dockerfile
+    container_name: anchor-test-seller
+    restart: unless-stopped
+    env_file: [.env]
+    environment:
+      # The image's own, said again so that the server's `.env` cannot move them.
+      TEST_SELLER_DATA: /data
+      TEST_SELLER_HOST: 0.0.0.0
+      TEST_SELLER_PORT: "4021"
+      # The front's container, by name. Its address is looked up at each
+      # start, and only its word is taken on where a request came from and
+      # whether it was asked over https.
+      TEST_SELLER_FRONT: dokploy-traefik
+    # Both sales ledgers, the kept answers and the seller file. A restart,
+    # a rebuild and `down` all keep it; `down -v` deletes it.
+    volumes: [test-seller-data:/data]
+    expose: ["4021"]
+    networks: [dokploy-network]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  test-seller-data: {}
+
+networks:
+  # The front's network, which exists on the server already.
+  dokploy-network:
+    external: true

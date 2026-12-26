@@ -1,0 +1,32 @@
+# The HTTPS front's route to the test seller, for Traefik's dynamic
+# configuration folder. Modelled on site/deploy/traefik-anchor-site.yml.
+#
+# `test-seller.example` is a placeholder: put the real host name in its
+# place, in both rules, in the copy on the server. The host name is in
+# no other file: the seller reads it from each request.
+
+http:
+  routers:
+    anchor-test-seller:
+      rule: Host(`test-seller.example`)
+      entryPoints: [websecure]
+      service: anchor-test-seller
+      tls:
+        certResolver: letsencrypt
+    anchor-test-seller-http:
+      rule: Host(`test-seller.example`)
+      entryPoints: [web]
+      middlewares: [anchor-test-seller-https]
+      service: anchor-test-seller
+  middlewares:
+    anchor-test-seller-https:
+      redirectScheme:
+        scheme: https
+        permanent: true
+  services:
+    anchor-test-seller:
+      loadBalancer:
+        # Passed on as sent, so that the seller sees the host name the buyer asked.
+        passHostHeader: true
+        servers:
+          - url: http://anchor-test-seller:4021

@@ -1,0 +1,15 @@
+# What never goes into the image, whatever folder it is built from. The
+# build context is the repository root, so every pattern is from there.
+.git
+.github
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+**/.anchor
+**/*.ledger.jsonl
+**/*.secret
+**/*.pem
+**/*.key
+site
+docs
