@@ -522,6 +522,16 @@ function readNote(path: string): Note {
   }
 }
 
+/** Whether the setup that stopped here was for two networks. False too for a note that cannot be read: a first run says that itself. */
+export function halfMadeForTwo(dir: string): boolean {
+  if (!halfMadeSetup(dir)) return false;
+  try {
+    return readNote(join(dir, SETUP_NOTE_FILE)).places !== undefined;
+  } catch {
+    return false;
+  }
+}
+
 /** What a setup that stopped left behind. */
 export interface Leftovers {
   started: string;
