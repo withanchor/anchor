@@ -290,7 +290,7 @@ test('post: the bytes the caller handed over are the ones sent, even if the call
 
 // ---------- a person's approval ----------
 
-test('post: a POST the rule asks an approval for is refused with the reason, and an approval for the URL does not pay it', async () => {
+test('post: a POST the rule asks an approval for is refused and asks for one, and an approval for a GET of the URL does not pay it', async () => {
   const { engine, provider, ledger } = setup();
   const rule = signed({ approveAbove: '500000' });
   const approval = signApproval(
@@ -303,8 +303,7 @@ test('post: a POST the rule asks an approval for is refused with the reason, and
     assert.equal(result.outcome, 'paid');
     assert.equal(result.payment!.state, 'rejected');
     assert.match(result.reason!, /above 500000/);
-    assert.match(result.reason!, /approval names a URL and not a request body/);
-    assert.equal(result.approvalNeeded, undefined, 'approving it would change nothing, so the answer does not ask for it');
+    assert.equal(result.approvalNeeded, true, 'a person can approve this POST: see post-approval.test.ts');
     assert.equal(result.payment!.approvalId, undefined);
     assert.equal(result.payment!.request.approval, undefined, 'the approval is not recorded with a payment it cannot pay');
   }

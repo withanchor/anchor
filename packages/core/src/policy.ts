@@ -146,8 +146,9 @@ export function approvalSeconds(policy: Policy): number {
  * A person's yes to one payment that is above a policy's `approveAbove`.
  *
  * It names the payment exactly: under which policy and version, on which
- * network, for what, to whom, how much of what. It is good from `approvedAt`
- * until `expiresAt`, and that span is never longer than the policy allows.
+ * network, for what, to whom, how much of what, and for a POST with which
+ * body. It is good from `approvedAt` until `expiresAt`, and that span is
+ * never longer than the policy allows.
  * It pays once: the id is recorded with the payment it authorised, and an id
  * that is on record is refused.
  *
@@ -164,6 +165,20 @@ export interface Approval {
   network: string;
   /** What is being paid for (for x402: the URL). */
   resource: string;
+  /**
+   * How the resource is called. Written for a POST only, and then always
+   * with `bodySha256`. Absent: a GET with no body, which is what every
+   * approval made before a POST could be approved says. An approval for a
+   * GET never fits a POST, and one for a POST never fits a GET.
+   */
+  method?: 'POST';
+  /**
+   * For a POST: the SHA-256 of the exact bytes of the request body, as 64
+   * lower-case hex characters. For a POST with no body, of no bytes. It is
+   * the value the ledger records for the payment. The body itself is never
+   * in an approval.
+   */
+  bodySha256?: string;
   destination: string;
   /** Smallest-unit decimal string. Exactly this amount, not up to it. */
   amount: string;
@@ -201,12 +216,17 @@ export interface ApprovedPayment {
   network: string | undefined;
   /** What is being paid for. With none, no approval fits. */
   resource: string | undefined;
+  /** How the resource is called. Undefined: a GET, as a payment recorded before a POST could be paid for says. */
+  method: 'GET' | 'POST' | undefined;
+  /** For a POST: the SHA-256 of the body that is sent, in lower-case hex. With none, no approval fits a POST. */
+  bodySha256: string | undefined;
   destination: string;
   amount: string;
   asset: string;
 }
 
 const isText = (value: unknown, longest = 200): value is string => typeof value === 'string' && value.length > 0 && value.length <= longest;
+const isSha256 = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 
 /**
  * Is this an approval, signed by the developer key, for exactly this payment,
@@ -241,6 +261,8 @@ export function verifyApproval(signed: SignedApproval, developerPublicKey: KeyOb
     Number.isSafeInteger(approval.policyVersion) &&
     isText(approval.network) &&
     isText(approval.resource, 2048) &&
+    // One way to write each: a GET says neither, a POST says both.
+    (approval.method === undefined ? approval.bodySha256 === undefined : approval.method === 'POST' && isSha256(approval.bodySha256)) &&
     isText(approval.destination) &&
     isUnits(approval.amount) &&
     isText(approval.asset) &&
@@ -256,6 +278,11 @@ export function verifyApproval(signed: SignedApproval, developerPublicKey: KeyOb
   }
   if (payment.network === undefined || approval.network !== payment.network) return refuse('it is for a payment on another network');
   if (payment.resource === undefined || approval.resource !== payment.resource) return refuse('it is for something else than what is being paid for');
+  // Called the same way: a GET for a GET, and a POST for a POST with exactly that body.
+  const approved = approval.method ?? 'GET';
+  const asked = payment.method ?? 'GET';
+  if (approved !== asked) return refuse(`it is for a ${approved}, and this is a ${asked}`);
+  if (asked === 'POST' && (payment.bodySha256 === undefined || approval.bodySha256 !== payment.bodySha256)) return refuse('it is for another request body');
   if (approval.destination !== payment.destination) return refuse('it is for another destination');
   if (approval.asset !== payment.asset) return refuse('it is for another asset');
   if (!isUnits(payment.amount) || BigInt(approval.amount as string) !== BigInt(payment.amount)) return refuse('it is for another amount');
@@ -332,6 +359,8 @@ export function evaluate(policy: Policy, request: PaymentRequest, existing: read
     policy,
     network: approvals.network,
     resource: request.resource,
+    method: request.method,
+    bodySha256: request.bodySha256,
     destination: request.destination,
     amount: request.amount,
     asset: request.asset,

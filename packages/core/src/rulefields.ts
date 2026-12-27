@@ -39,6 +39,8 @@ export const APPROVAL_FIELDS: Record<keyof Approval, true> = {
   policyVersion: true,
   network: true,
   resource: true,
+  method: true,
+  bodySha256: true,
   destination: true,
   amount: true,
   asset: true,
