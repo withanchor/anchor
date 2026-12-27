@@ -51,6 +51,9 @@ before(async () => {
     { path: '/report', price: '$0.01', payTo: seller, body: { report: 'the answer is 42' } },
     { path: '/another', price: '$0.01', payTo: seller, body: { report: 'and 43' } },
   ]);
+  // No seller here is made to hang, so no test waits for a limit. The ones in world.ts are for tests in which one is,
+  // and a payment on a slow machine takes longer than they allow: 1.5 seconds with the answer still on its way is `unknown`.
+  w.io.reach = { ...w.io.reach, httpTimeoutMs: 30_000, submitTimeoutMs: 60_000 };
   profile = profileDir('test', w.io.env);
 
   // Once, in whatever folder the person happens to be in. Nothing names a file or a folder.
