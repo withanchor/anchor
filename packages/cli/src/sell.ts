@@ -2,6 +2,8 @@
  * `withanchor sell init` and `withanchor sell start`: put a price on an API
  * (docs/seller.md).
  *
+ *   sell setup   the questions, the file, `start` and `check` in one run, on
+ *                test networks only (sell-setup.ts).
  *   sell init    writes the seller's configuration by asking plain
  *                questions. It takes the address payments go to; it never
  *                makes, asks for or keeps a key. With no address, it says how
@@ -61,6 +63,8 @@ import { earningsReport, plain, type StartedRefund } from './earnings.ts';
 import type { PolicyIo } from './policy.ts';
 import { findSale, printReceipt, saleReceipt } from './receipt.ts';
 import { refundArgs, refundNeedsPerson, RefundUsage, runRefund, type RefundArgs } from './refund.ts';
+import { Stop, Usage } from './rule-terms.ts';
+import { namingOf, runSellSetup, SELL_SETUP_USAGE, sellSetupArgs } from './sell-setup.ts';
 import type { SendIo } from './send.ts';
 import { profileProblem } from './settings.ts';
 import { cliVersion } from './version.ts';
@@ -72,6 +76,8 @@ export interface SellIo extends PolicyIo, SendIo {
    * is asked to stop (Ctrl-C). A test gives its own.
    */
   stopSeller?: (seller: { url: string }) => Promise<void>;
+  /** For tests: called after each thing that `sell setup` writes. A test stops there. */
+  wrote?: (what: string) => void;
   /**
    * For tests: where the proxy reaches the facilitator and the chain, how
    * often it confirms, and the port it listens on, in place of the
@@ -84,6 +90,8 @@ export interface SellIo extends PolicyIo, SendIo {
     finalised?: Pick<ChainReader, 'transferIn' | 'transferTo' | 'authorizationUsed' | 'findAuthorizationUse' | 'latestBlockTime'>;
     confirmEveryMs?: number;
     port?: number;
+    /** How long `sell setup` waits for the API to answer its one GET. */
+    apiWaitMs?: number;
     /** What reads Tempo and sends to it, for a seller with `mpp`. */
     mpp?: { reader?: TempoReader };
   };
@@ -173,6 +181,7 @@ export function sellerDir(name: string, env: Record<string, string | undefined>,
 }
 
 const USAGE = `usage:
+  sell setup    [option]... [--seller <name> | --config <file>]
   sell init     [--seller <name> | --config <file>]
   sell start    [--seller <name> | --config <file>]
   sell check    [--url <address>] [--seller <name> | --config <file>]
@@ -181,6 +190,10 @@ const USAGE = `usage:
   sell refund <sale> [--env <settings file> | --profile <name>] [--wait <seconds>] [--seller <name> | --config <file>]
   sell refund <sale> --sent <transaction>   [--seller <name> | --config <file>]
   sell refund <sale> --cancel               [--seller <name> | --config <file>]
+
+setup does it all in one run, on test networks only: it asks, writes the
+seller's configuration, starts the proxy, checks it, and goes on selling
+until Ctrl-C. It sells over x402 and over MPP. Its options: sell setup --help
 
 init asks a few plain questions and writes the seller's configuration: the
 API to put a price on, the address payments go to, the routes and their
@@ -255,9 +268,6 @@ To move what you earned to a safer wallet: docs/earnings.md.
 --seller   another seller's configuration, kept beside the default one
 --config   a configuration file of your own, named directly`;
 
-class Usage extends Error {}
-class Stop extends Error {}
-
 /** The configuration file the arguments name, and the one argument a command may take besides (`receipt`'s payment). */
 function parse(args: string[], io: SellIo, takes?: string): { path: string; argument?: string } {
   let seller: string | undefined;
@@ -293,6 +303,19 @@ export async function runSell(args: string[], io: SellIo): Promise<number> {
     if (command !== undefined && ['init', 'start', 'check', 'earnings', 'receipt', 'refund'].includes(command) && rest.some((arg) => arg === '--help' || arg === '-h')) {
       io.out(USAGE);
       return 0;
+    }
+    if (command === 'setup') {
+      if (rest.some((arg) => arg === '--help' || arg === '-h')) {
+        io.out(SELL_SETUP_USAGE);
+        return 0;
+      }
+      const { options, given, rest: named } = sellSetupArgs(rest);
+      const { path } = parse(named, io);
+      const ledgers = (at: string, config: Parameters<typeof salesLedgerFor>[1] & { mpp?: Parameters<typeof mppSalesLedgerFor>[1] }, env: SellIo['env']) => ({
+        x402: salesLedgerFor(at, config, env),
+        ...(config.mpp ? { mpp: mppSalesLedgerFor(at, config.mpp, env) } : {}),
+      });
+      return await runSellSetup(options, given, { path, naming: namingOf(named) }, { start, check, load: loadSeller, ledgers, untilStopped, npx: npxCommand() }, io);
     }
     if (command === 'init') return await init(parse(rest, io).path, io);
     if (command === 'start') return await start(parse(rest, io).path, io);
@@ -337,8 +360,8 @@ export async function runSell(args: string[], io: SellIo): Promise<number> {
     throw new Usage(`unknown command sell ${command.slice(0, 30)}`);
   } catch (error) {
     if (error instanceof Usage) {
-      io.err(`sell: ${error.message}`);
-      io.err(USAGE);
+      io.err(`sell${command === 'setup' ? ' setup' : ''}: ${error.message}`);
+      io.err(command === 'setup' ? SELL_SETUP_USAGE : USAGE);
       return 2;
     }
     if (error instanceof Stop) {

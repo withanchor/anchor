@@ -20,6 +20,7 @@
  *   withanchor resume                         let payments go on; asks for the rule passphrase
  *   withanchor ledger check <file>
  *   withanchor mcp [install <tool>]           the payment server, for an agent tool; or add it to one
+ *   withanchor sell setup                     from an API to a seller that is running, in one run
  *   withanchor sell init|start                put a price on an API, and run the proxy in front of it
  *   withanchor sell check                     whether the official x402 client can pay each priced route
  *   withanchor sell earnings|receipt          what the confirmed sales earned; a receipt for one sale
@@ -93,6 +94,8 @@ export const CLI_USAGE = `usage: withanchor <command> ...
                        check a ledger file; with no file, the one your settings name
   mcp                  start the payment server for an agent tool (run by the tool)
   mcp install <tool>   add the payment server to an agent tool's configuration
+  sell setup           from an API of yours to one that is on sale, in one run, on test networks.
+                       Asks a few questions, starts the proxy, checks it and goes on selling
   sell init            put a price on an API: a few questions, and a seller's configuration
   sell start           run the proxy in front of that API, asking buyers to pay
   sell check           whether the official x402 client can pay each priced route. Pays nothing
