@@ -79,11 +79,13 @@ import {
   readApprovals,
   recordLedgerSize,
   registerAtStart,
+  said,
   sharedTotal,
   SIGNER_COUNTS,
   signerLink,
   signerRefusedForTotal,
   signerTotalReason,
+  withSettings,
   type ServerConfig,
 } from '@withanchor/mcp';
 import {
@@ -504,14 +506,15 @@ export async function runSend(args: string[], io: SendIo): Promise<number> {
           why = 'the signer could not be asked';
         }
         if (why !== undefined) {
-          const paused = typeof why !== 'string';
           const reason = typeof why === 'string' ? why : why.reason;
+          // Not running, or paused: said as the payment server says it. Another signer than this rule's is said by its reason.
+          const person = typeof why === 'string' ? undefined : why.person;
           return say(
             1,
             [
               `nothing was sent: ${reason}`,
-              paused
-                ? 'Nothing was signed or recorded. A person lifts the pause at a terminal with: npx @withanchor/cli resume'
+              person !== undefined
+                ? `Nothing was signed or recorded. ${said(withSettings(person, rerun.trim()))}`
                 : 'Nothing was signed or recorded. A person starts the signer, in a terminal of its own, with: npx @withanchor/cli signer',
             ],
             { state: 'not_sent', sent_now: false, ...(intent === undefined ? {} : { intent_id: intent }), ...about(), ask_again: 'safe', reason },

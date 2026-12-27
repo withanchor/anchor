@@ -72,7 +72,7 @@ before(async () => {
   process.chdir(w.project);
   assert.equal((await anchor('init', '--env', '.env')).code, 0, w.said.join('\n'));
   // 0.01 a payment and 0.02 in all: room for two signatures, and no more.
-  const rule = await anchor('policy', 'create', '--asset', 'USDC', '--max-per-payment', '10000', '--max-total', '20000', '--destination', friend, '--destination', seller, '--expires-in', '1h');
+  const rule = await anchor('policy', 'create', '--asset', 'USDC', '--max-per-payment', '10000', '--max-total', '20000', '--destination', friend, '--destination', seller, '--expires-in', '7d');
   assert.equal(rule.code, 0, w.said.join('\n'));
   assert.equal(await w.io.signer([]), 0, w.said.join('\n'));
 });
@@ -158,6 +158,7 @@ test('after the refusal, status says the signer refused, by how much, and shows 
   assert.match(line(out, 'spent'), /^spent {6}0 USDC of 0\.02 USDC under this rule; 0\.02 USDC left$/);
   assert.match(out, /THE SIGNER REFUSED a payment of 0\.01 USDC under this rule at \S+: by its own count, less than that is left\./);
   assert.match(out, /npx @withanchor\/cli policy create --asset USDC --max-per-payment 10000 --max-total 20000 --destination 0x[0-9a-fA-F]{40} --destination 0x[0-9a-fA-F]{40} --expires-at \S+ --id pol_agent-2 --replace$/m);
+  assert.match(out, /By the signer's own count too little is left of the rule's total, so a person has to sign a rule with a new id and a new total at a terminal:\n +npx @withanchor\/cli policy create /);
   assert.match(out, /The signer's terminal shows each refusal, and its count when it starts\./);
 });
 
@@ -193,7 +194,7 @@ test('the command status shows, run as shown, signs a rule under a new id, and t
 
 test('a new version of the same id, with the same total, makes no room: status goes on saying so', async () => {
   // Back to the first id, as `policy create` signs it when no id is given: the signer has counted 0.02 under it.
-  const again = await anchor('policy', 'create', '--asset', 'USDC', '--max-per-payment', '10000', '--max-total', '20000', '--destination', friend, '--destination', seller, '--expires-in', '1h', '--replace');
+  const again = await anchor('policy', 'create', '--asset', 'USDC', '--max-per-payment', '10000', '--max-total', '20000', '--destination', friend, '--destination', seller, '--expires-in', '7d', '--replace');
   assert.equal(again.code, 0, again.all);
   const { out } = await anchor('status');
   assert.match(line(out, 'rule'), /^rule {7}pol_agent, version 1$/);

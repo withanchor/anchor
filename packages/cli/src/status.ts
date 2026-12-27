@@ -24,6 +24,11 @@
  * running, and what it shows of an open payment is what the ledger last
  * recorded, not what the chain would say now.
  *
+ * What only a person can put right is said in the payment server's own
+ * sentences, from the same code (needs-person.ts there), each with the
+ * command to run on the line below it. A refusal is brought up for a day,
+ * and only while it would still be refused.
+ *
  * A part that cannot be read says so in its own line and the rest is still
  * shown: a signer that is not running is a fact worth showing, not a reason
  * to show nothing.
@@ -34,12 +39,36 @@
 import { existsSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { findSettings, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
-import { approvalSeconds, COUNTS_AS_SPENT, decimalFromUnits, hardCapFor, Ledger, NEEDS_RECOVERY, readPublicKey, readSignedPolicy, verifyPolicy, type Payment, type SignedPolicy } from '@withanchor/core';
-import { ConfigError, loadConfig, protocolOf, signerRefusedForTotal, webhookAlerts } from '@withanchor/mcp';
+import { approvalSeconds, COUNTS_AS_SPENT, decimalFromUnits, hardCapFor, Ledger, NEEDS_RECOVERY, readPublicKey, readSignedPolicy, verifyPolicy, type Payment, type Policy, type SignedPolicy } from '@withanchor/core';
+import {
+  ConfigError,
+  endsWithinADay,
+  loadConfig,
+  PAYMENTS_PAUSED,
+  PERSON_COMMANDS,
+  protocolOf,
+  RULE_HAS_ENDED,
+  RULE_TOTAL_REFUSAL,
+  ruleEnded,
+  ruleEndsSoon,
+  ruleTotalUsedUp,
+  saidOnLines,
+  sellerNotNamed,
+  sellerRefusal,
+  shortWallet,
+  SIGNER_NOT_RUNNING,
+  signerRefusedForTotal,
+  signerTotalUsedUp,
+  walletTooLittle,
+  webhookAlerts,
+  withSettings,
+  type ForPerson,
+  type RuleNeed,
+} from '@withanchor/mcp';
 import { fingerprintOf, signerControl, type SignerInfo } from '@withanchor/signer';
-import { tempoChainReaderFor, type MppNetwork } from '@withanchor/mpp';
+import { selfPaidFeeCeiling, tempoChainReaderFor, type MppNetwork } from '@withanchor/mpp';
 import { chainReaderFor, type ChainReader, type X402Network } from '@withanchor/x402';
-import { newRuleLines } from './new-rule.ts';
+import { NEW_ID_IS_NEW_TOTAL, NEW_VERSION_NO_ROOM, newRuleCommand, newRuleLines, ruleCommandFor, settingsOptions } from './new-rule.ts';
 import type { Io } from './policy.ts';
 
 export interface StatusIo extends Io {
@@ -60,6 +89,8 @@ or changed.
           With neither: ./.env if it is the payment server's settings, then your default profile, "test"`;
 
 class Usage extends Error {}
+
+const DAY_MS = 86_400_000;
 
 /** Text from a file or from another program, as it may be shown at a terminal. */
 const plain = (text: string, longest = 200): string => text.slice(0, longest).replace(/[^\x20-\x7e]/g, '?') + (text.length > longest ? '...' : '');
@@ -135,6 +166,16 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
   const here = (path: string) => (isAbsolute(path) ? path : resolve(io.cwd, path));
   const amount = (units: string | bigint) => `${decimalFromUnits(units.toString(), token.decimals)} ${token.label}`;
   const more = (line: string) => io.out(`           ${line}`);
+  const settingsNamed = settingsOptions(found, named)?.join(' ');
+  /** The payment server's sentence, and the command below it, which reads the settings this command read. */
+  const tell = (one: ForPerson | undefined) => {
+    if (one) for (const line of saidOnLines(withSettings(one, settingsNamed))) more(line);
+  };
+  const ruleLine = ruleCommandFor(found, named, () => now);
+  /** The line that signs the rule. Where none can be written it is the bare command: `status` does not send anyone to `status`. */
+  const lineFor = (policy: Policy, need: RuleNeed): string => ruleLine(policy, need) ?? PERSON_COMMANDS.policyCreate;
+  /** Whether something in the ledger happened within the last day. */
+  const lately = (payment: Payment) => now.getTime() - Date.parse(payment.history.at(-1)?.at ?? '') <= DAY_MS;
 
   // Which settings this is the status of: with a project file and profiles, it is not always the one a person has in mind.
   io.out(`settings   ${found.path}${found.profile === undefined ? '' : ` (the profile "${found.profile}")`}`);
@@ -160,7 +201,10 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
     if (policy.anySeller === true) more(listed === '' ? '"withanchor send" goes nowhere: this rule lists no address' : `"withanchor send" goes only to ${listed}`);
     if (policy.approveAbove !== undefined) more(`above ${amount(policy.approveAbove)} it asks for your approval, which is good for ${lasting(approvalSeconds(policy) * 1000)}`);
     const expires = Date.parse(policy.expiresAt);
-    if (!Number.isNaN(expires)) more(expires > now.getTime() ? `until ${plain(policy.expiresAt, 40)}, ${lasting(expires - now.getTime())} from now` : `it expired at ${plain(policy.expiresAt, 40)}. Sign another with: npx @withanchor/cli policy create`);
+    if (expires > now.getTime()) more(`until ${plain(policy.expiresAt, 40)}, ${lasting(expires - now.getTime())} from now`);
+    // A line is written from a rule only when the developer's key signed it: what an edited file holds is not offered to be signed.
+    if (usable.allowed && endsWithinADay(policy, now.getTime())) tell(ruleEndsSoon(policy, lineFor(policy, 'again')));
+    if (expires <= now.getTime()) tell(ruleEnded(policy, usable.allowed || usable.reason === RULE_HAS_ENDED ? lineFor(policy, 'again') : PERSON_COMMANDS.policyCreate));
     if (!usable.allowed) signed = usable.reason.includes('expired') || usable.reason.includes('not valid yet') ? signed : undefined;
   } catch (error) {
     signed = undefined;
@@ -228,8 +272,29 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
       // The way out, where the signer has said it has no room or the ledger shows it cannot have any. An expired rule is signed again anyway.
       const inForce = Date.parse(policy.expiresAt) > now.getTime();
       if (inForce && (refused !== undefined || (signedFor.length > 0 && counting === 0n && left > 0n))) {
-        for (const line of newRuleLines(policy, found, named, now)) more(line);
+        const command = newRuleCommand(policy, found, named, now);
+        if (refused !== undefined && command !== undefined) {
+          tell(signerTotalUsedUp(command));
+          more(NEW_ID_IS_NEW_TOTAL);
+          more(NEW_VERSION_NO_ROOM);
+        } else {
+          if (refused !== undefined) tell(signerTotalUsedUp(PERSON_COMMANDS.policyCreate));
+          for (const line of newRuleLines(policy, found, named, now)) more(line);
+        }
         more("The signer's terminal shows each refusal, and its count when it starts.");
+      }
+
+      // The last payment this rule refused, if a person can put that right and it would be refused again now.
+      const last = payments.filter((payment) => payment.state === 'rejected').at(-1);
+      const why = last !== undefined && lately(last) && Date.parse(last.history.at(-1)!.at) >= Date.parse(policy.notBefore) ? last.history.at(-1)!.note : undefined;
+      if (inForce && refused === undefined) {
+        const price = BigInt(last?.request.amount ?? '0');
+        if (left === 0n) tell(ruleTotalUsedUp(undefined, lineFor(policy, 'new-total')));
+        else if (why === RULE_TOTAL_REFUSAL && price > left) tell(ruleTotalUsedUp({ left: amount(left), price: amount(price) }, lineFor(policy, 'new-total')));
+      }
+      if (inForce && last !== undefined && policy.anySeller !== true) {
+        const { destination } = last.request;
+        if (why === sellerRefusal(destination) && !policy.allowedDestinations.includes(destination)) tell(sellerNotNamed(destination, lineFor(policy, { addSeller: destination })));
       }
     }
 
@@ -272,10 +337,14 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
     info = undefined;
   }
   if (!info) {
-    io.out(`signer     does not answer at ${config.signerUrl}. Nothing can be paid until a person starts it: npx @withanchor/cli signer`);
+    io.out(`signer     does not answer at ${config.signerUrl}`);
+    tell(SIGNER_NOT_RUNNING);
   } else {
     io.out(`signer     at ${config.signerUrl}, signs as ${info.address}${info.realFunds ? ' (a wallet for REAL FUNDS)' : ' (a test wallet)'}`);
-    if (info.paused) more(`PAUSED since ${plain(info.paused.at, 40) || 'a time it did not state'}: it signs nothing. Lift it with: npx @withanchor/cli resume`);
+    if (info.paused) {
+      more(`PAUSED since ${plain(info.paused.at, 40) || 'a time it did not state'}: it signs nothing.`);
+      tell(PAYMENTS_PAUSED);
+    }
     if (ruleKey !== undefined && info.ruleKey !== ruleKey) more('IT OBEYS ANOTHER RULE KEY than the one this project\'s rule is signed with, and would refuse this rule.');
     if (info.realFunds !== network.realFunds) more(`It holds a wallet for ${info.realFunds ? 'real funds' : 'test networks'}, and ${network.name} is ${network.realFunds ? 'a network with real funds' : 'a test network'}: it signs nothing here.`);
     else if (!info.networks.includes(network.id)) more(`It does not sign on ${network.name}.`);
@@ -293,6 +362,15 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
     const chain = tempo ? tempoChainReaderFor(network as MppNetwork, config.rpcUrl) : (io.reach?.chain ?? chainReaderFor(network as X402Network, config.rpcUrl));
     const held = chain.balanceOf ? await soon(chain.balanceOf(token.address, wallet), 5000) : undefined;
     io.out(held === undefined ? `wallet     ${wallet}: what it holds could not be read from the chain just now` : `wallet     ${wallet} holds ${amount(held)} on ${network.name}`);
+    if (held !== undefined) {
+      // The last payment, if it failed because the wallet held too little for it and the wallet still does.
+      const last = payments?.at(-1);
+      const short = last?.state === 'failed' && lately(last) ? shortWallet(last.history.at(-1)?.note) : undefined;
+      const holds = { holds: amount(held), network: network.name };
+      if (last && short && held < BigInt(last.request.amount)) {
+        tell(walletTooLittle({ ...holds, price: amount(last.request.amount), ...(tempo && short.feeInPrice ? { feeCeiling: amount(selfPaidFeeCeiling(network as MppNetwork)) } : {}) }));
+      } else if (held === 0n) tell(walletTooLittle(holds));
+    }
     if (held === 0n && !network.realFunds) more(tempo ? `Test ${token.label} comes from Tempo's faucet: see Tempo's documentation for the test network.` : 'Test USDC is handed out at https://faucet.circle.com (choose Base Sepolia).');
   }
 

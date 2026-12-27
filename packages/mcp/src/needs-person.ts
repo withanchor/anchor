@@ -91,7 +91,7 @@ export interface PersonCommands {
 }
 
 /** The commands here that read the settings file. The signer's own does not, and a rule's line names it already. */
-const READS_SETTINGS: ReadonlySet<string | undefined> = new Set([PERSON_COMMANDS.resume, PERSON_COMMANDS.wallet, PERSON_COMMANDS.status]);
+const READS_SETTINGS: ReadonlySet<string | undefined> = new Set([PERSON_COMMANDS.resume, PERSON_COMMANDS.wallet, PERSON_COMMANDS.status, PERSON_COMMANDS.policyCreate]);
 
 /** The same sentence, with its command naming the settings it is to read. */
 export const withSettings = (one: ForPerson, settings: string | undefined): ForPerson =>

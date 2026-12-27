@@ -25,10 +25,14 @@
  * command ends, where the seller keeps paid answers. If it comes, it is
  * printed and the exit code is 0, with how the payment stands.
  */
+import { resolve } from 'node:path';
 import { findSettings, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
 import { ConfigError, LedgerLocked, openAnchor, PaymentError, PolicyNotUsable, type Anchor, type AnchorOptions, type PaidResponse } from '@withanchor/fetch';
 import { CALL_OPTIONS, CALL_USAGE, callFrom, CallRefused } from './call.ts';
+import { personCommandsFor } from './new-rule.ts';
 import type { Io } from './policy.ts';
+import { readSignedPolicy } from '@withanchor/core';
+import { loadConfig, PERSON_COMMANDS, RULE_HAS_ENDED, ruleEnded, saidOnLines, withSettings } from '@withanchor/mcp';
 
 export interface FetchIo extends Io {
   /** The environment. As with Node's `--env-file`, what is set here wins over the settings file. */
@@ -131,13 +135,18 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
   const { settings } = found;
 
   let anchor: Anchor;
+  const personCommands = personCommandsFor(found, named);
   try {
-    anchor = await openAnchor({ env: settings, ...io.reach });
+    anchor = await openAnchor({ env: settings, personCommands, ...io.reach });
   } catch (error) {
     // A ledger that a payment server or another script has open is not opened by a second writer. Nothing was asked of the seller.
     if (!(error instanceof ConfigError) && !(error instanceof PolicyNotUsable) && !(error instanceof LedgerLocked)) throw error;
     io.err(`fetch: ${error.message}`);
-    if (error instanceof PolicyNotUsable) io.err('       Sign a rule with "npx @withanchor/cli policy create" (run "npx @withanchor/cli policy" for its options).');
+    if (error instanceof PolicyNotUsable && error.message === RULE_HAS_ENDED) {
+      // The signature was checked before the end was, so this is the rule the developer signed.
+      const { policy } = readSignedPolicy(resolve(io.cwd, loadConfig(settings).policyFile));
+      for (const line of saidOnLines(withSettings(ruleEnded(policy, personCommands.newRule?.(policy, 'again') ?? PERSON_COMMANDS.policyCreate), personCommands.settings))) io.err(`       ${line}`);
+    } else if (error instanceof PolicyNotUsable) io.err('       Sign a rule with "npx @withanchor/cli policy create" (run "npx @withanchor/cli policy" for its options).');
     return 2;
   }
 
@@ -154,6 +163,7 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
     io.err(`       payment ${paid.reference} (${state})${paid.attempt !== undefined && paid.attempt > 1 ? `, attempt ${paid.attempt}` : ''}${paid.providerReference ? `, transaction ${paid.providerReference}` : ''}`);
     if (paid.file) io.err(`       the response is kept in ${paid.file}`);
     io.err(`       ${note}`);
+    if (paid.forPerson) for (const line of saidOnLines(paid.forPerson)) io.err(`       ${line}`);
   };
   try {
     const response = await anchor.fetch(url, { maxAmount: max, ...call, ...(intent === undefined ? {} : { intentId: intent }) });
@@ -195,6 +205,8 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
       io.err(`fetch: ${error.message}`);
       if (error.reference) io.err(`       payment ${error.reference} (${error.state})${error.attempt !== undefined ? `, attempt ${error.attempt}` : ''}`);
       io.err(`       ${error.askAgainNote}`);
+      // What only a person can put right, in the same words the payment server gives an agent.
+      if (error.forPerson) for (const line of saidOnLines(error.forPerson)) io.err(`       ${line}`);
       // The rule asks a person. Said with the settings file this run used, so the command can be run as it stands.
       if (error.approveWith) {
         io.err(`       a person can approve this one payment at a terminal: ${error.approveWith}${named.env !== undefined ? ` --env ${named.env}` : named.profile !== undefined ? ` --profile ${named.profile}` : ''}`);

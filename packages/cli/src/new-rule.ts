@@ -1,6 +1,7 @@
 /**
- * What a person is told when the signer has less room under a rule than
- * the ledger shows, and the command that gets them out of it.
+ * The `policy create` lines a person is shown when a rule stands in the way
+ * of a payment, and what they are told when the signer has less room under
+ * a rule than the ledger shows.
  *
  * Two things count what is spent under a rule. A ledger counts money that
  * may have moved: a payment the chain shows to have failed stops counting.
@@ -17,16 +18,23 @@
  * that a person signs for as much again and no more, until the same time.
  * Only a person can run it: it asks for the rule passphrase at a terminal.
  *
+ * A rule that has ended, or is about to, is signed again as it was: the
+ * same id, so that what was spent under it goes on counting, the same limits
+ * and as long as it was signed for (`ruleCommandFor`). A seller it does not
+ * name is added to its list, and nothing else of it changes. The sentences
+ * these lines follow are the payment server's (needs-person.ts there).
+ *
  * Nothing here signs, writes or asks anything. Every word of the rule that
  * goes into the command is checked first: a rule file is a file, and what it
  * holds is not pasted into a line somebody will run unless it is plainly an
  * amount, an address, a name or a time.
  */
 import type { Policy } from '@withanchor/core';
-import type { FoundSettings } from './settings.ts';
+import type { PersonCommands, RuleCommand } from '@withanchor/mcp';
+import { namesRealFunds, type FoundSettings } from './settings.ts';
 
 /** What a new id starts and what it is. Said wherever the command is shown. */
-export const NEW_ID_IS_NEW_TOTAL = 'A rule under a new id starts a count of its own, and is a new total on top of what was signed for before. It asks for the rule passphrase:';
+export const NEW_ID_IS_NEW_TOTAL = 'A rule under a new id starts a count of its own, and is a new total on top of what was signed for before.';
 /** And why the shorter way does not work. */
 export const NEW_VERSION_NO_ROOM = 'A new version of the same id makes no room unless its total is larger.';
 
@@ -57,12 +65,52 @@ export function settingsOptions(found: FoundSettings, named: { env?: string; pro
  * `policy create` holds.
  */
 export function newRuleCommand(policy: Policy, found: FoundSettings, named: { env?: string; profile?: string }, now: Date): string | undefined {
+  const end = sameEnd(policy, now);
+  return end === undefined ? undefined : createCommand({ ...policy, id: nextRuleId(policy.id) }, end, found, named);
+}
+
+/** The end of the rule in force, as an option. An expired rule is not signed again until the same time. */
+function sameEnd(policy: Policy, now: Date): string[] | undefined {
+  const expires = Date.parse(policy.expiresAt);
+  return Number.isNaN(expires) || expires <= now.getTime() ? undefined : ['--expires-at', new Date(expires).toISOString()];
+}
+
+/** As long as the rule was signed for, counted from when the new one is signed, in whole minutes, hours or days. */
+function sameLength(policy: Policy): string[] | undefined {
+  const minutes = Math.floor((Date.parse(policy.expiresAt) - Date.parse(policy.notBefore)) / 60_000);
+  if (!Number.isSafeInteger(minutes) || minutes < 1) return undefined;
+  return ['--expires-in', minutes % 1440 === 0 ? `${minutes / 1440}d` : minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`];
+}
+
+/**
+ * Writes the line for each need the payment server has a sentence for.
+ * None is written where funds are real: the rule there is signed with a key
+ * this cannot know the place of, and docs/mainnet.md has the whole command.
+ */
+export function ruleCommandFor(found: FoundSettings, named: { env?: string; profile?: string }, now: () => Date = () => new Date()): RuleCommand {
+  return (policy, need) => {
+    if (namesRealFunds(found.settings) !== undefined) return undefined;
+    if (need === 'new-total') return newRuleCommand(policy, found, named, now());
+    if (need === 'again') {
+      const end = sameLength(policy);
+      return end === undefined ? undefined : createCommand(policy, end, found, named);
+    }
+    const end = sameEnd(policy, now());
+    return end === undefined ? undefined : createCommand({ ...policy, allowedDestinations: [...policy.allowedDestinations, need.addSeller] }, end, found, named);
+  };
+}
+
+/** How the commands a person is told of name these settings again, and the rule's own line. */
+export function personCommandsFor(found: FoundSettings, named: { env?: string; profile?: string }, now?: () => Date): PersonCommands {
+  const settings = settingsOptions(found, named);
+  return { ...(settings === undefined ? {} : { settings: settings.join(' ') }), newRule: ruleCommandFor(found, named, now) };
+}
+
+/** The line that signs this rule until this end, under these settings, or undefined when it cannot be written safely. */
+function createCommand(policy: Policy, end: string[], found: FoundSettings, named: { env?: string; profile?: string }): string | undefined {
   const settings = settingsOptions(found, named);
   if (settings === undefined) return undefined;
-  const expires = Date.parse(policy.expiresAt);
-  // An expired rule is not signed again until the same time. `status` says what to do about that one.
-  if (Number.isNaN(expires) || expires <= now.getTime()) return undefined;
-  const id = nextRuleId(policy.id);
+  const { id } = policy;
   const words = [policy.asset, policy.agentId, id, ...policy.allowedDestinations];
   if (!words.every((word) => typeof word === 'string' && WORD.test(word))) return undefined;
   if (![policy.maxPerPayment, policy.maxTotal, ...(policy.approveAbove === undefined ? [] : [policy.approveAbove])].every((units) => typeof units === 'string' && UNITS.test(units))) return undefined;
@@ -81,7 +129,7 @@ export function newRuleCommand(policy: Policy, found: FoundSettings, named: { en
     ...(policy.approveAbove === undefined ? [] : ['--approve-above', policy.approveAbove]),
     ...(lasts === undefined ? [] : ['--approval-lasts', `${lasts / 60}m`]),
     ...(policy.agentId === 'agent' ? [] : ['--agent', policy.agentId]),
-    '--expires-at', new Date(expires).toISOString(),
+    ...end,
     '--id', id,
     '--replace',
     ...settings,
@@ -101,5 +149,5 @@ export function newRuleLines(policy: Policy, found: FoundSettings, named: { env?
         `Sign one with "npx @withanchor/cli policy create", giving --id ${WORD.test(nextRuleId(policy.id)) ? nextRuleId(policy.id) : '<a new id>'} and --replace with this rule's limits ("npx @withanchor/cli policy" lists its options).`,
         NEW_VERSION_NO_ROOM,
       ]
-    : [NEW_ID_IS_NEW_TOTAL, `  ${command}`, NEW_VERSION_NO_ROOM];
+    : [`${NEW_ID_IS_NEW_TOTAL} It asks for the rule passphrase:`, `  ${command}`, NEW_VERSION_NO_ROOM];
 }

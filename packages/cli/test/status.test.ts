@@ -63,7 +63,8 @@ test('a project with no rule and no signer: each part says what is missing, and 
   assert.match(line(out, 'rule'), /^rule {7}none that can be read/);
   assert.match(out, /Sign one with: npx @withanchor\/cli policy create/);
   assert.match(line(out, 'payments'), /^payments {3}none yet in /);
-  assert.match(line(out, 'signer'), /^signer {5}does not answer at http:\/\/127\.0\.0\.1:\d+\. Nothing can be paid until a person starts it: npx @withanchor\/cli signer$/);
+  assert.match(line(out, 'signer'), /^signer {5}does not answer at http:\/\/127\.0\.0\.1:\d+$/);
+  assert.match(out, /^ {11}The signer is not running, so a person has to start it, in a terminal of its own:\n {13}npx @withanchor\/cli signer$/m);
   assert.match(line(out, 'wallet'), /^wallet {5}not known/);
   assert.match(line(out, 'alerts'), /^alerts {5}none\./);
   assert.ok(!out.includes('spent'), 'with no rule there is no total to be spent of');
@@ -110,7 +111,7 @@ test('after a payment, and one that waits for a person: what is spent and left, 
 test('a paused signer, a signer that is gone, and alerts that are set are each said', async () => {
   assert.equal((await anchor('pause')).code, 0);
   const paused = await anchor('status');
-  assert.match(paused.out, /PAUSED since \S+: it signs nothing\. Lift it with: npx @withanchor\/cli resume/);
+  assert.match(paused.out, /PAUSED since \S+: it signs nothing\.\n {11}Payments are paused, so a person has to lift the pause at a terminal:\n {13}npx @withanchor\/cli resume$/m);
   assert.equal((await anchor('resume')).code, 0);
   assert.ok(!(await anchor('status')).out.includes('PAUSED'));
 
@@ -119,7 +120,7 @@ test('a paused signer, a signer that is gone, and alerts that are set are each s
   const gone = await runCli(['status'], { ...w.io, env: { ...w.io.env, ANCHOR_SIGNER_URL: 'http://127.0.0.1:9', ANCHOR_ALERT_WEBHOOK: 'https://hooks.example.com/made-up-token-for-this-test' } });
   assert.equal(gone, 0);
   const out = w.out.join('\n');
-  assert.match(line(out, 'signer'), /^signer {5}does not answer at http:\/\/127\.0\.0\.1:9\./);
+  assert.match(line(out, 'signer'), /^signer {5}does not answer at http:\/\/127\.0\.0\.1:9$/);
   assert.match(line(out, 'wallet'), /^wallet {5}0x[0-9a-fA-F]{40} holds 5 USDC on base-sepolia$/);
   assert.equal(line(out, 'alerts'), 'alerts     sent to the webhook at hooks.example.com');
   assert.ok(!out.includes('made-up-token'), 'the webhook URL was printed');
@@ -155,7 +156,7 @@ test('an expired rule is said to be expired, and what was spent under it is stil
   assert.equal(later, 0);
   const out = w.out.join('\n');
   assert.match(line(out, 'rule'), /IT CANNOT BE USED: /);
-  assert.match(out, /it expired at \S+\. Sign another with: npx @withanchor\/cli policy create/);
+  assert.match(out, /The rule ended at \S+Z, so a person has to sign a new one at a terminal:\n {13}npx @withanchor\/cli policy create .* --expires-in 2h --id pol_agent --replace$/m);
   assert.match(line(out, 'spent'), /0\.02 USDC of 0\.1 USDC/);
 });
 

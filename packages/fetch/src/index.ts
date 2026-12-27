@@ -82,7 +82,9 @@ import {
   signerLink,
   tempoSignerLink,
   webhookAlerts,
+  type ForPerson,
   type PayAnswer,
+  type PersonCommands,
 } from '@withanchor/mcp';
 import { tempoChainReaderFor, type MppNetwork, type TempoChainReader } from '@withanchor/mpp';
 import { chainReaderFor, fetchOnNewConnection, type ChainReader, type X402Network } from '@withanchor/x402';
@@ -96,6 +98,8 @@ export interface AnchorOptions {
   chain?: ChainReader;
   /** The same, when the network is a Tempo one and sellers are paid over MPP. */
   tempoChain?: TempoChainReader;
+  /** How the commands a person is told of name these settings. For a program that read them from a file, as `withanchor fetch` does. */
+  personCommands?: PersonCommands;
   /** Where log lines go. Default: nowhere. Never a key. */
   log?: (line: string) => void;
   /**
@@ -166,6 +170,8 @@ export interface PaymentInfo {
   askAgain: AskAgain;
   /** What asking again would do, in plain words. */
   askAgainNote: string;
+  /** What only a person can do about this rule before long: it ends within a day. One sentence, and the command a person runs. */
+  forPerson?: ForPerson;
   /** Where the whole response is kept. */
   file?: string;
   /** SHA-256 of the response, in hex. */
@@ -198,6 +204,12 @@ export class PaymentError extends Error {
    * one payment. After it, fetch again, with the same `intentId` or none.
    */
   readonly approveWith?: string;
+  /**
+   * Set when only a person can put this right: one sentence in Anchor's own
+   * words, and the command they run at a terminal, when there is one. Show
+   * it to them unchanged. It holds nothing the seller wrote.
+   */
+  readonly forPerson?: ForPerson;
   /** The purchase, when one was named or derived. */
   readonly intentId?: string;
   /** Which attempt at the purchase the payment was, from 1. */
@@ -208,7 +220,7 @@ export class PaymentError extends Error {
   readonly askAgainNote: string;
   constructor(
     message: string,
-    about: { state: PayAnswer['state']; paid: boolean; reason?: string; reference?: string; file?: string; approveWith?: string; intentId?: string; attempt?: number; askAgain: AskAgain; askAgainNote: string },
+    about: { state: PayAnswer['state']; paid: boolean; reason?: string; reference?: string; file?: string; approveWith?: string; forPerson?: ForPerson; intentId?: string; attempt?: number; askAgain: AskAgain; askAgainNote: string },
   ) {
     super(message);
     this.name = 'PaymentError';
@@ -218,6 +230,7 @@ export class PaymentError extends Error {
     this.reference = about.reference;
     this.file = about.file;
     this.approveWith = about.approveWith;
+    this.forPerson = about.forPerson;
     this.intentId = about.intentId;
     this.attempt = about.attempt;
     this.askAgain = about.askAgain;
@@ -351,6 +364,7 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
       approvals: () => readApprovals(approvalsDir(config.policyFile)),
       ...(alerts ? { alerts } : {}),
       ...(config.refillBelow === undefined ? {} : { refillBelow: config.refillBelow }),
+      ...(options.personCommands ? { personCommands: options.personCommands } : {}),
       fetch: doFetch,
       ...(options.httpTimeoutMs ? { httpTimeoutMs: options.httpTimeoutMs } : {}),
       ...(options.submitTimeoutMs ? { submitTimeoutMs: options.submitTimeoutMs } : {}),
@@ -362,6 +376,12 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
     ledger.close();
     throw error;
   }
+
+  /** What only a person can put right, as the payment service says it. */
+  const forPerson = (answer: PayAnswer): { forPerson?: ForPerson } => {
+    const one = service.needsPerson(answer);
+    return one === undefined ? {} : { forPerson: one };
+  };
 
   const info = (answer: PayAnswer, file?: string): PaymentInfo => ({
     reference: answer.reference!,
@@ -377,6 +397,7 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
     ...(answer.attempt !== undefined ? { attempt: answer.attempt } : {}),
     askAgain: answer.ask_again,
     askAgainNote: answer.ask_again_note,
+    ...forPerson(answer),
     ...(file ? { file } : {}),
     ...(answer.sha256 ? { sha256: answer.sha256 } : {}),
   });
@@ -389,6 +410,7 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
       ...(answer.reference ? { reference: answer.reference } : {}),
       ...(file ? { file } : {}),
       ...(answer.approve_with ? { approveWith: answer.approve_with } : {}),
+      ...forPerson(answer),
       ...(answer.intent_id ? { intentId: answer.intent_id } : {}),
       ...(answer.attempt !== undefined ? { attempt: answer.attempt } : {}),
       // Content that did not arrive for a payment that went through: asking again pays nothing more, but it cannot bring the content either.
@@ -506,5 +528,5 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
   };
 }
 
-export { ConfigError } from '@withanchor/mcp';
+export { ConfigError, type ForPerson, type PersonCommands } from '@withanchor/mcp';
 export { LedgerLocked, PolicyNotUsable } from '@withanchor/core';

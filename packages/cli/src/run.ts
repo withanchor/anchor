@@ -21,10 +21,10 @@ try {
     cwd: process.cwd(),
     signer: runSignerProcess,
     // The payment server holds no key, so it runs in this process. It is loaded only when asked for.
-    serveMcp: async (env, folder) => {
+    serveMcp: async (env, folder, personCommands) => {
       process.chdir(folder);
       const { serve, HOME } = await import('@withanchor/mcp');
-      await serve({ env, home: HOME });
+      await serve({ env, home: HOME, personCommands });
       return Number(process.exitCode ?? 0);
     },
   });

@@ -38,7 +38,9 @@ import { dirname, isAbsolute, posix, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cliVersion } from './version.ts';
 import { findSettings, namesRealFunds, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
+import { personCommandsFor } from './new-rule.ts';
 import type { PolicyIo } from './policy.ts';
+import type { PersonCommands } from '@withanchor/mcp';
 
 export interface McpIo extends PolicyIo {
   /** The folder the command was run in. */
@@ -48,9 +50,10 @@ export interface McpIo extends PolicyIo {
   /**
    * Start the payment server with these settings, working in this folder,
    * and resolve when it stops. The real one serves on this process's
-   * standard input and output.
+   * standard input and output. `commands` is how the commands it tells a
+   * person of name these settings.
    */
-  serveMcp?: (env: Record<string, string | undefined>, folder: string) => Promise<number>;
+  serveMcp?: (env: Record<string, string | undefined>, folder: string, commands: PersonCommands) => Promise<number>;
 }
 
 /** When the configuration formats below were read from each tool's documentation. */
@@ -247,7 +250,22 @@ async function start(args: string[], io: McpIo): Promise<number> {
   const found = settingsFile({ env: values.get('--env'), profile: values.get('--profile') }, io);
   if (!io.serveMcp) throw new Stop('the payment server cannot be started from here');
   // As `node --env-file` gives them: the environment wins over the file.
-  return io.serveMcp(found.settings, found.folder);
+  return io.serveMcp(found.settings, found.folder, commandsFromAnywhere(found));
+}
+
+/**
+ * The commands an agent passes on are run by a person in a terminal that may
+ * be in any folder. So the settings are named by their profile or by their
+ * whole path, never by the folder the server happened to start in. Nothing
+ * is said of the settings when the environment moved the rule or the
+ * network away from what the file says: a terminal does not have that
+ * environment, and a command naming the file would be about another rule.
+ */
+export function commandsFromAnywhere(found: FoundSettings): PersonCommands {
+  const moved = ['POLICY_FILE', 'POLICY_PUBLIC_KEY_FILE', 'ANCHOR_NETWORK'].some((name) => found.settings[name] !== found.file[name]);
+  if (moved) return {};
+  if (found.profile !== undefined) return personCommandsFor(found, { profile: found.profile });
+  return personCommandsFor({ ...found, by: 'env' }, { env: found.path.replaceAll('\\', '/') });
 }
 
 /** The command and arguments an agent tool runs to start the server. */
