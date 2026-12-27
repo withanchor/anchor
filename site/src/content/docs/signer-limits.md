@@ -24,8 +24,8 @@ description: "What the signer and the rule do not protect against."
   first runs. A signer from before 0.2.0 makes no such file and is not seen:
   stop it before you start a newer one.
 - **On Windows, a window named "Anchor signer" can be opened by any
-  program.** If one opens and you did not just run `withanchor signer`,
-  close it, and type nothing into it.
+  program.** If one opens and you did not just run `withanchor signer`
+  or `withanchor setup`, close it, and type nothing into it.
 - **The signer's log is there to be read, and proves nothing.** What it
   signs and refuses is in `signer.log`, in its folder, never with a key or a
   passphrase, and kept to about 10 MB. The journal is the record.

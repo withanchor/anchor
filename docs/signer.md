@@ -141,8 +141,10 @@ The pin is changed only by making a new keystore.
 ### A first run
 
 `first-run` does in one process what `init`, `policy create` and `start` do in
-three. It is the part of `withanchor setup` that holds the keys; that command
-is not built yet. Test networks only. At a terminal, behind the same checks as
+three. It is the part of `withanchor setup` that holds the keys. That command
+starts it, with the rule's terms, the folder and the port as its options and
+nothing secret among them, and learns of it only whether it ended, what
+`/v1/info` answers, and what the files say in the clear. Test networks only. At a terminal, behind the same checks as
 `start`, it:
 
 1. takes the port, and refuses if another signer runs on the folder, or if a

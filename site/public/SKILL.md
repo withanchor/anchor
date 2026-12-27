@@ -18,8 +18,9 @@ Follow these steps in order. Tell the person what you are doing at each step.
    fake a terminal, or otherwise work around a command that says it needs a
    person at a terminal.
 2. **Never run the person's commands.** These are theirs alone, because
-   they ask for passphrases: `withanchor init`, `withanchor signer init`,
-   `withanchor signer`, `withanchor policy create`, `withanchor approve` and
+   they ask for passphrases: `withanchor setup`, `withanchor init`,
+   `withanchor signer init`, `withanchor signer`,
+   `withanchor policy create`, `withanchor approve` and
    `withanchor resume`. Show them to the person and wait. (`withanchor
    pause` stops every payment and asks for nothing: you may run it if the
    person asks you to stop paying, or if something looks wrong.)

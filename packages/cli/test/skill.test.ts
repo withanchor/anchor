@@ -46,7 +46,7 @@ const MAIN = join(import.meta.dirname, '..', 'src', 'main.ts');
 const SKILL = readFileSync(join(REPO, 'site', 'public', 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
 
 /** The commands only a person runs: each asks for a passphrase. */
-const THE_PERSONS = [/^withanchor init\b/, /^withanchor signer\b/, /^withanchor policy create\b/, /^withanchor approve\b/, /^withanchor resume\b/];
+const THE_PERSONS = [/^withanchor setup\b/, /^withanchor init\b/, /^withanchor signer\b/, /^withanchor policy create\b/, /^withanchor approve\b/, /^withanchor resume\b/];
 
 /** The part of the hand-over that is for real funds: a section of its own here, up to the next `## `. */
 const REAL_FUNDS_PART = '### If the person asks for real funds';
@@ -128,7 +128,7 @@ test('the page keeps the commands that ask for a passphrase for the person, and 
   }
   // Every command the page keeps for the person is named in its rules.
   const rules = titled('Rules you must keep').text;
-  for (const command of ['withanchor init', 'withanchor signer init', 'withanchor signer', 'withanchor policy create', 'withanchor approve', 'withanchor resume']) {
+  for (const command of ['withanchor setup', 'withanchor init', 'withanchor signer init', 'withanchor signer', 'withanchor policy create', 'withanchor approve', 'withanchor resume']) {
     assert.ok(rules.replace(/\s+/g, ' ').includes(`\`${command.replace(/\s+/g, ' ')}\``), `the rules do not name ${command}`);
   }
 });

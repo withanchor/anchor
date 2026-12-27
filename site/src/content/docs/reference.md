@@ -26,7 +26,7 @@ changes nothing. It exits 0 only when the file is clean; 1 means something is
 wrong with the file, and 3 means the file is sound and payments in it need
 recovery.
 
-`withanchor` is the command line: `init`, `policy`, `signer`, `quote`,
+`withanchor` is the command line: `setup`, `init`, `policy`, `signer`, `quote`,
 `fetch`, `send`, `approve`, `status`, `wallet`, `receipt`, `alerts`, `pause`,
 `resume`, `ledger`, `mcp` and `sell`; `withanchor --help` lists them. It is
 the one command of `@withanchor/cli`, so

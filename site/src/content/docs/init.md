@@ -32,6 +32,25 @@ A second run changes nothing and asks nothing. A keystore and a settings
 file that are already there are kept. `--dir` puts the signer's files
 somewhere else.
 
+## Everything in one run
+
+`withanchor setup` does what `init` does and the rest of the way to a first
+test payment: the rule, the signer, your agent tool, test money, and one
+payment of 0.01 at most. You type one new passphrase, twice, into the
+signer; `--two-passphrases` keeps one for each key.
+
+```bash
+withanchor setup
+```
+
+It shows the rule first. Enter takes it, `c` changes it. Every other
+question has an option as well: `withanchor setup` with a wrong one lists
+them. Run it again whenever it stopped, or to sign a new rule once yours has
+ended. What is there is kept, and the first payment is made once.
+
+Anchor has no test seller online yet. Give the payment something to buy with
+`--pay-url <url>`, or leave it out: the rest is set up, and nothing is paid.
+
 ## Topping up the wallet
 
 `withanchor wallet` answers one question first: does the wallet need a

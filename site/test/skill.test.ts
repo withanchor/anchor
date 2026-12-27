@@ -44,6 +44,7 @@ const commands = [
 
 /** Where each command's options are read, and how the command is named in CLI_USAGE. */
 const COMMANDS: Record<string, string> = {
+  setup: 'packages/cli/src/setup.ts',
   init: 'packages/cli/src/init.ts',
   'policy create': 'packages/cli/src/policy.ts',
   policy: 'packages/cli/src/policy.ts',
@@ -62,7 +63,7 @@ const COMMANDS: Record<string, string> = {
 };
 
 /** The commands that need a person at a terminal, because they ask for a passphrase. */
-const THE_PERSONS = ['withanchor init', 'withanchor signer init', 'withanchor signer', 'withanchor policy create', 'withanchor approve', 'withanchor resume'];
+const THE_PERSONS = ['withanchor setup', 'withanchor init', 'withanchor signer init', 'withanchor signer', 'withanchor policy create', 'withanchor approve', 'withanchor resume'];
 
 test('the built site serves SKILL.md at /SKILL.md, as plain text, unchanged', () => {
   assert.equal(readFileSync(join(DIST, 'SKILL.md'), 'utf8'), raw);

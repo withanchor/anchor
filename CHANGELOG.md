@@ -8,6 +8,22 @@ change behaviour.
 
 Not published yet: what 0.2.0 will hold.
 
+- **`withanchor setup`: from nothing to a first test payment, with one
+  command.** It shows you a rule (0.01 a payment, 0.50 in all, 7 days, any
+  seller) and takes it on Enter, or asks five questions if you type `c`. It
+  starts the signer, into which you type one new passphrase, twice; writes
+  the settings as `init` does; adds Anchor to an agent tool if you choose
+  one; waits for test money; makes one test payment of 0.01 at most; and
+  names every file it wrote and the command for each step by hand. Every
+  question has an option too, but the passphrase, and the two answers that
+  move or replace something of yours. Run it again and it goes on from where
+  it stopped: a wallet, a rule in force and a settings file that are there
+  are kept, an earlier version's keystore with two passphrases included, and
+  the first payment is never made twice. Test networks only. Anchor has no
+  test seller online yet, so for now the payment needs `--pay-url`; without
+  it, setup is done all the same and says that nothing was paid.
+  `withanchor init` and the other commands are as they were.
+
 - **A person can approve a POST.** A POST above the amount a rule sets for a
   person's approval was refused with no way forward. Now an approval can say
   `method: "POST"` and `bodySha256`, the SHA-256 of the exact body, and it
@@ -49,9 +65,7 @@ Not published yet: what 0.2.0 will hold.
   first.
 
 - **The signer can make everything it needs in one run.** This is the part
-  of the coming `withanchor setup` that holds the keys; `setup` itself is not
-  built yet, and until it is, `withanchor init` stays the way to begin. In one
-  process at your terminal it makes the wallet's key and the key that signs
+  of `withanchor setup` that holds the keys. In one process at your terminal it makes the wallet's key and the key that signs
   your rules, seals both under one passphrase that you type twice, shows you
   the whole rule and signs exactly that, and goes on as the signer. With two
   passphrases if you ask for them. Test networks only. It keeps no copy of the
