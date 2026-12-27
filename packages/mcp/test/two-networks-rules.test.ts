@@ -13,7 +13,7 @@
  * passphrase is made up. No network is touched.
  */
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { after, afterEach, before, beforeEach, test } from 'node:test';
 import type { Policy } from '@withanchor/core';
@@ -434,7 +434,8 @@ test('what needs a new rule, or one more seller, is said with the network, by fe
 test('the payment server an agent tool starts names the network in the line for a rule. Started with no settings file, it gives no line', REAL_PROCESS, async () => {
   for (const [way, path] of [['x402', '/usdc-only'], ['mpp', '/ousd-only']] as const) {
     const folder = makeFolder(n);
-    const file = join(folder.dir, '.env.of-the-tool');
+    // By its real name: Windows may give the folder a short one with a `~`, and a path with that is not written into a line a person runs.
+    const file = join(realpathSync.native(folder.dir), '.env.of-the-tool');
     writeFileSync(file, Object.entries(folder.first(otherWay(way))).map(([name, value]) => `${name}='${value}'\n`).join(''));
     const { SystemRoot, TEMP, TMP } = process.env;
     const from = Object.fromEntries(Object.entries({ SystemRoot, TEMP, TMP, LOCALAPPDATA: n.own, XDG_STATE_HOME: n.own }).filter((one): one is [string, string] => one[1] !== undefined));

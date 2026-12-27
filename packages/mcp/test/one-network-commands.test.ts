@@ -59,7 +59,9 @@ async function run(way: Way): Promise<unknown> {
   const last = () => folder.held(way).at(-1)!;
   /** Not compared: what buys something. */
   const buy = (path: string) => person.run(['fetch', url(path), '--max', '0.02'], settings);
-  const inDays = (days: number) => new Date(Date.now() + days * DAY_MS).toISOString();
+  // From one moment: a clock read twice for one rule can make it a millisecond longer, and it is then told in minutes and not in hours.
+  const start = Date.now();
+  const inDays = (days: number) => new Date(start + days * DAY_MS).toISOString();
   const sign = (over: Parameters<typeof folder.rule>[1]) => writeFileSync(folder.rules[way], JSON.stringify(folder.rule(way, over)));
 
   // A rule for a week, and nothing paid yet.
