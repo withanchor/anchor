@@ -28,11 +28,11 @@
 import { resolve } from 'node:path';
 import { findSettings, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
 import { ConfigError, LedgerLocked, openAnchor, PaymentError, PolicyNotUsable, type Anchor, type AnchorOptions, type PaidResponse } from '@withanchor/fetch';
-import { CALL_OPTIONS, CALL_USAGE, callFrom, CallRefused } from './call.ts';
-import { personCommandsFor } from './new-rule.ts';
+import { BODY_FILE_IS, CALL_OPTIONS, CALL_USAGE, callFrom, CallRefused } from './call.ts';
+import { isWord, personCommandsFor } from './new-rule.ts';
 import type { Io } from './policy.ts';
 import { readSignedPolicy } from '@withanchor/core';
-import { loadConfig, PERSON_COMMANDS, RULE_HAS_ENDED, ruleEnded, saidOnLines, withSettings } from '@withanchor/mcp';
+import { BODY_FILE, loadConfig, PERSON_COMMANDS, RULE_HAS_ENDED, ruleEnded, saidOnLines, withSettings } from '@withanchor/mcp';
 
 export interface FetchIo extends Io {
   /** The environment. As with Node's `--env-file`, what is set here wins over the settings file. */
@@ -85,6 +85,7 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
   let max: string;
   let intent: string | undefined;
   let call: ReturnType<typeof callFrom>;
+  let bodyFile: string | undefined;
   let named: { env?: string; profile?: string };
   try {
     const positional: string[] = [];
@@ -111,6 +112,7 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
     named = { env: options.get('--env'), profile: options.get('--profile') };
     try {
       call = callFrom(options, io.cwd);
+      bodyFile = options.get('--data-file');
     } catch (error) {
       if (error instanceof CallRefused) throw new Usage(error.message);
       throw error;
@@ -209,7 +211,11 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
       if (error.forPerson) for (const line of saidOnLines(error.forPerson)) io.err(`       ${line}`);
       // The rule asks a person. Said with the settings file this run used, so the command can be run as it stands.
       if (error.approveWith) {
-        io.err(`       a person can approve this one payment at a terminal: ${error.approveWith}${named.env !== undefined ? ` --env ${named.env}` : named.profile !== undefined ? ` --profile ${named.profile}` : ''}`);
+        // The body the person has to be shown: the file just used, when it can stand in a command, or one they make.
+        const inFile = bodyFile !== undefined && isWord(bodyFile);
+        const command = inFile ? error.approveWith.replace(new RegExp(` ${BODY_FILE}$`), () => ` ${bodyFile}`) : error.approveWith;
+        io.err(`       a person can approve this one payment at a terminal: ${command}${named.env !== undefined ? ` --env ${named.env}` : named.profile !== undefined ? ` --profile ${named.profile}` : ''}`);
+        if (command.endsWith(` ${BODY_FILE}`)) io.err(`       ${BODY_FILE_IS}`);
         io.err('       then run this command again');
       }
       if (error.file) io.err(`       what arrived is kept in ${error.file}`);

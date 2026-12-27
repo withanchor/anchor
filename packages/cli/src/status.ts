@@ -41,18 +41,22 @@ import { isAbsolute, resolve } from 'node:path';
 import { findSettings, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
 import { approvalSeconds, COUNTS_AS_SPENT, decimalFromUnits, hardCapFor, Ledger, NEEDS_RECOVERY, readPublicKey, readSignedPolicy, verifyPolicy, type Payment, type Policy, type SignedPolicy } from '@withanchor/core';
 import {
+  approveCommand,
   ConfigError,
   endsWithinADay,
   loadConfig,
+  needsBody,
   PAYMENTS_PAUSED,
   PERSON_COMMANDS,
   protocolOf,
   RULE_HAS_ENDED,
   RULE_TOTAL_REFUSAL,
   ruleEnded,
+  requestOf,
   ruleEndsSoon,
   ruleTotalUsedUp,
   saidOnLines,
+  sameRequest,
   sellerNotNamed,
   sellerRefusal,
   shortWallet,
@@ -68,6 +72,7 @@ import {
 import { fingerprintOf, signerControl, type SignerInfo } from '@withanchor/signer';
 import { selfPaidFeeCeiling, tempoChainReaderFor, type MppNetwork } from '@withanchor/mpp';
 import { chainReaderFor, type ChainReader, type X402Network } from '@withanchor/x402';
+import { BODY_FILE_IS } from './call.ts';
 import { NEW_ID_IS_NEW_TOTAL, NEW_VERSION_NO_ROOM, newRuleCommand, newRuleLines, ruleCommandFor, settingsOptions } from './new-rule.ts';
 import type { Io } from './policy.ts';
 
@@ -315,17 +320,18 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
       const window = approvalSeconds(signed.policy) * 1000 + 24 * 3_600_000;
       const waiting = payments.filter((payment, at) => {
         if (payment.state !== 'rejected') return false;
-        // A POST is not approved: an approval could not say which body it was for.
-        if (payment.request.method !== undefined && payment.request.method !== 'GET') return false;
         const last = payment.history.at(-1);
         if (!last?.note?.includes("person's approval") || now.getTime() - Date.parse(last.at) > window) return false;
-        const same = (other: Payment) => other.request.resource === payment.request.resource && other.request.amount === payment.request.amount && other.request.destination === payment.request.destination;
+        // The same thing asked for again: the same URL, called the same way with the same body.
+        const asked = requestOf(payment);
+        const same = (other: Payment) => (asked === undefined ? other.request.resource === undefined : sameRequest(other, asked)) && other.request.amount === payment.request.amount && other.request.destination === payment.request.destination;
         return !payments!.slice(at + 1).some(same);
       });
       for (const payment of waiting.slice(-5)) {
-        more(`WAITING FOR YOU: ${amount(payment.request.amount)} to ${plain(payment.request.destination, 60)}${payment.request.resource ? ` for ${plain(payment.request.resource, 120)}` : ''}`);
-        more(`  approve it at a terminal with: npx @withanchor/cli approve ${payment.id}`);
+        more(`WAITING FOR YOU: ${amount(payment.request.amount)} to ${plain(payment.request.destination, 60)}${payment.request.resource ? ` for ${payment.request.method === 'POST' ? 'POST ' : ''}${plain(payment.request.resource, 120)}` : ''}`);
+        more(`  approve it at a terminal with: ${approveCommand(payment)}`);
       }
+      if (waiting.slice(-5).some(needsBody)) more(`  ${BODY_FILE_IS}`);
     }
   }
 

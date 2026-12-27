@@ -27,6 +27,22 @@ export const CALL_USAGE = `  --method        GET, the default, or POST
 /** What was given cannot be sent. The message says why, for a person. */
 export class CallRefused extends Error {}
 
+/** The bytes of the file `--data-file` names, as they are. Throws `CallRefused`. */
+export function bodyFromFile(file: string, cwd: string): Uint8Array {
+  const path = resolve(cwd, file);
+  try {
+    const size = statSync(path).size;
+    if (size > MAX_BODY_BYTES) throw new CallRefused(`a body is at most 65,536 bytes, and ${file.slice(0, 200)} is ${size}`);
+    return readFileSync(path);
+  } catch (error) {
+    if (error instanceof CallRefused) throw error;
+    throw new CallRefused(`--data-file: ${file.slice(0, 200)} could not be read (${(error as NodeJS.ErrnoException).code ?? 'error'})`);
+  }
+}
+
+/** What FILE is, wherever a command to approve a POST names it. */
+export const BODY_FILE_IS = 'FILE is a file that holds exactly the body that was sent, with no line end added';
+
 /**
  * The call a command line asks for, checked. Throws `CallRefused`. `cwd` is
  * the folder a relative `--data-file` is read from.
@@ -44,15 +60,7 @@ export function callFrom(options: Map<string, string>, cwd: string): CallOptions
     if (text.length > MAX_BODY_BYTES) throw new CallRefused('a body is at most 65,536 bytes');
     body = new TextEncoder().encode(text);
   } else if (file !== undefined) {
-    const path = resolve(cwd, file);
-    try {
-      const size = statSync(path).size;
-      if (size > MAX_BODY_BYTES) throw new CallRefused(`a body is at most 65,536 bytes, and ${file.slice(0, 200)} is ${size}`);
-      body = readFileSync(path);
-    } catch (error) {
-      if (error instanceof CallRefused) throw error;
-      throw new CallRefused(`--data-file: ${file.slice(0, 200)} could not be read (${(error as NodeJS.ErrnoException).code ?? 'error'})`);
-    }
+    body = bodyFromFile(file, cwd);
   }
   const contentType = options.get('--content-type');
   const call: CallOptions = {
