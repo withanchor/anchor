@@ -11,13 +11,15 @@ export interface Place {
   /** The signer's folder. Not there yet. */
   dir: string;
   rule: string;
+  /** Where the rule for a second network goes, in a run that makes two. */
+  secondRule: string;
   publicKey: string;
   root: string;
 }
 
 export function place(): Place {
   const root = mkdtempSync(join(tmpdir(), 'signer-first-'));
-  return { root, dir: join(root, 'signer'), rule: join(root, 'payments', 'policy.json'), publicKey: join(root, 'payments', 'public-key.pem') };
+  return { root, dir: join(root, 'signer'), rule: join(root, 'payments', 'policy.json'), secondRule: join(root, 'payments', 'policy.tempo-moderato.json'), publicKey: join(root, 'payments', 'public-key.pem') };
 }
 
 /** The terms of design point 4, and where the files go. */
@@ -25,6 +27,12 @@ export const firstArgs = (at: Place, over: string[] = ['--any-seller']): string[
   'first-run', '--network', 'base-sepolia', '--max-per-payment', '10000', '--max-total', '500000', '--expires-in', '7d',
   '--dir', at.dir, '--port', '0', '--rule', at.rule, '--public-key', at.publicKey, ...over,
 ];
+
+/** The same terms on both test networks, Base Sepolia first. */
+export const twoArgs = (at: Place, over: string[] = ['--any-seller']): string[] => [...firstArgs(at, over), '--second-network', 'tempo-moderato', '--second-rule', at.secondRule];
+
+/** Arguments with the value of one option changed. */
+export const swapped = (args: string[], ...changes: Array<[name: string, value: string]>): string[] => args.map((arg, i) => changes.find(([name]) => args[i - 1] === name)?.[1] ?? arg);
 
 /** A passphrase nobody has used before, so that finding it anywhere means it was left there. */
 export const madeUp = (): string => `heron ${randomBytes(12).toString('hex')} otter`;

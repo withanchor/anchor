@@ -7,8 +7,9 @@
  *                  and sign what the rules allow until stopped
  *   signer first-run
  *                  for `withanchor setup`, which starts it: show one rule,
- *                  ask for one new passphrase, make both keys under it, sign
- *                  that rule, and go on as `start` does (first-run.ts)
+ *                  or one for each of two networks, ask for one new
+ *                  passphrase, make both keys under it, sign what was shown,
+ *                  and go on as `start` does (first-run.ts)
  *
  * A signer started with `--here` stays in its terminal and ends with it.
  * `withanchor signer` starts it with `--lasting` instead: once it listens
@@ -31,8 +32,8 @@ import { decimalFromUnits, HARD_CAPS } from '@withanchor/core';
 import { ALLOW_UNTESTED_NETWORKS, NETWORKS } from '@withanchor/x402';
 import { Stop, Usage } from './errors.ts';
 import {
-  firstRule, firstRunPaths, halfMadeSetup, inTheWay, JOURNAL_FILE, KEYSTORE_FILE, leftovers, makeFirst, moveAside, newPassphrase as newPassphraseFrom, ruleLines, RULE_KEY_FILE, START_AGAIN,
-  writeFirst, type FirstMade, type FirstRunPaths, type FirstRunTerms, type Wrote,
+  firstRules, firstRunPaths, halfMadeSetup, inTheWay, JOURNAL_FILE, KEYSTORE_FILE, leftovers, makeFirst, moveAside, newPassphrase as newPassphraseFrom, ruleLines, rulePaths, RULE_KEY_FILE, START_AGAIN,
+  togetherLine, writeFirst, type FirstMade, type FirstRunPaths, type FirstRunTerms, type Wrote,
 } from './first-run.ts';
 import { DEFAULT_SIGNER_PORT, type HeldPort, holdPort, portTaken, SIGNER_HOST, stopCommand } from './http.ts';
 import { Journal, JournalError } from './journal.ts';
@@ -154,14 +155,19 @@ function parse(args: string[], env: Record<string, string | undefined>): Options
 
 const DURATION_MS = { m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
 
-/** The arguments of `first-run`. All of a rule's terms are given to it: it has no default for any of them. */
+/**
+ * The arguments of `first-run`. All of a rule's terms are given to it: it has
+ * no default for any of them. `--second-network` and `--second-rule` make a
+ * rule with the same terms for a second network, as `ANCHOR_SECOND_NETWORK`
+ * and its lines do in the settings.
+ */
 function parseFirstRun(args: string[], env: Record<string, string | undefined>): { options: Options; terms: FirstRunTerms } {
   const shared: string[] = [];
   const given = new Map<string, string>();
   const destinations: string[] = [];
   let anySeller = false;
   let twoPassphrases = false;
-  const VALUED = ['--network', '--max-per-payment', '--max-total', '--expires-in', '--approve-above', '--rule', '--public-key', '--rule-number'];
+  const VALUED = ['--network', '--max-per-payment', '--max-total', '--expires-in', '--approve-above', '--rule', '--public-key', '--rule-number', '--second-network', '--second-rule', '--second-rule-number'];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '--any-seller') anySeller = true;
@@ -178,6 +184,11 @@ function parseFirstRun(args: string[], env: Record<string, string | undefined>):
   }
   const missing = ['--network', '--max-per-payment', '--max-total', '--expires-in', '--rule', '--public-key'].filter((name) => !given.has(name));
   if (missing.length > 0) throw new Usage(`missing ${missing.join(', ')}`);
+  const secondNetwork = given.get('--second-network');
+  if (secondNetwork === undefined) {
+    const stray = ['--second-rule', '--second-rule-number'].find((name) => given.has(name));
+    if (stray !== undefined) throw new Usage(`${stray} is for a second network: name it with --second-network`);
+  } else if (!given.has('--second-rule')) throw new Usage('missing --second-rule');
   const units = (name: string): string => {
     const value = given.get(name)!;
     if (!/^\d{1,30}$/.test(value)) throw new Usage(`${name} must be a whole number of the token's smallest unit`);
@@ -185,8 +196,11 @@ function parseFirstRun(args: string[], env: Record<string, string | undefined>):
   };
   const lasts = /^(\d{1,6})([mhd])$/.exec(given.get('--expires-in')!);
   if (!lasts) throw new Usage('--expires-in must be a number of minutes, hours or days such as 30m, 12h or 7d');
-  const number = given.get('--rule-number') ?? '1';
-  if (!/^[1-9]\d{0,8}$/.test(number)) throw new Usage('--rule-number must be a whole number above zero');
+  const number = (name: string): number => {
+    const value = given.get(name) ?? '1';
+    if (!/^[1-9]\d{0,8}$/.test(value)) throw new Usage(`${name} must be a whole number above zero`);
+    return Number(value);
+  };
   return {
     options: parse(shared, env),
     terms: {
@@ -197,10 +211,11 @@ function parseFirstRun(args: string[], env: Record<string, string | undefined>):
       lastsMs: Number(lasts[1]) * DURATION_MS[lasts[2] as keyof typeof DURATION_MS],
       anySeller,
       destinations,
-      number: Number(number),
+      number: number('--rule-number'),
       rulePath: given.get('--rule')!,
       publicKeyPath: given.get('--public-key')!,
       twoPassphrases,
+      ...(secondNetwork === undefined ? {} : { second: { network: secondNetwork, rulePath: given.get('--second-rule')!, number: number('--second-rule-number') } }),
     },
   };
 }
@@ -387,6 +402,10 @@ async function startAgain(paths: FirstRunPaths, io: SignerIo, lock: () => Promis
   io.out(`A setup stopped part-way here, on ${left.started}. A half-made setup is not used and not finished.`);
   io.out('It never showed its wallet\'s address, so nothing can have been paid into it. It left:');
   for (const file of left.files) io.out(`  ${file}`);
+  if (left.unseen.length > 0) {
+    const [was, is, stays] = left.unseen.length === 1 ? ['it was', 'it is', 'it stays'] : ['they were', 'they are', 'they stay'];
+    io.out(`Not found where this run looks: ${left.unseen.join(' and ')}. If ${was} written, ${is} where that run was told to put ${left.unseen.length === 1 ? 'it' : 'them'}, and ${stays} there.`);
+  }
   io.out('These are moved, as they are, into a dated folder beside them. Nothing is deleted.');
   io.out(`If you have ever used the wallet in ${paths.dir}, do not go on: this is then no setup that stopped.`);
   const answer = await io.line(`Type "${START_AGAIN}" to do that and begin from nothing: `);
@@ -396,15 +415,15 @@ async function startAgain(paths: FirstRunPaths, io: SignerIo, lock: () => Promis
 }
 
 /**
- * The first run. Everything is checked, then the rule is shown, then the
+ * The first run. Everything is checked, then each rule is shown, then the
  * passphrase is asked for; only then is anything made. It goes on as the
  * signer of what it made, in this process.
  */
 async function firstRun(given: Options, terms: FirstRunTerms, io: SignerIo): Promise<number> {
   const options = { ...given, dir: resolve(given.dir) };
   const paths = firstRunPaths(options.dir, terms);
-  // Every term, before anything is asked. The rule that counts is made below, when it is shown.
-  firstRule(terms, new Date());
+  // Every term, before anything is asked. The rules that count are made below, when they are shown.
+  firstRules(terms, new Date());
   const other = await signerIn(options.dir);
   if (other) throw other;
   const refuseWhatIsThere = () => {
@@ -422,29 +441,33 @@ async function firstRun(given: Options, terms: FirstRunTerms, io: SignerIo): Pro
     refuseWhatIsThere();
     writeFirst(paths, made, io.wrote);
     // From here this folder's signer is one that has worked, and a note that turns up beside it later is nobody's setup.
-    new SignerLog(join(options.dir, LOG_FILE)).write(`first run: wallet ${made.open.address} and the rule in ${paths.rule} were made`);
+    new SignerLog(join(options.dir, LOG_FILE)).write(`first run: wallet ${made.open.address} and the rule${paths.secondRule === undefined ? '' : 's'} in ${rulePaths(paths).join(' and ')} were made`);
 
     io.out('');
     io.out(`made       ${paths.keystore}`);
     io.out('           your wallet, sealed. Keep a copy of this file: with your passphrase it is the wallet');
     if (made.ruleKey !== undefined) io.out(`           ${paths.ruleKey}, the key that signs rules, sealed`);
-    io.out(`signed     ${paths.rule}`);
+    for (const path of rulePaths(paths)) io.out(`signed     ${path}`);
     return serve(options, io, held, made.open, Journal.open(paths.count, { key: made.open.journalKey, keystoreId: made.open.id }));
   });
 }
 
-/** Show the rule, ask, and make everything in memory. The rule shown is the object that is signed. */
+/** Show each rule, ask, and make everything in memory. The rules shown are the objects that are signed. */
 async function askAndMake(paths: FirstRunPaths, terms: FirstRunTerms, io: SignerIo): Promise<FirstMade> {
   const sealedRuleKey = existsSync(paths.ruleKey) ? readSealed(paths.ruleKey) : undefined;
-  const rule = firstRule(terms, new Date());
-  for (const line of ruleLines(rule, terms.network)) io.out(line);
-  io.out(`Typing your passphrase${terms.twoPassphrases ? 's' : ''} makes your wallet, signs this rule and starts`);
+  const rules = firstRules(terms, new Date());
+  for (const { network, policy } of rules) for (const line of ruleLines(policy, network.name)) io.out(line);
+  if (rules.length > 1) {
+    io.out(togetherLine(rules));
+    io.out('');
+  }
+  io.out(`Typing your passphrase${terms.twoPassphrases ? 's' : ''} makes your wallet, signs ${rules.length > 1 ? 'both rules' : 'this rule'} and starts`);
   io.out('the signer. Nothing is made before that. Nobody can recover it.');
   if (terms.twoPassphrases) io.out('The rule passphrase signs rules; the wallet passphrase starts the signer. Make them different.');
   else io.out('It protects both your wallet and the key that signs your rules. Several random words are a good choice.');
   io.out('');
   try {
-    return await makeFirst((question) => io.secret(question), rule, { sealedRuleKey, ruleKeyPath: paths.ruleKey, twoPassphrases: terms.twoPassphrases });
+    return await makeFirst((question) => io.secret(question), rules.map(({ policy }) => policy), { sealedRuleKey, ruleKeyPath: paths.ruleKey, twoPassphrases: terms.twoPassphrases });
   } catch (error) {
     if (error instanceof Interrupted) throw new Stop('stopped. Nothing was made');
     throw error;

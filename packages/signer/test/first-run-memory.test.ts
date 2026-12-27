@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { seal, unseal } from '../src/seal.ts';
-import { firstArgs, madeUp, place, runProcess } from './first-run-help.ts';
+import { firstArgs, madeUp, place, runProcess, twoArgs } from './first-run-help.ts';
 
 const SLOW = { timeout: 120_000 };
 
@@ -37,12 +37,12 @@ function read(folder: string): Reached {
 /** Node keeps a long text that was typed letter by letter in pieces, the first of them 12 letters long. */
 const holds = (text: string, secret: string) => text.includes(secret) || text.includes(secret.slice(0, 12));
 
-for (const two of [false, true]) {
-  test(`once it serves, the process reaches no passphrase and no key that signs rules (${two ? 'two passphrases' : 'one passphrase'})`, SLOW, async () => {
+for (const [args, rules, two] of [[firstArgs, '', false], [firstArgs, '', true], [twoArgs, ', two rules', false], [twoArgs, ', two rules', true]] as const) {
+  test(`once it serves, the process reaches no passphrase and no key that signs rules (${two ? 'two passphrases' : 'one passphrase'}${rules})`, SLOW, async () => {
     const at = place();
     const [first, second] = [madeUp().slice(6), madeUp().slice(6)];
     const folder = mkdtempSync(join(tmpdir(), 'signer-memory-'));
-    const ran = await runProcess(firstArgs(at, ['--any-seller', ...(two ? ['--two-passphrases'] : [])]), two ? [first, first, second, second] : [first, first], { FIRST_RUN_MEMORY: folder });
+    const ran = await runProcess(args(at, ['--any-seller', ...(two ? ['--two-passphrases'] : [])]), two ? [first, first, second, second] : [first, first], { FIRST_RUN_MEMORY: folder });
     try {
       assert.notEqual(ran.url, '', ran.shown);
       const reached = read(folder);

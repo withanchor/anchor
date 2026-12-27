@@ -1,7 +1,7 @@
 /**
- * The parts of a signer's first run: the keys, the first rule, and the
- * files, for `signer first-run` in commands.ts, which `withanchor setup`
- * starts.
+ * The parts of a signer's first run: the keys, the first rule or the first
+ * two, and the files, for `signer first-run` in commands.ts, which
+ * `withanchor setup` starts.
  *
  * What a first run promises, and where each is held:
  *
@@ -11,7 +11,9 @@
  *   nothing before typing   every key is made after the passphrase is in
  *                           hand, and nothing is written before each sealed
  *                           copy has been opened again
- *   one rule, once          the key that signs rules is a value inside
+ *   one typing, once        the rule shown is signed, or the two shown, one
+ *                           for each network: both whole, with their sum.
+ *                           The key that signs rules is a value inside
  *                           `makeFirst` and in nothing it returns. After
  *                           it the process has no reference to that key or
  *                           to a passphrase. Node cannot wipe what it held,
@@ -21,14 +23,15 @@
  *                           removed. With the note there, what lies beside
  *                           it is half a setup: it is never finished and
  *                           never deleted, only moved aside, when a person
- *                           types that they want to start again
+ *                           types that they want to start again. All of it
+ *                           is moved, or nothing is and it is said why
  *
  * It is for test networks. No option, name or file here leads to a keystore
  * for real funds or to a rule for one.
  */
 import { createHash, createPublicKey, generateKeyPairSync, randomBytes, type KeyObject } from 'node:crypto';
-import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, unlinkSync, writeSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeSync } from 'node:fs';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { getAddress } from 'viem';
 import { decimalFromUnits, signPolicy, verifyPolicy, type Policy } from '@withanchor/core';
 import { MPP_NETWORKS } from '@withanchor/mpp';
@@ -38,6 +41,7 @@ import { fingerprintOf } from './fingerprint.ts';
 import { Journal } from './journal.ts';
 import { createKeystore, openKeystore, openRuleKey, sealRuleKey, type OpenKeystore } from './keystore.ts';
 import { LOG_FILE } from './log.ts';
+import { PAUSE_FILE } from './pause.ts';
 import { MIN_PASSPHRASE_LENGTH, type Sealed } from './seal.ts';
 
 export const KEYSTORE_FILE = 'wallet.keystore.json';
@@ -66,6 +70,12 @@ export interface FirstRunTerms {
   publicKeyPath: string;
   /** A passphrase for each key, in place of one for both. */
   twoPassphrases: boolean;
+  /**
+   * A second network, with a rule of its own. The amounts, the time and who
+   * may be paid are those above, for each of the two: given once, so that
+   * nothing can differ that a person was not shown.
+   */
+  second?: { network: string; rulePath: string; number: number };
 }
 
 /** Every file a first run writes, by a whole path. */
@@ -76,21 +86,50 @@ export interface FirstRunPaths {
   keystore: string;
   count: string;
   rule: string;
+  /** The rule for the second network, where there is one. */
+  secondRule?: string;
   publicKey: string;
 }
 
-export function firstRunPaths(dir: string, terms: Pick<FirstRunTerms, 'rulePath' | 'publicKeyPath'>): FirstRunPaths {
+/**
+ * One name for each place on the disk: links to its folder followed, and
+ * short names and the case of letters put right where the system takes them
+ * for the same. A folder that is not there yet is named from the nearest one
+ * that is.
+ */
+function placeOf(path: string): string {
+  const rest = [basename(path)];
+  for (let folder = dirname(path); ; folder = dirname(folder)) {
+    try {
+      const place = join(realpathSync.native(folder), ...rest);
+      return process.platform === 'linux' ? place : place.toLowerCase();
+    } catch {
+      if (dirname(folder) === folder) return path;
+      rest.unshift(basename(folder));
+    }
+  }
+}
+
+export function firstRunPaths(dir: string, terms: Pick<FirstRunTerms, 'rulePath' | 'publicKeyPath' | 'second'>): FirstRunPaths {
   const folder = resolve(dir);
-  const paths = {
+  const paths: FirstRunPaths = {
     dir: folder,
     note: join(folder, SETUP_NOTE_FILE),
     ruleKey: join(folder, RULE_KEY_FILE),
     keystore: join(folder, KEYSTORE_FILE),
     count: join(folder, JOURNAL_FILE),
     rule: resolve(terms.rulePath),
+    ...(terms.second === undefined ? {} : { secondRule: resolve(terms.second.rulePath) }),
     publicKey: resolve(terms.publicKeyPath),
   };
-  if (new Set(Object.values(paths)).size < 7) throw new Usage('--rule and --public-key must name two files of their own');
+  if (paths.secondRule === undefined) {
+    if (new Set(Object.values(paths)).size < 7) throw new Usage('--rule and --public-key must name two files of their own');
+    return paths;
+  }
+  // By the place on the disk, and with the files the signer writes later: a clash found while writing would leave half a setup.
+  const taken = [...Object.values(paths) as string[], ...[LOG_FILE, `${LOG_FILE}.1`, PAUSE_FILE].map((name) => join(folder, name))].map(placeOf);
+  const under = [paths.rule, paths.secondRule, paths.publicKey].map((path) => `${placeOf(path)}${sep}`);
+  if (new Set(taken).size < taken.length || taken.some((place) => under.some((file) => place.startsWith(file)))) throw new Usage('--rule, --second-rule and --public-key must name three files of their own');
   return paths;
 }
 
@@ -98,16 +137,17 @@ export function firstRunPaths(dir: string, terms: Pick<FirstRunTerms, 'rulePath'
 // The rule
 // ---------------------------------------------------------------------------
 
-interface TestNetwork {
+/** What is needed of a network to say a rule for it. */
+interface RuleNetwork {
   name: string;
   token: { label: string; decimals: number };
 }
 
-const testNetworks = (): TestNetwork[] => [...Object.values(NETWORKS), ...Object.values(MPP_NETWORKS)].filter((network) => !network.realFunds);
+const testNetworks = (): RuleNetwork[] => [...Object.values(NETWORKS), ...Object.values(MPP_NETWORKS)].filter((network) => !network.realFunds);
 
-function testNetwork(name: string): TestNetwork {
-  const network = testNetworks().find((one) => one.name === name);
-  if (!network) throw new Usage(`--network must be a test network: ${testNetworks().map((one) => one.name).join(' or ')}`);
+function testNetwork(name: string, option = '--network', networks: readonly RuleNetwork[] = testNetworks()): RuleNetwork {
+  const network = networks.find((one) => one.name === name);
+  if (!network) throw new Usage(`${option} must be a test network: ${networks.map((one) => one.name).join(' or ')}`);
   return network;
 }
 
@@ -164,6 +204,50 @@ export function firstRule(terms: FirstRunTerms, now: Date): Policy {
   };
 }
 
+/** A rule and the network it is for. */
+export interface RuleOn {
+  network: RuleNetwork;
+  policy: Policy;
+}
+
+/**
+ * The first rule, and the second where there is a second network, both dated
+ * from the same moment. Made once, then shown and signed as they are.
+ */
+export function firstRules(terms: FirstRunTerms, now: Date, networks: readonly RuleNetwork[] = testNetworks()): RuleOn[] {
+  const first: RuleOn = { network: testNetwork(terms.network, '--network', networks), policy: firstRule(terms, now) };
+  const { second } = terms;
+  if (second === undefined) return [first];
+  const network = testNetwork(second.network, '--second-network', networks);
+  if (network.name === first.network.name) throw new Usage('--second-network is the same network as --network');
+  if (network.token.decimals !== first.network.token.decimals) {
+    const [one, other] = [first.network, network].map(({ name, token }) => `${token.label} on ${titleOf(name)}`);
+    throw new Usage(`the amounts are given once, in the token's smallest unit, and ${one} and ${other} do not have the same smallest unit`);
+  }
+  return [first, { network, policy: firstRule({ ...terms, network: second.network, number: second.number }, now) }];
+}
+
+const titleOf = (network: string): string => network.split('-').map((word) => word[0]!.toUpperCase() + word.slice(1)).join(' ');
+
+/** An amount with two decimal places or more: 0.5 is said as 0.50. */
+function dollars(units: string | bigint, decimals: number): string {
+  const [whole, fraction = ''] = decimalFromUnits(units.toString(), decimals).split('.');
+  return `${whole}.${fraction.padEnd(2, '0')}`;
+}
+
+/** What rules on several networks allow together, before anything is spent. `rule` and `allow` say it too, in these words. */
+export function togetherLine(rules: readonly RuleOn[]): string {
+  return `Two wallets, two rules. Together they allow up to ${inAll(rules.map(({ network, policy }) => ({ network, units: BigInt(policy.maxTotal) })))}.`;
+}
+
+/** Amounts on several networks as one sum, a dollar of one token counted as a dollar of the other, and what it is made of. */
+export function inAll(parts: ReadonlyArray<{ network: RuleNetwork; units: bigint }>): string {
+  const finest = Math.max(...parts.map(({ network }) => network.token.decimals));
+  const sum = parts.reduce((all, { network, units }) => all + units * 10n ** BigInt(finest - network.token.decimals), 0n);
+  const each = parts.map(({ network, units }) => `${dollars(units, network.token.decimals)} ${network.token.label} on ${titleOf(network.name)}`);
+  return `${dollars(sum, finest)}: ${each.join(' and ')}`;
+}
+
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 /** A time as this computer's clock shows it, to the minute, with how far that clock is from UTC. */
@@ -184,15 +268,10 @@ function span(policy: Policy): string {
 /** Everything a first rule says, in a person's words, read out of the rule itself. */
 export function ruleLines(policy: Policy, networkName: string): string[] {
   const network = testNetwork(networkName);
-  const money = (units: string) => {
-    const amount = decimalFromUnits(units, network.token.decimals);
-    const [whole, fraction = ''] = amount.split('.');
-    return `${whole}.${fraction.padEnd(2, '0')} ${policy.asset}`;
-  };
+  const money = (units: string) => `${dollars(units, network.token.decimals)} ${policy.asset}`;
   const listed = policy.allowedDestinations;
-  const title = network.name.split('-').map((word) => word[0]!.toUpperCase() + word.slice(1)).join(' ');
   return [
-    `The rule your agent will pay under. ${title}, test money.`,
+    `The rule your agent will pay under. ${titleOf(network.name)}, test money.`,
     '',
     `  one payment      up to ${money(policy.maxPerPayment)}`,
     `  in all           up to ${money(policy.maxTotal)}`,
@@ -229,7 +308,8 @@ export interface FirstMade {
   /** Left out when the sealed rule key was there already. */
   ruleKey?: string;
   keystore: string;
-  rule: string;
+  /** The signed rules, in the order they were shown. */
+  rules: string[];
   publicKey: string;
   open: OpenKeystore;
 }
@@ -238,14 +318,14 @@ const fileText = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
 /**
  * Ask for the passphrase, make both keys, seal each, open each sealed copy
- * again, and sign this one rule with the rule key that came out of its copy.
- * Nothing is written.
+ * again, and sign the rules that were shown, and no others, with the rule key
+ * that came out of its copy. Nothing is written.
  *
  * The passphrases and the rule key live in this call and end with it.
  * `sealedRuleKey`: one that is there already and is kept. Its passphrase is
  * asked for once, because opening it proves it.
  */
-export async function makeFirst(ask: Ask, policy: Policy, options: { sealedRuleKey?: Sealed; ruleKeyPath: string; twoPassphrases: boolean }): Promise<FirstMade> {
+export async function makeFirst(ask: Ask, policies: readonly Policy[], options: { sealedRuleKey?: Sealed; ruleKeyPath: string; twoPassphrases: boolean }): Promise<FirstMade> {
   const kept = options.sealedRuleKey;
   const rulePassphrase = kept
     ? await ask(`Passphrase of the rule key that is there, ${options.ruleKeyPath} (nothing is shown): `)
@@ -264,12 +344,14 @@ export async function makeFirst(ask: Ask, policy: Policy, options: { sealedRuleK
   const keystoreText = fileText(made.sealed);
   const open = openKeystore(JSON.parse(keystoreText), walletPassphrase);
   const publicKey = createPublicKey(ruleKey);
-  const signed = signPolicy(policy, ruleKey);
-  // The copies must hold what was made, and the wallet's copy must obey the rule: else the files would be a setup that cannot pay.
+  const signed = policies.map((policy) => signPolicy(policy, ruleKey));
+  // The copies must hold what was made, and the wallet's copy must obey the rules: else the files would be a setup that cannot pay.
   if (open.address !== made.address || open.realFunds || open.fingerprint !== fingerprintOf(publicKey)) throw new Stop('a sealed copy does not hold what was sealed. Nothing was made');
-  const usable = verifyPolicy(signed, open.pinned, new Date(), 0);
-  if (!usable.allowed) throw new Stop(`the rule shown cannot be used any more: ${usable.reason}. Nothing was made`);
-  return { ruleKey: ruleKeyText, keystore: keystoreText, rule: fileText(signed), publicKey: publicKey.export({ type: 'spki', format: 'pem' }) as string, open };
+  for (const rule of signed) {
+    const usable = verifyPolicy(rule, open.pinned, new Date(), 0);
+    if (!usable.allowed) throw new Stop(`the rule shown cannot be used any more: ${usable.reason}. Nothing was made`);
+  }
+  return { ruleKey: ruleKeyText, keystore: keystoreText, rules: signed.map(fileText), publicKey: publicKey.export({ type: 'spki', format: 'pem' }) as string, open };
 }
 
 // ---------------------------------------------------------------------------
@@ -277,13 +359,23 @@ export async function makeFirst(ask: Ask, policy: Policy, options: { sealedRuleK
 // ---------------------------------------------------------------------------
 
 const NOTE_KIND = 'setup-under-way/v1';
+/** The note of a setup with two rules. A version from before there were two cannot read it, and then moves nothing. */
+const NOTE_KIND_TWO = 'setup-under-way/v2';
 const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
 
 /** What the note says: when, and what the files it is about to write hold, so that no other file is ever taken for one of them. It names no path. */
 interface Note {
   started: string;
-  files: { ruleKey?: string; keystore: string; rule: string; publicKey: string };
+  files: { ruleKey?: string; keystore: string; rule: string; secondRule?: string; publicKey: string };
+  /**
+   * With two rules only: a hash of where each of these goes. The next run may
+   * be for one network, or have its files elsewhere. By these it can tell
+   * that it does not look everywhere, and it learns no path from them.
+   */
+  places?: { rule: string; secondRule: string; publicKey: string };
 }
+
+const placeHash = (path: string): string => sha256(placeOf(path));
 
 /** Flush a folder, so that a name in it outlives a loss of power. Windows has no such call, and does it by itself. */
 function flushFolder(dir: string): void {
@@ -338,30 +430,38 @@ function place(path: string, text: string, id: string, wrote: Wrote): void {
   giveName(unfinished, path, wrote);
 }
 
+/** Where this run's rules go: one, or one for each network. */
+export const rulePaths = (paths: FirstRunPaths): string[] => [paths.rule, ...(paths.secondRule === undefined ? [] : [paths.secondRule])];
+
 /** What is in the way of a first run, for its own message. Undefined: nothing is. A sealed rule key with no keystore is not in the way. */
 export function inTheWay(paths: FirstRunPaths): string | undefined {
   if (existsSync(paths.keystore)) return `${paths.keystore} is already there. A keystore is never replaced, and is left as it is. Start its signer with: npx @withanchor/cli signer`;
   if (existsSync(paths.count)) return `${paths.count} is already there without its keystore. It is another keystore's count; move it away yourself`;
-  for (const path of [paths.rule, paths.publicKey]) if (existsSync(path)) return `${path} is already there. A first run never replaces a rule or its public key; move it away yourself`;
+  for (const path of [...rulePaths(paths), paths.publicKey]) if (existsSync(path)) return `${path} is already there. A first run never replaces a rule or its public key; move it away yourself`;
   return undefined;
 }
 
 /**
  * Write everything that was made. In this order: the note, the sealed rule
- * key, the keystore, the empty count, the signed rule, its public key; then
- * the note is removed. Whatever stops this leaves the note.
+ * key, the keystore, the empty count, the signed rule, the second one if
+ * there is one, their public key; then the note is removed. Whatever stops
+ * this leaves the note.
  */
 export function writeFirst(paths: FirstRunPaths, made: FirstMade, wrote: Wrote = () => {}): void {
   const id = randomBytes(8).toString('hex');
-  const note: Note & { setup: string; process: number } = {
-    setup: NOTE_KIND,
-    started: new Date().toISOString(),
-    process: process.pid,
-    files: { ...(made.ruleKey === undefined ? {} : { ruleKey: sha256(made.ruleKey) }), keystore: sha256(made.keystore), rule: sha256(made.rule), publicKey: sha256(made.publicKey) },
-  };
+  const { secondRule } = paths;
+  const [rule, second] = made.rules;
+  if (rule === undefined || made.rules.length !== rulePaths(paths).length) throw new Error('a file for each rule, and a rule for each file');
   let begun = false;
   try {
-    for (const dir of new Set([paths.dir, dirname(paths.rule), dirname(paths.publicKey)])) mkdirSync(dir, { recursive: true, mode: 0o700 });
+    for (const dir of new Set([paths.dir, ...rulePaths(paths).map(dirname), dirname(paths.publicKey)])) mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const note: Note & { setup: string; process: number } = {
+      setup: second === undefined ? NOTE_KIND : NOTE_KIND_TWO,
+      started: new Date().toISOString(),
+      process: process.pid,
+      files: { ...(made.ruleKey === undefined ? {} : { ruleKey: sha256(made.ruleKey) }), keystore: sha256(made.keystore), rule: sha256(rule), ...(second === undefined ? {} : { secondRule: sha256(second) }), publicKey: sha256(made.publicKey) },
+      ...(secondRule === undefined ? {} : { places: { rule: placeHash(paths.rule), secondRule: placeHash(secondRule), publicKey: placeHash(paths.publicKey) } }),
+    };
     place(paths.note, fileText(note), id, (what) => {
       begun ||= what.endsWith(' named');
       wrote(what);
@@ -372,7 +472,8 @@ export function writeFirst(paths: FirstRunPaths, made: FirstMade, wrote: Wrote =
     Journal.create(count, { key: made.open.journalKey, keystoreId: made.open.id }).close();
     wrote(`${JOURNAL_FILE} unfinished`);
     giveName(count, paths.count, wrote);
-    place(paths.rule, made.rule, id, wrote);
+    place(paths.rule, rule, id, wrote);
+    if (secondRule !== undefined && second !== undefined) place(secondRule, second, id, wrote);
     place(paths.publicKey, made.publicKey, id, wrote);
     unlinkSync(paths.note);
     flushFolder(paths.dir);
@@ -407,11 +508,15 @@ export const halfMadeSetup = (dir: string): boolean => existsSync(join(dir, SETU
 
 function readNote(path: string): Note {
   try {
-    const { setup, started, files } = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
-    const { ruleKey, keystore, rule, publicKey } = files as Record<string, unknown>;
+    const { setup, started, files, places } = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+    const { ruleKey, keystore, rule, secondRule, publicKey } = files as Record<string, unknown>;
     const isHash = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
-    if (setup !== NOTE_KIND || typeof started !== 'string' || Number.isNaN(Date.parse(started)) || !(ruleKey === undefined || isHash(ruleKey)) || !isHash(keystore) || !isHash(rule) || !isHash(publicKey)) throw new Error();
-    return { started: new Date(started).toISOString(), files: { ...(ruleKey === undefined ? {} : { ruleKey }), keystore, rule, publicKey } };
+    if ((setup !== NOTE_KIND && setup !== NOTE_KIND_TWO) || typeof started !== 'string' || Number.isNaN(Date.parse(started)) || !(ruleKey === undefined || isHash(ruleKey)) || !isHash(keystore) || !isHash(rule) || !isHash(publicKey)) throw new Error();
+    const one: Note = { started: new Date(started).toISOString(), files: { ...(ruleKey === undefined ? {} : { ruleKey }), keystore, rule, publicKey } };
+    if (setup === NOTE_KIND) return one;
+    const at = places as Record<string, unknown>;
+    if (!isHash(secondRule) || !isHash(at.rule) || !isHash(at.secondRule) || !isHash(at.publicKey) || new Set([at.rule, at.secondRule, at.publicKey]).size < 3) throw new Error();
+    return { ...one, files: { ...one.files, secondRule }, places: { rule: at.rule, secondRule: at.secondRule, publicKey: at.publicKey } };
   } catch {
     throw new Stop(`${path} says that a setup is under way and cannot be read. Nothing was moved. If no setup of yours stopped part-way, remove that file yourself; if one did, move what is in the folder away yourself`);
   }
@@ -422,6 +527,8 @@ export interface Leftovers {
   started: string;
   /** Whole paths, in the order they are moved: the note is the last. */
   files: string[];
+  /** What the note of one rule lists and a run for two does not see where it looks: `its rule`, `its public key`. */
+  unseen: string[];
 }
 
 /**
@@ -429,9 +536,25 @@ export interface Leftovers {
  * by what it holds: a file that is not what the note says it wrote is
  * somebody's own, and then nothing is moved at all. The note is a file that
  * anybody could have written, so no path is ever taken from it.
+ *
+ * This run looks only where its own files go. A note of two rules says by
+ * hashes where that setup's went, in either order: if this run would not
+ * look at one of them, nothing is moved, for it would be left behind with no
+ * note beside it. Whether anything was written there yet cannot be told, so
+ * that is not asked.
  */
 export function leftovers(paths: FirstRunPaths): Leftovers {
   const note = readNote(paths.note);
+  const rules = rulePaths(paths);
+  /** What each rule's file must hold, by where it is. */
+  const ruleAt = new Map(note.places && note.files.secondRule !== undefined ? [[note.places.rule, note.files.rule], [note.places.secondRule, note.files.secondRule]] : []);
+  if (note.places && (placeHash(paths.publicKey) !== note.places.publicKey || rules.length < 2 || !rules.every((path) => ruleAt.has(placeHash(path))))) {
+    throw new Stop(
+      'The setup that stopped was for two networks, and this run does not name every place it wrote to, or was about to. Nothing was moved: something of it would be left behind. '
+      + `Run it again for both networks, with its files where they were, and type "${START_AGAIN}"; you can leave when the passphrase is asked for, and then run this one. `
+      + `If you no longer know where they were, move away yourself what it left, and remove ${paths.note} last`,
+    );
+  }
   const files: string[] = [];
   const unfinished = (path: string) => {
     if (!existsSync(dirname(path))) return;
@@ -449,11 +572,15 @@ export function leftovers(paths: FirstRunPaths): Leftovers {
   written(paths.keystore, note.files.keystore);
   unfinished(paths.count);
   if (existsSync(paths.count)) files.push(paths.count);
-  written(paths.rule, note.files.rule);
+  const beforeRules = files.length;
+  for (const path of rules) written(path, note.places ? ruleAt.get(placeHash(path)) : note.files.rule);
+  const beforeKey = files.length;
   written(paths.publicKey, note.files.publicKey);
+  // The note of one rule says nothing of places. A run for two may look elsewhere, and then the person is told.
+  const unseen = note.places || rules.length < 2 ? [] : [...(beforeKey === beforeRules ? ['its rule'] : []), ...(files.length === beforeKey ? ['its public key'] : [])];
   unfinished(paths.note);
   files.push(paths.note);
-  return { started: note.started, files };
+  return { started: note.started, files, unseen };
 }
 
 /**

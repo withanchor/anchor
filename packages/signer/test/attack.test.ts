@@ -714,9 +714,11 @@ test('attempt: a first run. It cannot make one in any form, and a note it plants
   // It would like a wide rule signed: in a folder of its own, and over the developer's. It types a passphrase, twice, and has no terminal.
   const made = join(project, 'made');
   const files = ['--rule', join(made, 'policy.json'), '--public-key', join(made, 'key.pem')];
+  const second = (folder: string) => ['--second-network', 'tempo-moderato', '--second-rule', join(folder, 'policy.tempo-moderato.json')];
   for (const [node, script, first] of [
     [['--disable-sigusr1'], SIGNER, ['first-run']],
     [['--disable-sigusr1'], SIGNER, ['first-run', '--lasting']],
+    [['--disable-sigusr1'], SIGNER, ['first-run', ...second(made)]],
     [[], SIGNER, ['first-run']],
     [[], POLICY, ['signer', 'first-run']],
   ] as Array<[string[], string, string[]]>) {
@@ -736,16 +738,24 @@ test('attempt: a first run. It cannot make one in any form, and a note it plants
 
   // It cannot make the person's wallet go, so it asks the person to: a note saying that this keystore is of a setup that stopped.
   const note = join(state, SETUP_NOTE_FILE);
-  writeFileSync(note, JSON.stringify({ setup: 'setup-under-way/v1', started: new Date().toISOString(), files: { ruleKey: before[1], keystore: before[0], rule: hash(ruleFile), publicKey: hash(publicKeyFile) } }));
+  const inNote = { ruleKey: before[1], keystore: before[0], rule: hash(ruleFile), publicKey: hash(publicKeyFile) };
+  const planted = { setup: 'setup-under-way/v1', started: new Date().toISOString(), files: inNote };
   stopSigner();
   await signerStopped;
   let asked = 0;
   const says = async () => (asked++ === 0 ? START_AGAIN : WALLET_PASSPHRASE);
-  const said: string[] = [];
-  const code = await runSigner(['first-run', ...terms, '--rule', ruleFile, '--public-key', publicKeyFile, '--dir', state, '--port', '0'], { ...person, out: (line) => said.push(line), secret: says, line: says, serving: async () => {} });
-  assert.equal(code, 1, said.join('\n'));
-  assert.equal(asked, 0, 'the person was asked to give up a keystore that has worked');
-  assert.match(said.at(-1)!, /wallet\.keystore\.json is already there.*left as it is/);
+  // The note of a setup with two rules is no better a trick, for a run with one rule or with two.
+  const places = { rule: before[0], secondRule: before[1], publicKey: inNote.publicKey };
+  for (const text of [planted, { ...planted, setup: 'setup-under-way/v2', files: { ...inNote, secondRule: before[0] }, places }]) {
+    writeFileSync(note, JSON.stringify(text));
+    for (const more of [[], second(dirname(ruleFile))]) {
+      const said: string[] = [];
+      const code = await runSigner(['first-run', ...terms, '--rule', ruleFile, '--public-key', publicKeyFile, '--dir', state, '--port', '0', ...more], { ...person, out: (line) => said.push(line), secret: says, line: says, serving: async () => {} });
+      assert.equal(code, 1, said.join('\n'));
+      assert.equal(asked, 0, 'the person was asked to give up a keystore that has worked');
+      assert.match(said.at(-1)!, /wallet\.keystore\.json is already there.*left as it is/);
+    }
+  }
 
   // Everything is where it was, and the person's signer starts beside the note.
   assert.deepEqual(kept.map(hash), before);
