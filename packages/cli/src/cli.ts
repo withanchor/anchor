@@ -73,7 +73,8 @@ export const CLI_USAGE = `usage: withanchor <command> ...
   signer               start the signer. It goes on when this terminal is closed; --here keeps it here.
                        "withanchor signer stop" ends it; "withanchor signer init" makes a keystore by itself
   quote <url> [--network <name>]
-                       what a paid URL costs, and who would be paid. Pays nothing
+                       what a paid URL costs, and who would be paid. Pays nothing.
+                       With no network named, on both test networks
   fetch <url> --max <amount>
                        get a URL, paying for it under the rule if it asks.
                        Both send GET, or POST with --data <text>

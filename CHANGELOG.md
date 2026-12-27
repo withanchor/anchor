@@ -79,7 +79,9 @@ Not published yet: what 0.2.0 will hold.
   with their sum, and signs both after one passphrase; `allow <url>` asks the
   seller once and adds it to the rule of each network it is paid on. A stop
   between the two files leaves two rules that both work, and the command says
-  how to go on. Two rules that differ are not made the same unless you say
+  how to go on. `quote` reads both test networks' prices from one request
+  when no `--network` is given, where it read Base Sepolia's before; a seller
+  on one of the two is shown as it was. Two rules that differ are not made the same unless you say
   the terms. `policy create` and `policy show` are for the first network, or
   the one named. Each of these takes `--network <name>` for one of the two,
   and one that cannot tell which is meant asks for it. Where a person is told

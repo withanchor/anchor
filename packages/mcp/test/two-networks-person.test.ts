@@ -1,6 +1,7 @@
 /**
  * The commands a person runs, on settings that name two networks, in either
- * order: `approve`, `wallet`, `status` and `receipt`.
+ * order: `approve`, `wallet`, `status` and `receipt`. And `quote`, which
+ * reads no settings.
  *
  * What each has to get right is which network it is speaking of. An
  * approval goes beside the rule of the network the payment is on and is good
@@ -365,3 +366,33 @@ for (const first of WAYS) {
     assert.deepEqual(ledgersOf(folder), [after, untouched]);
   });
 }
+
+// ---- quote ----
+
+test('quote: both test networks\' prices from one request, one network with --network, and only the one a seller sells on', async () => {
+  const person = personIn(n, makeFolder(n));
+  const moved = n.moved();
+  const blocks = { x402: [/^price {6}0\.01 USDC \(10000 in the smallest unit\)$/m, /^network {4}base-sepolia /m], mpp: [/^price {6}0\.01 OUSD \(10000 in the smallest unit\)$/m, /^network {4}tempo-moderato /m] };
+  for (const [path, more, ways] of [
+    ['/report', [], ['x402', 'mpp']], ['/usdc-only', [], ['x402']], ['/ousd-only', [], ['mpp']],
+    ['/report', ['--network', NAMES.x402], ['x402']], ['/report', ['--network', NAMES.mpp], ['mpp']],
+  ] as Array<[string, string[], Way[]]>) {
+    n.shop.reset();
+    const asked = await person.run(['quote', url(path), ...more]);
+    const what = `${path} ${more.join(' ')}: ${asked.out}${asked.err}`;
+    assert.equal(asked.code, 0, what);
+    assert.equal(n.shop.count('look'), 1, what);
+    for (const way of WAYS) for (const line of blocks[way]) assert.equal(line.test(asked.out), ways.includes(way), what);
+    // Each block whole by itself, and one last line.
+    assert.equal(asked.out.split('\n\n').length, ways.length, what);
+    assert.equal(asked.out.split('Nothing was paid.').length, 2, what);
+    assert.ok(asked.out.endsWith('Nothing was paid.'), what);
+  }
+  // Sold on neither, said once when both say the same.
+  n.shop.reset();
+  const free = await person.run(['quote', url('/not-there')]);
+  assert.deepEqual([free.code, free.out, n.shop.count('look')], [1, '', 1], free.err);
+  assert.equal(free.err.match(/HTTP 404/g)?.length, 1, free.err);
+  assert.equal((await person.run(['quote', url('/ousd-only'), '--network', NAMES.x402])).code, 1);
+  assert.deepEqual(n.moved(), moved);
+});

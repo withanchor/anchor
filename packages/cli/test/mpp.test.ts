@@ -166,7 +166,11 @@ test('quote --network tempo-moderato reads the price of a URL that charges over 
     const wrong = plainIo();
     assert.equal(await runQuote([`${x402Shop.origin}/report`, '--network', 'tempo-moderato'], wrong.io), 1);
     const other = plainIo();
-    assert.equal(await runQuote([`${shop.origin}/report`], other.io), 1, 'the default network is paid over x402');
+    assert.equal(await runQuote([`${shop.origin}/report`, '--network', 'base-sepolia'], other.io), 1, 'Base is paid on over x402');
+    // With no network named both test networks are read, and a seller on one of them has its price.
+    const either = plainIo();
+    assert.equal(await runQuote([`${shop.origin}/report`], either.io), 0, either.err.join('\n'));
+    assert.deepEqual([either.out[0], either.out[2]], ['price      0.01 OUSD (10000 in the smallest unit)', 'network    tempo-moderato (tempo:42431)  test network']);
   } finally {
     x402Shop.close();
   }
