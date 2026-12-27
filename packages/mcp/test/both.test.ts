@@ -30,7 +30,7 @@ import { FakeChain, FakeFacilitator, NETWORK as BASE, startSeller, type Seller }
 import { Journal, listen, Signer, type Listening } from '@withanchor/signer';
 import { BothLedgers, BothService, chooseSide, SellerAnswers, sideFixedBy, type BothOptions, type SideOffer } from '../src/both.ts';
 import * as everythingExported from '../src/index.ts';
-import { loadRule, PaymentService, RuleInForce, signerLink, tempoSignerLink, type Alert, type Alerts, type PayAnswer } from '../src/index.ts';
+import { loadRule, PaymentService, RuleInForce, ruleTotalUsedUp, signerLink, signerTotalUsedUp, tempoSignerLink, type Alert, type Alerts, type PayAnswer } from '../src/index.ts';
 import { EMPTY_BODY_SHA256, getOf, requestFor, type RequestKey } from '../src/request.ts';
 import type { ChildSettings } from './both-child.ts';
 import { serveChain, startTwoWayShop, type TwoWayShop, type Way } from './both-kit.ts';
@@ -1100,8 +1100,9 @@ for (const way of WAYS) {
       onlyFull(otherWay(way));
       const either = await buy(w, url());
       assert.equal(either.state, 'not_paid', JSON.stringify(either));
-      assert.match(either.reason!, /the rule was changed and the new one cannot be used/);
+      assert.match(either.reason!, new RegExp(`the rule for ${NAMES[way]} was changed and the new one cannot be used`));
       assert.match(either.note, new RegExp(`${NAMES[way]}.*${NAMES[otherWay(way)]}`));
+      assert.match(either.note, new RegExp(`The rule for ${NAMES[way]} was changed and the new one cannot be used, so nothing is paid under it until`));
       assert.ok(w.service.needsPerson(either));
       const alone = await buy(w, url(mine));
       assert.equal(alone.state, 'not_paid');
@@ -1120,6 +1121,28 @@ for (const way of WAYS) {
 }
 
 // ---------- What else it answers ----------
+
+test('every sentence for a person about a rule says which of the two it is', async () => {
+  for (const way of WAYS) {
+    const named = `rule for ${NAMES[way]}`;
+    const soon = new Date(Date.now() + 3_600_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    const cases: Array<[Partial<Policy>, string]> = [
+      [{ expiresAt: '2026-02-01T00:00:00Z' }, `The ${named} ended at 2026-02-01T00:00:00Z, so a person has to sign`],
+      [{ allowedDestinations: [stranger] }, `The ${named} does not name ${seller}, the address`],
+      [{ maxTotal: '5000', maxPerPayment: '20000' }, `The ${named} has 0.005 ${way === 'x402' ? 'USDC' : 'OUSD'} left of its total, too little`],
+      [{ expiresAt: soon }, `The ${named} ends at ${soon}, within a day, and nothing is paid under it after that`],
+    ];
+    for (const [over, sentence] of cases) {
+      const w = await world({ rules: { [way]: over } });
+      const answer = await w.service.pay(url(way === 'x402' ? '/base-only' : '/tempo-only'), '0.02');
+      assert.ok(answer.note.includes(sentence), `${sentence}\n${JSON.stringify(answer)}`);
+      w.ledgers.close();
+    }
+    // By a count of its own that is used up: the ledger's, with nothing left at all, and the signer's.
+    assert.match(ruleTotalUsedUp(undefined, undefined, NAMES[way]).sentence, new RegExp(`^The total of the ${named} is used up, so`));
+    assert.match(signerTotalUsedUp(undefined, NAMES[way]).sentence, new RegExp(`too little is left of the total of the ${named}, so`));
+  }
+});
 
 test('quote: one look, both prices, and the one that would be paid now is said first', async () => {
   const w = await world();

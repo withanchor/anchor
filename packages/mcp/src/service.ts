@@ -60,7 +60,7 @@ import {
   otherNetwork,
   RULE_HAS_ENDED,
   RULE_TOTAL_REFUSAL,
-  RULE_FILE_NOT_USABLE,
+  ruleFileNotUsable,
   ruleEnded,
   ruleEndsSoon,
   ruleTotalUsedUp,
@@ -1155,7 +1155,7 @@ export class PaymentService {
           : result.outcome === 'attempts-used'
             ? `Its last ${MAX_ATTEMPTS} attempts failed.`
             : '';
-    const person = noRoom ? signerTotalUsedUp(this.newRuleLine('new-total')) : undefined;
+    const person = noRoom ? signerTotalUsedUp(this.newRuleLine('new-total'), this.whoseRule) : undefined;
     return this.withPerson(person, {
       state: payment.state,
       replayed: true,
@@ -1204,6 +1204,11 @@ export class PaymentService {
     return this.forPerson.get(answer);
   }
 
+  /** Named in a sentence about the rule where this is one of two networks, and with it one of two rules. */
+  private get whoseRule(): string | undefined {
+    return this.heldNetworks.length > 1 ? this.networkName : undefined;
+  }
+
   /**
    * What only a person can put right about a payment this server was just
    * asked for, or undefined. Told by the engine's or the adapter's own
@@ -1215,15 +1220,15 @@ export class PaymentService {
     const { amount, destination } = payment.request;
     const shown = (units: string) => `${this.human(units)} ${this.assetLabel}`;
     if (payment.state === 'rejected') {
-      if (reason === RULE_HAS_ENDED) return ruleEnded(policy, this.newRuleLine('again'));
-      if (reason === sellerRefusal(destination)) return sellerNotNamed(destination, this.newRuleLine({ addSeller: destination }));
+      if (reason === RULE_HAS_ENDED) return ruleEnded(policy, this.newRuleLine('again'), this.whoseRule);
+      if (reason === sellerRefusal(destination)) return sellerNotNamed(destination, this.newRuleLine({ addSeller: destination }), this.whoseRule);
       if (reason === RULE_TOTAL_REFUSAL) {
         const left = BigInt(policy.maxTotal) - this.spentUnderRule();
-        return ruleTotalUsedUp(left > 0n ? { left: shown(left.toString()), price: shown(amount) } : undefined, this.newRuleLine('new-total'));
+        return ruleTotalUsedUp(left > 0n ? { left: shown(left.toString()), price: shown(amount) } : undefined, this.newRuleLine('new-total'), this.whoseRule);
       }
     }
     if (payment.state === 'failed') {
-      if (signerRefusedForTotal(reason)) return signerTotalUsedUp(this.newRuleLine('new-total'));
+      if (signerRefusedForTotal(reason)) return signerTotalUsedUp(this.newRuleLine('new-total'), this.whoseRule);
       const short = shortWallet(reason);
       if (short) {
         const fee = short.feeInPrice && this.feeCeiling !== undefined ? { feeCeiling: shown(this.feeCeiling) } : {};
@@ -1231,7 +1236,7 @@ export class PaymentService {
       }
     }
     // A warning beside a payment that went through. It is worked out after the payment and never holds one up.
-    if ((payment.state === 'submitted' || payment.state === 'completed') && endsWithinADay(policy, this.now())) return ruleEndsSoon(policy, this.newRuleLine('again'));
+    if ((payment.state === 'submitted' || payment.state === 'completed') && endsWithinADay(policy, this.now())) return ruleEndsSoon(policy, this.newRuleLine('again'), this.whoseRule);
     return undefined;
   }
 
@@ -1358,9 +1363,9 @@ export class PaymentService {
     const why = await this.rule.reread(this.ledger);
     if (why === undefined) return undefined;
     return {
-      reason: `the rule was changed and the new one cannot be used: ${why.slice(0, 300)}`,
+      reason: `the rule ${this.whoseRule === undefined ? '' : `for ${this.whoseRule} `}was changed and the new one cannot be used: ${why.slice(0, 300)}`,
       note: 'No payment was made: nothing is paid until the rule is right, under the old rule either. Nothing was signed, sent or recorded.',
-      person: RULE_FILE_NOT_USABLE,
+      person: ruleFileNotUsable(this.whoseRule),
       askAgainNote: 'Safe to ask again: nothing was paid. It will say the same until a person has put the rule right, and then needs no restart.',
     };
   }

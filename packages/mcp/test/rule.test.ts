@@ -26,7 +26,7 @@ import { Ledger, readSignedPolicy, signPolicy, type Policy, type SignedPolicy } 
 import { Journal, listen, Signer, type Listening } from '@withanchor/signer';
 import { networkNamed } from '@withanchor/x402';
 import { FakeChain, FakeFacilitator, FakeRpc, NETWORK, startSeller, USDC, type Seller } from '@withanchor/x402/testing';
-import { loadRule, PaymentService, RULE_FILE_NOT_USABLE, RuleInForce, signerLink } from '../src/index.ts';
+import { loadRule, PaymentService, ruleFileNotUsable, RuleInForce, signerLink } from '../src/index.ts';
 import { endChildren, onEnd, REAL_PROCESS } from './processes.ts';
 
 const buyer = privateKeyToAccount(generatePrivateKey());
@@ -118,7 +118,7 @@ async function notPaid(w: World, why: RegExp, intentId: string = randomUUID()) {
   assert.equal(answer.ask_again, 'safe');
   assert.match(answer.reason!, /^the rule was changed and the new one cannot be used: /);
   assert.match(answer.reason!, why);
-  assert.ok(JSON.stringify(answer).includes(JSON.stringify(RULE_FILE_NOT_USABLE.sentence).slice(1, -1)), 'the sentence for a person is not in the answer');
+  assert.ok(JSON.stringify(answer).includes(JSON.stringify(ruleFileNotUsable().sentence).slice(1, -1)), 'the sentence for a person is not in the answer');
   assert.deepEqual([sellerRequests, facilitator.settleCalls, w.journal.entries.length, readFileSync(w.ledgerPath, 'utf8')], before, 'the seller, the facilitator, the signer and the ledger were left alone');
 }
 

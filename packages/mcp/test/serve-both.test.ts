@@ -88,7 +88,7 @@ for (const way of WAYS) {
     const asked = n.shop.requests.length;
     const refused = await server.pay(url(), '0.02', 'order-1');
     assert.equal(refused.state, 'not_paid');
-    assert.match(refused.reason!, /has this ledger open/);
+    assert.match(refused.reason!, new RegExp(`has the ledger for ${NAMES[way]} open, .*Nothing is paid on either network without both ledgers\\.`));
     assert.equal(n.shop.requests.length, asked, 'no seller was asked');
     assert.equal(n.paidInAll(), 0);
     // The one that was free is free still, for whoever comes for it.
@@ -304,5 +304,6 @@ test('what an agent is told names both networks, over the same three tools', REA
   const pay = tools.find(({ name }) => name === 'pay')!.description!;
   for (const word of [/one on Base/, /one on Tempo/, /never from both/]) assert.match(pay, word);
   assert.match(server.client.getInstructions()!, /MPP|Tempo/);
+  assert.match(JSON.stringify(tools.find(({ name }) => name === 'pay')!.inputSchema), /The most to pay, in dollars: USDC on Base Sepolia or OUSD on Tempo Moderato, whichever wallet pays, as a decimal string/);
   await server.stop();
 });

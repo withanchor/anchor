@@ -95,7 +95,7 @@ export function toolDefinitions(service: ToolService): ToolDefinition[] {
         type: 'object',
         properties: {
           url,
-          max_amount: { type: 'string', description: `The most to pay, in ${label}, as a decimal string such as "0.05". A string, not a number.` },
+          max_amount: { type: 'string', description: `The most to pay, in ${protocol === 'both' ? 'dollars: USDC on Base Sepolia or OUSD on Tempo Moderato, whichever wallet pays' : label}, as a decimal string such as "0.05". A string, not a number.` },
           intent_id: {
             type: 'string',
             description:

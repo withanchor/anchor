@@ -37,6 +37,8 @@ export interface StandbyOptions {
   view: () => ToolService;
   /** Open the ledger for writing and hand back the service that pays, started. Throws `LedgerLocked` while it is held. */
   open: () => Promise<ToolService>;
+  /** Where the settings name two networks, whose ledger a path is, so that an answer says which of the two is held. */
+  networkOf?: (ledgerPath: string) => string | undefined;
   log?: (line: string) => void;
 }
 
@@ -44,6 +46,7 @@ export class StandbyService implements ToolService {
   private held: LedgerLocked;
   private readonly view: () => ToolService;
   private readonly open: () => Promise<ToolService>;
+  private readonly networkOf: (ledgerPath: string) => string | undefined;
   private readonly log: (line: string) => void;
   /** The service that pays, once this server is the ledger's writer. */
   private live?: ToolService;
@@ -57,6 +60,7 @@ export class StandbyService implements ToolService {
     this.held = options.held;
     this.view = options.view;
     this.open = options.open;
+    this.networkOf = options.networkOf ?? (() => undefined);
     this.log = options.log ?? ((line) => console.error(line));
   }
 
@@ -119,12 +123,13 @@ export class StandbyService implements ToolService {
       this.problem = undefined;
       return { ...nothing, reason, note: 'Nothing was paid, signed or recorded. Tell the person who runs the payment server what this says.', ask_again_note: 'Asking again is safe: nothing was sent. It will not pay until the problem above is dealt with.' };
     }
-    const { holder, running } = this.held;
+    const { holder, running, path } = this.held;
+    const network = this.networkOf(path);
     const who = holder.pid === undefined ? '' : ` (process ${holder.pid}${holder.started ? `, started at ${holder.started}` : ''})`;
     if (running === true) {
       return {
         ...nothing,
-        reason: `another payment server${who} has this ledger open, and a ledger has one writer at a time. This one can quote and read, and cannot pay until that one stops`,
+        reason: `another payment server${who} has ${network === undefined ? 'this ledger' : `the ledger for ${network}`} open, and a ledger has one writer at a time. ${network === undefined ? '' : 'Nothing is paid on either network without both ledgers. '}This one can quote and read, and cannot pay until that one stops`,
         note:
           'Nothing was paid, signed or recorded. This usually means another session of an agent tool is running with the same Anchor settings. ' +
           'Pay from that session, or ask the person to close it and then call pay again here: this server takes over the ledger as soon as it is free. ' +
@@ -135,10 +140,10 @@ export class StandbyService implements ToolService {
     return {
       ...nothing,
       reason:
-        `the ledger's lock file was left behind by a payment server that stopped without closing the ledger${who}, or this server cannot tell whether that one is still running. ` +
+        `${network === undefined ? "the ledger's lock file" : `the lock file of the ledger for ${network}`} was left behind by a payment server that stopped without closing the ledger${who}, or this server cannot tell whether that one is still running. ` +
         'A ledger has one writer at a time, so nothing is paid while the lock is there',
       note:
-        `Nothing was paid, signed or recorded. This needs a person: tell them that the lock file ${this.held.path + LOCK_SUFFIX} is there and that the payment server's own log says what to check. ` +
+        `Nothing was paid, signed or recorded. This needs a person: tell them that the lock file ${path + LOCK_SUFFIX} is there and that the payment server's own log says what to check. ` +
         'Do not touch the file: only a person can tell whether another payment server is still writing the ledger.',
       ask_again_note: 'Asking again is safe: nothing was sent. It will not pay until a person has dealt with the lock.',
     };

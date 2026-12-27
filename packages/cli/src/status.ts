@@ -75,7 +75,7 @@ import {
   type RuleNeed,
 } from '@withanchor/mcp';
 import { fingerprintOf, signerControl, type SignerInfo } from '@withanchor/signer';
-import { selfPaidFeeCeiling, tempoChainReaderFor, type MppNetwork } from '@withanchor/mpp';
+import { selfPaidFeeCeiling, tempoChainReaderFor, type MppNetwork, type TempoChainReader } from '@withanchor/mpp';
 import { chainReaderFor, isTransferResource, type ChainReader, type X402Network } from '@withanchor/x402';
 import { BODY_FILE_IS } from './call.ts';
 import { NEW_ID_IS_NEW_TOTAL, NEW_VERSION_NO_ROOM, newRuleCommand, newRuleLines, ruleCommandFor, settingsOptions } from './new-rule.ts';
@@ -86,7 +86,7 @@ export interface StatusIo extends Io {
   env: Record<string, string | undefined>;
   cwd: string;
   /** For tests: how the chain is read. Left out, the network's RPC endpoint. The same field `fetch` reads. */
-  reach?: { chain?: ChainReader };
+  reach?: { chain?: ChainReader; tempoChain?: TempoChainReader };
 }
 
 const USAGE = `usage: withanchor status [--env <settings file> | --profile <name>] [--network <name>]
@@ -230,8 +230,8 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
       const expires = Date.parse(policy.expiresAt);
       if (expires > now.getTime()) more(`until ${plain(policy.expiresAt, 40)}, ${lasting(expires - now.getTime())} from now`);
       // A line is written from a rule only when the developer's key signed it: what an edited file holds is not offered to be signed.
-      if (usable.allowed && endsWithinADay(policy, now.getTime())) tell(ruleEndsSoon(policy, lineFor(policy, 'again')));
-      if (expires <= now.getTime()) tell(ruleEnded(policy, usable.allowed || usable.reason === RULE_HAS_ENDED ? lineFor(policy, 'again') : byHand));
+      if (usable.allowed && endsWithinADay(policy, now.getTime())) tell(ruleEndsSoon(policy, lineFor(policy, 'again'), which));
+      if (expires <= now.getTime()) tell(ruleEnded(policy, usable.allowed || usable.reason === RULE_HAS_ENDED ? lineFor(policy, 'again') : byHand, which));
       if (!usable.allowed) signed = usable.reason.includes('expired') || usable.reason.includes('not valid yet') ? signed : undefined;
     } catch (error) {
       signed = undefined;
@@ -301,11 +301,11 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
         if (inForce && (refused !== undefined || (signedFor.length > 0 && counting === 0n && left > 0n))) {
           const command = newRuleCommand(policy, found, named, now, which);
           if (refused !== undefined && command !== undefined) {
-            tell(signerTotalUsedUp(command));
+            tell(signerTotalUsedUp(command, which));
             more(NEW_ID_IS_NEW_TOTAL);
             more(NEW_VERSION_NO_ROOM);
           } else {
-            if (refused !== undefined) tell(signerTotalUsedUp(byHand));
+            if (refused !== undefined) tell(signerTotalUsedUp(byHand, which));
             for (const line of newRuleLines(policy, found, named, now, which)) more(line);
           }
           more("The signer's terminal shows each refusal, and its count when it starts.");
@@ -316,14 +316,14 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
         const why = last !== undefined && lately(last) && Date.parse(last.history.at(-1)!.at) >= Date.parse(policy.notBefore) ? last.history.at(-1)!.note : undefined;
         if (inForce && refused === undefined) {
           const price = BigInt(last?.request.amount ?? '0');
-          if (left === 0n) tell(ruleTotalUsedUp(undefined, lineFor(policy, 'new-total')));
-          else if (why === RULE_TOTAL_REFUSAL && price > left) tell(ruleTotalUsedUp({ left: amount(left), price: amount(price) }, lineFor(policy, 'new-total')));
+          if (left === 0n) tell(ruleTotalUsedUp(undefined, lineFor(policy, 'new-total'), which));
+          else if (why === RULE_TOTAL_REFUSAL && price > left) tell(ruleTotalUsedUp({ left: amount(left), price: amount(price) }, lineFor(policy, 'new-total'), which));
         }
         if (inForce && last !== undefined && policy.anySeller !== true) {
           const { destination } = last.request;
           // `allow` reads an address from a seller's URL. A transfer has none, and its address is typed at `rule`.
           const need: RuleNeed = isTransferResource(last.request.resource) ? 'again' : { addSeller: destination };
-          if (why === sellerRefusal(destination) && !policy.allowedDestinations.includes(destination)) tell(sellerNotNamed(destination, lineFor(policy, need)));
+          if (why === sellerRefusal(destination) && !policy.allowedDestinations.includes(destination)) tell(sellerNotNamed(destination, lineFor(policy, need), which));
         }
       }
 
@@ -409,7 +409,7 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
     } else {
       // The chain the network is on, read as its own package reads it: a Tempo network's, or an x402 network's.
       const tempo = protocolOf(network) === 'mpp';
-      const chain = tempo ? tempoChainReaderFor(network as MppNetwork, config.rpcUrl) : (io.reach?.chain ?? chainReaderFor(network as X402Network, config.rpcUrl));
+      const chain = tempo ? (io.reach?.tempoChain ?? tempoChainReaderFor(network as MppNetwork, config.rpcUrl)) : (io.reach?.chain ?? chainReaderFor(network as X402Network, config.rpcUrl));
       const held = chain.balanceOf ? await soon(chain.balanceOf(token.address, wallet), 5000) : undefined;
       io.out(held === undefined ? `wallet     ${wallet}: what it holds could not be read from the chain just now` : `wallet     ${wallet} holds ${amount(held)} on ${network.name}`);
       if (held !== undefined) {

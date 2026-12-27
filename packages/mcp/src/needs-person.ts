@@ -147,9 +147,12 @@ const timeOf = (value: string): string => {
   return Number.isNaN(ms) ? 'a time that cannot be read' : new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
 };
 
+/** Where two networks are paid on there are two rules, and a sentence about one says whose it is. With one there is nothing to say: `network` is left out. */
+const ruleOn = (network: string | undefined): string => (network === undefined ? 'rule' : `rule for ${network}`);
+
 /** The rule is past its end. */
-export const ruleEnded = (policy: Pick<Policy, 'expiresAt'>, line?: string): ForPerson =>
-  signedWith(`The rule ended at ${timeOf(policy.expiresAt)}, so a person has to sign a new one at a terminal`, line);
+export const ruleEnded = (policy: Pick<Policy, 'expiresAt'>, line?: string, network?: string): ForPerson =>
+  signedWith(`The ${ruleOn(network)} ended at ${timeOf(policy.expiresAt)}, so a person has to sign a new one at a terminal`, line);
 
 /** Whether the rule is in force and ends within a day. */
 export function endsWithinADay(policy: Pick<Policy, 'expiresAt'>, nowMs: number): boolean {
@@ -158,23 +161,23 @@ export function endsWithinADay(policy: Pick<Policy, 'expiresAt'>, nowMs: number)
 }
 
 /** The rule's file was changed while the server ran, and is not one it can use. Nothing the file holds is repeated. */
-export const RULE_FILE_NOT_USABLE: ForPerson = {
-  sentence: 'The rule was changed and the new one cannot be used, so nothing is paid until a person puts that right; what is wrong with it is shown by',
+export const ruleFileNotUsable = (network?: string): ForPerson => ({
+  sentence: `The ${ruleOn(network)} was changed and the new one cannot be used, so nothing is paid ${network === undefined ? '' : 'under it '}until a person puts that right; what is wrong with it is shown by`,
   command: PERSON_COMMANDS.status,
-};
+});
 
 /** The rule ends within a day. A warning: the payment it is said of was made. */
-export const ruleEndsSoon = (policy: Pick<Policy, 'expiresAt'>, line?: string): ForPerson =>
-  signedWith(`The rule ends at ${timeOf(policy.expiresAt)}, within a day, and nothing is paid after that until a person signs a new one at a terminal`, line);
+export const ruleEndsSoon = (policy: Pick<Policy, 'expiresAt'>, line?: string, network?: string): ForPerson =>
+  signedWith(`The ${ruleOn(network)} ends at ${timeOf(policy.expiresAt)}, within a day, and nothing is paid ${network === undefined ? '' : 'under it '}after that until a person signs a new one at a terminal`, line);
 
 /**
  * The rule names its sellers, and the address this one is paid at is not
  * among them. The address is the seller's to choose, so the sentence leaves
  * whether to add it to the person. Undefined for what is not an address.
  */
-export function sellerNotNamed(address: string, line?: string): ForPerson | undefined {
+export function sellerNotNamed(address: string, line?: string, network?: string): ForPerson | undefined {
   if (!ADDRESS.test(address)) return undefined;
-  return signedWith(`The rule does not name ${address}, the address this seller is paid at, so it is paid only if a person adds it to the rule at a terminal${line?.includes('<url>') ? ', with the URL that was to be paid in place of <url>' : ''}`, line);
+  return signedWith(`The ${ruleOn(network)} does not name ${address}, the address this seller is paid at, so it is paid only if a person adds it to the rule at a terminal${line?.includes('<url>') ? ', with the URL that was to be paid in place of <url>' : ''}`, line);
 }
 
 /**
@@ -182,12 +185,12 @@ export function sellerNotNamed(address: string, line?: string): ForPerson | unde
  * left of it and `price` what was asked, as people write them, with the
  * token; without them nothing is left at all.
  */
-export const ruleTotalUsedUp = (about: { left: string; price: string } | undefined, line?: string): ForPerson =>
-  signedWith(`${about === undefined ? "The rule's total is used up" : `The rule has ${about.left} left of its total, too little for a payment of ${about.price}`}, so a person has to sign a rule with a new total at a terminal`, line);
+export const ruleTotalUsedUp = (about: { left: string; price: string } | undefined, line?: string, network?: string): ForPerson =>
+  signedWith(`${about === undefined ? (network === undefined ? "The rule's total is used up" : `The total of the ${ruleOn(network)} is used up`) : `The ${ruleOn(network)} has ${about.left} left of its total, too little for a payment of ${about.price}`}, so a person has to sign a rule with a new total at a terminal`, line);
 
 /** By the signer's own count, the rule's total has no room: a new version of the same id makes none. */
-export const signerTotalUsedUp = (line?: string): ForPerson =>
-  signedWith("By the signer's own count too little is left of the rule's total, so a person has to sign a rule with a new id and a new total at a terminal", line);
+export const signerTotalUsedUp = (line?: string, network?: string): ForPerson =>
+  signedWith(`By the signer's own count too little is left of ${network === undefined ? "the rule's total" : `the total of the ${ruleOn(network)}`}, so a person has to sign a rule with a new id and a new total at a terminal`, line);
 
 // ---- The wallet
 

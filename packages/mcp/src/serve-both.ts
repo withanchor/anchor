@@ -13,6 +13,7 @@
  * servers that try at one moment never keep one ledger each: whoever does
  * not get the second lets go of the first, and the next try starts afresh.
  */
+import { resolve } from 'node:path';
 import { NEEDS_RECOVERY, type Ledger } from '@withanchor/core';
 import type { ServerConfig } from './config.ts';
 import { PAYMENTS_PAUSED, type PersonCommands } from './needs-person.ts';
@@ -57,6 +58,7 @@ export async function runBoth(config: ServerConfig, log: (line: string) => void,
             writing = taken.ledgers;
             return taken.service;
           },
+          networkOf: (path) => sides.find(({ settings }) => resolve(settings.ledgerPath) === resolve(path))?.settings.network.name,
           log,
         })
       : both.service(both.ledgers);
