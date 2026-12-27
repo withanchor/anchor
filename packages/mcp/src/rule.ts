@@ -30,6 +30,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { KeyObject } from 'node:crypto';
 import { hardCapFor, PolicyNotUsable, readSignedPolicy, verifyPolicy, type Ledger, type SignedPolicy } from '@withanchor/core';
 import { ConfigError } from './config.ts';
+import { RULE_HAS_ENDED } from './needs-person.ts';
 
 export interface RuleChecks {
   policyPath: string;
@@ -42,6 +43,14 @@ export interface RuleChecks {
   /** Who pays, for the reason a rule for another asset is refused with. Default: `this server pays`. */
   who?: string;
   now?: Date;
+  /**
+   * Take a rule that is right in everything but its end, which has passed.
+   * For a server that holds two networks: such a rule is clear, it pays
+   * nothing more, and the other network's rule is not held up by it. The
+   * engine and the signer refuse every payment under it. Left out, it is
+   * refused here, as any rule that cannot be used.
+   */
+  orEnded?: boolean;
 }
 
 /**
@@ -49,11 +58,12 @@ export interface RuleChecks {
  * `PolicyNotUsable` or `ConfigError` with the reason. The engine checks the
  * signature, the dates and the version again at every payment.
  */
-export function loadRule({ policyPath, publicKey, ledger, network, who = 'this server pays', now }: RuleChecks): SignedPolicy {
+export function loadRule({ policyPath, publicKey, ledger, network, who = 'this server pays', now, orEnded = false }: RuleChecks): SignedPolicy {
   const signed = readSignedPolicy(policyPath);
   const { policy } = signed;
   const decision = verifyPolicy(signed, publicKey, now ?? new Date(), ledger.highestPolicyVersion(policy.id));
-  if (!decision.allowed) throw new PolicyNotUsable(decision.reason);
+  // That it has ended is the last thing `verifyPolicy` looks at: a rule it says this of is right in all the rest.
+  if (!decision.allowed && !(orEnded && decision.reason === RULE_HAS_ENDED)) throw new PolicyNotUsable(decision.reason);
   if (policy.asset !== network.token.label) throw new ConfigError(`the rule is for the asset ${policy.asset}, but ${who} in ${network.token.label}`);
   if (network.realFunds && !hardCapFor(network, network.token.label)) throw new ConfigError(`no hard cap is set for ${network.token.label}, so nothing can be paid on ${network.name}`);
   return signed;

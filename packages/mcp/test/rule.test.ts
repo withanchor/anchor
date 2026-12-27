@@ -119,6 +119,25 @@ async function notPaid(w: World, why: RegExp, intentId: string = randomUUID()) {
   assert.deepEqual([sellerRequests, facilitator.settleCalls, w.journal.entries.length, readFileSync(w.ledgerPath, 'utf8')], before, 'the seller, the facilitator, the signer and the ledger were left alone');
 }
 
+test('a rule that has ended is taken only by whoever asks for that, and only when it is right in all the rest', () => {
+  const ended = { expiresAt: '2026-06-01T00:00:00Z' };
+  const f = files();
+  const ledger = new Ledger(f.ledgerPath, sepolia);
+  const load = (signed: SignedPolicy | string, orEnded?: boolean) => {
+    f.put(signed);
+    return loadRule({ policyPath: f.policyFile, publicKey: developer.publicKey, ledger, network: sepolia, ...(orEnded === undefined ? {} : { orEnded }) });
+  };
+  for (const without of [undefined, false]) assert.throws(() => load(rule(ended), without), /policy has expired/);
+  assert.equal(load(rule(ended), true).policy.expiresAt, ended.expiresAt);
+  assert.equal(load(rule(), true).policy.version, 1);
+  // Ended and wrong in anything else: refused, by what else is wrong.
+  assert.throws(() => load(rule(ended, generateKeyPairSync('ed25519').privateKey), true), /signature is not valid/);
+  assert.throws(() => load(rule({ ...ended, asset: 'OUSD' }), true), /asset OUSD/);
+  assert.throws(() => load(rule({ notBefore: '2099-01-01T00:00:00Z' }), true), /not valid yet/);
+  assert.throws(() => load('{', true));
+  ledger.close();
+});
+
 test('a new rule is used for the next payment, with no restart: a next version of the id, and then another id', async () => {
   const w = await world();
   assert.equal((await w.pay('/report', 'one')).state, 'submitted');

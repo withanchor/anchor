@@ -227,6 +227,12 @@ export type QuoteAnswer =
       payment_identifier?: boolean;
       /** Over MPP: said so. An x402 price carries `x402_version` and no such word. */
       protocol?: 'mpp';
+      /**
+       * Only from a server that holds two networks, for a seller that is paid
+       * on either: the price on the other one. What stands above it is the
+       * price on the network that would be paid on now.
+       */
+      other?: { price: string; asset: string; amount_units: string; pay_to: string; network: string };
     }
   | {
       status: 'unavailable';
@@ -311,6 +317,8 @@ export interface PayAnswer {
   approve_with?: string;
   /** What to make of the state, in a sentence. */
   note: string;
+  /** The network the payment described is on, as `quote` names it. Only from a server that holds two networks. */
+  network?: string;
   /** The payment's id in the ledger. */
   reference?: string;
   /** The provider's own reference: for x402, the transaction hash once one is known. */
@@ -705,7 +713,7 @@ export class PaymentService {
   // ---- Answers that did not arrive (docs/redelivery.md section 4) ----
 
   /** When a payment was sent: the time of its intent, in milliseconds. */
-  private static sentAt(payment: Payment): number {
+  static sentAt(payment: Payment): number {
     return Date.parse(payment.history.find((event) => event.kind === undefined && event.to === 'submitting')?.at ?? '');
   }
 
@@ -974,6 +982,20 @@ export class PaymentService {
   }
 
   /**
+   * Whether the seller of a completed payment from the last 24 hours still
+   * owes its answer, or this server has it and has handed it to nobody.
+   * `asked` is what the caller wants now; whether it is the same request as
+   * the payment's is for whoever asks to compare. Reads what is in hand.
+   */
+  owesAnswer(payment: Payment, asked: AskedRequest): boolean {
+    return (
+      payment.state === 'completed' &&
+      PaymentService.sentAt(payment) >= this.now() - EARLIER_PAYMENT_MS &&
+      (this.unseen.has(payment.id) || (this.lostAnswer(payment, asked) && !this.overFor(payment)))
+    );
+  }
+
+  /**
    * `pay` with no intent id, for a URL that has a payment from the last 24
    * hours that was paid and whose answer did not arrive: ask for that answer
    * first. Only if the seller still asks the same recipient and price, which
@@ -986,16 +1008,9 @@ export class PaymentService {
    * the caller that paid for it has still not been given it.
    */
   private async earlierAnswer(url: string, asked: AskedRequest): Promise<PayAnswer | undefined> {
-    const since = this.now() - EARLIER_PAYMENT_MS;
     const earlier = this.ledger
       .all()
-      .filter(
-        (payment) =>
-          sameRequest(payment, asked.key) &&
-          payment.state === 'completed' &&
-          PaymentService.sentAt(payment) >= since &&
-          (this.unseen.has(payment.id) || (this.lostAnswer(payment, asked) && !this.overFor(payment))),
-      )
+      .filter((payment) => sameRequest(payment, asked.key) && this.owesAnswer(payment, asked))
       .at(-1);
     if (!earlier) return undefined;
     let kept = this.unseen.get(earlier.id);
@@ -1296,25 +1311,37 @@ export class PaymentService {
     // and is it the one this rule is for? Asked first, so that a payment is
     // not recorded and authorised with nothing to sign it. The signer can
     // still go away after this; the payment then ends `failed`.
-    {
-      let why: string | NotReady | undefined = await this.ruleReady();
-      if (why === undefined && this.signerReady) {
-        try {
-          why = await this.signerReady();
-        } catch {
-          why = 'the signer could not be asked';
-        }
-      }
-      if (why !== undefined) {
-        const { reason, note, askAgainNote, person }: NotReady = typeof why === 'string' ? { reason: why, note: NO_SIGNER, askAgainNote: 'Safe to ask again: nothing was paid. It will say the same until a person starts the signer.' } : why;
-        this.log(`pay: not paid, ${reason}`);
-        // A payment for this URL that is still open is the answer, signer or not: saying "no payment was made" would be untrue.
-        const open = intentId === undefined ? this.ledger.all().filter((payment) => sameRequest(payment, asked.key) && NEEDS_RECOVERY.has(payment.state)).at(-1) : undefined;
-        if (open) return this.replay(open, { intentId: open.request.intentId, derived: open.request.intentId?.startsWith(DERIVED_INTENT) ?? true, outcome: 'in-progress' });
-        return this.withPerson(person, { state: 'not_paid', reason, note, ...(intentId ? { intent_id: intentId } : {}), delivered: false, ask_again: 'safe', ask_again_note: askAgainNote });
-      }
-    }
+    const stops = await this.notReady();
+    if (stops) return this.notReadyAnswer(stops.why, asked, intentId);
     return this.rule.during(() => this.payUnderRule(url, maxUnits, intentId, asked));
+  }
+
+  /**
+   * Why nothing can be paid now, and whether it is the rule's file or the
+   * signer that stops it; undefined when neither does. Records nothing and
+   * asks no seller. Never throws.
+   */
+  async notReady(): Promise<{ of: 'rule' | 'signer'; why: NotReady } | undefined> {
+    const rule = await this.ruleReady();
+    if (rule !== undefined) return { of: 'rule', why: rule };
+    if (!this.signerReady) return undefined;
+    let why: string | NotReady | undefined;
+    try {
+      why = await this.signerReady();
+    } catch {
+      why = 'the signer could not be asked';
+    }
+    if (why === undefined) return undefined;
+    return { of: 'signer', why: typeof why === 'string' ? { reason: why, note: NO_SIGNER, askAgainNote: 'Safe to ask again: nothing was paid. It will say the same until a person starts the signer.' } : why };
+  }
+
+  /** What `pay` answers when `notReady` gave a reason. Nothing is asked of anyone and nothing is recorded. */
+  notReadyAnswer({ reason, note, askAgainNote, person }: NotReady, asked: AskedRequest, intentId?: string): PayAnswer {
+    this.log(`pay: not paid, ${reason}`);
+    // A payment for this URL that is still open is the answer, signer or not: saying "no payment was made" would be untrue.
+    const open = intentId === undefined ? this.ledger.all().filter((payment) => sameRequest(payment, asked.key) && NEEDS_RECOVERY.has(payment.state)).at(-1) : undefined;
+    if (open) return this.replay(open, { intentId: open.request.intentId, derived: open.request.intentId?.startsWith(DERIVED_INTENT) ?? true, outcome: 'in-progress' });
+    return this.withPerson(person, { state: 'not_paid', reason, note, ...(intentId ? { intent_id: intentId } : {}), delivered: false, ask_again: 'safe', ask_again_note: askAgainNote });
   }
 
   /** Why nothing may be paid under the rule's file as it is now, or undefined. A changed file that can be used is the rule from here on. */
