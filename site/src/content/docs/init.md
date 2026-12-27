@@ -45,8 +45,9 @@ withanchor setup
 
 It shows the rule first. Enter takes it, `c` changes it. Every other
 question has an option as well: `withanchor setup` with a wrong one lists
-them. Run it again whenever it stopped, or to sign a new rule once yours has
-ended. What is there is kept, and the first payment is made once.
+them. Run it again whenever it stopped. What is there is kept, and the first
+payment is made once. For another rule later, or one seller more, there are
+[`withanchor rule` and `withanchor allow`](/docs/change-rule/).
 
 Anchor has no test seller online yet. Give the payment something to buy with
 `--pay-url <url>`, or leave it out: the rest is set up, and nothing is paid.
@@ -85,7 +86,7 @@ more than one network, give `--env` or `--profile` once for each.
 
 ## Where every command looks for the settings
 
-`policy create`, `fetch`, `status`, `wallet`, `approve`, `alerts`,
+`policy create`, `rule`, `allow`, `fetch`, `status`, `wallet`, `approve`, `alerts`,
 `ledger check`, `mcp` and `mcp install` find the settings in the same order:
 
 1. the file named with `--env <file>`;

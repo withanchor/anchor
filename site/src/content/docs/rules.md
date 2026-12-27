@@ -69,6 +69,9 @@ the loader a server uses
 (`loadPolicyForStart`) refuses a private key handed to it in place of the
 public one.
 
+On a test network, [`withanchor rule` and `withanchor allow`](/docs/change-rule/)
+sign the next rule and add one seller.
+
 ## Any seller
 
 A rule lists the addresses that may be paid. It may say instead that any
@@ -140,8 +143,7 @@ The signer's count decides.
 So after payments that were signed for and then failed, `status` shows
 room that the signer does not have, and the signer refuses the next
 payment. `status`, `send` and the payment server's answer say so.
-`status` also shows the command that signs a rule like this one under a
-new id.
+`status` also shows the command that signs a rule under a new id.
 
 A new id starts a count of its own: a new total on top of what was signed
 for before. A new version of the same id makes no room unless its total is

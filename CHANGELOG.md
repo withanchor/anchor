@@ -24,6 +24,37 @@ Not published yet: what 0.2.0 will hold.
   it, setup is done all the same and says that nothing was paid.
   `withanchor init` and the other commands are as they were.
 
+- **`withanchor rule`: another rule, in one command.** It asks what `setup`
+  asks about a rule, with the terms of the rule in force as the answers that
+  Enter takes, and signs a rule under the next id. Every question has an
+  option. The new rule's total is a new one, on top of what the old rule has
+  left: before the passphrase it says how much that is, by the ledger's
+  count and the signer's, until when the old rule is still obeyed, and how
+  much can be spent in all. The old rule is kept under a dated name. Test
+  networks only.
+
+- **`withanchor allow <url>`: one seller more.** For a rule that names its
+  sellers. It asks the URL for its price and its address, over x402 or MPP,
+  and pays nothing; shows the old and the new rule side by side, with the
+  address whole; and has the next version of the same rule signed, with that
+  address added and nothing else changed. What is spent under the rule stays
+  counted, by the ledger and by the signer, so it adds no money. Nothing the
+  seller wrote is shown, and an address that is not one is not signed for.
+  A seller on another network, one that asks for no payment and one that
+  does not answer get a sentence each, and nothing is signed. Under a rule
+  for any seller it says that nothing is needed. Test networks only.
+
+- **A new rule needs no restart.** The payment server and
+  `@withanchor/fetch` read the rule's file before each payment. A rule that
+  changed is used if it passes every check of a start: the signature against
+  the public key read at the start, the dates, no version older than one
+  already used, the asset, and where funds are real the ledgers on record
+  and the chain's endpoint. A file that is missing, half-written or fails a
+  check stops payments until it is right, and the old rule is not paid under
+  either. Payments already made are still answered and recovered, and a
+  payment under way keeps the rule it was decided under. A change of public
+  key still needs a restart.
+
 - **A person can approve a POST.** A POST above the amount a rule sets for a
   person's approval was refused with no way forward. Now an approval can say
   `method: "POST"` and `bodySha256`, the SHA-256 of the exact body, and it
@@ -88,9 +119,10 @@ Not published yet: what 0.2.0 will hold.
   the ledger's count or the signer's), the wallet holds too little, or the
   seller is paid on another network, with its name. `withanchor status` and
   `withanchor fetch` say the same sentences, from the same code, and the
-  `fetch` wrapper has them as `forPerson`. For a rule on a test network the
-  command is the whole `policy create` line, when the server was started
-  with `withanchor mcp`; otherwise the sentence names `withanchor status`.
+  `fetch` wrapper has them as `forPerson`. On a test network the command is
+  `withanchor rule`, `withanchor allow <url>` or `withanchor setup --network
+  <name>`, when the server was started with `withanchor mcp`; otherwise the
+  sentence names `withanchor status`.
   A payment made under a rule that ends within a day carries a warning.
   No field was added to the tool's answer, and every state, reason and
   `ask_again` is as it was. No sentence repeats anything a seller wrote,
@@ -140,7 +172,7 @@ Not published yet: what 0.2.0 will hold.
   and that the signer's decides. It names the payments that failed after
   the signer may have signed for them and what is left counting those, says
   when the signer has refused a payment for the rule's total, and then
-  shows the command that signs a rule like the one in force under a new id.
+  shows the command that signs a rule under a new id.
   **`withanchor send` and the payment server's `pay`** (and so
   `withanchor fetch` and the `fetch` wrapper) say that the signer refused
   by its own count, why the two counts differ, that asking again will be

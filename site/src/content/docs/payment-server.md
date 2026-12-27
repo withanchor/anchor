@@ -19,13 +19,14 @@ many attempts](/docs/attempts/): 1 to 100 printable characters, no spaces, no `#
 `intent_id` is for one request ([a POST](/docs/attempts/)); given with another, nothing is paid.
 
 The server holds the signed rule and no key. The wallet key is held by a
-separate signer (see [The signer](/docs/signer/)), and the server asks it for each
+separate [signer](/docs/signer/), and the server asks it for each
 signature. The server does not hold the signing key either, has no tool that
 shows, creates, changes or widens a rule, and refuses any input beyond what
 the table above lists. It refuses to start if the rule is expired, edited, signed by
 another key, older than a version already used, if it is told where the
-signing key is, or if there is a wallet key in its environment. On start it
-asks the chain about every payment an earlier run left open, and only then
+signing key is, or if there is a wallet key in its environment. [A new
+rule needs no restart](/docs/change-rule/). On start it
+asks the chain about every open payment, and only then
 serves. It asks again on a timer.
 
 A paid response can be lost on the way back. Where the seller keeps paid

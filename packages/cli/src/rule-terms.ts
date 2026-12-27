@@ -20,7 +20,7 @@
  *                   under it until its end. `rule` signs one, and `setup`
  *
  * So `rule` and `allow` both say what is spent and what is left, by both
- * counts, before anything is signed (`countsOf`, `countLines`).
+ * counts, before anything is signed (`countsOf`, `countLine`).
  *
  * The signing itself is `policy create`, as a person would run it: at a
  * terminal, with the rule passphrase typed there, and the rule it replaces

@@ -26,8 +26,9 @@ changes nothing. It exits 0 only when the file is clean; 1 means something is
 wrong with the file, and 3 means the file is sound and payments in it need
 recovery.
 
-`withanchor` is the command line: `setup`, `init`, `policy`, `signer`, `quote`,
-`fetch`, `send`, `approve`, `status`, `wallet`, `receipt`, `alerts`, `pause`,
+`withanchor` is the command line: `setup`, `init`, `policy`,
+[`rule`](/docs/change-rule/), [`allow`](/docs/change-rule/),
+`signer`, `quote`, `fetch`, `send`, `approve`, `status`, `wallet`, `receipt`, `alerts`, `pause`,
 `resume`, `ledger`, `mcp` and `sell`; `withanchor --help` lists them. It is
 the one command of `@withanchor/cli`, so
 `npx @withanchor/cli <command>` runs it. `npm run withanchor --` is the same
@@ -40,7 +41,7 @@ and when it ends, what is spent and left under it by the ledger's count
 open or waiting for your approval, whether the signer answers and whether
 it is paused, what the wallet holds, and where alerts go. What only
 you can put right is said, with the command.
-It only reads: nothing is written, signed, sent or recovered.
+Nothing is written, signed, sent or recovered.
 
 `withanchor wallet` says whether the wallet
 [needs a refill](/docs/init/#topping-up-the-wallet), and where one is sent.

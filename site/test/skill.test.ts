@@ -48,6 +48,8 @@ const COMMANDS: Record<string, string> = {
   init: 'packages/cli/src/init.ts',
   'policy create': 'packages/cli/src/policy.ts',
   policy: 'packages/cli/src/policy.ts',
+  rule: 'packages/cli/src/rule.ts',
+  allow: 'packages/cli/src/allow.ts',
   signer: 'packages/signer/src/commands.ts',
   'signer init': 'packages/signer/src/commands.ts',
   'signer start': 'packages/signer/src/commands.ts',
@@ -63,7 +65,7 @@ const COMMANDS: Record<string, string> = {
 };
 
 /** The commands that need a person at a terminal, because they ask for a passphrase. */
-const THE_PERSONS = ['withanchor setup', 'withanchor init', 'withanchor signer init', 'withanchor signer', 'withanchor policy create', 'withanchor approve', 'withanchor resume'];
+const THE_PERSONS = ['withanchor setup', 'withanchor init', 'withanchor signer init', 'withanchor signer', 'withanchor policy create', 'withanchor rule', 'withanchor allow', 'withanchor approve', 'withanchor resume'];
 
 test('the built site serves SKILL.md at /SKILL.md, as plain text, unchanged', () => {
   assert.equal(readFileSync(join(DIST, 'SKILL.md'), 'utf8'), raw);
@@ -110,7 +112,7 @@ test('every mcp install command names a tool it knows, and the list of ids is th
 
 test('the commands SKILL.md keeps for the person are the ones that ask for a passphrase, and it never tells the agent to run them', () => {
   // Each of them refuses to go on without a terminal.
-  for (const path of ['packages/cli/src/init.ts', 'packages/cli/src/policy.ts', 'packages/cli/src/approve.ts', 'packages/cli/src/pause.ts', 'packages/signer/src/commands.ts']) {
+  for (const path of ['packages/cli/src/init.ts', 'packages/cli/src/policy.ts', 'packages/cli/src/rule.ts', 'packages/cli/src/allow.ts', 'packages/cli/src/approve.ts', 'packages/cli/src/pause.ts', 'packages/signer/src/commands.ts']) {
     assert.match(source(path), /terminal/, `${path} has no terminal check`);
   }
   const rule = skill.match(/2\. \*\*Never run the person's commands\.\*\*([\s\S]*?)\n\d\./)![1]!;

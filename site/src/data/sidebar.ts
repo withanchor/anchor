@@ -91,6 +91,10 @@ export const sidebar = [
         link: "/docs/rules/"
       },
       {
+        label: "Changing a rule",
+        link: "/docs/change-rule/"
+      },
+      {
         label: "Approval above an amount",
         link: "/docs/approval/"
       },

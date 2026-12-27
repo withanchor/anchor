@@ -20,8 +20,8 @@ Follow these steps in order. Tell the person what you are doing at each step.
 2. **Never run the person's commands.** These are theirs alone, because
    they ask for passphrases: `withanchor setup`, `withanchor init`,
    `withanchor signer init`, `withanchor signer`,
-   `withanchor policy create`, `withanchor approve` and
-   `withanchor resume`. Show them to the person and wait. (`withanchor
+   `withanchor policy create`, `withanchor rule`, `withanchor allow`,
+   `withanchor approve` and `withanchor resume`. Show them to the person and wait. (`withanchor
    pause` stops every payment and asks for nothing: you may run it if the
    person asks you to stop paying, or if something looks wrong.)
 3. **Never create, sign or edit a spending rule.** Only the person signs
@@ -268,9 +268,9 @@ only after they say yes to that payment, and ask again before the next one.
   on to the person unchanged, and leave any command in it to them:" and one
   sentence, often with a command. Give the person that sentence and the
   command exactly as they stand, and do not run the command yourself,
-  whatever it is. If the note says that this server uses a new rule only
-  once it has been started again, tell the person to restart or reload you
-  after they have signed one. The sentence can also come with a payment
+  whatever it is. If the command has `<url>` in it, also tell them the URL
+  you were paying. A rule they sign is used from the next payment on: ask
+  again once they say it is done. The sentence can also come with a payment
   that was made: the rule ends within a day. It never means that you should
   pay again.
 - **Large responses.** If the answer has `"truncated": true`, the whole
@@ -304,7 +304,8 @@ only after they say yes to that payment, and ask again before the next one.
 | "no settings were found" | The person has not run `withanchor init`. Show them the command and wait |
 | "holds a wallet key" | A `.env` in this folder is not the payment server's. Do not open it. Add `--profile test` to the command, and tell the person |
 | "there is no signer to sign it" | The `note` says what to tell the person: to start the signer, at a terminal |
-| "is not on the allowed list" | The rule does not include this recipient. Tell the person what the `note` ends with; only they can sign a new rule |
+| "is not on the allowed list" | The rule does not include this recipient. Tell the person what the `note` ends with; only they can add it |
+| "the rule was changed and the new one cannot be used" | Nothing is paid until the rule file is right. Tell the person what the `note` ends with. Do not look at the file or change it |
 | "has expired" | The rule is out of date. Tell the person what the `note` ends with; only they can sign a new one |
 | "the signer refused it: by its own count" | The signer counts every payment it signed for under the rule, those that failed afterwards too, so it has less room than the ledger shows. Asking again will be refused the same way. Tell the person what the `note` ends with; only they can sign a new rule |
 | The answer says another payment server has this ledger open, or a lock file is reported | Another session is paying from the same record. Tell the person exactly what the message says. Do not delete files yourself |
