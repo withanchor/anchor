@@ -42,6 +42,7 @@ const idIn = (text: string) => /approve ([0-9a-f-]{36})/.exec(text)?.[1] ?? asse
 before(async () => {
   w = await makeWorld([
     { path: '/ask', method: 'POST', price: '$0.03', payTo: seller, body: {}, respond: (res, received) => res.json({ asked: received!.body.toString('utf8') }) },
+    { path: '/dear', price: '$0.03', payTo: seller, body: {} },
   ]);
   process.chdir(w.project);
   assert.equal((await anchor('init', '--env', '.env')).code, 0, w.said.join('\n'));
@@ -162,6 +163,11 @@ test('a POST with no body needs no file, and a GET takes none', async () => {
   assert.equal(ran.code, 0, ran.err);
   assert.match(ran.out, /body\s+none/);
   assert.equal((await ask('--method', 'POST')).code, 0);
+
+  const get = await anchor('fetch', `${w.shop.origin}/dear`, '--max', '0.05');
+  const withFile = await anchorAs(never(), 'approve', idIn(get.err), '--data-file', 'body.json');
+  assert.equal(withFile.code, 1);
+  assert.match(withFile.err, /was for a GET, which has no body\. Leave out --data-file/);
 });
 
 test('the body as it is shown: marked line by line, with nothing a terminal would act on, and cut where it is long', () => {
