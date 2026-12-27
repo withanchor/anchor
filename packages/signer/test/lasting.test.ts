@@ -172,7 +172,7 @@ test('in a window of its own: what it is and when to close it come before the pa
   });
   const before = seen.slice(0, seen.indexOf('ASKED'));
   assert.match(before[0]!, /^Anchor signer\./);
-  assert.equal(before[1], 'If you did not just run "withanchor signer" yourself, close this window.');
+  assert.equal(before[1], 'If you did not just run "withanchor signer" or "withanchor setup" yourself, close this window.');
   const after = seen.slice(seen.indexOf('ASKED')).join('\n');
   assert.match(after, /until you restart this computer or close this window/);
   assert.ok(after.includes(join(dir, LOG_FILE)), 'the window says where the log is');

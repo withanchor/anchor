@@ -311,7 +311,7 @@ function codexTableIn(text: string): { start: number; end: number; body: string 
   return { start, end, body: `${lines.slice(start, end).join('\n').replace(/\r/g, '')}\n` };
 }
 
-interface Change {
+export interface Change {
   /** The text the file would hold. */
   after: string;
   /** What is there now under the name, if anything, and whether it is the same. */
@@ -360,22 +360,31 @@ export function changeFor(tool: AgentTool, before: string | undefined, command: 
   };
 }
 
-async function install(args: string[], io: McpIo): Promise<number> {
-  const { positional, values, flags } = options(args, { values: ['--env', '--profile', '--file'], flags: ['--print', '--local'] });
-  if (positional.length === 0) throw new Usage('name the agent tool');
-  if (positional.length > 1) throw new Usage(`one tool at a time, got ${positional.length}`);
-  const tool = AGENT_TOOLS.find((candidate) => candidate.id === positional[0]);
-  if (!tool) throw new Usage(`unknown tool ${positional[0]!.slice(0, 30)}`);
+/** What `mcp install` would do for one tool. Only reads. */
+export interface PlannedEntry {
+  tool: AgentTool;
+  settings: FoundSettings;
+  /** The network with real funds that the settings name, if they name one. */
+  realFunds: string | undefined;
+  /** The tool's configuration file. */
+  file: string;
+  command: { command: string; args: string[] };
+  change: Change;
+}
 
-  const settings = settingsFile({ env: values.get('--env'), profile: values.get('--profile') }, io);
+/** Work out the entry for a tool, and what is in its file now. Throws, with the reason, where it cannot be added. */
+export function planEntry(id: string, named: { env?: string; profile?: string }, io: McpIo, how: { file?: string; local?: boolean } = {}): PlannedEntry {
+  const tool = AGENT_TOOLS.find((candidate) => candidate.id === id);
+  if (!tool) throw new Usage(`unknown tool ${id.slice(0, 30)}`);
+
+  const settings = settingsFile(named, io);
   // What the tool will start the server with is this file. A terminal's environment is not the tool's, so only the file is read here.
   const realFunds = namesRealFunds(settings.file);
   const platform = io.platform ?? process.platform;
   const path = platform === 'win32' ? win32 : posix;
   const home = io.env.HOME || io.env.USERPROFILE || homedir();
-  const named = values.get('--file');
-  const file = named ? (isAbsolute(named) ? named : resolve(io.cwd, named)) : tool.file({ home, project: resolve(io.cwd), env: io.env, path, platform });
-  const command = serverCommand(settings.path, flags.has('--local'));
+  const file = how.file ? (isAbsolute(how.file) ? how.file : resolve(io.cwd, how.file)) : tool.file({ home, project: resolve(io.cwd), env: io.env, path, platform });
+  const command = serverCommand(settings.path, how.local === true);
   const before = existsSync(file) ? readFileSync(file, 'utf8') : undefined;
 
   let change: Change;
@@ -385,6 +394,14 @@ async function install(args: string[], io: McpIo): Promise<number> {
     if (error instanceof Stop) throw new Stop(`${file}: ${error.message}`);
     throw error;
   }
+  return { tool, settings, realFunds, file, command, change };
+}
+
+async function install(args: string[], io: McpIo): Promise<number> {
+  const { positional, values, flags } = options(args, { values: ['--env', '--profile', '--file'], flags: ['--print', '--local'] });
+  if (positional.length === 0) throw new Usage('name the agent tool');
+  if (positional.length > 1) throw new Usage(`one tool at a time, got ${positional.length}`);
+  const { tool, settings, realFunds, file, command, change } = planEntry(positional[0]!, { env: values.get('--env'), profile: values.get('--profile') }, io, { file: values.get('--file'), local: flags.has('--local') });
 
   if (flags.has('--print')) {
     io.out(`settings: ${settings.path}`);

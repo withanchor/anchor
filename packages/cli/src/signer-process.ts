@@ -147,12 +147,48 @@ export const realSignerProcess = { platform: process.platform, here: runHere, la
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** What answers as a signer at this address, or undefined. */
-const askedAt = (url: string): Promise<SignerInfo | undefined> =>
+export const askedAt = (url: string): Promise<SignerInfo | undefined> =>
   signerControl({ url, timeoutMs: 1000 })
     .info()
     .catch(() => undefined);
 
 const walletKind = (info: SignerInfo): string => (info.realFunds ? '(a wallet for REAL FUNDS)' : '(a test wallet)');
+
+/**
+ * Wait for a signer that was started to answer at its address as the one
+ * meant, and let go of it then. What comes back is what it said, or how it
+ * ended: with its exit code, or `'interrupted'` for a Ctrl-C here, which
+ * ends what was started as far as this process can.
+ */
+export async function untilServing(started: Started, url: string, mine: (info: SignerInfo) => boolean, windows: boolean): Promise<SignerInfo | { ended: number } | 'interrupted'> {
+  let ended: number | undefined;
+  let interrupted = false;
+  const interrupt = () => (interrupted = true);
+  process.on('SIGINT', interrupt);
+  process.on('SIGTERM', interrupt);
+  void started.ended.then((code) => (ended = code));
+  try {
+    for (;;) {
+      if (ended !== undefined) return { ended };
+      if (interrupted) {
+        started.end();
+        // It puts this terminal back as it was when it ends.
+        if (!windows) await Promise.race([started.ended, pause(2000)]);
+        return 'interrupted';
+      }
+      const info = await askedAt(url);
+      // Another wallet's signer took the port in the meantime. The one started here cannot have it, and says so itself.
+      if (info && mine(info) && ended === undefined) {
+        started.letGo();
+        return info;
+      }
+      await pause(150);
+    }
+  } finally {
+    process.off('SIGINT', interrupt);
+    process.off('SIGTERM', interrupt);
+  }
+}
 
 /**
  * Run `withanchor signer ...`, but for `stop` (signer-stop.ts). Returns the
@@ -211,41 +247,20 @@ export async function runSignerProcess(args: string[], io: SignerProcessIo): Pro
   const windows = io.platform === 'win32';
   if (windows) io.out(`A window named "${WINDOW_TITLE}" is open. Type your wallet passphrase there, and not here.`);
 
-  let ended: number | undefined;
-  let interrupted = false;
-  const interrupt = () => (interrupted = true);
-  process.on('SIGINT', interrupt);
-  process.on('SIGTERM', interrupt);
-  void started.ended.then((code) => (ended = code));
-  try {
-    for (;;) {
-      if (ended !== undefined) {
-        if (windows) io.err('signer: not started. Its window was closed, or said why');
-        return ended === 0 ? 1 : ended;
-      }
-      if (interrupted) {
-        started.end();
-        // It puts this terminal back as it was when it ends.
-        if (!windows) await Promise.race([started.ended, pause(2000)]);
-        io.err(windows ? `signer: not waiting any more. If the window named "${WINDOW_TITLE}" is still open, close it` : 'signer: not started');
-        return 1;
-      }
-      const info = await askedAt(url);
-      // Another wallet's signer took the port in the meantime. The one started here cannot have it, and says so itself.
-      if (info && info.address.toLowerCase() === wallet.toLowerCase() && ended === undefined) {
-        started.letGo();
-        io.out(`signer     running at ${url}, signs as ${info.address} ${walletKind(info)}`);
-        if (info.paused) io.out('           It is PAUSED and signs nothing. Lift that with: npx @withanchor/cli resume');
-        io.out('           It goes on until you restart this computer, and holds your wallet key in memory until then.');
-        io.out(windows ? `           Closing the window named "${WINDOW_TITLE}" stops it. You can minimise that one, and close this one.` : '           You can close this terminal.');
-        io.out(`           Stop it with: ${stopCommand(start.port)}`);
-        io.out(`           What it does is written in ${join(dir, LOG_FILE)}`);
-        return 0;
-      }
-      await pause(150);
-    }
-  } finally {
-    process.off('SIGINT', interrupt);
-    process.off('SIGTERM', interrupt);
+  const info = await untilServing(started, url, (answer) => answer.address.toLowerCase() === wallet.toLowerCase(), windows);
+  if (info === 'interrupted') {
+    io.err(windows ? `signer: not waiting any more. If the window named "${WINDOW_TITLE}" is still open, close it` : 'signer: not started');
+    return 1;
   }
+  if ('ended' in info) {
+    if (windows) io.err('signer: not started. Its window was closed, or said why');
+    return info.ended === 0 ? 1 : info.ended;
+  }
+  io.out(`signer     running at ${url}, signs as ${info.address} ${walletKind(info)}`);
+  if (info.paused) io.out('           It is PAUSED and signs nothing. Lift that with: npx @withanchor/cli resume');
+  io.out('           It goes on until you restart this computer, and holds your wallet key in memory until then.');
+  io.out(windows ? `           Closing the window named "${WINDOW_TITLE}" stops it. You can minimise that one, and close this one.` : '           You can close this terminal.');
+  io.out(`           Stop it with: ${stopCommand(start.port)}`);
+  io.out(`           What it does is written in ${join(dir, LOG_FILE)}`);
+  return 0;
 }

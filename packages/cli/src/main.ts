@@ -2,6 +2,7 @@
 /**
  * Command line entry point.
  *
+ *   withanchor setup
  *   withanchor init
  *   withanchor policy create --asset USDC --max-per-payment 10000 --max-total 50000 \
  *                            --destination 0x... --expires-in 1h

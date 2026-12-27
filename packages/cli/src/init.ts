@@ -147,7 +147,7 @@ function settingPath(path: string, inProject: boolean): string {
  * three are in the profile's folder. The project's text is what it always
  * was, to the byte.
  */
-function settingsText(folder: string, profile?: string): string {
+function settingsText(folder: string, profile?: string, network: string = INIT_NETWORK, port: number = DEFAULT_SIGNER_PORT): string {
   const inProject = profile === undefined;
   const at = (...parts: string[]) => settingPath(join(folder, ...parts), inProject);
   const rule = inProject ? ['.anchor', 'policy.json'] : ['policy.json'];
@@ -159,7 +159,7 @@ function settingsText(folder: string, profile?: string): string {
     '# payment server does not start if it finds one here (EVM_PRIVATE_KEY, EVM_PRIVATE_KEY_MAINNET).',
     '',
     '# A test network. Its funds are not real.',
-    `ANCHOR_NETWORK=${INIT_NETWORK}`,
+    `ANCHOR_NETWORK=${network}`,
     '',
     '# The signed spending rule and the public key it is checked with. Both are made by',
     '# `withanchor policy create`, at a terminal. The paths are whole, so that the server finds',
@@ -171,10 +171,13 @@ function settingsText(folder: string, profile?: string): string {
     `LEDGER_PATH=${at(INIT_LEDGER)}`,
     '',
     '# Where the signer listens once you start it with `withanchor signer`. Only this machine is accepted.',
-    `ANCHOR_SIGNER_URL=http://${SIGNER_HOST}:${DEFAULT_SIGNER_PORT}`,
+    `ANCHOR_SIGNER_URL=http://${SIGNER_HOST}:${port}`,
     '',
   ].join('\n');
 }
+
+/** The settings of a profile, as `init` writes them. For `setup`, which names the test network and the port. Throws where the folder's name cannot stand in an env file. */
+export const profileSettings = (folder: string, profile: string, network: string, port: number): string => settingsText(folder, profile, network, port);
 
 /** What an env file that is already there is, as far as its variable names say. Never a value. */
 function describeEnv(path: string): 'settings' | 'holds a wallet key' | 'something else' {

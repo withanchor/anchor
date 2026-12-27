@@ -25,6 +25,9 @@ try {
     secret: readSecret,
     line: readLine,
     signer: (args) => runSignerProcess(args, signerIo),
+    signerProcess: realSignerProcess,
+    // Over the line before it, on a terminal. In a file each would be a line of its own, so there they are left out.
+    ...(process.stdout.isTTY ? { progress: (line?: string) => void process.stdout.write(line === undefined ? '\r\u001b[K' : `\r\u001b[K${line.slice(0, (process.stdout.columns || 80) - 1)}`) } : {}),
     // The payment server holds no key, so it runs in this process. It is loaded only when asked for.
     serveMcp: async (env, folder, personCommands) => {
       process.chdir(folder);

@@ -1,6 +1,7 @@
 /**
  * The `withanchor` command: one name for the commands a developer runs.
  *
+ *   withanchor setup                          everything for a first test payment, in one run
  *   withanchor init                           a test wallet, a rule key, settings and ignore lines
  *   withanchor policy create|seal-key|show ...
  *   withanchor signer [init|start] ...        the separate signer, which goes on when its terminal is closed
@@ -37,6 +38,7 @@ import { runPolicy } from './policy.ts';
 import { runQuote } from './quote.ts';
 import { runReceipt } from './receipt.ts';
 import { runSend, type SendIo } from './send.ts';
+import { runSetup, type SetupIo } from './setup.ts';
 import { runSignerStop } from './signer-stop.ts';
 import { runStatus } from './status.ts';
 import { runWallet } from './wallet.ts';
@@ -44,7 +46,7 @@ import { cliVersion } from './version.ts';
 
 export { cliVersion };
 
-export interface CliIo extends InitIo, FetchIo, SendIo, ApproveIo, McpIo, SellIo {
+export interface CliIo extends InitIo, FetchIo, SendIo, ApproveIo, McpIo, SellIo, SetupIo {
   /**
    * Run the signer with these arguments and resolve with its exit code. The
    * signer holds the wallet key, so the real one is a process of its own.
@@ -55,6 +57,8 @@ export interface CliIo extends InitIo, FetchIo, SendIo, ApproveIo, McpIo, SellIo
 export const CLI_USAGE = `usage: withanchor <command> ...
        npx @withanchor/cli <command> ...   (the same, without installing it)
 
+  setup                everything for a first test payment: a test wallet, a rule, the signer,
+                       settings and your agent tool. Run it again to go on from where it stopped
   init                 make a test wallet, a rule key, settings and ignore lines
   policy create ...    sign a spending rule (run "withanchor policy" for the options)
   policy show ...      read a signed rule
@@ -101,6 +105,7 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
     io.out(cliVersion());
     return 0;
   }
+  if (command === 'setup') return runSetup(rest, io);
   if (command === 'init') return runInit(rest, io);
   if (command === 'policy') return runPolicy(rest, io);
   // Ending a signer is asked of the signer that runs, and needs no process of its own.

@@ -126,6 +126,48 @@ interface Place {
   held?: bigint;
 }
 
+/**
+ * How a wallet's balance is read on the network these settings name: each
+ * network as its own package reads it, with one reader however often it is
+ * asked. What could not be read is undefined, and never nothing.
+ */
+export function balanceReader(config: Pick<ServerConfig, 'network' | 'rpcUrl'>, reach?: WalletIo['reach']): (wallet: `0x${string}`) => Promise<bigint | undefined> {
+  const { network, rpcUrl } = config;
+  let chain: Pick<ChainReader, 'balanceOf'> | undefined;
+  return async (wallet) => {
+    try {
+      chain ??= protocolOf(network) === 'mpp' ? tempoChainReaderFor(network as MppNetwork, rpcUrl) : (reach?.chain ?? chainReaderFor(network as X402Network, rpcUrl));
+      if (!chain.balanceOf) return undefined;
+      const held = await soon(chain.balanceOf(network.token.address, wallet), reach?.readTimeoutMs ?? 5000);
+      return typeof held === 'bigint' ? held : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+}
+
+/**
+ * Ask Tempo's faucet for test money for one wallet: one request to the
+ * network's own public endpoint, from the fixed list, never to an address a
+ * settings file names. Undefined once it was asked, or why it was not.
+ */
+export async function askTempoFaucet(network: MppNetwork, wallet: string, reach?: WalletIo['reach']): Promise<string | undefined> {
+  if (network.realFunds || network.support !== 'test') return 'there is no faucet there';
+  try {
+    const response = await (reach?.fetch ?? fetch)(network.rpcUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: TEMPO_FAUCET_METHOD, params: [wallet] }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const body = response.ok ? ((await response.json()) as { result?: unknown; error?: unknown } | null) : null;
+    if (body === null || typeof body !== 'object' || body.error !== undefined || body.result === undefined || body.result === null) return 'it did not take the request';
+    return undefined;
+  } catch {
+    return 'it did not answer';
+  }
+}
+
 /** Run `withanchor wallet ...`. Returns the exit code. */
 export async function runWallet(args: string[], io: WalletIo): Promise<number> {
   const named: { env?: string; profile?: string }[] = [];
@@ -186,23 +228,8 @@ export async function runWallet(args: string[], io: WalletIo): Promise<number> {
   const tempo = (place: Place) => protocolOf(place.config.network) === 'mpp';
 
   /** What the wallet holds on this place's network, asked of the chain now. Undefined when it could not be read. */
-  const readers = new Map<Place, Pick<ChainReader, 'balanceOf'>>();
-  const look = async (place: Place): Promise<bigint | undefined> => {
-    const { network, rpcUrl } = place.config;
-    try {
-      // The chain the network is on, read as its own package reads it: a Tempo network's, or an x402 network's. One reader for a place, however often it looks.
-      let chain = readers.get(place);
-      if (!chain) {
-        chain = tempo(place) ? tempoChainReaderFor(network as MppNetwork, rpcUrl) : (io.reach?.chain ?? chainReaderFor(network as X402Network, rpcUrl));
-        readers.set(place, chain);
-      }
-      if (!chain.balanceOf) return undefined;
-      const held = await soon(chain.balanceOf(network.token.address, place.wallet!), io.reach?.readTimeoutMs ?? 5000);
-      return typeof held === 'bigint' ? held : undefined;
-    } catch {
-      return undefined;
-    }
-  };
+  const readers = new Map(places.map((place) => [place, balanceReader(place.config, io.reach)]));
+  const look = (place: Place): Promise<bigint | undefined> => readers.get(place)!(place.wallet!);
 
   // ---- For each network: the wallet, the level, and what the wallet holds.
   const signers = new Map<string, Promise<SignerInfo | undefined>>();
@@ -365,20 +392,7 @@ export async function runWallet(args: string[], io: WalletIo): Promise<number> {
       } else if (place.wallet === undefined) {
         said = `Tempo's faucet was not asked: the wallet on ${network.name} is not known`;
       } else {
-        // The network's own public endpoint, from the fixed list: never an address a settings file names.
-        let why: string | undefined;
-        try {
-          const response = await (io.reach?.fetch ?? fetch)((network as MppNetwork).rpcUrl, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: TEMPO_FAUCET_METHOD, params: [place.wallet] }),
-            signal: AbortSignal.timeout(15_000),
-          });
-          const body = response.ok ? ((await response.json()) as { result?: unknown; error?: unknown } | null) : null;
-          if (body === null || typeof body !== 'object' || body.error !== undefined || body.result === undefined || body.result === null) why = 'it did not take the request';
-        } catch {
-          why = 'it did not answer';
-        }
+        const why = await askTempoFaucet(network as MppNetwork, place.wallet, io.reach);
         ok = why === undefined;
         said = ok
           ? `Tempo's faucet was asked for test ${network.token.label} for ${place.wallet} on ${network.name}. Test money: it is worth nothing`

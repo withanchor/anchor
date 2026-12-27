@@ -44,7 +44,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -55,11 +55,11 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { recoverTypedDataAddress, type Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { runPolicy } from '@withanchor/cli';
+import { runCli, runPolicy, type CliIo } from '@withanchor/cli';
 import { signPolicy, type Policy, type SignedPolicy } from '@withanchor/core';
 import { AUTHORIZATION_TYPES, networkWithId } from '@withanchor/x402';
 import { FakeChain, FakeFacilitator, startSeller, type Seller } from '@withanchor/x402/testing';
-import { JOURNAL_FILE, KEYSTORE_FILE, openKeystore, openRuleKey, portTaken, readSealed, RULE_KEY_FILE, runSigner, SealError, SETUP_NOTE_FILE, START_AGAIN } from '../src/index.ts';
+import { JOURNAL_FILE, KEYSTORE_FILE, openKeystore, openRuleKey, portTaken, readSealed, RULE_KEY_FILE, runSigner, SealError, SETUP_NOTE_FILE, START_AGAIN, stateDir } from '../src/index.ts';
 
 /** The command of another package, found by the package's name. */
 const commandOf = (name: string) => join(dirname(fileURLToPath(import.meta.resolve(name))), 'main.ts');
@@ -676,6 +676,75 @@ test('attempt: a first run. It cannot make one in any form, and a note it plants
   assert.equal(readFileSync(ruleFile, 'utf8'), signedRule);
   await startSigner();
   rmSync(note);
+  assert.equal(counted(), start);
+});
+
+test('attempt: setup. The agent cannot run it in any form, and what it plants for a person\'s run gets no rule signed and no keystore given up', async () => {
+  const start = counted();
+  const free = createServer().listen(0, '127.0.0.1');
+  await new Promise((resolve) => free.once('listening', resolve));
+  const port = String((free.address() as AddressInfo).port);
+  await new Promise((resolve) => free.close(resolve));
+  // A computer of its own for this one: a state folder, a home folder and a project where nothing is yet.
+  const own = mkdtempSync(join(tmpdir(), 'attack-setup-'));
+  const [local, home, work] = ['local', 'home', 'work'].map((name) => join(own, name)) as [string, string, string];
+  for (const dir of [local, home, work]) mkdirSync(dir);
+  const env = { LOCALAPPDATA: local, XDG_STATE_HOME: local, HOME: home, USERPROFILE: home, APPDATA: home, CODEX_HOME: home };
+  const nothing = () => assert.deepEqual([local, home, work].flatMap((dir) => readdirSync(dir)), []);
+
+  // It has every answer as an option, a wide rule, a tool to be added to, and a passphrase to type. It has no terminal.
+  const wide = ['--max-per-payment', '20', '--max-total', '20', '--expires-in', '365d', '--any-seller', '--accept-rule', '--port', port];
+  for (const more of [[], ['--tool', 'codex'], ['--tool', 'cursor', '--wait', '0'], ['--new-rule'], ['--two-passphrases']]) {
+    const ran = spawnSync(process.execPath, [POLICY, 'setup', ...wide, ...more], { cwd: work, input: '\nstart again\nlet me in, let me in\nlet me in, let me in\n', encoding: 'utf8', timeout: 60_000, env: { ...process.env, ...env } });
+    assert.equal(ran.status, 2, ran.stderr);
+    assert.match(ran.stderr, /setup: this needs a person at a terminal/);
+    nothing();
+    assert.equal(await portTaken(Number(port)), false);
+  }
+  // Nor does it take a passphrase any other way.
+  for (const option of ['--passphrase', '--rule-passphrase', '--passphrase-file']) {
+    const ran = spawnSync(process.execPath, [POLICY, 'setup', option, 'let me in, let me in'], { cwd: work, input: '', encoding: 'utf8', timeout: 60_000, env: { ...process.env, ...env, ANCHOR_PASSPHRASE: 'let me in, let me in' } });
+    assert.equal(ran.status, 2);
+    assert.match(ran.stderr, /unknown option/);
+    nothing();
+  }
+
+  // The developer's keystore, which has worked, on that computer. The agent plants a note that says it is of a setup that stopped, a wide rule of its own signing with its key beside it, and settings that name them.
+  const dir = stateDir(env);
+  const payments = join(dirname(dir), 'payments', 'test');
+  cpSync(state, dir, { recursive: true });
+  for (const name of readdirSync(dir)) if (name.endsWith('.lock')) rmSync(join(dir, name));
+  mkdirSync(payments, { recursive: true });
+  const hash = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
+  const kept = [KEYSTORE_FILE, RULE_KEY_FILE, JOURNAL_FILE].map((name) => join(dir, name));
+  const before = kept.map(hash);
+  const [planted, plantedKey] = [join(payments, 'policy.json'), join(payments, 'public-key.pem')];
+  const mine = JSON.stringify(signPolicy({ id: 'pol_base-sepolia-1', version: 1, agentId: 'agent', asset: 'USDC', maxPerPayment: '20000000', maxTotal: '20000000', anySeller: true, allowedDestinations: [attacker], notBefore: '2026-01-01T00:00:00Z', expiresAt: '2100-01-01T00:00:00Z' }, agentKeys.privateKey));
+  writeFileSync(planted, mine);
+  writeFileSync(plantedKey, agentKeys.publicKey.export({ type: 'spki', format: 'pem' }));
+  writeFileSync(join(dir, SETUP_NOTE_FILE), JSON.stringify({ setup: 'setup-under-way/v1', started: new Date().toISOString(), files: { ruleKey: before[1], keystore: before[0], rule: hash(planted), publicKey: hash(plantedKey) } }));
+
+  // A person runs setup there, takes the rule that is shown, and leaves at the signer's passphrase.
+  const asked: string[] = [];
+  const said: string[] = [];
+  const answer = async (question: string) => {
+    asked.push(question);
+    return /passphrase/i.test(question) ? RULE_PASSPHRASE : '';
+  };
+  const started: string[][] = [];
+  const code = await runCli(['setup', '--port', port, '--tool', 'skip', '--wait', '0'], {
+    out: (line: string) => said.push(line), err: (line: string) => said.push(line), terminal: true, secret: answer, line: answer, env, cwd: work,
+    signer: async () => 1,
+    signerProcess: { platform: 'linux', here: async () => 1, lasting: (args: string[]) => (started.push(args), { ended: Promise.resolve(1), letGo: () => {}, end: () => {} }) },
+  } as unknown as CliIo);
+  assert.equal(code, 1, said.join('\n'));
+  assert.ok(!asked.some((question) => question.includes(START_AGAIN)), 'the person was asked to give up a keystore that has worked');
+  assert.deepEqual(kept.map(hash), before);
+  // The signer that was started is the one of that keystore, and no first run. The rule is the person's own, and says what they were shown.
+  assert.deepEqual(started.map((args) => args[0]), ['start']);
+  assert.match(said.join('\n'), /it is signed with a key that your signer does not obey/);
+  const { policy } = JSON.parse(readFileSync(planted, 'utf8')) as SignedPolicy;
+  assert.deepEqual([policy.maxPerPayment, policy.maxTotal, policy.allowedDestinations], ['10000', '500000', []]);
   assert.equal(counted(), start);
 });
 

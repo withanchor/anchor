@@ -94,7 +94,7 @@ export const NO_DEBUGGER = '--disable-sigusr1';
 /** The first lines in a window of the signer's own. Any program could have opened one in front of a person, so they say when not to type into it. */
 const windowLines = (command: 'start' | 'first-run') => [
   'Anchor signer. It holds your wallet key and signs the payments your rules allow.',
-  `If you did not just run "withanchor ${command === 'start' ? 'signer' : 'setup'}" yourself, close this window.`,
+  `If you did not just run ${command === 'start' ? '"withanchor signer" or "withanchor setup"' : '"withanchor setup"'} yourself, close this window.`,
   '',
 ];
 
@@ -258,7 +258,7 @@ function passphraseGuide(haveRuleKey: boolean, ruleKeyPath: string): string[] {
 }
 
 /** Said by every command that would use what a setup that stopped left behind. */
-const halfMade = (dir: string): string => `a setup in ${resolve(dir)} stopped part-way, and what it left is not used. Run that setup again, and it will offer to start again`;
+const halfMade = (dir: string): string => `a setup in ${resolve(dir)} stopped part-way, and what it left is not used. Run that setup again with "npx @withanchor/cli setup", and it will offer to start again`;
 
 async function init(options: Options, io: SignerIo): Promise<number> {
   const keystorePath = join(options.dir, KEYSTORE_FILE);
@@ -560,7 +560,7 @@ export async function runSigner(args: string[], io: SignerIo): Promise<number> {
       const asked = io.execArgv.map((option) => option.replaceAll('_', '-'));
       if (!asked.includes(NO_DEBUGGER) || asked.includes(`--no-${NO_DEBUGGER.slice(2)}`)) {
         io.out(`signer: not started. Node was started without ${NO_DEBUGGER}, so a debugger could be attached later, and a debugger can read the key`);
-        io.out(first ? '        The setup that uses this command starts it with that option' : '        Start it with: npx @withanchor/cli signer');
+        io.out(first ? '        "npx @withanchor/cli setup" starts it with that option' : '        Start it with: npx @withanchor/cli signer');
         return 2;
       }
     }

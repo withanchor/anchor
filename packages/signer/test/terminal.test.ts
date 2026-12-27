@@ -162,6 +162,43 @@ for (const [how, command] of [
   });
 }
 
+test('setup typed at a terminal: a line answered to it, the passphrase twice to the signer, a line to it again, and the shell has the terminal back', { skip }, async () => {
+  // Two programs read from one terminal in turn. What is typed for one must not go to the other.
+  const port = await freePort();
+  ports.push(port);
+  const fresh = mkdtempSync(join(tmpdir(), 'signer-terminal-setup-'));
+  const at = terminal();
+  try {
+    // The chain is a port with nothing behind it, so no network is asked what the wallet holds.
+    at.type(`XDG_STATE_HOME='${fresh}' HOME='${fresh}' RPC_URL=http://127.0.0.1:9 '${process.execPath}' packages/cli/src/main.ts setup --port ${port} --wait 0\r`);
+    await at.until(/Press Enter to take this rule, or type c to change it: /);
+    await sleep(300);
+    at.type('\r');
+    await at.until(/New passphrase \(.*nothing is shown\): /);
+    await sleep(300);
+    at.type(`${PASSPHRASE}\r`);
+    await at.until(/The passphrase again: /);
+    await sleep(300);
+    at.type(`${PASSPHRASE}\r`);
+    await at.until(/Its number, or Enter for none now: /);
+    await sleep(300);
+    at.type('\r');
+    await at.until(/Done\.\r\n[\s\S]*how it stands/);
+    at.type('echo back-$((40+3))\r');
+    await at.until(/back-43/);
+    assert.ok(!at.seen().includes(PASSPHRASE), 'what was typed was shown');
+    const { address } = await infoAt(port);
+    assert.ok(at.seen().includes(address));
+
+    // The terminal closes, and the signer that setup left goes on.
+    await at.close();
+    await sleep(1000);
+    assert.equal((await infoAt(port)).address, address);
+  } finally {
+    await at.close();
+  }
+});
+
 test('started by a script: a later Ctrl-C there does not reach it, and at its end it leaves that terminal as it is', { skip }, async () => {
   // A shell at a prompt keeps Ctrl-C from what it started before. A script does not: all it starts is in one group, and only a session of its own keeps the signer out.
   const port = await freePort();
