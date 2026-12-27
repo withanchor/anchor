@@ -42,6 +42,7 @@ interface Typed {
   line?: (question: string) => string;
   terminal?: boolean;
   execArgv?: string[];
+  debugger?: boolean;
   env?: Record<string, string | undefined>;
   /** Runs while the signer listens. The signer stops when it returns. */
   while?: (url: string) => Promise<void>;
@@ -63,7 +64,8 @@ async function run(args: string[], typed: Typed = {}): Promise<Run> {
       return (typed.line ?? (() => ''))(question);
     },
     terminal: typed.terminal ?? true,
-    execArgv: typed.execArgv ?? [],
+    execArgv: typed.execArgv ?? ['--disable-sigusr1'],
+    debugger: typed.debugger,
     env: typed.env ?? {},
     serving: async (running) => {
       await typed.while?.(running.url);
@@ -431,12 +433,37 @@ test('a passphrase is taken from the terminal and from nowhere else: no option a
 test('start: refused under a debugger', async () => {
   const dir = join(folder(), 'state');
   assert.equal((await run(['init', '--dir', dir])).code, 0);
-  for (const typed of [{ execArgv: ['--inspect'] }, { execArgv: ['--inspect-brk=9229'] }, { env: { NODE_OPTIONS: '--max-old-space-size=64 --inspect=0' } }]) {
-    const result = await run(['start', '--dir', dir, '--port', '0'], typed);
-    assert.equal(result.code, 2);
-    assert.match(result.out, /debugger|inspect/);
-    assert.equal(result.asked.length, 0);
+  // Each with the option that shuts a debugger out later, so that it is the debugger that is refused and not the want of that option.
+  const shut = '--disable-sigusr1';
+  for (const typed of [{ execArgv: [shut, '--inspect'] }, { execArgv: ['--inspect-brk=9229', shut] }, { env: { NODE_OPTIONS: '--max-old-space-size=64 --inspect=0' } }, { debugger: true }]) {
+    for (const form of [[], ['--lasting']]) {
+      const result = await run(['start', '--dir', dir, '--port', '0', ...form], typed);
+      assert.equal(result.code, 2);
+      assert.match(result.out, /not started under a debugger/);
+      assert.equal(result.asked.length, 0);
+    }
   }
+});
+
+test('start: refused, before anything is asked, when Node was started without the option that shuts a debugger out', async () => {
+  const dir = join(folder(), 'state');
+  assert.equal((await run(['init', '--dir', dir])).code, 0);
+  let served = false;
+  for (const execArgv of [[], ['--max-old-space-size=64'], ['--disable-sigusr1', '--no-disable-sigusr1'], ['--disable-sigusr1', '--no_disable_sigusr1']]) {
+    for (const form of [[], ['--lasting'], ['--here']]) {
+      const result = await run(['start', '--dir', dir, '--port', '0', ...form], { execArgv, while: async () => void (served = true) });
+      assert.equal(result.code, 2, `${execArgv.join(' ')} ${form.join(' ')}`);
+      assert.match(result.out, /started without --disable-sigusr1, so a debugger could be attached later/);
+      assert.match(result.out, /npx @withanchor\/cli signer$/m);
+      assert.equal(result.asked.length, 0);
+    }
+  }
+  // Said in NODE_OPTIONS it is not one of this process's own options, and is not taken for one.
+  const inVariable = await run(['start', '--dir', dir, '--port', '0'], { execArgv: [], env: { NODE_OPTIONS: '--disable-sigusr1' } });
+  assert.equal(inVariable.code, 2);
+  assert.ok(!served, 'the signer listened');
+  // Making a keystore is not running a signer: "withanchor init" does it in its own process.
+  assert.equal((await run(['init', '--dir', join(folder(), 'state')], { execArgv: [] })).code, 0);
 });
 
 test('the files live outside the project unless told otherwise', () => {

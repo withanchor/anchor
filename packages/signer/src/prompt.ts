@@ -10,6 +10,7 @@
  * program with a shell can make a pseudo-terminal. What it cannot do is know
  * the passphrase.
  */
+import { closeSync, openSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
 /** Whether a person can be asked: input and the stream the questions go to are both a terminal. */
@@ -17,7 +18,7 @@ export function isTerminal(): boolean {
   return Boolean(process.stdin.isTTY && process.stderr.isTTY);
 }
 
-/** The person pressed Ctrl-C at a prompt. */
+/** The person pressed Ctrl-C at a prompt, or the terminal went away while it waited. */
 export class Interrupted extends Error {}
 
 /** Ask for a secret. Nothing typed is shown, and the answer is not kept anywhere by this function. */
@@ -27,6 +28,10 @@ export function readSecret(question: string): Promise<string> {
     let typed = '';
     const finish = (error?: Error) => {
       input.off('data', onData);
+      input.off('end', onGone);
+      input.off('error', onGone);
+      // A terminal that is gone cannot be set back, and says so as an error of its own.
+      if (error) input.on('error', () => {});
       input.setRawMode(false);
       input.pause();
       process.stderr.write('\n');
@@ -44,6 +49,10 @@ export function readSecret(question: string): Promise<string> {
         else if (char >= ' ') typed += char;
       }
     };
+    // Closed while it waits: nobody is there to type, and nobody can come back to this prompt.
+    const onGone = () => finish(new Interrupted('the terminal is gone'));
+    input.once('end', onGone);
+    input.once('error', onGone);
     process.stderr.write(question);
     input.setRawMode(true);
     input.resume();
@@ -61,4 +70,28 @@ export function readLine(question: string): Promise<string> {
       resolve(answer);
     });
   });
+}
+
+/**
+ * Let go of the terminal this process was started in, on macOS and Linux,
+ * for good: nothing is read from it or written to it again. The program
+ * goes on, and the terminal is somebody else's from here.
+ *
+ * Three things have to be so. Input is no longer waited for. A write that
+ * comes anyway (a warning of Node's own) and finds the terminal closed is
+ * let go; without that it would end the program. And the three standard
+ * streams lead nowhere: when a program ends, Node puts the terminal it
+ * started in back as it found it, and that may be days later, with another
+ * program using it.
+ */
+export function leaveTerminal(): void {
+  const noone = () => {};
+  process.stdin.on('error', noone);
+  process.stderr.on('error', noone);
+  process.stdin.destroy();
+  for (const [fd, how] of [[0, 'r'], [1, 'w'], [2, 'w']] as const) {
+    closeSync(fd);
+    // The lowest free number is the one given out, which is the one just closed.
+    openSync('/dev/null', how);
+  }
 }

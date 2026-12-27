@@ -8,6 +8,29 @@ change behaviour.
 
 Not published yet: what 0.2.0 will hold.
 
+- **The signer goes on when its terminal is closed.** `withanchor signer`
+  now starts a signer that runs until you stop it or restart the computer.
+  On macOS and Linux you type the passphrase where you are, and can then
+  close the terminal. On Windows it runs in a window of its own, named
+  "Anchor signer", and you type the passphrase there. **This changes what an
+  existing command does:** `withanchor signer --here` is the signer as it
+  was, which ends with its terminal or with Ctrl-C. The wallet key is now in
+  memory for as long as the signer runs, which can be days. Nothing starts
+  it at login.
+
+  **`withanchor signer stop`** ends a signer, through a new request at its
+  port, `POST /v1/stop`. It needs no passphrase and is refused from a web
+  page. A pause is still in force after a stop and a start. What the signer
+  does is written in `signer.log` in its folder, never with a key or a
+  passphrase, and kept to about 10 MB. `status` says how to stop a signer
+  that runs. See
+  [the signer](https://withanchor.dev/docs/signer/#it-goes-on-when-the-terminal-closes).
+
+- **The signer checks that no debugger can be attached later.** It refuses
+  to start when Node was started without `--disable-sigusr1`. The command
+  and `npm run signer` pass it, as before; whoever runs the signer's file
+  directly has to.
+
 - **One plain sentence when something needs you.** When a payment cannot be
   made for a reason only a person can fix, the `note` of the payment
   server's `pay` ends with one sentence in Anchor's own words and the one

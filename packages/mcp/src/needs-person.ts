@@ -105,7 +105,7 @@ const signedWith = (sentence: string, line: string | undefined): ForPerson =>
 
 /** No signer answers. */
 export const SIGNER_NOT_RUNNING: ForPerson = {
-  sentence: 'The signer is not running, so a person has to start it, in a terminal of its own',
+  sentence: 'The signer is not running, so a person has to start it at a terminal',
   command: PERSON_COMMANDS.signer,
 };
 

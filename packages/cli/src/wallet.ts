@@ -222,7 +222,7 @@ export async function runWallet(args: string[], io: WalletIo): Promise<number> {
     }
     const info = await signers.get(config.signerUrl)!;
     if (!info) {
-      place.noWallet = `no signer answers at ${config.signerUrl}, so the wallet is not known. A person starts it in a terminal of its own: npx @withanchor/cli signer`;
+      place.noWallet = `no signer answers at ${config.signerUrl}, so the wallet is not known. A person starts it at a terminal: npx @withanchor/cli signer`;
     } else if (!/^0x[0-9a-fA-F]{40}$/.test(info.address)) {
       place.noWallet = `the signer at ${config.signerUrl} did not say which wallet it holds`;
     } else if (info.realFunds !== network.realFunds) {

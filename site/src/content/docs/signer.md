@@ -15,16 +15,52 @@ and is given a signature or a refusal with the reason.
 
 ```bash
 withanchor signer init     # once: makes a wallet, seals it, and seals the rule's public key with it
-withanchor signer          # asks for the wallet passphrase, then signs until you stop it with Ctrl-C
+withanchor signer          # asks for the wallet passphrase, then signs until you stop it
+withanchor signer stop     # ends it. Needs no passphrase
 ```
 
-Both need you at a terminal, and neither takes a passphrase or a key from an
+The first two need you at a terminal, and neither takes a passphrase or a key from an
 option, a variable or a file.
 
 :::tip[Start it yourself]
 Start the signer in a terminal of your own, and not from the program the
 agent runs in. Nothing restarts it: a restart needs you.
 :::
+
+## It goes on when the terminal closes
+
+Once it is up, the signer runs until you stop it or restart the computer.
+It is not a service, and nothing starts it when you log in.
+
+- **On macOS and Linux** you type the passphrase in your terminal. When the
+  command says the signer is running, you can close that terminal.
+- **On Windows** a second window opens, named "Anchor signer". You type the
+  passphrase there. You can minimise that window; closing it stops the
+  signer. If one opens and you did not just run `withanchor signer`, close
+  it.
+
+What it signs and refuses is written in `signer.log`, in the signer's
+folder. The log never holds a key or a passphrase. It is kept to about
+10 MB, and it is there to be read: the count is the record.
+
+`withanchor signer --here` keeps the signer in the terminal you start it
+in. It ends with that terminal, or with Ctrl-C.
+
+:::caution[The key is in memory for days, not minutes]
+A signer holds your wallet key in memory for as long as it runs. It used to
+end with its terminal; now that can be days. A program that can read
+another program's memory has that much longer to find the key, and the
+signed rules are open to use for all that time. Run `withanchor signer stop`
+when you are done, or use `--here`.
+:::
+
+`withanchor signer stop` takes nobody's permission, as a pause does, because
+it only ever stops money. Whoever stops the signer cannot start it again
+without the passphrase, at a terminal. A pause is still in force after a
+stop and a start.
+
+Run one signer for a keystore. Two at once, on two ports, each keep a count
+of their own.
 
 ## Stopping every payment
 
@@ -121,12 +157,12 @@ What that means is under
 
 Its files are kept outside the project by default, in your own state folder
 (the same one as the sealed rule key): `wallet.keystore.json`,
-`rule-key.sealed.json` and `signatures.journal.jsonl`. `--dir` moves them.
+`rule-key.sealed.json`, `signatures.journal.jsonl` and `signer.log`. `--dir` moves them.
 The keystore is sealed, so a copy of it is a backup that gives nothing away
 without the passphrase. Nobody can recover a lost passphrase.
 
 **What this protects, and what it does not.** The rule holds from the moment
-a person starts the signer until it stops, provided the code it started from
+a person starts the signer until it stops, which can be days, provided the code it started from
 was the code they meant and the passphrase was not observed. An agent that
 can read and write every file in the project and call the signer cannot sign
 a rule or widen one, cannot have another public key accepted, cannot get a

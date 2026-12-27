@@ -45,6 +45,7 @@ import {
   SignerRefused,
   SignerUnreachable,
   signResume,
+  SIGNER_HOST,
   stateDir,
   writePauseFile,
 } from '@withanchor/signer';
@@ -79,7 +80,8 @@ passphrase, and no option takes one.
                  your own state folder`;
 
 class Usage extends Error {}
-class Stop extends Error {}
+/** The command cannot go on. Exit code 1. */
+export class Stop extends Error {}
 
 /** A time a signer stated, as it may be shown at a terminal. */
 const shown = (text: string): string => text.slice(0, 40).replace(/[^\x20-\x7e]/g, '?') || 'a time it did not state';
@@ -90,7 +92,8 @@ interface Options {
   signingKey?: string;
 }
 
-function parse(args: string[], io: PauseIo, allowed: readonly string[]): Options {
+/** Which signer a command is about: the options it was given, checked, and the address its settings name. */
+export function signerAsked(args: string[], io: PauseIo, allowed: readonly string[]): Options {
   const options = new Map<string, string>();
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
@@ -111,9 +114,11 @@ function parse(args: string[], io: PauseIo, allowed: readonly string[]): Options
     if (error instanceof SettingsNotFound || error instanceof SettingsRefused) throw new Usage(error.message);
     throw error;
   }
+  const port = options.get('--port');
+  if (port !== undefined && (!/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535)) throw new Usage('--port must be a port number');
   let url: string;
   try {
-    url = signerOrigin(settings.ANCHOR_SIGNER_URL || DEFAULT_SIGNER_URL);
+    url = port !== undefined ? `http://${SIGNER_HOST}:${Number(port)}` : signerOrigin(settings.ANCHOR_SIGNER_URL || DEFAULT_SIGNER_URL);
   } catch (error) {
     throw new Usage(`ANCHOR_SIGNER_URL: ${(error as Error).message}`);
   }
@@ -121,7 +126,7 @@ function parse(args: string[], io: PauseIo, allowed: readonly string[]): Options
   return { url, dir: isAbsolute(dir) ? dir : resolve(io.cwd, dir), ...(options.has('--signing-key') ? { signingKey: options.get('--signing-key')! } : {}) };
 }
 
-function report(error: unknown, io: PauseIo, command: string, usage: string): number {
+export function report(error: unknown, io: PauseIo, command: string, usage: string): number {
   if (error instanceof Usage) {
     io.err(`${command}: ${error.message}`);
     io.err(usage);
@@ -138,7 +143,7 @@ function report(error: unknown, io: PauseIo, command: string, usage: string): nu
 /** Run `withanchor pause ...`. Returns the exit code. */
 export async function runPause(args: string[], io: PauseIo): Promise<number> {
   try {
-    const { url, dir } = parse(args, io, ['--env', '--profile', '--dir']);
+    const { url, dir } = signerAsked(args, io, ['--env', '--profile', '--dir']);
     try {
       const pause = await signerControl({ url }).pause();
       io.out(`paused     since ${shown(pause.at)}`);
@@ -155,7 +160,7 @@ export async function runPause(args: string[], io: PauseIo): Promise<number> {
       io.out(`paused     since ${shown(pause.at)}`);
       io.out(`           No signer answers at ${url}, so nothing is being signed now. The pause is written in ${dir}:`);
       io.out('           the next signer started from that folder starts paused.');
-      io.out('           A signer that is running somewhere else was not reached by this. Stop that one with Ctrl-C in its terminal.');
+      io.out('           A signer that is running somewhere else was not reached by this. Stop that one with: npx @withanchor/cli signer stop --port <its port>');
       io.out('           Lift the pause at a terminal with: npx @withanchor/cli resume');
       return 0;
     }
@@ -167,7 +172,7 @@ export async function runPause(args: string[], io: PauseIo): Promise<number> {
 /** Run `withanchor resume ...`. Returns the exit code. */
 export async function runResume(args: string[], io: PauseIo): Promise<number> {
   try {
-    const { url, dir, signingKey } = parse(args, io, ['--env', '--profile', '--dir', '--signing-key']);
+    const { url, dir, signingKey } = signerAsked(args, io, ['--env', '--profile', '--dir', '--signing-key']);
     // Lifting a pause takes a person. Nothing is asked, signed or removed without one.
     if (!io.terminal) {
       io.err('resume: this needs a person at a terminal. The rule passphrase is typed there, and is taken from nowhere else. Nothing was resumed');
@@ -208,7 +213,7 @@ export async function runResume(args: string[], io: PauseIo): Promise<number> {
       io.out(`not paused The signer at ${url} is signing. There is nothing to lift.`);
       return 0;
     }
-    if (!info.paused.id) throw new Stop(`the signer at ${url} says it is paused in a way this command cannot read. Stop it with Ctrl-C and start it again`);
+    if (!info.paused.id) throw new Stop(`the signer at ${url} says it is paused in a way this command cannot read. Stop it with "npx @withanchor/cli signer stop" and start it again`);
     io.out(`paused     since ${shown(info.paused.at)}. The signer at ${url} signs as ${info.address}${info.realFunds ? ', where FUNDS ARE REAL' : ', on test networks'}.`);
     io.out('           Lifting the pause lets every payment its rules allow go ahead again.');
 

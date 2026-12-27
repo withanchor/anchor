@@ -73,6 +73,11 @@ and the settings are those of
 One transfer of real funds is on record, in
 [the evidence](https://github.com/withanchor/anchor/blob/main/docs/evidence/transfers.json).
 
+`withanchor signer` starts the signer, which goes on when its terminal is
+closed; `--here` keeps it in the terminal. `withanchor signer stop` ends it:
+exit 0 means it has ended, or none was running. See
+[the signer](/docs/signer/#it-goes-on-when-the-terminal-closes).
+
 `withanchor pause` stops every payment at once, and `withanchor resume`
 lets them go on. See [the signer](/docs/signer/#stopping-every-payment).
 

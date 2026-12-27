@@ -6,6 +6,13 @@
  *   signer start   open the keystore with a passphrase typed at a terminal,
  *                  and sign what the rules allow until stopped
  *
+ * A signer started with `--here` stays in its terminal and ends with it.
+ * `withanchor signer` starts it with `--lasting` instead: once it listens
+ * it lets go of the terminal and goes on, and its lines go to `signer.log`
+ * beside the keystore. On Windows, where a program ends with the window it
+ * is typed into, `--lasting` is run in a window of the signer's own. It is
+ * the same process that the passphrase was typed into, in every form.
+ *
  * Both need a person at a terminal. Neither takes a passphrase or a key from
  * an option, a variable or a file, and neither shows one.
  *
@@ -18,9 +25,10 @@ import { homedir } from 'node:os';
 import { join, posix, win32 } from 'node:path';
 import { decimalFromUnits, HARD_CAPS } from '@withanchor/core';
 import { ALLOW_UNTESTED_NETWORKS, NETWORKS } from '@withanchor/x402';
-import { DEFAULT_SIGNER_PORT, listen } from './http.ts';
+import { DEFAULT_SIGNER_PORT, listen, portTaken, SIGNER_HOST } from './http.ts';
 import { Journal, JournalError } from './journal.ts';
 import { spaced } from './fingerprint.ts';
+import { LOG_FILE, oneLine, SignerLog } from './log.ts';
 import { createKeystore, openKeystore, openRuleKey, sealRuleKey, type OpenKeystore } from './keystore.ts';
 import { PAUSE_FILE, PauseSwitch } from './pause.ts';
 import { MIN_PASSPHRASE_LENGTH, readSealed, SealError, writeSealed } from './seal.ts';
@@ -44,6 +52,15 @@ export interface SignerIo {
   terminal: boolean;
   /** The options this process's runtime was started with. */
   execArgv: readonly string[];
+  /** Whether a debugger is listening in this process now, however it was asked for. */
+  debugger?: boolean;
+  /** For `--lasting`: how this process goes on once it listens. */
+  lasting?: {
+    /** It is in a window of its own (Windows): the window stays, and says what it is before anything is asked. */
+    window: boolean;
+    /** Let go of the terminal. Nothing is said there afterwards. */
+    leave(): void;
+  };
   env: Record<string, string | undefined>;
   /** Called once the signer listens. The signer stops when this settles. */
   serving(running: { url: string }): Promise<void>;
@@ -59,16 +76,31 @@ export function stateDir(env: Record<string, string | undefined>, platform: stri
   return posix.join(env.XDG_STATE_HOME || posix.join(home, '.local', 'state'), 'anchor', 'signer');
 }
 
+/** The option of Node's that keeps a debugger from being switched on from outside while the signer runs. It can only be given when Node starts. */
+export const NO_DEBUGGER = '--disable-sigusr1';
+
+/** The first lines in a window of the signer's own. Any program could have opened one in front of a person, so they say when not to type into it. */
+const WINDOW_LINES = [
+  'Anchor signer. It holds your wallet key and signs the payments your rules allow.',
+  'If you did not just run "withanchor signer" yourself, close this window.',
+  '',
+];
+
 const USAGE = `usage:
   signer init  [--dir <folder>] [--import] [--real-funds]
-  signer start [--dir <folder>] [--port <n>]
+  signer start [--dir <folder>] [--port <n>] [--here]
+  signer stop  [--port <n>]
 
 init makes a wallet and seals it, with the rule's public key, under a
 passphrase you type. --import takes an existing wallet key at a prompt
 instead of making one. --real-funds makes a keystore that signs on networks
 with real funds, and only there.
 
-start asks for the passphrase and signs until you stop it with Ctrl-C.
+start asks for the passphrase and signs until you stop it. "withanchor
+signer" starts one that goes on when its terminal is closed, until the
+computer restarts (on Windows it runs in a window of its own). With --here
+it stays in this terminal, and ends with it or with Ctrl-C.
+"withanchor signer stop" ends a signer. It needs no passphrase.
 A signer that was paused ("withanchor pause") starts paused, and signs
 nothing until "withanchor resume" lifts that.
 It listens on 127.0.0.1, port ${DEFAULT_SIGNER_PORT} unless --port says otherwise.
@@ -85,15 +117,19 @@ interface Options {
   port: number;
   importKey: boolean;
   realFunds: boolean;
+  here: boolean;
+  lasting: boolean;
 }
 
 function parse(args: string[], env: Record<string, string | undefined>): Options {
-  const options: Options = { dir: stateDir(env), port: DEFAULT_SIGNER_PORT, importKey: false, realFunds: false };
+  const options: Options = { dir: stateDir(env), port: DEFAULT_SIGNER_PORT, importKey: false, realFunds: false, here: false, lasting: false };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     // Only the name of an option is ever repeated back, never what came with it.
     if (arg === '--import') options.importKey = true;
     else if (arg === '--real-funds') options.realFunds = true;
+    else if (arg === '--here') options.here = true;
+    else if (arg === '--lasting') options.lasting = true;
     else if (arg === '--dir' || arg === '--port') {
       const value = args[++i];
       if (value === undefined || value === '') throw new Usage(`${arg} needs a value`);
@@ -104,6 +140,22 @@ function parse(args: string[], env: Record<string, string | undefined>): Options
     else throw new Usage('unexpected argument');
   }
   return options;
+}
+
+/**
+ * What `signer start` would be started with, read from its arguments the way
+ * it reads them itself, for the command that starts it. Undefined for
+ * anything that is not a start, or that it would refuse: that is left for
+ * the signer to say.
+ */
+export function startOptions(args: string[], env: Record<string, string | undefined>): { dir: string; port: number; here: boolean } | undefined {
+  if (args[0] !== undefined && args[0] !== 'start' && !args[0].startsWith('--')) return undefined;
+  try {
+    const { dir, port, here, lasting, importKey, realFunds } = parse(args[0] === 'start' ? args.slice(1) : args, env);
+    return importKey || realFunds || lasting ? undefined : { dir, port, here };
+  } catch {
+    return undefined;
+  }
 }
 
 /** Ask for a new passphrase, twice. */
@@ -200,16 +252,23 @@ async function init(options: Options, io: SignerIo): Promise<number> {
   return 0;
 }
 
-function describeCount(journal: Journal, io: SignerIo): void {
+/** The command that ends the signer on this port. */
+export const stopCommand = (port: number): string => `npx @withanchor/cli signer stop${port === DEFAULT_SIGNER_PORT ? '' : ` --port ${port}`}`;
+
+/** Why nothing starts on a port that cannot be had, and what to do. */
+export const portRefusal = (port: number): string =>
+  `something listens at ${SIGNER_HOST}:${port} already, or the port cannot be used. If it is a signer, end it with: ${stopCommand(port)}. Or give this one another port with --port`;
+
+function describeCount(journal: Journal, say: (line: string) => void): void {
   const entries = journal.entries;
   if (entries.length === 0) {
-    io.out('count      no signature counted yet');
+    say('count      no signature counted yet');
     return;
   }
-  io.out(`count      ${entries.length} signature${entries.length === 1 ? '' : 's'} counted, the last at ${entries.at(-1)!.at}`);
+  say(`count      ${entries.length} signature${entries.length === 1 ? '' : 's'} counted, the last at ${entries.at(-1)!.at}`);
   const byRule = new Map<string, bigint>();
   for (const entry of entries) byRule.set(`${entry.policyId} (${entry.asset})`, (byRule.get(`${entry.policyId} (${entry.asset})`) ?? 0n) + BigInt(entry.value));
-  for (const [rule, total] of byRule) io.out(`           ${rule}: ${total} in smallest units`);
+  for (const [rule, total] of byRule) say(`           ${rule}: ${total} in smallest units`);
 }
 
 async function start(options: Options, io: SignerIo): Promise<number> {
@@ -217,6 +276,8 @@ async function start(options: Options, io: SignerIo): Promise<number> {
   const journalPath = join(options.dir, JOURNAL_FILE);
   if (!existsSync(keystorePath)) throw new Stop(`there is no keystore at ${keystorePath}. Make one with: signer init`);
   const sealed = readSealed(keystorePath);
+  // Before anything is typed. Asked again when it listens: this is only so that nobody types a passphrase for nothing.
+  if (await portTaken(options.port)) throw new Stop(portRefusal(options.port));
 
   const keystore: OpenKeystore = openKeystore(sealed, await io.secret(`Wallet passphrase, for ${keystorePath} (nothing is shown): `));
 
@@ -234,7 +295,18 @@ async function start(options: Options, io: SignerIo): Promise<number> {
   }
 
   const allowUntested = io.env[ALLOW_UNTESTED_NETWORKS] === '1';
+  const log = options.lasting ? new SignerLog(join(options.dir, LOG_FILE)) : undefined;
+  /** Whether the terminal is still this signer's to write to. */
+  let there = true;
+  const say = (line: string) => {
+    if (there) io.out(line);
+    log?.write(line);
+  };
+  /** A line about something that happened, which may hold a caller's words. */
+  const event = (line: string) => say(oneLine(`${new Date().toISOString()}  ${line}`));
   try {
+    if (log?.problem) io.out(`log        ${log.path} could not be opened (${log.problem}): what this signer does is written nowhere but in its count`);
+    log?.write(`started, as process ${process.pid}`);
     // A pause set before this start, by a signer that was stopped or by `withanchor pause` while none ran, still holds.
     const pause = new PauseSwitch(join(options.dir, PAUSE_FILE));
     const signer = new Signer({
@@ -246,43 +318,60 @@ async function start(options: Options, io: SignerIo): Promise<number> {
       allowUntested,
       journal,
       pause,
-      log: (line) => io.out(`${new Date().toISOString()}  ${line}`),
+      log: event,
     });
-    io.out(`wallet     ${keystore.address}${keystore.realFunds ? '  REAL FUNDS' : '  (test networks only)'}`);
-    io.out(`rule key   ${spaced(keystore.fingerprint)}`);
-    io.out('           Rules signed by this key are obeyed, and no others. It was sealed in the keystore; no file changes it.');
+    say(`wallet     ${keystore.address}${keystore.realFunds ? '  REAL FUNDS' : '  (test networks only)'}`);
+    say(`rule key   ${spaced(keystore.fingerprint)}`);
+    say('           Rules signed by this key are obeyed, and no others. It was sealed in the keystore; no file changes it.');
     // Which rule is in force is not known here: a rule comes with each request. So what an open rule means is said once, at every start.
-    io.out('           A rule may say that any seller may be paid. Under one, this signer signs for any address, a plain transfer included:');
-    io.out('           what is left of that rule\'s total is the limit, with its amount for one payment, its end date and its approval amount.');
+    say('           A rule may say that any seller may be paid. Under one, this signer signs for any address, a plain transfer included:');
+    say('           what is left of that rule\'s total is the limit, with its amount for one payment, its end date and its approval amount.');
     if (keystore.realFunds) {
       const untested = Object.values(NETWORKS).filter((network) => network.support === 'untested').map((network) => network.name);
       if (untested.length > 0) {
-        io.out(
+        say(
           allowUntested
             ? `untested   ALLOW_UNTESTED_NETWORKS=1: signs on ${untested.join(', ')} too, where no real payment through a signer has been recorded`
             : `untested   not signed on: ${untested.join(', ')}. No real payment through a signer is recorded there. ALLOW_UNTESTED_NETWORKS=1 allows them`,
         );
       }
       for (const [asset, cap] of Object.entries(HARD_CAPS)) {
-        io.out(`hard caps  ${decimalFromUnits(cap.maxPerPayment, cap.decimals)} ${asset} a payment, ${decimalFromUnits(cap.maxTotal, cap.decimals)} ${asset} in total. No rule raises them`);
+        say(`hard caps  ${decimalFromUnits(cap.maxPerPayment, cap.decimals)} ${asset} a payment, ${decimalFromUnits(cap.maxTotal, cap.decimals)} ${asset} in total. No rule raises them`);
       }
     }
-    describeCount(journal, io);
+    describeCount(journal, say);
     if (pause.current) {
-      io.out(`PAUSED     since ${pause.current.at}. Nothing is signed until you resume it, from another terminal:`);
-      io.out('           npx @withanchor/cli resume');
+      say(`PAUSED     since ${pause.current.at}. Nothing is signed until you resume it, from another terminal:`);
+      say('           npx @withanchor/cli resume');
     }
-    const listening = await listen(signer, { port: options.port });
+    const listening = await listen(signer, { port: options.port }).catch(() => {
+      // Taken since it was looked at, while the passphrase was typed.
+      throw new Stop(portRefusal(options.port));
+    });
     try {
-      io.out(`listening  ${listening.url}  (this machine only). Stop with Ctrl-C.`);
-      await io.serving({ url: listening.url });
+      if (!options.lasting) {
+        say(`listening  ${listening.url}  (this machine only). Stop with Ctrl-C.`);
+      } else {
+        say(`listening  ${listening.url}  (this machine only). Stop with: ${stopCommand(listening.port)}`);
+        if (io.lasting?.window) {
+          io.out('           It runs until you restart this computer or close this window. You can minimise it.');
+          io.out(`           What it does from here is written in ${log!.path}, and no longer shown here.`);
+        }
+        // Not in a window either: a program that writes to a Windows console waits for as long as somebody has text selected in it.
+        there = false;
+        io.lasting?.leave();
+      }
+      await Promise.race([io.serving({ url: listening.url }), listening.stopAsked.then(() => event("stopping: it was asked to at its port"))]);
     } finally {
       listening.close();
     }
+  } catch (error) {
+    if (log) log.write(`not running: ${error instanceof Stop ? error.message : 'it could not go on'}`);
+    throw error;
   } finally {
     journal.close();
   }
-  io.out('stopped');
+  say('stopped');
   return 0;
 }
 
@@ -294,20 +383,31 @@ export async function runSigner(args: string[], io: SignerIo): Promise<number> {
   try {
     const command = args[0] === undefined || args[0].startsWith('--') ? 'start' : args[0];
     const rest = command === args[0] ? args.slice(1) : args;
+    if (command === 'stop') throw new Usage('stop is asked of a running signer, by "withanchor signer stop"');
     if (command !== 'init' && command !== 'start') throw new Usage('unknown command');
     const options = parse(rest, io.env);
     if (command === 'start' && (options.importKey || options.realFunds)) throw new Usage('--import and --real-funds belong to init');
     if (command === 'init' && rest.includes('--port')) throw new Usage('--port belongs to start');
+    if (command === 'init' && (options.here || options.lasting)) throw new Usage('--here belongs to start');
+    if (options.here && options.lasting) throw new Usage('--here stays in this terminal, and --lasting does not');
 
     if (!io.terminal) {
       io.out('signer: this needs a person at a terminal. Its passphrase is typed, and is taken from nowhere else');
       return 2;
     }
     if (command === 'start') {
+      if (options.lasting && io.lasting?.window) for (const line of WINDOW_LINES) io.out(line);
       // A debugger attached to this process can read the wallet key out of it.
-      const debugging = [...io.execArgv, ...(io.env.NODE_OPTIONS ?? '').split(/\s+/)].some((option) => /^--inspect/.test(option));
+      const debugging = io.debugger === true || [...io.execArgv, ...(io.env.NODE_OPTIONS ?? '').split(/\s+/)].some((option) => /^--inspect/.test(option));
       if (debugging) {
         io.out('signer: not started under a debugger (--inspect). A debugger can read the key');
+        return 2;
+      }
+      // And none can be attached later. The option only works from the start of a process, so a signer without it is started again, not put right.
+      const asked = io.execArgv.map((option) => option.replaceAll('_', '-'));
+      if (!asked.includes(NO_DEBUGGER) || asked.includes(`--no-${NO_DEBUGGER.slice(2)}`)) {
+        io.out(`signer: not started. Node was started without ${NO_DEBUGGER}, so a debugger could be attached later, and a debugger can read the key`);
+        io.out('        Start it with: npx @withanchor/cli signer');
         return 2;
       }
     }

@@ -67,10 +67,13 @@ payment you make is the one that would prove it.
 In a terminal of its own, and leave it running:
 
 ```bash
-ALLOW_UNTESTED_NETWORKS=1 npx @withanchor/cli signer start --dir ~/anchor-real-funds
+ALLOW_UNTESTED_NETWORKS=1 npx @withanchor/cli signer start --here --dir ~/anchor-real-funds
 ```
 
 On Windows PowerShell, set the variable first: `$env:ALLOW_UNTESTED_NETWORKS = "1"`.
+`--here` keeps the signer in this terminal, so it ends when you close it.
+Without it the signer goes on, with the key of a wallet that holds real funds
+in its memory, until you stop it or restart the computer.
 Type the wallet passphrase. You should see:
 
 ```text

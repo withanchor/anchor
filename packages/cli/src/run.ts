@@ -7,19 +7,24 @@
  */
 import { Interrupted, isTerminal, readLine, readSecret } from '@withanchor/signer';
 import { runCli } from './cli.ts';
-import { runSignerProcess } from './signer-process.ts';
+import { realSignerProcess, runSignerProcess, type SignerProcessIo } from './signer-process.ts';
+
+const io = {
+  out: (line: string) => console.log(line),
+  err: (line: string) => console.error(line),
+  // A passphrase is typed at a terminal, by a person, and comes from nowhere else.
+  terminal: isTerminal(),
+  env: process.env,
+  cwd: process.cwd(),
+};
+const signerIo: SignerProcessIo = { ...io, ...realSignerProcess };
 
 try {
   process.exitCode = await runCli(process.argv.slice(2), {
-    out: (line) => console.log(line),
-    err: (line) => console.error(line),
-    // A passphrase is typed at a terminal, by a person, and comes from nowhere else.
-    terminal: isTerminal(),
+    ...io,
     secret: readSecret,
     line: readLine,
-    env: process.env,
-    cwd: process.cwd(),
-    signer: runSignerProcess,
+    signer: (args) => runSignerProcess(args, signerIo),
     // The payment server holds no key, so it runs in this process. It is loaded only when asked for.
     serveMcp: async (env, folder, personCommands) => {
       process.chdir(folder);

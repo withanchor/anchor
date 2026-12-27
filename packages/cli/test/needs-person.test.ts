@@ -136,11 +136,11 @@ test('no signer is running, and payments are paused: fetch and status say the sa
   const down = await fetch('/report');
   assert.equal(down.code, 1);
   const start = told(down.err, 'The signer is not running');
-  assert.deepEqual(start, { sentence: 'The signer is not running, so a person has to start it, in a terminal of its own:', command: 'npx @withanchor/cli signer' });
+  assert.deepEqual(start, { sentence: 'The signer is not running, so a person has to start it at a terminal:', command: 'npx @withanchor/cli signer' });
   assert.deepEqual(told((await status()).out, 'The signer is not running'), start);
   // `send` says it too, on one line.
   const sent = await anchor(['send', seller, '0.01', '--intent', 'no-signer']);
-  assert.match(sent.err, /Nothing was signed or recorded\. The signer is not running, so a person has to start it, in a terminal of its own: npx @withanchor\/cli signer$/m);
+  assert.match(sent.err, /Nothing was signed or recorded\. The signer is not running, so a person has to start it at a terminal: npx @withanchor\/cli signer$/m);
 
   assert.equal(await w.io.signer([]), 0, w.said.join('\n'));
   assert.equal((await anchor(['pause'])).code, 0);

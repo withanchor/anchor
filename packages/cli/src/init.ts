@@ -293,7 +293,7 @@ export async function runInit(args: string[], io: InitIo): Promise<number> {
     io.out(`       ${FAUCET_URL}   (choose Base Sepolia. No ETH is needed)`);
     io.out('  2. Sign a rule: what may be paid, to whom, and until when');
     io.out(`       npx @withanchor/cli policy create${naming} --asset USDC --max-per-payment 10000 --max-total 50000 --destination <address> --expires-in 1d`);
-    io.out('  3. Start the signer in a terminal of its own, and leave it running');
+    io.out('  3. Start the signer. It goes on when its terminal is closed');
     io.out('       npx @withanchor/cli signer');
     io.out('  4. Pay for a URL');
     io.out(`       npx @withanchor/cli fetch${naming} <url> --max 0.01`);

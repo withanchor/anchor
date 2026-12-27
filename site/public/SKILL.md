@@ -99,8 +99,9 @@ withanchor signer
 ```
 
 Starts the signer, which holds the wallet and signs only what the rule
-allows. It asks for the wallet's passphrase, and must stay running in its
-own terminal while you pay. It can be started in any folder.
+allows. It asks for the wallet's passphrase, and goes on running when the
+terminal is closed. On Windows it asks in a window of its own, which must stay
+open. It can be started in any folder.
 
 ### If the person asks for real funds
 
@@ -151,8 +152,8 @@ person follows the guide themselves.
    address in it.
 
 4. The person starts the signer for that wallet, in a terminal of its own.
-   Do not run it. A test signer that is running must be stopped first: both
-   listen on port 4025.
+   Do not run it. A test signer that is running must be stopped first,
+   with `withanchor signer stop`: both listen on port 4025.
 
    ```
    withanchor signer start --dir ~/anchor-real-funds
@@ -297,7 +298,7 @@ only after they say yes to that payment, and ask again before the next one.
 | The payment server will not start, or your tool does not list `quote`, `pay` and `read` | Run `withanchor status`: it says which settings are used, which rule is in force and whether the signer is there. Ask the person whether `withanchor init` and `withanchor policy create` have been run, then run `withanchor mcp install` again |
 | "no settings were found" | The person has not run `withanchor init`. Show them the command and wait |
 | "holds a wallet key" | A `.env` in this folder is not the payment server's. Do not open it. Add `--profile test` to the command, and tell the person |
-| "there is no signer to sign it" | The `note` says what to tell the person: to start the signer, in a terminal of its own |
+| "there is no signer to sign it" | The `note` says what to tell the person: to start the signer, at a terminal |
 | "is not on the allowed list" | The rule does not include this recipient. Tell the person what the `note` ends with; only they can sign a new rule |
 | "has expired" | The rule is out of date. Tell the person what the `note` ends with; only they can sign a new one |
 | "the signer refused it: by its own count" | The signer counts every payment it signed for under the rule, those that failed afterwards too, so it has less room than the ledger shows. Asking again will be refused the same way. Tell the person what the `note` ends with; only they can sign a new rule |

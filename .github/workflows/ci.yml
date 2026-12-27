@@ -5,8 +5,9 @@ permissions:
   contents: read
 jobs:
   trial:
+    name: ${{ matrix.os }}, Node ${{ matrix.node }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -19,4 +20,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
-      - run: node trial/trial.mjs
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: node --test packages/signer/test/terminal.test.ts packages/signer/test/lasting.test.ts packages/signer/test/main.test.ts packages/cli/test/signer-process.test.ts
+      - if: always()
+        run: node --test packages/signer/test/attack.test.ts packages/signer/test/pause.test.ts packages/cli/test/pause.test.ts packages/cli/test/status.test.ts packages/cli/test/mainnet-guide.test.ts
