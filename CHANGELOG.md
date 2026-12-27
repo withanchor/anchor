@@ -55,6 +55,18 @@ Not published yet: what 0.2.0 will hold.
   payment under way keeps the rule it was decided under. A change of public
   key still needs a restart.
 
+- **One URL, however it is written.** `https://a.example` and
+  `https://a.example/` are one URL, and Anchor has always taken them for one
+  purchase. Yet an agent that named no `intent_id` and asked again with the
+  other spelling, while its payment was open, was told `not_paid`, with the
+  advice to use another intent id. Following it could have paid twice. It is
+  now told what it would be told with the first spelling: a payment is in
+  progress, do not pay again. The same for a payment whose answer was lost,
+  which is fetched and no longer bought again, and for one that failed three
+  times. An intent id is for its URL in any spelling, and one that is used
+  for a different URL is refused as before. For a GET and a POST, in the
+  payment server and in `@withanchor/fetch`.
+
 - **A person can approve a POST.** A POST above the amount a rule sets for a
   person's approval was refused with no way forward. Now an approval can say
   `method: "POST"` and `bodySha256`, the SHA-256 of the exact body, and it

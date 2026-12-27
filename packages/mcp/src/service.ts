@@ -75,7 +75,7 @@ import {
   type RuleNeed,
 } from './needs-person.ts';
 import { approveCommand, needsBody } from './approvals.ts';
-import { otherRequest, requestFor, requestOf, sameRequest, type AskedRequest, type CallOptions } from './request.ts';
+import { otherRequest, requestFor, requestOf, sameRequest, sameUrl, type AskedRequest, type CallOptions } from './request.ts';
 import { DEFAULT_CEILING_BYTES, DEFAULT_INLINE_BYTES, isText, keepResponse, keptFileFor, mediaTypeOfKept, previewOf, readKept, type KeptResponse } from './responses.ts';
 import type { NotReady } from './signer.ts';
 
@@ -1249,7 +1249,7 @@ export class PaymentService {
   /** An intent given with a request other than the one its payments are for: nothing is paid and nothing is handed over. */
   private forAnotherUrl(intentId: string, payment: Payment, url: string): PayAnswer {
     const reason =
-      payment.request.resource === url
+      payment.request.resource !== undefined && sameUrl(payment.request.resource, url)
         ? 'this intent id already has a payment, for another request to this URL: another method or another body. One intent is one purchase: use another intent id for another request, or give the same method and body to ask about this one'
         : 'this intent id already has a payment, for another URL. One intent is one purchase: use another intent id for another URL';
     return { state: 'not_paid', reason, note: 'Nothing was paid now.', reference: payment.id, intent_id: intentId, delivered: false, ask_again: 'safe', ask_again_note: askAgainNote('safe', { derived: false, nothingRecorded: true }) };

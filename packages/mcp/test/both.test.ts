@@ -461,8 +461,8 @@ for (const way of WAYS) {
       const first = await leaveUnknown(w, way, after, url());
       for (const address of [url(), shop.origin + '/a/../report', shop.origin.replace('http:', 'HTTP:') + '/report']) {
         const again = await w.service.pay(address, '0.02');
-        // Written another way the engine turns it away, as with one network: the derived id is the open payment's, and its URL is another.
-        assert.equal(again.state, address === url() ? 'unknown' : 'not_paid', address);
+        assert.equal(again.state, 'unknown', address);
+        assert.equal(again.replayed, true, address);
         assert.equal(again.network, IDS[way], address);
         assert.equal(again.reference, first.reference, address);
       }

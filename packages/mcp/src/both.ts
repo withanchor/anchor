@@ -42,7 +42,7 @@ import type { MppNetwork, TempoChainReader, TempoSigner } from '@withanchor/mpp'
 import { fetchOnNewConnection, type ChainReader, type TypedDataSigner, type X402Network } from '@withanchor/x402';
 import { askedNetworks } from './asked-networks.ts';
 import { forThePerson, PERSON_COMMANDS, withSettings, type ForPerson } from './needs-person.ts';
-import { otherRequest, requestFor, requestOf, type AskedRequest, type CallOptions, type RequestKey } from './request.ts';
+import { comparedUrl, otherRequest, requestFor, sameRequest, type AskedRequest, type CallOptions, type RequestKey } from './request.ts';
 import { ruleInForce, type RuleInForce } from './rule.ts';
 import { intentIdProblem, PaymentService, SUBMIT_TIMEOUT_MS, type PayAnswer, type PaymentServiceOptions, type PayOptions, type QuoteAnswer, type ReadAnswer } from './service.ts';
 import type { ToolService } from './standby.ts';
@@ -112,23 +112,6 @@ export class BothLedgers {
 
 // ---- Rule B ----
 
-/**
- * A URL as two askings for one thing are compared: as the engine's derived
- * intent id writes it (`intentIdFor`). `https://a.example` and
- * `https://a.example/` give one derived id, so one ledger knows them for the
- * same purchase. Compared as they were written, two ledgers would not.
- */
-function normalised(url: string): string {
-  try {
-    return new URL(url).href;
-  } catch {
-    return url;
-  }
-}
-
-/** The whole request, the URL normalised: what a payment is held against wherever the side is decided. */
-const asCompared = (key: RequestKey): RequestKey => ({ ...key, url: normalised(key.url) });
-
 /** Whether a payment is one that no caller named: the engine derived its intent, or it is from before there were any. */
 const nameless = ({ request }: Payment): boolean => request.intentId === undefined || request.intentId.startsWith(DERIVED_INTENT);
 
@@ -163,13 +146,9 @@ function sideOfLatest(found: ReadonlyArray<{ side: number; payment: Payment }>):
  * the payment was a named one, as with one network. It only reads.
  */
 export function sideFixedBy(ledgers: ReadonlyArray<readonly Payment[]>, ask: { intentId?: string; key: RequestKey }, owes: (side: number, payment: Payment) => boolean = () => false): number | undefined {
-  const { intentId } = ask;
-  const key = asCompared(ask.key);
+  const { intentId, key } = ask;
   const every = ledgers.flatMap((payments, side) => (intentId === undefined ? payments : intentStatus(payments, intentId).payments).map((payment) => ({ side, payment })));
-  const isFor = (payment: Payment): boolean => {
-    const recorded = requestOf(payment);
-    return recorded !== undefined && !otherRequest({ ...payment, request: { ...payment.request, resource: normalised(recorded.url) } }, key);
-  };
+  const isFor = (payment: Payment): boolean => sameRequest(payment, key);
   const isOpen = ({ payment }: { payment: Payment }): boolean => NEEDS_RECOVERY.has(payment.state);
   const inState = (state: Payment['state']) => ({ payment }: { payment: Payment }): boolean => payment.state === state;
 
@@ -177,7 +156,7 @@ export function sideFixedBy(ledgers: ReadonlyArray<readonly Payment[]>, ask: { i
     return (
       sideOfLatest(every.filter(isOpen)) ??
       sideOfLatest(every.filter(inState('completed'))) ??
-      sideOfLatest(every.filter(({ payment }) => requestOf(payment) !== undefined && !isFor(payment))) ??
+      sideOfLatest(every.filter(({ payment }) => otherRequest(payment, key))) ??
       sideOfLatest(every.filter(inState('failed')))
     );
   }
@@ -512,8 +491,8 @@ export class BothService implements ToolService {
     // Rule C. A call that names its purchase and a call for the same request that names none are two
     // purchases, today, on one network: the engine keeps them apart by the intent id, and a caller that
     // gives a name says by it which purchase it means. Kept so here, on purpose: they have two keys.
-    const { url: at, method, bodySha256 } = asCompared(asked.key);
-    const key = options.intentId === undefined ? `request ${method} ${bodySha256} ${at}` : `intent ${options.intentId}`;
+    const { method, bodySha256 } = asked.key;
+    const key = options.intentId === undefined ? `request ${method} ${bodySha256} ${comparedUrl(url)}` : `intent ${options.intentId}`;
     for (;;) {
       const under = this.#underWay.get(key);
       if (!under) break;

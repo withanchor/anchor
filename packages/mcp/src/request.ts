@@ -38,10 +38,28 @@ export function requestOf(payment: Payment): RequestKey | undefined {
   return { url: resource, method: method ?? 'GET', bodySha256: bodySha256 ?? EMPTY_BODY_SHA256 };
 }
 
+/**
+ * A URL as it is compared: as the engine's derived intent id writes it
+ * (`intentIdFor`). `https://a.example` and `https://a.example/` give one derived id, so the
+ * ledger knows them for the same purchase; compared as text they would be
+ * two, and the caller would be told to pay for it under another name. What
+ * is no URL is compared as it was written.
+ */
+export function comparedUrl(url: string): string {
+  try {
+    return new URL(url).href;
+  } catch {
+    return url;
+  }
+}
+
+/** Whether two addresses are one URL, however each is written. */
+export const sameUrl = (one: string, other: string): boolean => one === other || comparedUrl(one) === comparedUrl(other);
+
 /** Whether a payment was for exactly this request: the same URL, the same method and the same body. */
 export function sameRequest(payment: Payment, request: RequestKey): boolean {
   const recorded = requestOf(payment);
-  return recorded !== undefined && recorded.url === request.url && recorded.method === request.method && recorded.bodySha256 === request.bodySha256;
+  return recorded !== undefined && recorded.method === request.method && recorded.bodySha256 === request.bodySha256 && sameUrl(recorded.url, request.url);
 }
 
 /** Whether a payment names a request, and it is not this one. A payment that names none is not held against any. */

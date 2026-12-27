@@ -941,6 +941,124 @@ test('an outcome that is not known is reported as such, and counts against the b
   await client.close();
 });
 
+/** One address, written as the shop gives it and three other ways that are the same URL. */
+const spellings = (path: string): string[] => [`${shop.origin}${path}`, `${shop.origin}/a/..${path}`, `${shop.origin.replace('http:', 'HTTP:')}${path}`, `${shop.origin}/./${path.slice(1)}`];
+/** The same request, as a GET and as a POST with a body: the path, and how it is called. */
+const CALLED = [
+  ['GET', '/report', {}],
+  ['POST', '/ask', { method: 'POST', body: '{"q":1}' }],
+] as const;
+
+for (const [method, path, how] of CALLED) {
+  test(`with no intent id, a ${method} of the same URL written another way is the payment that is open: in progress, and nothing more is paid`, async () => {
+    // A chain that does not answer: the payment stays as it is, whether or not its money moved.
+    const silent = Object.create(chain) as FakeChain;
+    silent.authorizationUsed = () => Promise.reject(new Error('rpc: no answer'));
+    for (const mode of ['hang_before_execute', 'hang_after_execute'] as const) {
+      const { service, ledger, signer } = await world({ service: { chain: silent } });
+      const client = await connect(service);
+      const [as, ...others] = spellings(path);
+      const [signed, moved] = [signatures, chain.transfers];
+      facilitator.mode = mode;
+      const first = await call(client, 'pay', { url: as, max_amount: '0.01', ...how });
+      assert.equal(first.json.state, 'unknown', first.text);
+      facilitator.mode = 'ok';
+      const after = () => [signatures - signed, chain.transfers - moved, ledger.all().length];
+      const once = [1, mode === 'hang_after_execute' ? 1 : 0, 1];
+      const plain = await call(client, 'pay', { url: as, max_amount: '0.01', ...how });
+      for (const url of others) {
+        const again = await call(client, 'pay', { url, max_amount: '0.01', ...how });
+        // Letter for letter what the URL as it was first written is told.
+        assert.deepEqual(again.json, plain.json, url);
+        assert.equal(again.json.state, 'unknown');
+        assert.equal(again.json.replayed, true);
+        assert.equal(again.json.reference, first.json.reference);
+        assert.equal(again.json.ask_again, 'check-status');
+        assert.doesNotMatch(again.text, /another intent id/);
+        assert.deepEqual(after(), once, url);
+      }
+      // With no signer to ask, the open payment is the answer still.
+      signer.close();
+      for (const url of others) {
+        const asleep = await call(client, 'pay', { url, max_amount: '0.01', ...how });
+        assert.equal(asleep.json.state, 'unknown', asleep.text);
+        assert.equal(asleep.json.reference, first.json.reference);
+      }
+      assert.deepEqual(after(), once);
+      await client.close();
+    }
+  });
+
+  test(`with no intent id, a ${method} of the same URL written another way, once the payment has ended: a delivered one is bought anew, and three failed ones are an end`, async () => {
+    const { service, ledger } = await world();
+    const client = await connect(service);
+    const [as, other, third] = spellings(path);
+    const first = await call(client, 'pay', { url: as, max_amount: '0.01', ...how });
+    assert.equal(first.json.delivered, true, first.text);
+    await service.recover();
+    assert.equal(ledger.get(first.json.reference)!.state, 'completed');
+    // As with the URL as it was written: paid and handed over, so asking again is a new purchase.
+    const second = await call(client, 'pay', { url: other, max_amount: '0.01', ...how });
+    assert.equal(second.json.delivered, true, second.text);
+    assert.notEqual(second.json.reference, first.json.reference);
+    await service.recover();
+
+    // A payment that failed is tried again under its own purchase, whichever way the URL is written, and three are the end of it.
+    const failed = () => {
+      const id = randomUUID();
+      const { bodySha256 } = ledger.get(first.json.reference)!.request;
+      ledger.create(id, { idempotencyKey: id, agentId: 'agent', destination: seller, amount: '10000', asset: 'USDC', resource: as!, maxAmount: '10000', intentId: first.json.intent_id, ...(method === 'POST' ? { method, bodySha256: bodySha256! } : {}) });
+      ledger.transition(id, 'authorized', 'reported', { policyId: 'pol_agent', policyVersion: 1 });
+      ledger.transition(id, 'submitting', 'reported', { provider: 'x402', providerContext: { maxValiditySeconds: 60, payer: buyer.address } });
+      ledger.transition(id, 'failed', 'reported', { note: 'declined' });
+    };
+    failed();
+    failed();
+    const retried = await call(client, 'pay', { url: third, max_amount: '0.01', ...how });
+    assert.deepEqual([retried.json.delivered, retried.json.attempt, retried.json.intent_id], [true, 3, first.json.intent_id], retried.text);
+    await service.recover();
+    for (let n = 0; n < 3; n += 1) failed();
+    const signed = signatures;
+    const plain = await call(client, 'pay', { url: third, max_amount: '0.01', ...how });
+    for (const url of [as, other]) {
+      const spent = await call(client, 'pay', { url, max_amount: '0.01', ...how });
+      assert.deepEqual(spent.json, plain.json, url);
+      assert.equal(spent.json.state, 'failed', spent.text);
+      assert.equal(spent.json.replayed, true);
+      assert.doesNotMatch(spent.json.reason ?? '', /another URL/);
+    }
+    assert.equal(signatures, signed);
+    await client.close();
+  });
+
+  test(`an intent id used for a ${method} is for that URL however it is written, and for no other`, async () => {
+    const { service, ledger } = await world();
+    const client = await connect(service);
+    const [as, ...others] = spellings(path);
+    const first = await call(client, 'pay', { url: as, max_amount: '0.01', intent_id: 'order-1', ...how });
+    assert.equal(first.json.delivered, true, first.text);
+    for (const url of others) {
+      const again = await call(client, 'pay', { url, max_amount: '0.01', intent_id: 'order-1', ...how });
+      assert.equal(again.json.replayed, true, again.text);
+      assert.equal(again.json.reference, first.json.reference);
+      assert.equal(again.json.delivered, true);
+    }
+    for (const url of [`${as}?q=1`, `${as}/`, as!.toUpperCase().replace('HTTP:', 'http:'), `${shop.origin}/big`]) {
+      const refused = await call(client, 'pay', { url, max_amount: '0.01', intent_id: 'order-1', ...how });
+      assert.equal(refused.json.state, 'not_paid', url);
+      assert.match(refused.json.reason, /for another URL\. One intent is one purchase: use another intent id/, url);
+      assert.equal(refused.json.content, undefined);
+    }
+    // The same URL, written another way, called another way: another request to this URL, and it is said so.
+    const otherwise = await call(client, 'pay', { url: others[0], max_amount: '0.01', intent_id: 'order-1', ...(method === 'GET' ? { method: 'POST', body: '{}' } : { ...how, body: '{"q":2}' }) });
+    assert.equal(otherwise.json.state, 'not_paid');
+    assert.match(otherwise.json.reason, /another request to this URL: another method or another body/);
+    assert.equal(signatures, 1);
+    assert.equal(ledger.all().length, 1);
+    await client.close();
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Recovery: on start, and on a timer
 // ---------------------------------------------------------------------------

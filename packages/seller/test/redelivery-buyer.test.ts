@@ -489,6 +489,24 @@ test('a body cut off half-way is fetched again, whole; the partial file is not w
 // `pay` again, without an intent id
 // ---------------------------------------------------------------------------
 
+test('a lost answer is fetched, and not bought again, when the URL is written another way: a GET and a POST', async () => {
+  for (const [path, how] of [['/v1/search', {}], ['/v1/ask', ask(QUESTION)]] as const) {
+    const w = await world();
+    await (path === '/v1/ask' ? postAndLose(w) : payAndLose(w));
+    const earlier = only(w);
+    assert.equal(earlier.state, 'completed');
+    assert.equal(earlier.delivered, false);
+    const before = asked(w);
+    w.net.dropAskingAgain = false;
+    const answer = await w.service.pay(w.url(`/a/..${path}`), '0.02', how);
+    assert.equal(answer.earlier_payment, true, JSON.stringify(answer));
+    assert.equal(answer.reference, earlier.id);
+    assert.equal(answer.content, SMALL);
+    assert.equal(w.ledger.all().length, 1, 'no second payment was recorded');
+    assert.deepEqual(asked(w), before, 'nothing was signed, verified, settled or moved');
+  }
+});
+
 test('pay without an intent id fetches the lost answer of an earlier payment first: it is returned as that payment\'s, and nothing is paid', async () => {
   const w = await world();
   // Paid, confirmed on the chain, and the answer is not here: the seller could not be reached when it was asked again.
