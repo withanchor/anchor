@@ -13,7 +13,7 @@
  * nothing here names a network with real funds.
  */
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, randomBytes, randomUUID, type KeyObject } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes, randomUUID, type KeyObject } from 'node:crypto';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -224,6 +224,34 @@ test('an approval is for one payment: any other amount, recipient, network, rule
     }
     assert.equal(w.signatures(), 0);
     assert.equal(w.journal.entries.length, 0);
+  } finally {
+    w.close();
+  }
+});
+
+test('an approval for a POST is signed under, once, and is held to everything the signer can see', async () => {
+  const w = await world();
+  try {
+    const post = { method: 'POST', bodySha256: createHash('sha256').update('{"query":"weather"}').digest('hex') } as const;
+    // The signer sees a transfer and no request: which body is bought is the engine's to hold, like which URL.
+    refused(await ask(w, authorization(w, { value: '40000' }), rule(w), approval(w, post)), /another amount/);
+    refused(await ask(w, authorization(w, { to: second }), rule(w), approval(w, post)), /another destination/);
+    // What does not say both, or was changed after signing, is not an approval.
+    refused(await ask(w, authorization(w), rule(w), approval(w, { method: 'POST' })), /does not say everything an approval says/);
+    refused(await ask(w, authorization(w), rule(w), approval(w, { bodySha256: post.bodySha256 })), /does not say everything an approval says/);
+    refused(await ask(w, authorization(w), rule(w), approval(w, { ...post, method: 'GET' as never })), /does not say everything an approval says/);
+    const edited = approval(w, post);
+    edited.approval.bodySha256 = createHash('sha256').update('{"query":"weathes"}').digest('hex');
+    refused(await ask(w, authorization(w), rule(w), edited), /signature is not valid/);
+    assert.equal(w.signatures(), 0);
+    assert.equal(w.journal.entries.length, 0);
+
+    const given = approval(w, post);
+    const answer = await ask(w, authorization(w), rule(w), given);
+    assert.equal(answer.status, 200, answer.text);
+    assert.equal(w.journal.entries[0]!.approvalId, given.approval.id);
+    refused(await ask(w, authorization(w), rule(w), given), /already been used/);
+    assert.equal(w.signatures(), 1);
   } finally {
     w.close();
   }
