@@ -25,6 +25,13 @@ const lasting = args.includes('--lasting');
 const ownWindow = lasting && process.platform === 'win32';
 if (ownWindow) process.title = 'Anchor signer';
 
+/** What a signer that goes on lets go of, for as long as it runs. */
+const leave = (dir: string): void => {
+  if (!ownWindow) leaveTerminal();
+  // Windows does not let anyone rename or delete a folder that a program is in, and this one may run for days.
+  process.chdir(dir);
+};
+
 let serving = false;
 const stopped = new Promise<void>((resolve) => {
   process.once('SIGINT', () => resolve());
@@ -44,7 +51,7 @@ try {
     execArgv: process.execArgv,
     debugger: debuggerUrl() !== undefined,
     env: process.env,
-    ...(lasting ? { lasting: { window: ownWindow, leave: ownWindow ? () => {} : leaveTerminal } } : {}),
+    ...(lasting ? { lasting: { window: ownWindow, leave } } : {}),
     serving: () => {
       serving = true;
       return stopped;

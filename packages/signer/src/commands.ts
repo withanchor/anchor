@@ -22,7 +22,7 @@
 import { generateKeyPairSync, type KeyObject } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, posix, win32 } from 'node:path';
+import { join, posix, resolve, win32 } from 'node:path';
 import { decimalFromUnits, HARD_CAPS } from '@withanchor/core';
 import { ALLOW_UNTESTED_NETWORKS, NETWORKS } from '@withanchor/x402';
 import { DEFAULT_SIGNER_PORT, listen, portTaken, SIGNER_HOST } from './http.ts';
@@ -58,8 +58,8 @@ export interface SignerIo {
   lasting?: {
     /** It is in a window of its own (Windows): the window stays, and says what it is before anything is asked. */
     window: boolean;
-    /** Let go of the terminal. Nothing is said there afterwards. */
-    leave(): void;
+    /** Let go of the terminal, and of the folder it was started in, for the signer's own. Nothing is said at the terminal afterwards. */
+    leave(dir: string): void;
   };
   env: Record<string, string | undefined>;
   /** Called once the signer listens. The signer stops when this settles. */
@@ -271,7 +271,9 @@ function describeCount(journal: Journal, say: (line: string) => void): void {
   for (const [rule, total] of byRule) say(`           ${rule}: ${total} in smallest units`);
 }
 
-async function start(options: Options, io: SignerIo): Promise<number> {
+async function start(given: Options, io: SignerIo): Promise<number> {
+  // One that goes on leaves the folder it was started in, so its own is named whole.
+  const options = given.lasting ? { ...given, dir: resolve(given.dir) } : given;
   const keystorePath = join(options.dir, KEYSTORE_FILE);
   const journalPath = join(options.dir, JOURNAL_FILE);
   if (!existsSync(keystorePath)) throw new Stop(`there is no keystore at ${keystorePath}. Make one with: signer init`);
@@ -359,9 +361,9 @@ async function start(options: Options, io: SignerIo): Promise<number> {
         }
         // Not in a window either: a program that writes to a Windows console waits for as long as somebody has text selected in it.
         there = false;
-        io.lasting?.leave();
+        io.lasting?.leave(options.dir);
       }
-      await Promise.race([io.serving({ url: listening.url }), listening.stopAsked.then(() => event("stopping: it was asked to at its port"))]);
+      await Promise.race([io.serving({ url: listening.url }), listening.stopAsked.then(() => event('stopping: it was asked to at its port'))]);
     } finally {
       listening.close();
     }

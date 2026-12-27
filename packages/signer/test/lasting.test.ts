@@ -11,7 +11,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, 
 import { createServer } from 'node:http';
 import { connect, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join, relative } from 'node:path';
 import { test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { signPolicy, type Policy, type SignedPolicy } from '@withanchor/core';
@@ -61,7 +61,13 @@ async function start(args: string[], over: Partial<SignerIo> & { window?: boolea
       line: async () => '',
       terminal: true,
       execArgv: ['--disable-sigusr1'],
-      lasting: { window: over.window ?? false, leave: () => (left = out.length) },
+      lasting: {
+        window: over.window ?? false,
+        leave: (dir) => {
+          assert.ok(isAbsolute(dir) && existsSync(join(dir, KEYSTORE_FILE)), `not the signer's own folder, named whole: ${dir}`);
+          left = out.length;
+        },
+      },
       env: {},
       serving: (running) => {
         url = running.url;
@@ -112,7 +118,8 @@ const counted = (dir: string) => readFileSync(join(dir, JOURNAL_FILE), 'utf8').t
 
 test('one typing starts it. Once it listens it lets go of the terminal, and what it does from there is in the log', async () => {
   const dir = await made();
-  const ran = await start(['start', '--lasting', '--dir', dir, '--port', '0']);
+  // The folder is named from the one it is started in, which it leaves.
+  const ran = await start(['start', '--lasting', '--dir', dir.startsWith(process.cwd().slice(0, 3)) ? relative(process.cwd(), dir) : dir, '--port', '0']);
   assert.equal(ran.asked.length, 1, 'one passphrase, once');
   assert.match(ran.asked[0]!, /^Wallet passphrase/);
   assert.equal(ran.leftAt(), ran.out.length, 'the terminal was let go of after the last line shown there');
