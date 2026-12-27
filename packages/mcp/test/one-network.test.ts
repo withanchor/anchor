@@ -167,6 +167,10 @@ async function run(network: 'base-sepolia' | 'tempo-moderato'): Promise<unknown>
   // A second one on the same settings stands by.
   const second = await start();
   const waiting = await second.call('pay', { url: url('/report'), max_amount: '0.02' });
+  // Each says in its log which wallet the signer signs as once the signer has answered, which nothing above waits for.
+  for (const { log } of [first, second]) {
+    for (const end = Date.now() + 60_000; !log.text.includes(' signs as ') && Date.now() < end; ) await new Promise((resolve) => setTimeout(resolve, 20));
+  }
   const files = readdirSync(dir, { recursive: true }).map((name) => plain(String(name))).sort();
   await second.client.close();
   await first.client.close();
