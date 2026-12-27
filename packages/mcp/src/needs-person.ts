@@ -183,10 +183,18 @@ export function sellerNotNamed(address: string, line?: string, network?: string)
 /**
  * By the ledger's count, the rule's total has no room. `left` is what is
  * left of it and `price` what was asked, as people write them, with the
- * token; without them nothing is left at all.
+ * token; without them nothing is left at all. `left` alone is missing when
+ * it could not be counted: then no figure is said.
  */
-export const ruleTotalUsedUp = (about: { left: string; price: string } | undefined, line?: string, network?: string): ForPerson =>
-  signedWith(`${about === undefined ? (network === undefined ? "The rule's total is used up" : `The total of the ${ruleOn(network)} is used up`) : `The ${ruleOn(network)} has ${about.left} left of its total, too little for a payment of ${about.price}`}, so a person has to sign a rule with a new total at a terminal`, line);
+export const ruleTotalUsedUp = (about: { left?: string; price: string } | undefined, line?: string, network?: string): ForPerson => {
+  const why =
+    about === undefined
+      ? network === undefined ? "The rule's total is used up" : `The total of the ${ruleOn(network)} is used up`
+      : about.left === undefined
+        ? `The ${ruleOn(network)} has too little left of its total for a payment of ${about.price}`
+        : `The ${ruleOn(network)} has ${about.left} left of its total, too little for a payment of ${about.price}`;
+  return signedWith(`${why}, so a person has to sign a rule with a new total at a terminal`, line);
+};
 
 /** By the signer's own count, the rule's total has no room: a new version of the same id makes none. */
 export const signerTotalUsedUp = (line?: string, network?: string): ForPerson =>

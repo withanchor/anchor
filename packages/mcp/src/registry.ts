@@ -35,9 +35,10 @@
  * that fails if it is, and that is the only thing two servers can both do.
  */
 import { closeSync, existsSync, fstatSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
-import { basename, join } from 'node:path';
-import type { X402Network } from '@withanchor/x402';
-import { realFundsLedgers } from './ledgers.ts';
+import { basename, dirname, join } from 'node:path';
+import type { Network, Payment } from '@withanchor/core';
+import { networkWithId, type X402Network } from '@withanchor/x402';
+import { countedOnOtherNetworks, realFundsLedgers } from './ledgers.ts';
 
 /** The folder of records, beside the ledgers. Fixed, and git-ignored by name. Its name is not one a ledger pattern matches. */
 export const LEDGER_REGISTRY = 'real-funds.registry';
@@ -254,4 +255,22 @@ export function guardedByRegistry<S extends { exclusive?: <T>(section: () => T) 
         }
       }),
   };
+}
+
+/**
+ * What the other networks with real funds have in their ledgers, for a
+ * command that tells a person what is left of a rule. `ledgerPath` is this
+ * network's own, and the others are kept beside it. Empty on a network
+ * without real funds.
+ *
+ * Throws when one of them is missing, is shorter than recorded or cannot be
+ * read. Whoever asked must then name no figure: with a payment missing from
+ * the count it would say that more is left than there is. Reads only.
+ */
+export function heldElsewhere(network: Network, ledgerPath: string): Payment[] {
+  const listed = network.realFunds ? networkWithId(network.id) : undefined;
+  if (!listed) return [];
+  const home = dirname(ledgerPath);
+  assertLedgersAsRecorded(home);
+  return countedOnOtherNetworks(listed, home)();
 }

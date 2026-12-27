@@ -155,9 +155,10 @@ export interface PaymentServiceOptions {
   /** The folder every paid response is written to, whole, before `pay` answers. */
   responsesDir: string;
   /**
-   * What other ledgers hold that counts against the same hard cap total, for
-   * a wallet that pays on several networks with real funds. Passed to the
-   * engine as it is. See `countedOnOtherNetworks`.
+   * What other ledgers hold that counts against the same totals, the hard
+   * cap's and the rule's, for a wallet that pays on several networks with
+   * real funds. Passed to the engine as it is, and read again for what is
+   * said to be left of the rule. See `countedOnOtherNetworks`.
    */
   countedElsewhere?: () => readonly Payment[];
   /**
@@ -546,6 +547,7 @@ export class PaymentService {
   private readonly signerReady?: () => Promise<string | NotReady | undefined>;
   private readonly approvals?: () => readonly SignedApproval[];
   private readonly alerts?: Alerts;
+  private readonly countedElsewhere?: () => readonly Payment[];
   /** The level below which the wallet needs a refill, in smallest units, when the settings name one. */
   private readonly refillGiven?: string;
   /**
@@ -610,6 +612,7 @@ export class PaymentService {
     this.signerReady = options.signerReady;
     this.approvals = options.approvals;
     this.alerts = options.alerts;
+    this.countedElsewhere = options.countedElsewhere;
     this.refillGiven = options.refillBelow;
     this.reading = { network: options.network, asset: options.asset, ...(options.fetch ? { fetch: options.fetch } : {}), ...(options.httpTimeoutMs ? { httpTimeoutMs: options.httpTimeoutMs } : {}) };
     this.chain = options.chain;
@@ -1223,8 +1226,10 @@ export class PaymentService {
       if (reason === RULE_HAS_ENDED) return ruleEnded(policy, this.newRuleLine('again'), this.whoseRule);
       if (reason === sellerRefusal(destination)) return sellerNotNamed(destination, this.newRuleLine({ addSeller: destination }), this.whoseRule);
       if (reason === RULE_TOTAL_REFUSAL) {
-        const left = BigInt(policy.maxTotal) - this.spentUnderRule();
-        return ruleTotalUsedUp(left > 0n ? { left: shown(left.toString()), price: shown(amount) } : undefined, this.newRuleLine('new-total'), this.whoseRule);
+        const spent = this.spentUnderRule();
+        const left = spent === undefined ? undefined : BigInt(policy.maxTotal) - spent;
+        const about = left === undefined ? { price: shown(amount) } : left > 0n ? { left: shown(left.toString()), price: shown(amount) } : undefined;
+        return ruleTotalUsedUp(about, this.newRuleLine('new-total'), this.whoseRule);
       }
     }
     if (payment.state === 'failed') {
@@ -1406,11 +1411,22 @@ export class PaymentService {
     };
   }
 
-  /** Everything counted against the rule's total so far, in smallest units. */
-  private spentUnderRule(): bigint {
+  /**
+   * Everything counted against the rule's total so far, in smallest units:
+   * by the rule's id, and where funds are real over the other ledgers too,
+   * as the engine counts it. Undefined when one of those cannot be counted.
+   * Then nothing may be said to be left: any figure could be too high.
+   */
+  private spentUnderRule(): bigint | undefined {
     const { id } = this.signedPolicy.policy;
     let spent = 0n;
-    for (const payment of this.ledger.all()) if (payment.policyId === id && COUNTS_AS_SPENT.has(payment.state)) spent += BigInt(payment.request.amount);
+    try {
+      const elsewhere = this.ledger.network?.realFunds && this.countedElsewhere ? this.countedElsewhere() : [];
+      for (const payment of [...this.ledger.all(), ...elsewhere]) if (payment.policyId === id && COUNTS_AS_SPENT.has(payment.state)) spent += BigInt(payment.request.amount);
+    } catch (error) {
+      this.log(`rule: what is left of its total is not known: another ledger could not be counted (${(error as Error).message.slice(0, 300)})`);
+      return undefined;
+    }
     return spent;
   }
 
@@ -1438,6 +1454,7 @@ export class PaymentService {
       const total = BigInt(this.signedPolicy.policy.maxTotal);
       if (total <= 0n) return;
       const after = this.spentUnderRule();
+      if (after === undefined) return;
       const before = after - BigInt(payment.request.amount);
       const passed = [100n, 80n, 50n].find((percent) => before * 100n < total * percent && after * 100n >= total * percent);
       if (passed === undefined) return;

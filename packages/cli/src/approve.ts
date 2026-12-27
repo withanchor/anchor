@@ -60,7 +60,7 @@ import {
   type Approval,
   type Payment,
 } from '@withanchor/core';
-import { approvalsDir, ConfigError, loadConfig, needsBody, requestOf } from '@withanchor/mcp';
+import { approvalsDir, ConfigError, heldElsewhere, HOME, loadConfig, needsBody, requestOf } from '@withanchor/mcp';
 import { fingerprintOf, openRuleKey, readSealed, SealError } from '@withanchor/signer';
 import { isTransferResource } from '@withanchor/x402';
 import { bodyFromFile, CallRefused } from './call.ts';
@@ -70,6 +70,8 @@ import { defaultSealedKey, type PolicyIo } from './policy.ts';
 export interface ApproveIo extends PolicyIo {
   /** The folder the command was run in. */
   cwd: string;
+  /** For tests: the folder the ledgers of the networks with real funds are kept in. Left out, the payment server's. */
+  fundsHome?: string;
 }
 
 const USAGE = `usage: withanchor approve <payment id> [--env <settings file> | --profile <name>] [--data-file <file>] [--signing-key <sealed file>] [--network <name>]
@@ -210,7 +212,7 @@ async function approve(args: string[], io: ApproveIo): Promise<number> {
 
   // ---- The settings the payment server runs on: which network, which rule, which ledger.
   // Found as every command finds them: the file or profile named, ./.env, then the default profile. The environment wins over the file.
-  const settings = loadConfig(findSettings({ env: options.get('--env'), profile: options.get('--profile') }, io).settings);
+  const settings = loadConfig(findSettings({ env: options.get('--env'), profile: options.get('--profile') }, io).settings, io.fundsHome ?? HOME);
   const here = (path: string) => (isAbsolute(path) ? path : resolve(io.cwd, path));
   const meant = networksMeant(settings, options.get('--network'));
   // Two networks: the ledger that holds the payment says which one this is about, and so which rule. With one there is nothing to choose.
@@ -255,8 +257,15 @@ async function approve(args: string[], io: ApproveIo): Promise<number> {
   const others = payments.filter((other) => other.id !== payment.id);
   const { approveAbove: _answered, ...otherLimits } = policy;
   const { approval: _old, ...wanted } = request;
-  const capped = checkHardCaps(network, wanted, others);
-  const within = capped.allowed ? evaluate(otherLimits, wanted, others) : capped;
+  // Where funds are real, what the other networks' ledgers hold counts too, as it does for the server.
+  let elsewhere: Payment[];
+  try {
+    elsewhere = heldElsewhere(network, ledgerPath);
+  } catch (error) {
+    throw new Stop(`what the rule has left is not known, so nothing was approved: the ledgers of the networks with real funds could not be counted (${plain((error as Error).message, 1000)})`);
+  }
+  const capped = checkHardCaps(network, wanted, others, elsewhere);
+  const within = capped.allowed ? evaluate(otherLimits, wanted, [...others, ...elsewhere]) : capped;
   if (!within.allowed) throw new Stop(`an approval would not get payment ${paymentId} paid: ${within.reason}`);
 
   // ---- For a POST, the body, from the person's own file. It is the one that was refused, or it is not looked at any further.

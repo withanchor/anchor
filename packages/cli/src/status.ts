@@ -48,6 +48,8 @@ import {
   approveCommand,
   ConfigError,
   endsWithinADay,
+  heldElsewhere,
+  HOME,
   loadConfig,
   needsBody,
   PAYMENTS_PAUSED,
@@ -87,6 +89,8 @@ export interface StatusIo extends Io {
   cwd: string;
   /** For tests: how the chain is read. Left out, the network's RPC endpoint. The same field `fetch` reads. */
   reach?: { chain?: ChainReader; tempoChain?: TempoChainReader };
+  /** For tests: the folder the ledgers of the networks with real funds are kept in. Left out, the payment server's. */
+  fundsHome?: string;
 }
 
 const USAGE = `usage: withanchor status [--env <settings file> | --profile <name>] [--network <name>]
@@ -165,7 +169,7 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
     }
     // Found as every command finds them: the file or profile named, ./.env, then the default profile. The environment wins over the file.
     found = findSettings(named, io);
-    const settings = loadConfig(found.settings);
+    const settings = loadConfig(found.settings, io.fundsHome ?? HOME);
     each = networksMeant(settings, network);
     two = settings.second !== undefined;
   } catch (error) {
@@ -255,33 +259,53 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
     if (payments !== undefined) {
       if (signed) {
         const { policy } = signed;
-        let spent = 0n;
-        for (const payment of payments) if (payment.policyId === policy.id && COUNTS_AS_SPENT.has(payment.state)) spent += BigInt(payment.request.amount);
         const total = BigInt(policy.maxTotal);
-        const left = total > spent ? total - spent : 0n;
-        io.out(`spent      ${amount(spent)} of ${amount(total)} under this rule; ${amount(left)} left${left === 0n ? '. Nothing more is paid under it' : ''}`);
+        const spentIn = (held: readonly Payment[]) => held.reduce((sum, payment) => (payment.policyId === policy.id && COUNTS_AS_SPENT.has(payment.state) ? sum + BigInt(payment.request.amount) : sum), 0n);
+        const inThis = spentIn(payments);
+        // Where funds are real the rule's id has one total over every network's ledger, as the engine counts it.
+        // With one of them not counted there is no figure for what is left: any would be too high.
+        let elsewhere: Payment[] | undefined;
+        let there = 0n;
+        let uncounted = '';
+        try {
+          elsewhere = heldElsewhere(network, ledgerPath);
+          there = spentIn(elsewhere);
+        } catch (error) {
+          elsewhere = undefined;
+          uncounted = plain((error as Error).message, 1000);
+        }
+        const spent = inThis + there;
+        const left = elsewhere === undefined ? undefined : total > spent ? total - spent : 0n;
+        if (left === undefined) {
+          io.out(`spent      ${amount(inThis)} or more of ${amount(total)} under this rule. What is left is not known`);
+          more(`The ledgers of the other networks with real funds could not be counted, and nothing is paid until they can be: ${uncounted}`);
+        } else {
+          io.out(`spent      ${amount(spent)} of ${amount(total)} under this rule; ${amount(left)} left${left === 0n ? '. Nothing more is paid under it' : ''}`);
+          if (there > 0n) more(`${amount(there)} of it was spent on other networks with real funds. One rule id has one total over all of them.`);
+        }
         more('A payment whose money may have moved counts as spent until the chain says it did not.');
-        more("That is this ledger's count. The signer keeps its own, and its count decides: it may allow less than is shown here.");
+        more(`That is ${there > 0n ? "the ledgers'" : "this ledger's"} count. The signer keeps its own, and its count decides: it may allow less than is shown here.`);
         more('The signer counts everything it has signed for under this rule, for good, payments that failed afterwards included.');
 
         // What this ledger knows of the signer's count. Both count by the rule's id, across its versions.
         const steps = (payment: Payment) => payment.history.filter((event) => event.kind === undefined);
         const went = (payment: Payment, state: Payment['state']) => steps(payment).some((event) => event.to === state);
         const under = payments.filter((payment) => payment.policyId === policy.id);
+        const underAnywhere = [...under, ...(elsewhere ?? []).filter((payment) => payment.policyId === policy.id)];
         // Failed, and handed on before it failed or signed and held back: the signer signed for it, or may have.
-        const signedFor = under.filter((payment) => {
+        const signedFor = underAnywhere.filter((payment) => {
           if (payment.state !== 'failed') return false;
           const note = steps(payment).at(-1)?.note ?? '';
           return went(payment, 'unknown') || went(payment, 'submitted') || SIGNED_AND_NOT_SENT.some((start) => note.startsWith(start));
         });
         let failedAfter = 0n;
         for (const payment of signedFor) failedAfter += BigInt(payment.request.amount);
-        const counting = left > failedAfter ? left - failedAfter : 0n;
+        const counting = left === undefined ? undefined : left > failedAfter ? left - failedAfter : 0n;
         if (signedFor.length > 0) {
           const [they, them] = signedFor.length === 1 ? ['1 payment', 'it'] : [`${signedFor.length} payments`, 'them'];
           more(
-            `${they} under this rule failed after the signer may have signed for ${them}: ${amount(failedAfter)} in all. ` +
-              `Counting ${signedFor.length === 1 ? 'it' : 'those'}, ${amount(counting)} is left, not ${amount(left)}.`,
+            `${they} under this rule failed after the signer may have signed for ${them}: ${amount(failedAfter)} in all.` +
+              (left === undefined || counting === undefined ? '' : ` Counting ${signedFor.length === 1 ? 'it' : 'those'}, ${amount(counting)} is left, not ${amount(left)}.`),
           );
         }
         // The signer's last word under this rule as it stands: a refusal for its total, unless it has signed since.
@@ -298,7 +322,7 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
         }
         // The way out, where the signer has said it has no room or the ledger shows it cannot have any. An expired rule is signed again anyway.
         const inForce = Date.parse(policy.expiresAt) > now.getTime();
-        if (inForce && (refused !== undefined || (signedFor.length > 0 && counting === 0n && left > 0n))) {
+        if (inForce && (refused !== undefined || (signedFor.length > 0 && counting === 0n && left !== undefined && left > 0n))) {
           const command = newRuleCommand(policy, found, named, now, which);
           if (refused !== undefined && command !== undefined) {
             tell(signerTotalUsedUp(command, which));
@@ -317,7 +341,7 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
         if (inForce && refused === undefined) {
           const price = BigInt(last?.request.amount ?? '0');
           if (left === 0n) tell(ruleTotalUsedUp(undefined, lineFor(policy, 'new-total'), which));
-          else if (why === RULE_TOTAL_REFUSAL && price > left) tell(ruleTotalUsedUp({ left: amount(left), price: amount(price) }, lineFor(policy, 'new-total'), which));
+          else if (why === RULE_TOTAL_REFUSAL && (left === undefined || price > left)) tell(ruleTotalUsedUp({ ...(left === undefined ? {} : { left: amount(left) }), price: amount(price) }, lineFor(policy, 'new-total'), which));
         }
         if (inForce && last !== undefined && policy.anySeller !== true) {
           const { destination } = last.request;
