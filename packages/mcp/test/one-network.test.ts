@@ -13,7 +13,7 @@
  */
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
@@ -118,7 +118,8 @@ async function run(network: 'base-sepolia' | 'tempo-moderato'): Promise<unknown>
   writeFileSync(publicKeyFile, developer.publicKey.export({ type: 'spki', format: 'pem' }));
 
   const names: Array<[string | RegExp, string]> = [
-    [dir, '<folder>'], [wallet.address, '<wallet>'], [seller, '<seller>'], [stranger, '<stranger>'],
+    // The folder's real name first: on a Mac it is the other one with something before it, and a server started in it knows it by that.
+    [realpathSync.native(dir), '<folder>'], [dir, '<folder>'], [wallet.address, '<wallet>'], [seller, '<seller>'], [stranger, '<stranger>'],
     [/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g, '<id>'], [/\b(0x)?[0-9a-f]{64}\b/g, '<hash>'], [/\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, '<time>'],
     [/127\.0\.0\.1:\d+/g, '127.0.0.1:<port>'], [/"(deadline|validBefore|validAfter|now|intentSeconds|fromBlock|block)": ?\d+/g, '"$1":"<number>"'],
   ];

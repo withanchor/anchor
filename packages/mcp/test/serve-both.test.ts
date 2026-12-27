@@ -9,7 +9,7 @@
  * localhost). No network is touched.
  */
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, afterEach, before, beforeEach, test } from 'node:test';
@@ -196,7 +196,8 @@ for (const way of WAYS) {
     assert.equal(ran.code, 1, ran.err);
     assert.match(ran.err, /ANCHOR_SECOND_NETWORK/);
     assert.ok(ran.err.includes(NAMES[otherWay(way)]), ran.err);
-    assert.ok(ran.err.includes(folder.ledgers[otherWay(way)]), ran.err);
+    // The folder's real name: a temporary folder is often reached by another one (`RUNNER~1` on Windows, `/var` on a Mac).
+    assert.ok(ran.err.includes(realpathSync.native(folder.ledgers[otherWay(way)])), ran.err);
     assert.doesNotMatch(ran.err, /\n\s+at /, 'a sentence, not a stack');
     assert.equal(readFileSync(folder.ledgers[way], 'utf8'), before);
     assert.deepEqual(locks(folder.ledgers), []);
@@ -230,7 +231,7 @@ test('a two-network server whose ledger names another partner does not start', R
   await (await startServer(folder.both, folder.dir)).stop();
   const ran = await runProgram(MAIN, [], { ...folder.both, ANCHOR_SECOND_LEDGER_PATH: other.ledgers.mpp }, folder.dir).ended;
   assert.equal(ran.code, 1, ran.err);
-  assert.ok(ran.err.includes(folder.ledgers.mpp), ran.err);
+  assert.ok(ran.err.includes(realpathSync.native(folder.ledgers.mpp)), ran.err);
   assert.equal(existsSync(`${other.ledgers.mpp}.pair`), false);
   assert.deepEqual([...locks(folder.ledgers), ...locks(other.ledgers)], []);
 });

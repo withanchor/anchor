@@ -32,7 +32,7 @@
  */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -277,7 +277,8 @@ test('a ledger that belongs with another network\'s is not written to by itself:
     assert.equal(shown.code, 0, shown.all);
     assert.match(shown.out, /NOT RECORDED/);
     assert.match(shown.err, /^receipt: not recorded: /m);
-    assert.ok(shown.err.includes(pair), shown.err);
+    // By the folder's real name, which is not always the one a temporary folder is reached by.
+    assert.ok(shown.err.includes(realpathSync.native(pair)), shown.err);
     assert.equal(ledgerText(), text, 'nothing was written');
     // What only reads goes on working.
     assert.equal((await w.buy(['receipt', payment.id])).code, 0);
