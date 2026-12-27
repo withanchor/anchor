@@ -17,6 +17,8 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -555,6 +557,27 @@ test('the seller is paid on a network this payment server is not set up for: whi
   // A seller that is not there at all is no such case: nothing is said of a network.
   const gone = await pay(client, { url: `${shop.origin}/no-such-page`, max_amount: '0.01' });
   assert.equal(gone.note, 'No price could be had, so no payment was made. Nothing was signed.');
+});
+
+test("a seller that is paid on this server's network too, in another token, is not said to be on another network", async () => {
+  const offer = (network: string, asset: string) => ({ scheme: 'exact', network, asset, amount: '10000', payTo: seller, maxTimeoutSeconds: 60, extra: {} });
+  const accepts = [offer(NETWORK, '0x2222222222222222222222222222222222222222'), offer(networkNamed('base-mainnet').id, networkNamed('base-mainnet').token.address)];
+  const both = createServer((_request, response) => {
+    const required = { x402Version: 2, resource: { url: 'http://localhost/' }, accepts };
+    response.writeHead(402, { 'PAYMENT-REQUIRED': Buffer.from(JSON.stringify(required)).toString('base64') }).end();
+  });
+  await new Promise<void>((resolve) => both.listen(0, resolve));
+  const url = `http://localhost:${(both.address() as AddressInfo).port}/`;
+  try {
+    const { client } = await world();
+    assert.equal((await pay(client, { url, max_amount: '0.01' })).note, 'No price could be had, so no payment was made. Nothing was signed.');
+    // Without that offer it is on the other network alone, and that is said.
+    accepts.shift();
+    assert.match((await pay(client, { url, max_amount: '0.01' })).note, /This seller is paid on base-mainnet, /);
+  } finally {
+    both.close();
+  }
+  nothingSigned();
 });
 
 test('the same on Tempo: a seller that is paid over x402 is on a network with a name, and one on a chain Anchor does not know is not', async () => {

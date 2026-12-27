@@ -169,6 +169,9 @@ test('a seller the rule does not name: the same words, and the command as printe
   assert.doesNotMatch((await status()).out, /does not name/);
   const paid = await fetch('/other');
   assert.equal(paid.code, 0, paid.err);
+  // A rule that names it, in force since before the refusal: that refusal is not brought up again either.
+  await sign('--destination', other, '--max-total', '100000', '--expires-in', '7d', '--not-before', new Date(Date.now() - 3_600_000).toISOString());
+  assert.doesNotMatch((await status()).out, /does not name/);
   // Neither the seller's URL nor its words are in what was said.
   assert.ok(!add.sentence.includes(w.shop.origin) && !add.command.includes(w.shop.origin));
 });
@@ -251,8 +254,8 @@ test('what an edited rule file holds is not offered to be signed', async () => {
   await sign('--max-total', '100000', '--expires-in', '12h');
   const file = resolve(w.project, parseEnv(readFileSync(settings, 'utf8')).POLICY_FILE!);
   const signed = readFileSync(file, 'utf8');
-  writeFileSync(file, signed.replace('"100000"', '"900000"').replace(/"expiresAt": *"[^"]+"/, '"expiresAt": "2026-01-02T00:00:00.000Z"'));
-  const { out } = await status();
+  writeFileSync(file, signed.replace('"100000"', '"900000"'));
+  const { out } = await status({ now: () => new Date(Date.now() + 13 * 3_600_000) });
   writeFileSync(file, signed);
   assert.match(out, /IT CANNOT BE USED: policy signature is not valid/);
   assert.equal(told(out, 'The rule ended at').command, 'npx @withanchor/cli policy create');
