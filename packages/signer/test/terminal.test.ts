@@ -15,7 +15,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -52,6 +52,8 @@ function terminal(command: string[] = ['sh', '-i']) {
   const child = spawn(python!, [join(import.meta.dirname, 'terminal.py'), ...command], { cwd: REPO, env, stdio: ['pipe', 'pipe', 'inherit'] });
   let seen = '';
   child.stdout.on('data', (chunk) => (seen += chunk));
+  // A terminal that ended by itself just before it is closed takes nothing more. Whatever was not typed for that reason is never seen, which fails the test that waits for it.
+  child.stdin.on('error', () => {});
   const ended = new Promise<void>((resolve) => child.once('exit', () => resolve()));
   return {
     seen: () => seen,
@@ -170,7 +172,7 @@ test('setup typed at a terminal: a line answered to it, the passphrase twice to 
   const at = terminal();
   try {
     // The chain is a port with nothing behind it, so no network is asked what the wallet holds.
-    at.type(`XDG_STATE_HOME='${fresh}' HOME='${fresh}' RPC_URL=http://127.0.0.1:9 '${process.execPath}' packages/cli/src/main.ts setup --port ${port} --wait 0\r`);
+    at.type(`XDG_STATE_HOME='${fresh}' HOME='${fresh}' RPC_URL=http://127.0.0.1:9 '${process.execPath}' packages/cli/src/main.ts setup --network base-sepolia --port ${port} --wait 0\r`);
     await at.until(/Press Enter to take this rule, or type c to change it: /);
     await sleep(300);
     at.type('\r');
@@ -194,6 +196,38 @@ test('setup typed at a terminal: a line answered to it, the passphrase twice to 
     await at.close();
     await sleep(1000);
     assert.equal((await infoAt(port)).address, address);
+  } finally {
+    await at.close();
+  }
+});
+
+test('setup for both networks typed at a terminal: both rules and their sum before one passphrase, and Ctrl-C at a later question leaves the signer and both rules', { skip }, async () => {
+  const port = await freePort();
+  ports.push(port);
+  const fresh = mkdtempSync(join(tmpdir(), 'signer-terminal-both-'));
+  const at = terminal();
+  try {
+    at.type(`XDG_STATE_HOME='${fresh}' HOME='${fresh}' '${process.execPath}' packages/cli/src/main.ts setup --port ${port} --wait 0\r`);
+    await at.until(/Together they allow up to 1\.00: 0\.50 USDC on Base Sepolia and 0\.50 OUSD on Tempo Moderato\.[\s\S]*Press Enter to take these rules, or type c to change them: /);
+    await sleep(300);
+    at.type('\r');
+    await at.until(/New passphrase \(.*nothing is shown\): /);
+    await sleep(300);
+    at.type(`${PASSPHRASE}\r`);
+    await at.until(/The passphrase again: /);
+    await sleep(300);
+    at.type(`${PASSPHRASE}\r`);
+    // Left here, before the wallet's money is looked at, so that no network is asked: the second one has no address of its own to be given.
+    await at.until(/Its number, or Enter for none now: /);
+    await sleep(300);
+    at.type('\u0003');
+    await at.until(/setup: stopped\. What was made stays, and the signer goes on\./);
+    at.type('echo back-$((40+3))\r');
+    await at.until(/back-43/);
+    assert.ok(!at.seen().includes(PASSPHRASE), 'what was typed was shown');
+    assert.ok(at.seen().includes((await infoAt(port)).address));
+    const made = readdirSync(join(stateDir({ XDG_STATE_HOME: fresh, HOME: fresh }), '..', 'payments', 'test')).sort();
+    assert.deepEqual(made, ['policy.json', 'policy.tempo-moderato.json', 'public-key.pem', 'settings.env']);
   } finally {
     await at.close();
   }
