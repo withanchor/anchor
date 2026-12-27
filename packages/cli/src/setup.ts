@@ -757,11 +757,11 @@ export async function runSetup(args: string[], io: SetupIo): Promise<number> {
       throw new Stop(`the setup for ${titleOf(place.network.name)} is not whole: ${noKeystore}. Run "npx @withanchor/cli setup" first, and then this again. Nothing was made`);
     }
     const openThere = joins === undefined ? 0 : await joinable(joins, place, keystore);
-    if (second !== undefined && adds !== undefined) {
+    if (second !== undefined && (adds !== undefined || joins !== undefined)) {
       try {
         assertPair([{ path: place.ledgerPath, network: place.network }, { path: second.ledgerPath, network: second.network }]);
       } catch (error) {
-        throw new Stop(`${(error as Error).message}${error instanceof PairedLedger ? '' : '.'} The settings are as they were, for one network`);
+        throw new Stop(`${(error as Error).message}${error instanceof PairedLedger ? '' : '.'} ${adds === undefined ? 'Nothing was made' : 'The settings are as they were, for one network'}`);
       }
     }
     const rules = places.map((at) => ({ place: at, rule: (keystore === undefined ? { is: 'none' } : ruleOf(at, keystore.ruleKey, now())) as Rule }));

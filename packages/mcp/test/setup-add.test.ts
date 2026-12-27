@@ -343,6 +343,19 @@ test('a server that is running while this is done: the settings are added, and n
   assert.equal(n.paidInAll(), 1);
 });
 
+test('an earlier ledger that belongs to another one is not given a new partner', SLOW, async () => {
+  const { c } = await withEarlier('paid');
+  assert.equal((await add(c, 'mpp')).code, 0);
+  assert.equal((await buy(c, '/ousd-only', 'one')).code, 0);
+  // The default setup is lost, its ledger with it, and the Tempo profile is there still.
+  renameSync(join(c.payments, 'test'), join(c.root, 'lost'));
+  const before = filesIn(c.own);
+  const ran = await c.setup(QUIET);
+  assert.equal(ran.code, 1, ran.screen);
+  assert.match(ran.err, /Nothing was made/);
+  assert.deepEqual([ran.typings, ran.started, filesIn(c.own)], [[], [], before]);
+});
+
 test('ledgers that belong to another pair are not named here', SLOW, async () => {
   const c = await setUpOne('x402', false);
   const at = join(c.payments, 'test');
