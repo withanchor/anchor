@@ -867,6 +867,7 @@ export async function runSetup(args: string[], io: SetupIo): Promise<number> {
       io.out(`settings   ${place.settingsPath} names ${titleOf(second.network.name)} too. What was in it is as it was.`);
       io.out('');
       io.out('RESTART YOUR AGENT TOOL. A payment server that is running goes on with one network until then.');
+      io.out(`Its entry must start this version, ${cliVersion()}. If an earlier version of Anchor wrote it, put it right first: npx @withanchor/cli mcp install <tool> --profile ${place.profile}`);
       if (joins !== undefined) io.out(`If an agent tool has an entry of its own for ${titleOf(second.network.name)}, with ${joins.settingsPath}, remove that entry. The two cannot run at one moment: they pay from one ledger.`);
     }
     const config = loadConfig(findSettings({ profile: place.profile }, io).settings);

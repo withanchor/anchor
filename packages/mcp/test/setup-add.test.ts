@@ -10,7 +10,7 @@
  */
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, afterEach, before, beforeEach, test } from 'node:test';
 import { parseEnv } from 'node:util';
@@ -68,6 +68,8 @@ for (const first of WAYS) {
     appendFileSync(settings, '# mine: ask me about anything dear\nANCHOR_REFILL_BELOW=0.10   # a note\n# the end');
     const before = readFileSync(settings, 'utf8');
     const firstRule = readFileSync(join(c.payments, 'test', 'policy.json'), 'utf8');
+    const publicKey = join(c.payments, 'test', 'public-key.pem');
+    const written = statSync(publicKey).mtimeMs;
     mkdirSync(join(c.project, '.git'));
     writeFileSync(join(c.project, '.gitignore'), 'node_modules/\n');
 
@@ -82,7 +84,9 @@ for (const first of WAYS) {
     assert.equal(ran.code, 0, ran.screen);
     assert.deepEqual([ran.typings.map(({ into }) => into), ran.started], [['command'], []]);
     assert.match(ran.typings[0]!.before, /With the new rule, up to 0\.99 can be spent in all: /);
-    assert.match(ran.out, /RESTART YOUR AGENT TOOL\./);
+    // The first rule is checked with that key too: a stop while it was written would take the first network away.
+    assert.equal(statSync(publicKey).mtimeMs, written, 'the public key was written again');
+    assert.match(ran.out, /RESTART YOUR AGENT TOOL\.[^]*Its entry must start this version, \S+\. If an earlier version of Anchor wrote it, put it right first: npx @withanchor\/cli mcp install <tool>/);
     assert.doesNotMatch(ran.out, /Settings for the payment server|POLICY_FILE=/, 'a person was told to add lines that the command adds');
     const text = readFileSync(settings, 'utf8');
     assert.ok(text.startsWith(`${before}\n`), 'something in the settings is not as it was');
@@ -261,6 +265,19 @@ test('the first payment made in both ledgers before they were one setup: both ar
   assert.equal(ran.code, 0, ran.screen);
   assert.deepEqual(n.moved(), { x402: 1, mpp: 1 });
   assert.ok(firstIn(profile.ledger, 'mpp').completed && firstIn(join(c.payments, 'test', 'anchor.ledger.jsonl'), 'x402').completed);
+});
+
+test('the first payment completed in one ledger and open in the other: it is said to be open, and nothing is sent', SLOW, async () => {
+  const { c, profile } = await withEarlier('open');
+  money(c, 'x402', DOLLAR);
+  assert.equal((await c.setup(['--network', 'base-sepolia', '--pay-url', url()])).code, 0);
+  const [sent, moved] = [n.shop.count('x402') + n.shop.count('mpp'), n.moved()];
+  assert.equal((await add(c, 'mpp', ['--accept-rule', '--pay-url', url()], [], { reach: { submitTimeoutMs: 700 } })).code, 3);
+  const again = await c.run(['setup'], [], { reach: { submitTimeoutMs: 700 } });
+  assert.equal(again.code, 3, again.screen);
+  assert.match(again.out, /payment {2}sent from your Tempo Moderato wallet, and not confirmed yet: .*Do not pay again/);
+  assert.ok(firstIn(profile.ledger, 'mpp').open);
+  assert.deepEqual([n.shop.count('x402') + n.shop.count('mpp'), n.moved()], [sent, moved]);
 });
 
 test('only the profile for the second network, and no default setup: a bare setup makes the first network beside it, with its rule and ledger', SLOW, async () => {
