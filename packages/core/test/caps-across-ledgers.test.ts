@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
-import { Engine, Ledger, LedgerNetworkMismatch, MockProvider, signPolicy, type EngineOptions, type Network, type Payment, type PaymentRequest, type Policy, type State } from '../src/index.ts';
+import { Engine, evaluate, Ledger, LedgerNetworkMismatch, MockProvider, signApproval, signPolicy, type EngineOptions, type Network, type Payment, type PaymentRequest, type Policy, type State } from '../src/index.ts';
 
 const TESTNET: Network = { id: 'test:practice', realFunds: false };
 const MAINNET: Network = { id: 'test:real', realFunds: true };
@@ -183,6 +183,117 @@ test('counting elsewhere can only tighten: it never lifts the per-payment cap or
     assert.match(refused.reason!, /could not be counted/, JSON.stringify(amount));
     assert.equal(world.provider.submitCalls, 0);
   }
+});
+
+// ---------- the rule's own total, over the same ledgers ----------
+
+/** A rule whose total is reached long before the cap's 2.00, so that what refuses is the rule. */
+const small = (over: Partial<Policy> = {}) => generous({ id: 'pol_small', maxPerPayment: '100000', maxTotal: '300000', ...over });
+
+test("one rule used on two networks has one total: the rule refuses, well under the hard cap", async () => {
+  const there = setup(OTHER_MAINNET);
+  const here = setup(MAINNET, { countedElsewhere: () => there.ledger.all() });
+  for (let i = 0; i < 2; i++) assert.equal((await there.engine.pay(request('100000'), small())).payment.state, 'completed');
+
+  // 0.20 is counted there. 0.10 more fits here and reaches the rule's 0.30 exactly.
+  assert.equal((await here.engine.pay(request('100000'), small())).payment.state, 'completed');
+  for (const version of [1, 2]) {
+    const over = await here.engine.pay(request('1'), small({ version }));
+    assert.equal(over.payment.state, 'rejected');
+    assert.equal(over.reason, 'amount would exceed the total budget', `version ${version}: the rule refuses, and not the cap`);
+  }
+  assert.equal(here.provider.submitCalls, 1);
+
+  // Another rule has a total of its own: what the first one paid is not in it.
+  assert.equal((await here.engine.pay(request('100000'), small({ id: 'pol_other' }))).payment.state, 'completed');
+});
+
+test("the rule's total counts elsewhere what it counts here: what may have moved money, under its own id", async () => {
+  const other = new Ledger(newPath(), OTHER_MAINNET);
+  for (const state of ['completed', 'unknown', 'failed', 'rejected'] as const) record(other, '100000', state);
+  const { engine } = setup(MAINNET, { countedElsewhere: () => other.all() });
+  // `record` writes its payments under pol_earlier. 0.20 of them counts.
+  assert.equal((await engine.pay(request('100000'), small({ id: 'pol_earlier' }))).payment.state, 'completed');
+  assert.equal((await engine.pay(request('1'), small({ id: 'pol_earlier' }))).reason, 'amount would exceed the total budget');
+  other.close();
+});
+
+test("an amount that cannot be counted under the rule refuses the payment, in whatever asset it is", async () => {
+  const paid = setup(OTHER_MAINNET);
+  await paid.engine.pay(request('1'), small());
+  const [payment] = paid.ledger.all();
+  // Of another asset, so that the cap does not look at it. The rule's count is by id.
+  for (const amount of ['-300000', '', '0x1', '1.5', '1e3', 5, null, undefined]) {
+    const odd = { ...payment!, request: { ...payment!.request, asset: 'DAI', amount: amount as string } };
+    const { engine, provider } = setup(MAINNET, { countedElsewhere: () => [odd] });
+    const refused = await engine.pay(request('1'), small());
+    assert.equal(refused.payment.state, 'rejected', JSON.stringify(amount));
+    assert.equal(refused.reason, "the rule's total could not be counted: a payment under it has an amount that is not a whole number of smallest units");
+    assert.equal(provider.submitCalls, 0);
+    assert.equal(evaluate(small().policy, request('1'), [odd]).allowed, false);
+    // Under another id it is not this rule's to count.
+    assert.equal(evaluate(small({ id: 'pol_other' }).policy, request('1'), [odd]).allowed, true);
+  }
+});
+
+test('an error while the rule is checked ends in "not paid", with nothing authorised', async () => {
+  const paid = setup(OTHER_MAINNET);
+  await paid.engine.pay(request('1'), small());
+  const [payment] = paid.ledger.all();
+  // The cap's count reads the asset, the state and the amount. The rule's reads the id too, and there it fails.
+  const trap = { ...payment!, get policyId(): string { throw new Error('the id is gone'); } };
+  const attempts: Array<Partial<EngineOptions>> = [
+    { countedElsewhere: () => [trap] },
+    { countedElsewhere: () => [trap], exclusive: (section) => section() },
+  ];
+  for (const more of attempts) {
+    const { engine, provider, ledger } = setup(MAINNET, more);
+    const refused = await engine.pay(request('1'), small());
+    assert.equal(refused.payment.state, 'rejected');
+    assert.equal(refused.reason, 'the rule could not be checked, so nothing is paid on test:real: the id is gone');
+    assert.deepEqual(ledger.all().map((p) => p.history.map((event) => event.to)), [['created', 'rejected']], 'it was never authorised');
+    assert.equal(provider.submitCalls, 0);
+    // Nothing of it counts: the whole of the rule's total is still there to be paid.
+    assert.equal(evaluate(small().policy, request('100000'), ledger.all()).allowed, true);
+  }
+
+  const stopped = (): Date => {
+    throw new Error('the clock is gone');
+  };
+  // Without real funds it is as it was: the error is the caller's, and nothing was authorised or sent.
+  for (const network of [TESTNET, undefined]) {
+    const broken = setup(network, { now: stopped });
+    await assert.rejects(broken.engine.pay(request('1'), small()), /the clock is gone/);
+    assert.deepEqual(broken.ledger.all().map((p) => p.state), ['created']);
+    assert.equal(broken.provider.submitCalls, 0);
+  }
+  const real = setup(MAINNET, { now: stopped });
+  assert.equal((await real.engine.pay(request('1'), small())).reason, 'the rule could not be checked, so nothing is paid on test:real: the clock is gone');
+  assert.equal(real.provider.submitCalls, 0);
+});
+
+test('an approval used in another ledger is used here too, and that can only refuse more', async () => {
+  const asks = small({ id: 'pol_asks', approveAbove: '0' });
+  const approval = (network: Network, id: string) =>
+    signApproval(
+      { id, policyId: 'pol_asks', policyVersion: 1, network: network.id, resource: 'thing', destination: SERVICE, amount: '1000', asset: 'USDC', approvedAt: new Date(Date.now() - 1000).toISOString(), expiresAt: new Date(Date.now() + 600_000).toISOString() },
+      developer.privateKey,
+    );
+  const buy = (signed: ReturnType<typeof approval>) => request('1000', { resource: 'thing', approval: signed });
+  const there = setup(OTHER_MAINNET);
+  assert.equal((await there.engine.pay(buy(approval(OTHER_MAINNET, 'apr_one')), asks)).payment.state, 'completed');
+
+  // An approval names its network, so the same file never fits here. One that does fit and has the id that was used is refused as used.
+  const here = setup(MAINNET, { countedElsewhere: () => there.ledger.all() });
+  const again = await here.engine.pay(buy(approval(MAINNET, 'apr_one')), asks);
+  assert.equal(again.payment.state, 'rejected');
+  assert.match(again.reason!, /already been used/);
+  assert.equal(again.approvalNeeded, true);
+  assert.equal(here.provider.submitCalls, 0);
+  // Without the other ledger it would have been paid: counting it took something away and gave nothing.
+  assert.equal((await setup(MAINNET).engine.pay(buy(approval(MAINNET, 'apr_one')), asks)).payment.state, 'completed');
+  // And an approval nobody has used still pays.
+  assert.equal((await here.engine.pay(buy(approval(MAINNET, 'apr_two')), asks)).payment.state, 'completed');
 });
 
 test('on a network without real funds nothing is counted, here or elsewhere', async () => {

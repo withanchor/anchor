@@ -5,9 +5,9 @@
  * key and signs nothing, so it can be asked about anything, a network with
  * real funds included, without anything happening.
  *
- * The rule's meaning and the hard caps are not written again here. The three
+ * The rule's meaning and the hard caps are not written again here. The four
  * checks that carry them are the engine's own, from `@withanchor/core`:
- * `verifyPolicy`, `checkHardCaps` and `evaluate`. What they count is the
+ * `verifyPolicy`, `checkHardCaps`, `checkRealFunds` and `evaluate`. What they count is the
  * signer's journal, handed to them in the shape they take.
  *
  * The request names no signing domain and no type. The one thing that can
@@ -25,7 +25,7 @@
  */
 import type { KeyObject } from 'node:crypto';
 import { getAddress } from 'viem';
-import { checkHardCaps, evaluate, verifyPolicy, type Payment, type PaymentRequest, type SignedApproval, type SignedPolicy } from '@withanchor/core';
+import { checkHardCaps, checkRealFunds, evaluate, verifyPolicy, type Payment, type PaymentRequest, type SignedApproval, type SignedPolicy } from '@withanchor/core';
 import { isMemo, MAX_NONCE, mppNetworkWithId, realFundsRefusal, selfPaidFeeCeiling, type MppNetwork, type TempoForm, type TempoTransfer } from '@withanchor/mpp';
 import { networkWithId, untestedRefusal, type X402Network } from '@withanchor/x402';
 import type { JournalEntry, NewEntry } from './journal.ts';
@@ -244,6 +244,8 @@ export function decide(request: SignRequest, context: DecideContext): SignDecisi
   const others = context.entries.map(counted);
   const capped = checkHardCaps(network, asked, others);
   if (!capped.allowed) return no(capped.reason);
+  const payable = checkRealFunds(network, asked.asset);
+  if (!payable.allowed) return no(payable.reason);
   const within = evaluate(policy, asked, others, { developerPublicKey: context.pinned, now: context.now, network: network.id });
   if (!within.allowed) return no(within.reason);
 

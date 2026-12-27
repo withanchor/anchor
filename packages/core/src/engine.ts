@@ -9,6 +9,7 @@ import type { Network } from './network.ts';
 import { evaluate, verifyApproval, verifyPolicy, type Decision, type Policy, type SignedApproval, type SignedPolicy } from './policy.ts';
 import type { ProviderAdapter, QuoteResult, ResourceCall } from './provider.ts';
 import { askAgain, DERIVED_INTENT, intentIdFor, intentStatus, MAX_ATTEMPTS, type AskAgain } from './intent.ts';
+import { checkRealFunds } from './realfunds.ts';
 import { NEEDS_RECOVERY } from './state.ts';
 
 export interface EngineOptions {
@@ -19,9 +20,11 @@ export interface EngineOptions {
   submitTimeoutMs?: number;
   now?: () => Date;
   /**
-   * Payments in OTHER ledgers that count against the same hard caps as this
-   * one's. A wallet that pays on several networks with real funds keeps a
-   * ledger for each and has one total, not one per network.
+   * Payments in OTHER ledgers that count against the same totals as this
+   * one's: the hard caps', and the policy's own for those made under its id.
+   * A wallet that pays on several networks with real funds keeps a ledger
+   * for each and has one total, not one per network. An approval used in one
+   * of them is used.
    *
    * Asked before every payment on a network with real funds, and never on
    * any other. It must answer at once, from what is on disk: nothing waits
@@ -31,8 +34,8 @@ export interface EngineOptions {
    */
   countedElsewhere?: () => readonly Payment[];
   /**
-   * Runs a section while no other engine that shares this one's hard cap
-   * total runs its own. Without it, two engines on two ledgers can each
+   * Runs a section while no other engine that shares this one's totals, the
+   * hard caps' and the policy's, runs its own. Without it, two engines on two ledgers can each
    * count the other before either has recorded its payment, and pass the
    * total together.
    *
@@ -543,9 +546,10 @@ export class Engine {
       // The hard caps of a network with real funds come first and stand apart
       // from the policy: whatever the policy allows, it allows within them.
       // Their total takes in what other ledgers have counted, read now.
+      let elsewhere: readonly Payment[] = [];
       let capped: Decision;
       try {
-        const elsewhere = this.network?.realFunds && this.countedElsewhere ? this.countedElsewhere() : [];
+        if (this.network?.realFunds && this.countedElsewhere) elsewhere = this.countedElsewhere();
         capped = checkHardCaps(this.network, request, others, elsewhere);
       } catch (error) {
         // Only the count of other ledgers can fail here, and it is only made where funds are real.
@@ -553,17 +557,27 @@ export class Engine {
         capped = uncountedTotal(this.network, error instanceof Error ? error.message : String(error));
       }
       if (!capped.allowed) return { reason: capped.reason };
+      const payable = checkRealFunds(this.network, request.asset);
+      if (!payable.allowed) return { reason: payable.reason };
 
-      const valid = verifyPolicy(
-        signedPolicy,
-        this.developerPublicKey,
-        this.now(),
-        this.ledger.highestPolicyVersion(policy.id),
-      );
-      // The same key and the same clock check an approval, when the policy asks for one.
-      const decision = valid.allowed
-        ? evaluate(policy, request, others, { developerPublicKey: this.developerPublicKey, now: this.now(), network: this.network?.id })
-        : valid;
+      let decision: Decision;
+      try {
+        const valid = verifyPolicy(
+          signedPolicy,
+          this.developerPublicKey,
+          this.now(),
+          this.ledger.highestPolicyVersion(policy.id),
+        );
+        // The policy's total takes in the other ledgers too: one id is one total, whatever the network.
+        // The same key and the same clock check an approval, when the policy asks for one.
+        decision = valid.allowed
+          ? evaluate(policy, request, [...others, ...elsewhere], { developerPublicKey: this.developerPublicKey, now: this.now(), network: this.network?.id })
+          : valid;
+      } catch (error) {
+        // Nothing is authorised yet. Where funds are real, a policy that cannot be checked is refused, and on record.
+        if (!this.network?.realFunds) throw error;
+        return { reason: `the rule could not be checked, so nothing is paid on ${this.network.id}: ${error instanceof Error ? error.message : String(error)}` };
+      }
       if (!decision.allowed) return { reason: decision.reason, ...(decision.approvalNeeded ? { approvalNeeded: true as const } : {}) };
       // An approval that let the payment through is on record from this line on, and pays nothing else.
       this.ledger.transition(id, 'authorized', 'reported', {

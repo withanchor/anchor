@@ -4,6 +4,7 @@ export * from './ledger.ts';
 export * from './check.ts';
 export * from './policy.ts';
 export * from './caps.ts';
+export * from './realfunds.ts';
 export * from './policyfile.ts';
 export * from './amount.ts';
 export * from './provider.ts';

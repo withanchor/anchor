@@ -317,7 +317,10 @@ function toUnits(value: string, label: string): bigint {
  *
  * Budget is counted conservatively: any payment that might have moved money
  * (including `unknown` and in-flight ones) counts as spent until a provider
- * confirms it failed.
+ * confirms it failed. The count is by the policy's id, over all its versions
+ * and over everything `existing` holds, whichever ledger it came from. An
+ * amount that cannot be counted refuses the payment: a total that is not
+ * known is not zero.
  *
  * An amount above the policy's `approveAbove` is allowed only with an
  * approval for exactly this payment that none of `existing` has used, and
@@ -345,7 +348,11 @@ export function evaluate(policy: Policy, request: PaymentRequest, existing: read
 
   let spent = 0n;
   for (const p of existing) {
-    if (p.policyId === policy.id && COUNTS_AS_SPENT.has(p.state)) spent += BigInt(p.request.amount);
+    if (p.policyId !== policy.id || !COUNTS_AS_SPENT.has(p.state)) continue;
+    if (typeof p.request.amount !== 'string' || !/^\d+$/.test(p.request.amount)) {
+      return deny("the rule's total could not be counted: a payment under it has an amount that is not a whole number of smallest units");
+    }
+    spent += BigInt(p.request.amount);
   }
   if (spent + amount > toUnits(policy.maxTotal, 'maxTotal')) return deny('amount would exceed the total budget');
 
