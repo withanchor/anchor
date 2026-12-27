@@ -202,7 +202,6 @@ test('a priced URL is paid once and its content is printed', async () => {
 });
 
 test('a POST is paid for with its body: --data or --data-file, and the same --intent with another body is refused', async () => {
-  assert.equal(await w.io.signer([]), 0, w.said.join('\n'));
   const url = `${w.shop.origin}/ask`;
   const before = payments().length;
   const transfers = w.chain.transfers;

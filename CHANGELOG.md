@@ -40,6 +40,14 @@ Not published yet: what 0.2.0 will hold.
   [the signer](https://withanchor.dev/docs/signer/) and
   [its limits](https://withanchor.dev/docs/signer-limits/).
 
+- **One signer for each keystore.** Two signers started on one keystore, on
+  two ports, could each sign up to a rule's whole total, and their count did
+  not open afterwards. Now a second one does not start: it names the port of
+  the one that runs and the command that ends it, before it asks for a
+  passphrase. A signer that crashed or was killed leaves nothing in the way
+  of the next. A signer from before this release is not seen, so stop it
+  first.
+
 - **The signer checks that no debugger can be attached later.** It refuses
   to start when Node was started without `--disable-sigusr1`. The command
   and `npm run signer` pass it, as before; whoever runs the signer's file

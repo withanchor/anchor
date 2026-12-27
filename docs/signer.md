@@ -241,7 +241,8 @@ cannot both pass a total.
   a signature that was never given, and is set aside as the ledger sets one
   aside.
 - One signer process for each keystore, serving every network of its kind.
-  One writer, one count in memory, no lock between processes.
+  One writer, one count in memory. (Built since: a lock in the signer's
+  folder holds it to one. Section 13.)
 
 ### Start
 
@@ -768,9 +769,14 @@ With `--here` there is no log.
 - **The key is in memory for days, not minutes.** Item 7 of section 7, a
   program that reads the signer's memory, has that much longer. So do items 1
   and 2: a signer that is there can be asked.
-- **Two signers on one keystore are easier to have.** Section 5 says one
-  process for each keystore, and nothing holds it to that. Two of them, on two
-  ports, each count from what they read at the start, so a total can be passed
-  by as much again, and the journal they both wrote does not open afterwards.
-  The command starts no second signer on the same port. It does not know of one
-  on another port.
+- **A second signer on one keystore would be easier to have,** so it is not
+  let start. Two of them, on two ports, would each count from what they read at
+  the start: a total could be passed by as much again, and the journal they both
+  wrote would not open afterwards. A signer makes a lock in its folder before it
+  opens the count (`signer-<16 hex digits>.lock`, with its process id and its
+  port), and one that finds another's does not start, and says so before it asks
+  for a passphrase. A lock is passed over only when it is certain that its signer
+  is gone: no process has the id, or nothing holds the port, which the system
+  frees however a process ends. So a crash leaves nothing in the way. A lock from
+  another machine, or one that cannot be read, is left for a person to remove. A
+  signer older than this lock makes none, and is not seen.

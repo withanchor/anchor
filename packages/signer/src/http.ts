@@ -77,8 +77,27 @@ function bodyOf(req: IncomingMessage): Promise<Buffer | undefined> {
   });
 }
 
+/** The command that ends the signer on this port. */
+export const stopCommand = (port: number): string => `npx @withanchor/cli signer stop${port === DEFAULT_SIGNER_PORT ? '' : ` --port ${port}`}`;
+
+/** A port that is held, and a signer that is not there yet. Until `serve`, every request is told that it is starting. */
+export interface HeldPort extends Listening {
+  serve(signer: Signer): void;
+}
+
 /** Start listening on 127.0.0.1. `port` 0 takes a free one. */
-export function listen(signer: Signer, options: { port?: number } = {}): Promise<Listening> {
+export async function listen(signer: Signer, options: { port?: number } = {}): Promise<Listening> {
+  const held = await holdPort(options);
+  held.serve(signer);
+  return held;
+}
+
+/**
+ * Take the port before there is a signer to answer at it. No other program
+ * can have it from here until this process closes it or ends.
+ */
+export function holdPort(options: { port?: number } = {}): Promise<HeldPort> {
+  let signer: Signer | undefined;
   let host = '';
   let stopping = false;
   let inHand = 0;
@@ -88,6 +107,8 @@ export function listen(signer: Signer, options: { port?: number } = {}): Promise
     // A browser says where a request came from. No program on this machine has a reason to.
     if (req.headers.origin !== undefined) return send(res, 403, { refused: 'requests from a web page are not taken' });
     if (req.headers.host !== host) return send(res, 403, { refused: `the signer is asked at ${host} and by no other name` });
+
+    if (signer === undefined) return send(res, 503, { refused: 'the signer is starting' });
 
     const path = (req.url ?? '').split('?')[0];
     if (path === '/v1/info') {
@@ -144,6 +165,7 @@ export function listen(signer: Signer, options: { port?: number } = {}): Promise
         url: `http://${host}`,
         port,
         stopAsked,
+        serve: (ready) => void (signer = ready),
         close: () => {
           server.closeAllConnections();
           server.close();

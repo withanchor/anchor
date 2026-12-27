@@ -30,7 +30,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, extname, join, resolve as resolvePath, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { KEYSTORE_FILE, LOG_FILE, portRefusal, portTaken, readSealed, SIGNER_HOST, signerControl, startOptions, stopCommand, type SignerInfo } from '@withanchor/signer';
+import { KEYSTORE_FILE, LOG_FILE, portRefusal, portTaken, readSealed, SIGNER_HOST, signerControl, signerIn, startOptions, stopCommand, type SignerInfo } from '@withanchor/signer';
 
 /** The signer's entry point, beside its index and written in the same language: `main.ts` in this repository, `main.js` once installed. */
 export function signerMainBeside(index: string): string {
@@ -188,6 +188,12 @@ export async function runSignerProcess(args: string[], io: SignerProcessIo): Pro
     }
     io.err(`signer: another signer is at ${url}. It signs as ${found.address} ${walletKind(found)}, and the keystore in ${dir} is for ${wallet}. Nothing was started`);
     io.err(`        Give this one another port with --port, or stop that one with: ${stopCommand(start.port)}`);
+    return 1;
+  }
+  // On another port: the signer refuses this itself. Said here too, so that no window opens only to say it.
+  const holding = await signerIn(dir).catch((error: Error) => error);
+  if (holding) {
+    io.err(`signer: ${holding.message}`);
     return 1;
   }
   if (await portTaken(start.port)) {

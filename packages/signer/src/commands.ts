@@ -25,12 +25,14 @@ import { homedir } from 'node:os';
 import { join, posix, resolve, win32 } from 'node:path';
 import { decimalFromUnits, HARD_CAPS } from '@withanchor/core';
 import { ALLOW_UNTESTED_NETWORKS, NETWORKS } from '@withanchor/x402';
-import { DEFAULT_SIGNER_PORT, listen, portTaken, SIGNER_HOST } from './http.ts';
+import { DEFAULT_SIGNER_PORT, type HeldPort, holdPort, portTaken, SIGNER_HOST, stopCommand } from './http.ts';
 import { Journal, JournalError } from './journal.ts';
 import { spaced } from './fingerprint.ts';
+import { SignerLocked, signerIn, takeSignerLock } from './lock.ts';
 import { LOG_FILE, oneLine, SignerLog } from './log.ts';
 import { createKeystore, openKeystore, openRuleKey, sealRuleKey, type OpenKeystore } from './keystore.ts';
 import { PAUSE_FILE, PauseSwitch } from './pause.ts';
+import { Interrupted } from './prompt.ts';
 import { MIN_PASSPHRASE_LENGTH, readSealed, SealError, writeSealed } from './seal.ts';
 import { Signer } from './signer.ts';
 
@@ -252,9 +254,6 @@ async function init(options: Options, io: SignerIo): Promise<number> {
   return 0;
 }
 
-/** The command that ends the signer on this port. */
-export const stopCommand = (port: number): string => `npx @withanchor/cli signer stop${port === DEFAULT_SIGNER_PORT ? '' : ` --port ${port}`}`;
-
 /** Why nothing starts on a port that cannot be had, and what to do. */
 export const portRefusal = (port: number): string =>
   `something listens at ${SIGNER_HOST}:${port} already, or the port cannot be used. If it is a signer, end it with: ${stopCommand(port)}. Or give this one another port with --port`;
@@ -278,24 +277,49 @@ async function start(given: Options, io: SignerIo): Promise<number> {
   const journalPath = join(options.dir, JOURNAL_FILE);
   if (!existsSync(keystorePath)) throw new Stop(`there is no keystore at ${keystorePath}. Make one with: signer init`);
   const sealed = readSealed(keystorePath);
-  // Before anything is typed. Asked again when it listens: this is only so that nobody types a passphrase for nothing.
+  // Before anything is typed. Both are asked again below, where they are held: this is only so that nobody types a passphrase for nothing.
+  const other = await signerIn(options.dir);
+  if (other) throw other;
   if (await portTaken(options.port)) throw new Stop(portRefusal(options.port));
 
   const keystore: OpenKeystore = openKeystore(sealed, await io.secret(`Wallet passphrase, for ${keystorePath} (nothing is shown): `));
 
-  let journal: Journal;
-  if (existsSync(journalPath)) {
-    journal = Journal.open(journalPath, { key: keystore.journalKey, keystoreId: keystore.id });
-  } else {
+  return holding(options, async (held) => {
+    if (existsSync(journalPath)) return serve(options, io, held, keystore, Journal.open(journalPath, { key: keystore.journalKey, keystoreId: keystore.id }));
     // `init` makes the count with the keystore. If it is not there now, it was removed.
     io.out(`The count of signatures is missing: ${journalPath} is not there.`);
     io.out('If this keystore has ever signed, its totals would start again from zero.');
     io.out('Do not go on unless you know why the file is gone.');
     const answer = await io.line(`Type "${FROM_ZERO}" to go on with an empty count: `);
     if (answer !== FROM_ZERO) throw new Stop('not started. The count is still missing and nothing was made in its place');
-    journal = Journal.create(journalPath, { key: keystore.journalKey, keystoreId: keystore.id });
-  }
+    return serve(options, io, held, keystore, Journal.create(journalPath, { key: keystore.journalKey, keystoreId: keystore.id }));
+  });
+}
 
+/**
+ * Do something as the one signer of this folder: with the port held, then
+ * the lock, and both let go of in the other order (lock.ts says why). The
+ * count is opened inside, and is closed again before the lock is gone.
+ */
+async function holding(options: Options, run: (held: HeldPort) => Promise<number>): Promise<number> {
+  const held = await holdPort({ port: options.port }).catch(() => {
+    // Taken since it was looked at, while the passphrase was typed.
+    throw new Stop(portRefusal(options.port));
+  });
+  try {
+    const lock = await takeSignerLock(options.dir, held.port);
+    try {
+      return await run(held);
+    } finally {
+      lock.release();
+    }
+  } finally {
+    held.close();
+  }
+}
+
+/** Sign what the rules allow, at a port that is held, until told to stop. Closes the count. */
+async function serve(options: Options, io: SignerIo, listening: HeldPort, keystore: OpenKeystore, journal: Journal): Promise<number> {
   const allowUntested = io.env[ALLOW_UNTESTED_NETWORKS] === '1';
   const log = options.lasting ? new SignerLog(join(options.dir, LOG_FILE)) : undefined;
   /** Whether the terminal is still this signer's to write to. */
@@ -346,27 +370,20 @@ async function start(given: Options, io: SignerIo): Promise<number> {
       say(`PAUSED     since ${pause.current.at}. Nothing is signed until you resume it, from another terminal:`);
       say('           npx @withanchor/cli resume');
     }
-    const listening = await listen(signer, { port: options.port }).catch(() => {
-      // Taken since it was looked at, while the passphrase was typed.
-      throw new Stop(portRefusal(options.port));
-    });
-    try {
-      if (!options.lasting) {
-        say(`listening  ${listening.url}  (this machine only). Stop with Ctrl-C.`);
-      } else {
-        say(`listening  ${listening.url}  (this machine only). Stop with: ${stopCommand(listening.port)}`);
-        if (io.lasting?.window) {
-          io.out('           It runs until you restart this computer or close this window. You can minimise it.');
-          io.out(`           What it does from here is written in ${log!.path}, and no longer shown here.`);
-        }
-        // Not in a window either: a program that writes to a Windows console waits for as long as somebody has text selected in it.
-        there = false;
-        io.lasting?.leave(options.dir);
+    listening.serve(signer);
+    if (!options.lasting) {
+      say(`listening  ${listening.url}  (this machine only). Stop with Ctrl-C.`);
+    } else {
+      say(`listening  ${listening.url}  (this machine only). Stop with: ${stopCommand(listening.port)}`);
+      if (io.lasting?.window) {
+        io.out('           It runs until you restart this computer or close this window. You can minimise it.');
+        io.out(`           What it does from here is written in ${log!.path}, and no longer shown here.`);
       }
-      await Promise.race([io.serving({ url: listening.url }), listening.stopAsked.then(() => event('stopping: it was asked to at its port'))]);
-    } finally {
-      listening.close();
+      // Not in a window either: a program that writes to a Windows console waits for as long as somebody has text selected in it.
+      there = false;
+      io.lasting?.leave(options.dir);
     }
+    await Promise.race([io.serving({ url: listening.url }), listening.stopAsked.then(() => event('stopping: it was asked to at its port'))]);
   } catch (error) {
     if (log) log.write(`not running: ${error instanceof Stop ? error.message : 'it could not go on'}`);
     throw error;
@@ -420,8 +437,13 @@ export async function runSigner(args: string[], io: SignerIo): Promise<number> {
       io.out(USAGE);
       return 2;
     }
-    if (error instanceof Stop || error instanceof SealError || error instanceof JournalError) {
+    if (error instanceof Stop || error instanceof SealError || error instanceof JournalError || error instanceof SignerLocked) {
       io.out(`signer: ${error.message}`);
+      return 1;
+    }
+    // Ctrl-C at a question, or its terminal is gone.
+    if (error instanceof Interrupted) {
+      io.out('signer: stopped');
       return 1;
     }
     // Only its name: an unexpected error's text is not ours to vouch for.

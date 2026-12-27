@@ -7,6 +7,7 @@ export * from './decide.ts';
 export * from './signer.ts';
 export * from './http.ts';
 export * from './log.ts';
+export * from './lock.ts';
 export * from './client.ts';
 export * from './commands.ts';
 export * from './prompt.ts';

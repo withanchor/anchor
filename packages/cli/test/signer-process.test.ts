@@ -15,7 +15,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { after, before, test } from 'node:test';
+import { afterEach, before, test } from 'node:test';
 import { portTaken, runSigner, signerControl, stateDir, type SignerIo } from '@withanchor/signer';
 import { CLI_USAGE, runCli, type CliIo } from '../src/index.ts';
 import { runSignerProcess, signerCommand, windowCommand, type SignerProcessIo, type Started } from '../src/signer-process.ts';
@@ -44,9 +44,10 @@ before(async () => {
   for (const folder of [dir, other]) assert.equal(await runSigner(['init', '--dir', folder], signerIo()), 0);
 });
 
+/** The ports the tests were given. Each signer is ended with the test that started it: a keystore has one at a time. */
 const running: number[] = [];
-after(async () => {
-  for (const port of running) await signerControl({ url: `http://127.0.0.1:${port}` }).stop().catch(() => {});
+afterEach(async () => {
+  for (const port of running.splice(0)) await ended(port).catch(() => {});
 });
 
 async function freePort(): Promise<number> {
@@ -56,6 +57,12 @@ async function freePort(): Promise<number> {
   await new Promise((resolve) => server.close(resolve));
   running.push(port);
   return port;
+}
+
+/** End the one at this port and wait until it is gone: a keystore has one signer, so the next is started after it. */
+async function ended(port: number): Promise<void> {
+  await signerControl({ url: `http://127.0.0.1:${port}` }).stop();
+  for (let i = 0; i < 100 && (await portTaken(port)); i++) await new Promise((resolve) => setTimeout(resolve, 20));
 }
 
 interface Calls {
@@ -124,6 +131,7 @@ test('plain "withanchor signer" starts one that goes on, checks it, and says unt
     assert.equal(await runSignerProcess(['start', '--port', String(port)], again.io), 0);
     assert.deepEqual([again.calls.lasting.length, again.calls.here.length], [0, 0]);
     assert.match(again.out(), /^signer {5}running already at .*Nothing was started$/m);
+    await ended(port);
   }
 });
 
@@ -171,6 +179,16 @@ test('a port that is another signer\'s, or another program\'s, or not known: not
   assert.equal(await runSignerProcess(['--port', '0'], y.io), 2);
   assert.match(y.err(), /needs a port you know/);
   assert.equal(y.calls.lasting.length, 0);
+});
+
+test('a signer that runs on this keystore at another port: nothing is started, and no window opens to say so', async () => {
+  const port = await freePort();
+  const first = world();
+  assert.equal(await runSignerProcess(['--port', String(port)], first.io), 0, first.err());
+  const w = world({ platform: 'win32' });
+  assert.equal(await runSignerProcess(['--port', String(await freePort())], w.io), 1);
+  assert.deepEqual([w.calls.here.length, w.calls.lasting.length], [0, 0]);
+  assert.match(w.err(), new RegExp(`a signer runs on this keystore already: .*at port ${port}, .*signer stop --port ${port}`));
 });
 
 test('a signer that ends without listening is not said to run', async () => {

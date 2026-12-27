@@ -19,10 +19,10 @@ description: "What the signer and the rule do not protect against."
   use. Run `withanchor signer stop` when you are done, or start the signer
   with `--here`, and it ends with its terminal. An agent can stop a signer
   too, and cannot start one again. A pause outlives a stop.
-- **Two signers on one keystore can pass a rule's total.** Each, on a port
-  of its own, keeps its own count. Nothing stops you from starting the
-  second, and the count they both wrote does not open again afterwards. Run
-  one signer for a keystore.
+- **One signer for a keystore, held by a file.** Two would each keep a count
+  and could pass a rule's total, so a second one does not start while the
+  first runs. A signer from before 0.2.0 makes no such file and is not seen:
+  stop it before you start a newer one.
 - **On Windows, a window named "Anchor signer" can be opened by any
   program.** If one opens and you did not just run `withanchor signer`,
   close it, and type nothing into it.

@@ -60,14 +60,22 @@ export function readSecret(question: string): Promise<string> {
   });
 }
 
-/** Ask for a line that may be shown as it is typed. */
-export function readLine(question: string): Promise<string> {
-  const lines = createInterface({ input: process.stdin, output: process.stderr });
-  return new Promise((resolve) => {
-    lines.question(question, (answer) => {
+/** Ask for a line that may be shown as it is typed. Rejects as `readSecret` does when nobody will answer. */
+export function readLine(question: string, input: NodeJS.ReadableStream = process.stdin, output: NodeJS.WritableStream = process.stderr): Promise<string> {
+  const lines = createInterface({ input, output });
+  return new Promise((resolve, reject) => {
+    // Whichever comes first settles it. Without the first two, Ctrl-C would leave a program that holds a port waiting for good.
+    lines.once('SIGINT', () => {
+      reject(new Interrupted('interrupted'));
       lines.close();
-      process.stdin.pause();
+    });
+    lines.once('close', () => {
+      input.pause();
+      reject(new Interrupted('the terminal is gone'));
+    });
+    lines.question(question, (answer) => {
       resolve(answer);
+      lines.close();
     });
   });
 }
