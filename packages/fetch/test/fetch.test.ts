@@ -647,6 +647,32 @@ test('with no signer nothing is paid and nothing is recorded; a free resource st
   assert.equal(signatures, 0);
 });
 
+test('a rule that is changed while a program runs is used for its next payment; one that cannot be used is not, and nor is the old one', async () => {
+  const w = await world();
+  const file = join(w.dir, '.anchor', 'policy.json');
+  const first = (JSON.parse(readFileSync(file, 'utf8')) as { policy: Policy }).policy;
+  const put = (over: Partial<Policy>, key = developer.privateKey) => writeFileSync(file, JSON.stringify(signPolicy({ ...first, ...over }, key)));
+  const url = `${shop.origin}/pays-a-stranger`;
+  await rejects(w.anchor.fetch(url, { maxAmount: '0.01', intentId: 'one' }), (error) => assert.equal(error.state, 'rejected'));
+
+  put({ version: 2, allowedDestinations: [seller, stranger] });
+  assert.equal((await w.anchor.fetch(url, { maxAmount: '0.01', intentId: 'one' })).status, 200);
+
+  const agent = generateKeyPairSync('ed25519');
+  for (const plant of [() => put({ version: 3, anySeller: true }, agent.privateKey), () => put({ version: 1, allowedDestinations: [stranger] }), () => put({ version: 3, asset: 'EURC' }), () => writeFileSync(file, '{"policy":')]) {
+    plant();
+    const asked = signatures;
+    await rejects(w.anchor.fetch(url, { maxAmount: '0.01', intentId: 'two' }), (error) => {
+      assert.match(error.message, /the rule was changed and the new one cannot be used/);
+      assert.equal(error.askAgain, 'safe');
+    });
+    assert.equal(signatures, asked);
+  }
+  put({ version: 3 });
+  await rejects(w.anchor.fetch(url, { maxAmount: '0.01', intentId: 'two' }), (error) => assert.equal(error.state, 'rejected'));
+  assert.deepEqual(w.signer.journal.entries.map((entry) => entry.policyVersion), [2]);
+});
+
 test('a ledger has one writer: a second open on it is refused, and the first goes on paying', async () => {
   const at = project();
   const signer = await startSigner();

@@ -45,7 +45,7 @@ export interface RemoteSignerOptions {
   /** The network's id, for example `eip155:84532`. */
   network: string;
   /** The signed rule sent with every request. */
-  rule: SignedPolicy;
+  rule: SignedPolicy | (() => SignedPolicy);
   /** Give up on the signer after this long. Default 5 seconds. */
   timeoutMs?: number;
   /** Give up on the signer when this aborts, as well: for a caller that is closing down. */
@@ -169,6 +169,9 @@ export function signerControl(options: { url?: string; timeoutMs?: number; fetch
   };
 }
 
+/** The rule to send with this request: the one given, or the one the caller names at this moment. */
+const ruleNow = (rule: SignedPolicy | (() => SignedPolicy)): SignedPolicy => (typeof rule === 'function' ? rule() : rule);
+
 export function remoteSigner(options: RemoteSignerOptions): RemoteSigner {
   const origin = signerOrigin(options.url ?? DEFAULT_SIGNER_URL);
   const timeoutMs = options.timeoutMs ?? 5000;
@@ -203,7 +206,7 @@ export function remoteSigner(options: RemoteSignerOptions): RemoteSigner {
             validBefore: message.validBefore.toString(),
             nonce: message.nonce,
           },
-          rule: options.rule,
+          rule: ruleNow(options.rule),
           // A person's approval of this one payment, when the rule asks for one. The signer checks it for itself.
           ...(along?.approval === undefined ? {} : { approval: along.approval }),
         }),
@@ -230,7 +233,7 @@ export interface RemoteTempoSignerOptions {
   /** Where the signer listens. Default `http://127.0.0.1:4025`. Any host but 127.0.0.1 is refused. */
   url?: string;
   /** The signed rule sent with every request. */
-  rule: SignedPolicy;
+  rule: SignedPolicy | (() => SignedPolicy);
   /** Give up on the signer after this long. Default 5 seconds. */
   timeoutMs?: number;
   /** Give up on the signer when this aborts, as well: for a caller that is closing down. */
@@ -296,7 +299,7 @@ export function remoteTempoSigner(options: RemoteTempoSignerOptions): RemoteTemp
             // Who pays the network fee. The signer counts the fee's ceiling when it is the wallet.
             form: transfer.form,
           },
-          rule: options.rule,
+          rule: ruleNow(options.rule),
           ...(along?.approval === undefined ? {} : { approval: along.approval }),
         }),
       });

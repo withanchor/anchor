@@ -62,7 +62,7 @@
 import { createHash } from 'node:crypto';
 import { openAsBlob, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { intentStatus, Ledger, loadPolicyForStart, unitsFromDecimal, type AskAgain, type Payment } from '@withanchor/core';
+import { intentStatus, Ledger, readPublicKey, readSignedPolicy, unitsFromDecimal, type AskAgain, type Payment } from '@withanchor/core';
 import {
   approvalsDir,
   ConfigError,
@@ -70,6 +70,7 @@ import {
   intentIdProblem,
   keptFileFor,
   loadConfig,
+  loadRule,
   protocolOf,
   mediaTypeOfKept,
   otherRequest,
@@ -78,6 +79,7 @@ import {
   PaymentService,
   readApprovals,
   RESPONSES_FOLDER,
+  RuleInForce,
   servedOverMpp,
   signerLink,
   tempoSignerLink,
@@ -343,9 +345,17 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
   const alerts = config.alertWebhook === undefined ? undefined : webhookAlerts({ url: config.alertWebhook, network, log });
   let service: PaymentService;
   try {
-    const { signedPolicy, publicKey } = loadPolicyForStart({ policyPath: config.policyFile, publicKeyPath: config.publicKeyFile, ledger });
-    if (signedPolicy.policy.asset !== token.label) throw new ConfigError(`the rule is for the asset ${signedPolicy.policy.asset}, but ${network.name} is paid in ${token.label}`);
-    const asked = { url: config.signerUrl, signedPolicy, publicKey, signal: closing.signal };
+    // The rule is read again before each payment, as the payment server does, and by the same code: a program that
+    // goes on for long is told of a new rule without being started again. The public key is read once.
+    const publicKey = readPublicKey(config.publicKeyFile);
+    const load = (on: Ledger) => loadRule({ policyPath: config.policyFile, publicKey, ledger: on, network, who: `${network.name} is paid` });
+    const rule = new RuleInForce({
+      signedPolicy: load(ledger),
+      read: () => readSignedPolicy(config.policyFile),
+      load,
+      onChange: ({ policy }) => log(`rule: another rule is in force from here on: ${policy.id}, version ${policy.version}`),
+    });
+    const asked = { url: config.signerUrl, signedPolicy: rule, publicKey, signal: closing.signal };
     const link = listed ? signerLink({ ...asked, network: listed }) : undefined;
     const tempoLink = tempo ? tempoSignerLink({ ...asked, network: tempo }) : undefined;
     service = new PaymentService({
@@ -354,7 +364,7 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
       signerReady: (link ?? tempoLink!).ready,
       ledger,
       developerPublicKey: publicKey,
-      signedPolicy,
+      signedPolicy: rule,
       network: network.id,
       asset: token.address,
       assetLabel: token.label,

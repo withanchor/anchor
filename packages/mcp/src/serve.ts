@@ -25,12 +25,16 @@
  * ledgers keeps two servers from counting it at the same moment. It keeps
  * asking the chain on a timer. It ends when its input ends.
  *
+ * A rule that is changed while the server runs is read before the next
+ * payment, with the same checks as at a start, made by the same functions.
+ * One that fails them stops payments until it is right. See rule.ts.
+ *
  * A ledger has one writer. If another payment server holds this one's ledger
  * when it starts, as a second session of an agent tool on the same settings
  * does, it starts all the same: it quotes and reads, and takes the ledger
  * over at the first `pay` after the other has stopped. See standby.ts.
  */
-import { approvalSeconds, COUNTS_AS_SPENT, decimalFromUnits, hardCapFor, Ledger, LedgerLocked, LedgerNetworkMismatch, loadPolicyForStart, PolicyNotUsable } from '@withanchor/core';
+import { approvalSeconds, COUNTS_AS_SPENT, decimalFromUnits, hardCapFor, Ledger, LedgerLocked, LedgerNetworkMismatch, PolicyNotUsable, readPublicKey, readSignedPolicy, type Policy } from '@withanchor/core';
 import { webhookAlerts } from './alerts.ts';
 import { approvalsDir, readApprovals } from './approvals.ts';
 import { tempoChainReaderFor, WrongChain as WrongTempoChain, type MppNetwork } from '@withanchor/mpp';
@@ -38,6 +42,7 @@ import { BlockNotReadable, chainReaderFor, WrongChain, type X402Network } from '
 import { ConfigError, loadConfig, protocolOf, servedOverMpp } from './config.ts';
 import { sharedTotal } from './ledgers.ts';
 import { assertLedgersAsRecorded, guardedByRegistry, LedgerNotAsRecorded, recordLedgerSize, registerAtStart } from './registry.ts';
+import { loadRule, RuleInForce } from './rule.ts';
 import { PaymentService } from './service.ts';
 import { PAYMENTS_PAUSED, type PersonCommands } from './needs-person.ts';
 import { reasonOf, signerLink, tempoSignerLink } from './signer.ts';
@@ -131,12 +136,30 @@ async function run(env: ServeOptions['env'], home: string, personCommands?: Pers
   // earlier run left. Ledgers from before there was a registry are registered here too.
   // A server that is not the ledger's writer registers nothing: the writer has.
   const registered = ledger && listed ? registerAtStart(listed, home) : [];
-  const policyFiles = { policyPath: config.policyFile, publicKeyPath: config.publicKeyFile };
-  const { signedPolicy, publicKey } = loadPolicyForStart({ ...policyFiles, ledger: ledger ?? asReader() });
+  // The public key is read here, once. A rule is read here and whenever it changes, with these checks.
+  const publicKey = readPublicKey(config.publicKeyFile);
+  const loadOn = (on: Ledger) => loadRule({ policyPath: config.policyFile, publicKey, ledger: on, network });
+  const signedPolicy = loadOn(ledger ?? asReader());
   const { policy } = signedPolicy;
-  if (policy.asset !== token.label) {
-    throw new ConfigError(`the rule is for the asset ${policy.asset}, but this server pays in ${token.label}`);
-  }
+  const chain = listed ? chainReaderFor(listed, config.rpcUrl) : undefined;
+  const rule = new RuleInForce({
+    signedPolicy,
+    read: () => readSignedPolicy(config.policyFile),
+    load: async (on) => {
+      const signed = loadOn(on);
+      // What a start makes sure of where funds are real, for a rule that nothing was started with.
+      if (network.realFunds) {
+        assertLedgersAsRecorded(home);
+        // A reader of its own: the one payments use remembers which chain the endpoint was, and a start does not.
+        await chainReaderFor(listed!, config.rpcUrl).check();
+      }
+      return signed;
+    },
+    onChange: ({ policy: next }) => {
+      log('rule: another rule is in force from here on. This server was not restarted, and checked it as at a start');
+      sayRule(next);
+    },
+  });
 
   // In place of a wallet key: a link to the separate signer. It is asked
   // before every payment; whatever is waiting on it is let go when the
@@ -144,7 +167,7 @@ async function run(env: ServeOptions['env'], home: string, personCommands?: Pers
   const closing = new AbortController();
   const asked = {
     url: config.signerUrl,
-    signedPolicy,
+    signedPolicy: rule,
     publicKey,
     signal: closing.signal,
     onWallet: (address: string) => log(`signer: the signer at ${config.signerUrl} signs as ${address}`),
@@ -156,7 +179,6 @@ async function run(env: ServeOptions['env'], home: string, personCommands?: Pers
   // Told of refusals, payments that need a person, failures and spending, if a webhook was named. Never in the path of a payment.
   const alerts = config.alertWebhook === undefined ? undefined : webhookAlerts({ url: config.alertWebhook, network, log });
 
-  const chain = listed ? chainReaderFor(listed, config.rpcUrl) : undefined;
   const tempoChain = tempo ? tempoChainReaderFor(tempo, config.rpcUrl) : undefined;
   const serviceOn = (on: Ledger) =>
     new PaymentService({
@@ -165,7 +187,7 @@ async function run(env: ServeOptions['env'], home: string, personCommands?: Pers
       signerReady: ready,
       ledger: on,
       developerPublicKey: publicKey,
-      signedPolicy,
+      signedPolicy: rule,
       network: network.id,
       asset: token.address,
       assetLabel: token.label,
@@ -194,7 +216,8 @@ async function run(env: ServeOptions['env'], home: string, personCommands?: Pers
           try {
             for (const other of listed ? registerAtStart(listed, home) : []) log(`registered the ledger of ${other.name}: from now on, if it goes missing or gets shorter, nothing is paid on any network with real funds`);
             // The rule is held to what this ledger has seen of it, as at any start.
-            loadPolicyForStart({ ...policyFiles, ledger: opened });
+            const why = await rule.reread(opened, true);
+            if (why !== undefined) throw new PolicyNotUsable(why);
           } catch (error) {
             opened.close();
             throw error;
@@ -208,7 +231,26 @@ async function run(env: ServeOptions['env'], home: string, personCommands?: Pers
         log,
       });
 
-  const amount = (units: string) => `${decimalFromUnits(units, token.decimals)} ${token.label}`;
+  function amount(units: string): string {
+    return `${decimalFromUnits(units, token.decimals)} ${token.label}`;
+  }
+  /** What a rule allows, at a start and whenever it changes. */
+  function sayRule(said: Policy): void {
+    log(
+      `rule ${said.id}, version ${said.version}: up to ${amount(said.maxPerPayment)} per payment, ${amount(said.maxTotal)} in total, ` +
+        `to ${said.anySeller === true ? 'any seller' : said.allowedDestinations.join(', ')}, until ${said.expiresAt}`,
+    );
+    // Said so that nobody reads this rule as one that names who is paid.
+    if (said.anySeller === true) {
+      log('rule: it may pay any seller. Whatever address a paid URL names is paid, within those amounts and until that date: what is left of the total is the limit');
+    }
+    if (said.approveAbove !== undefined) {
+      log(
+        `rule: a payment above ${amount(said.approveAbove)} needs a person's approval, given at a terminal with "npx @withanchor/cli approve <payment id>" and good for ${approvalSeconds(said)} seconds. ` +
+          `Approvals are looked for in ${approvalsDir(config.policyFile)}`,
+      );
+    }
+  }
   log(`on ${network.name} (${network.id})${network.realFunds ? ', REAL FUNDS' : ''}, ledger ${config.ledgerPath}`);
   if (tempo) log('sellers are paid over MPP (a Tempo charge), not over x402. A test network: nothing paid here is real');
   if (held) {
@@ -223,25 +265,11 @@ async function run(env: ServeOptions['env'], home: string, personCommands?: Pers
     const paused = typeof why !== 'string' && why.person === PAYMENTS_PAUSED;
     log(`signer: ${reasonOf(why)}. A price can still be asked${paused ? '' : '; nothing can be paid until a signer answers'}`);
   });
-  log(
-    `rule ${policy.id}, version ${policy.version}: up to ${amount(policy.maxPerPayment)} per payment, ${amount(policy.maxTotal)} in total, ` +
-      `to ${policy.anySeller === true ? 'any seller' : policy.allowedDestinations.join(', ')}, until ${policy.expiresAt}`,
-  );
-  // Said at start so nobody reads this rule as one that names who is paid.
-  if (policy.anySeller === true) {
-    log('rule: it may pay any seller. Whatever address a paid URL names is paid, within those amounts and until that date: what is left of the total is the limit');
-  }
+  sayRule(policy);
   log(alerts ? `alerts: sent to the webhook at ${alerts.destination}` : 'alerts: none. Name a webhook in ANCHOR_ALERT_WEBHOOK to be told of refusals, failures and spending');
-  if (policy.approveAbove !== undefined) {
-    log(
-      `rule: a payment above ${amount(policy.approveAbove)} needs a person's approval, given at a terminal with "npx @withanchor/cli approve <payment id>" and good for ${approvalSeconds(policy)} seconds. ` +
-        `Approvals are looked for in ${approvalsDir(config.policyFile)}`,
-    );
-  }
   if (network.realFunds) {
-    // Said at start so nobody reads the rule's limits as the last word.
-    const cap = hardCapFor(network, token.label);
-    if (!cap) throw new ConfigError(`no hard cap is set for ${token.label}, so nothing can be paid on ${network.name}`);
+    // Said at start so nobody reads the rule's limits as the last word. That there is a cap is one of the rule's checks.
+    const cap = hardCapFor(network, token.label)!;
     log(`hard caps on ${network.name}: ${amount(cap.maxPerPayment)} per payment, ${amount(cap.maxTotal)} in total. No rule or setting raises them`);
     log(`that total is one total across every network with real funds; ${amount(elsewhere.toString())} of it is counted on the others so far`);
     for (const other of registered) log(`registered the ledger of ${other.name}: from now on, if it goes missing or gets shorter, nothing is paid on any network with real funds`);

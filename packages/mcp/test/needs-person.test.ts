@@ -45,7 +45,6 @@ const developer = generateKeyPairSync('ed25519');
 /** What every note says before the sentence, so that an agent knows whose it is. */
 const PASS_ON = 'Pass this on to the person unchanged, and leave any command in it to them:';
 /** Said of a rule, before the sentence: signing a new one is not all of it. */
-const RULE_STAYS = 'This server uses a new rule only once it has been started again.';
 /** A Tempo chain that is not on Anchor's list of networks. */
 const OTHER_TEMPO_CHAIN = 4217;
 const STATUS_SHOWS = 'the command for that is shown by: npx @withanchor/cli status';
@@ -312,7 +311,7 @@ test('the rule has ended: sign a new one', async () => {
   const { note, rest, isError } = await pay(client, { url: `${shop.origin}/report`, max_amount: '0.01' });
   assert.equal(
     note,
-    `Refused before anything was signed. Nothing was paid. ${RULE_STAYS} ${PASS_ON} ` +
+    `Refused before anything was signed. Nothing was paid. ${PASS_ON} ` +
       `The rule ended at 2026-06-01T00:00:00Z, so a person has to sign a new one at a terminal; ${STATUS_SHOWS}`,
   );
   const payment = only(ledger);
@@ -340,7 +339,7 @@ test('the rule ends within a day: the payment is made all the same, and its note
   const { client, ledger } = await world({ rule: { notBefore: new Date(now - 3 * 86_400_000).toISOString(), expiresAt: ends.toISOString() } });
   const { note, rest, isError } = await pay(client, { url: `${shop.origin}/report`, max_amount: '0.01' });
   const warning =
-    ` ${RULE_STAYS} ${PASS_ON} The rule ends at ${ends.toISOString().replace('.000Z', 'Z')}, within a day, ` +
+    ` ${PASS_ON} The rule ends at ${ends.toISOString().replace('.000Z', 'Z')}, within a day, ` +
     `and nothing is paid after that until a person signs a new one at a terminal; ${STATUS_SHOWS}`;
   assert.equal(note, `Paid: the seller reported the transaction. The server confirms it on the chain by itself. Do not pay again for this.${warning}`);
   // It never stops, delays or fails a payment: this one was signed, sent and delivered.
@@ -374,8 +373,8 @@ test('the rule names its sellers, and this one is not among them: add it', async
   const { note, rest, isError } = await pay(client, { url: `${shop.origin}/pays-a-stranger`, max_amount: '0.01' });
   assert.equal(
     note,
-    `Refused before anything was signed. Nothing was paid. ${RULE_STAYS} ${PASS_ON} ` +
-      `The rule does not name ${stranger}, the address this seller is paid at, so it is paid only if a person signs a rule that does, at a terminal; ${STATUS_SHOWS}`,
+    `Refused before anything was signed. Nothing was paid. ${PASS_ON} ` +
+      `The rule does not name ${stranger}, the address this seller is paid at, so it is paid only if a person adds it to the rule at a terminal; ${STATUS_SHOWS}`,
   );
   const payment = only(ledger);
   assert.deepEqual(rest, {
@@ -403,7 +402,7 @@ test("the rule's total is used up, by the ledger's count: sign a new one", async
   const { note, rest, isError } = await pay(client, { url: `${shop.origin}/report`, max_amount: '0.01', intent_id: 'second' });
   assert.equal(
     note,
-    `Refused before anything was signed. Nothing was paid. ${RULE_STAYS} ${PASS_ON} ` +
+    `Refused before anything was signed. Nothing was paid. ${PASS_ON} ` +
       `The rule has 0.005 USDC left of its total, too little for a payment of 0.01 USDC, so a person has to sign a rule with a new total at a terminal; ${STATUS_SHOWS}`,
   );
   const payment = ledger.all().at(-1)!;
@@ -432,7 +431,7 @@ test("the rule's total is used up, by the signer's count: sign a rule under a ne
     note,
     'Not paid. No money moved. The signer counts everything it has signed for under a rule, for good, payments that failed afterwards included. ' +
       `This server's ledger does not count those, so it allowed a payment the signer has no room for. ` +
-      `Nothing this caller can do changes that, and asking again will be refused the same way: only a person can sign a rule. ${RULE_STAYS} ${PASS_ON} ` +
+      `Nothing this caller can do changes that, and asking again will be refused the same way: only a person can sign a rule. ${PASS_ON} ` +
       `By the signer's own count too little is left of the rule's total, so a person has to sign a rule with a new id and a new total at a terminal; ${STATUS_SHOWS}`,
   );
   const payment = only(ledger);
@@ -586,7 +585,7 @@ test('the same on Tempo: a seller that is paid over x402 is on a network with a 
   assert.equal(
     x402.note,
     `No price could be had, so no payment was made. Nothing was signed. ${PASS_ON} ` +
-      'This seller is paid on base-sepolia, and this payment server is set up for tempo-moderato only, so it is paid only if a person sets up a payment server for that network.',
+      'This seller is paid on base-sepolia, and this payment server is set up for tempo-moderato only, so it is paid only if a person sets up a payment server for that network, at a terminal: npx @withanchor/cli setup --network base-sepolia',
   );
   assert.equal(x402.rest.state, 'not_paid');
   assert.equal(x402.rest.reason, '402 response has no Payment challenge: it asks for an x402 payment');
@@ -603,7 +602,7 @@ test('the same on Tempo: a seller that is paid over x402 is on a network with a 
   assert.equal(
     tempoSeller.note,
     `No price could be had, so no payment was made. Nothing was signed. ${PASS_ON} ` +
-      'This seller is paid on tempo-moderato, and this payment server is set up for base-sepolia only, so it is paid only if a person sets up a payment server for that network.',
+      'This seller is paid on tempo-moderato, and this payment server is set up for base-sepolia only, so it is paid only if a person sets up a payment server for that network, at a terminal: npx @withanchor/cli setup --network tempo-moderato',
   );
   assert.equal(tempoSeller.rest.state, 'not_paid');
   nothingSigned();
@@ -615,7 +614,7 @@ test('the same on Tempo: a seller that is paid over x402 is on a network with a 
 
 test('a server that was given the line that signs a rule names that line, and asks for the one each case needs', async () => {
   const asked: RuleNeed[] = [];
-  const line = 'npx @withanchor/cli policy create --made-up-by this-test';
+  const line = 'npx @withanchor/cli rule --made-up-by this-test';
   const newRule = (policy: Policy, need: RuleNeed) => {
     assert.equal(policy.id, 'pol_agent');
     asked.push(need);

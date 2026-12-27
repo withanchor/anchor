@@ -25,7 +25,9 @@
  * It holds the signed rule and something to ask for signatures. In the
  * payment server that is a link to the separate signer (signer.ts), so no
  * wallet key is in this process. It holds no key that can write a rule, and
- * nothing here can change the rule it was given.
+ * nothing here can change one. A rule that a person signs while it runs is
+ * read before the next payment, with every check of a start (rule.ts), and a
+ * payment under way keeps the rule it was decided under.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { KeyObject } from 'node:crypto';
@@ -51,12 +53,14 @@ import { checkRefund, fetchOnNewConnection, NETWORKS, redeliver, X402Adapter, ty
 import { withoutQuery, type Alerts } from './alerts.ts';
 import { askedNetworks, watchingAnswers, type AskedNetworks } from './asked-networks.ts';
 import { refillLevel, watchingBalance } from './low-balance.ts';
+import { ruleInForce, type RuleInForce } from './rule.ts';
 import {
   endsWithinADay,
   forThePerson,
   otherNetwork,
   RULE_HAS_ENDED,
   RULE_TOTAL_REFUSAL,
+  RULE_FILE_NOT_USABLE,
   ruleEnded,
   ruleEndsSoon,
   ruleTotalUsedUp,
@@ -121,7 +125,7 @@ export interface PaymentServiceOptions {
   ledger: Ledger;
   /** The developer's PUBLIC key. */
   developerPublicKey: KeyObject;
-  signedPolicy: SignedPolicy;
+  signedPolicy: SignedPolicy | RuleInForce;
   /** CAIP-2 network, e.g. `eip155:84532`. */
   network: string;
   /** Token contract on that network. */
@@ -434,8 +438,6 @@ export const SIGNER_COUNTS = 'The signer counts everything it has signed for und
 const SIGNER_HAS_NO_ROOM =
   ` ${SIGNER_COUNTS} This server's ledger does not count those, so it allowed a payment the signer has no room for. ` +
   'Nothing this caller can do changes that, and asking again will be refused the same way: only a person can sign a rule.';
-/** Said before the sentence for a person when what they do is sign a rule: signing it is not all of it. */
-const NEW_RULE_AFTER_RESTART = ' This server uses a new rule only once it has been started again.';
 /** And whether to ask again: no money moved, and asking again is no use. */
 const SIGNER_HAS_NO_ROOM_ASK_AGAIN =
   "No money moved. Asking again will be refused the same way: the signer's count does not go down. Tell a person instead: only a person can sign a rule the signer has room under, " +
@@ -521,7 +523,8 @@ export class PaymentService {
   private readonly adapter: X402Adapter | MppAdapter;
   private readonly engine: Engine;
   private readonly ledger: Ledger;
-  private readonly signedPolicy: SignedPolicy;
+  /** The rule in force, or during a payment the rule of that payment. */
+  private readonly rule: RuleInForce;
   private readonly assetLabel: string;
   private readonly decimals: number;
   private readonly recoverEveryMs: number;
@@ -529,8 +532,8 @@ export class PaymentService {
   private readonly signerReady?: () => Promise<string | NotReady | undefined>;
   private readonly approvals?: () => readonly SignedApproval[];
   private readonly alerts?: Alerts;
-  /** The level below which the wallet needs a refill, in smallest units. */
-  private readonly refillBelow: bigint;
+  /** The level below which the wallet needs a refill, in smallest units, when the settings name one. */
+  private readonly refillGiven?: string;
   /**
    * What the wallet was last known to hold, in smallest units: the balance
    * an adapter read before signing a payment, or that balance less a payment
@@ -583,7 +586,7 @@ export class PaymentService {
     this.ceilingBytes = options.maxResponseBytes ?? DEFAULT_CEILING_BYTES;
     const { responsesDir } = options;
     this.responsesDir = responsesDir;
-    this.signedPolicy = options.signedPolicy;
+    this.rule = ruleInForce(options.signedPolicy);
     this.ledger = options.ledger;
     this.assetLabel = options.assetLabel;
     this.decimals = options.decimals;
@@ -592,7 +595,7 @@ export class PaymentService {
     this.signerReady = options.signerReady;
     this.approvals = options.approvals;
     this.alerts = options.alerts;
-    this.refillBelow = refillLevel(options.signedPolicy.policy, options.refillBelow) ?? 0n;
+    this.refillGiven = options.refillBelow;
     this.reading = { network: options.network, asset: options.asset, ...(options.fetch ? { fetch: options.fetch } : {}), ...(options.httpTimeoutMs ? { httpTimeoutMs: options.httpTimeoutMs } : {}) };
     this.chain = options.chain;
     this.redeliverAfterMs = options.redeliverAfterMs ?? REDELIVER_AFTER_MS;
@@ -684,6 +687,15 @@ export class PaymentService {
     } catch (error) {
       this.log(`recovery: could not finish this pass: ${(error as Error).message}`);
     }
+  }
+
+  private get signedPolicy(): SignedPolicy {
+    return this.rule.signed;
+  }
+
+  /** The level below which the wallet needs a refill, in smallest units: the one in the settings, or else one worked out from the rule. */
+  private get refillBelow(): bigint {
+    return refillLevel(this.signedPolicy.policy, this.refillGiven) ?? 0n;
   }
 
   private human(units: string): string {
@@ -1129,7 +1141,7 @@ export class PaymentService {
       ask_again: ask,
       ask_again_note: noRoom ? SIGNER_HAS_NO_ROOM_ASK_AGAIN : askAgainNote(ask, { derived: result.derived, attempt: this.attemptOf(payment), used: result.outcome === 'attempts-used' }),
       ...(notPaid && reason ? { reason } : {}),
-      note: `${why ? `${why} ` : ''}${NOTES[payment.state]}${noRoom ? SIGNER_HAS_NO_ROOM : ''} This is the payment already recorded for this purchase; nothing was sent now.${person ? NEW_RULE_AFTER_RESTART : ''}`,
+      note: `${why ? `${why} ` : ''}${NOTES[payment.state]}${noRoom ? SIGNER_HAS_NO_ROOM : ''} This is the payment already recorded for this purchase; nothing was sent now.`,
       reference: payment.id,
       ...(payment.verifiedRef ?? payment.providerRef ? { provider_reference: payment.verifiedRef ?? payment.providerRef } : {}),
       price: this.human(payment.request.amount),
@@ -1142,7 +1154,7 @@ export class PaymentService {
     });
   }
 
-  /** The line that signs a rule like the one this server was started with, when whoever started it can write one. */
+  /** The line that signs the next rule, when whoever started this server can write one. */
   private newRuleLine(need: RuleNeed): string | undefined {
     try {
       return this.personCommands.newRule?.(this.signedPolicy.policy, need);
@@ -1175,29 +1187,28 @@ export class PaymentService {
    * reason, whole. Never for a payment whose money may have moved and is not
    * known to have: nothing is to be done about that one but wait.
    */
-  private personFor(payment: Payment, reason: string | undefined): { person: ForPerson; newRule: boolean } | undefined {
+  private personFor(payment: Payment, reason: string | undefined): ForPerson | undefined {
     const { policy } = this.signedPolicy;
     const { amount, destination } = payment.request;
     const shown = (units: string) => `${this.human(units)} ${this.assetLabel}`;
-    const rule = (person: ForPerson | undefined) => (person ? { person, newRule: true } : undefined);
     if (payment.state === 'rejected') {
-      if (reason === RULE_HAS_ENDED) return rule(ruleEnded(policy, this.newRuleLine('again')));
-      if (reason === sellerRefusal(destination)) return rule(sellerNotNamed(destination, this.newRuleLine({ addSeller: destination })));
+      if (reason === RULE_HAS_ENDED) return ruleEnded(policy, this.newRuleLine('again'));
+      if (reason === sellerRefusal(destination)) return sellerNotNamed(destination, this.newRuleLine({ addSeller: destination }));
       if (reason === RULE_TOTAL_REFUSAL) {
         const left = BigInt(policy.maxTotal) - this.spentUnderRule();
-        return rule(ruleTotalUsedUp(left > 0n ? { left: shown(left.toString()), price: shown(amount) } : undefined, this.newRuleLine('new-total')));
+        return ruleTotalUsedUp(left > 0n ? { left: shown(left.toString()), price: shown(amount) } : undefined, this.newRuleLine('new-total'));
       }
     }
     if (payment.state === 'failed') {
-      if (signerRefusedForTotal(reason)) return rule(signerTotalUsedUp(this.newRuleLine('new-total')));
+      if (signerRefusedForTotal(reason)) return signerTotalUsedUp(this.newRuleLine('new-total'));
       const short = shortWallet(reason);
       if (short) {
         const fee = short.feeInPrice && this.feeCeiling !== undefined ? { feeCeiling: shown(this.feeCeiling) } : {};
-        return { person: walletTooLittle({ holds: short.holds, network: this.networkName, price: shown(amount), ...fee }), newRule: false };
+        return walletTooLittle({ holds: short.holds, network: this.networkName, price: shown(amount), ...fee });
       }
     }
     // A warning beside a payment that went through. It is worked out after the payment and never holds one up.
-    if ((payment.state === 'submitted' || payment.state === 'completed') && endsWithinADay(policy, this.now())) return rule(ruleEndsSoon(policy, this.newRuleLine('again')));
+    if ((payment.state === 'submitted' || payment.state === 'completed') && endsWithinADay(policy, this.now())) return ruleEndsSoon(policy, this.newRuleLine('again'));
     return undefined;
   }
 
@@ -1245,8 +1256,8 @@ export class PaymentService {
   /**
    * Pay for a URL, at most `maxAmount` (a decimal string in whole tokens,
    * already validated), as one attempt at a purchase (see `PayOptions`).
-   * The rule is the one this server was started with; the caller has no say
-   * in it.
+   * The rule is the one in the rule file at that moment, if it passes the
+   * checks of a start (rule.ts); the caller has no say in it.
    */
   async pay(url: string, maxAmount: string, options: PayOptions = {}): Promise<PayAnswer> {
     const problem = options.intentId === undefined ? undefined : intentIdProblem(options.intentId);
@@ -1281,15 +1292,18 @@ export class PaymentService {
         return this.answer(asked, maxUnits, await this.engine.payIntent({ agentId: this.signedPolicy.policy.agentId, asset: this.assetLabel, resource: url, maxAmount: maxUnits, intentId, ...asked.fields }, this.signedPolicy));
       }
     }
-    // Is there a signer, and is it the one this rule is for? Asked first, so
-    // that a payment is not recorded and authorised with nothing to sign it.
-    // The signer can still go away after this; the payment then ends `failed`.
-    if (this.signerReady) {
-      let why: string | NotReady | undefined;
-      try {
-        why = await this.signerReady();
-      } catch {
-        why = 'the signer could not be asked';
+    // Is the rule's file one that can be paid under? Then: is there a signer,
+    // and is it the one this rule is for? Asked first, so that a payment is
+    // not recorded and authorised with nothing to sign it. The signer can
+    // still go away after this; the payment then ends `failed`.
+    {
+      let why: string | NotReady | undefined = await this.ruleReady();
+      if (why === undefined && this.signerReady) {
+        try {
+          why = await this.signerReady();
+        } catch {
+          why = 'the signer could not be asked';
+        }
       }
       if (why !== undefined) {
         const { reason, note, askAgainNote, person }: NotReady = typeof why === 'string' ? { reason: why, note: NO_SIGNER, askAgainNote: 'Safe to ask again: nothing was paid. It will say the same until a person starts the signer.' } : why;
@@ -1300,6 +1314,23 @@ export class PaymentService {
         return this.withPerson(person, { state: 'not_paid', reason, note, ...(intentId ? { intent_id: intentId } : {}), delivered: false, ask_again: 'safe', ask_again_note: askAgainNote });
       }
     }
+    return this.rule.during(() => this.payUnderRule(url, maxUnits, intentId, asked));
+  }
+
+  /** Why nothing may be paid under the rule's file as it is now, or undefined. A changed file that can be used is the rule from here on. */
+  private async ruleReady(): Promise<NotReady | undefined> {
+    const why = await this.rule.reread(this.ledger);
+    if (why === undefined) return undefined;
+    return {
+      reason: `the rule was changed and the new one cannot be used: ${why.slice(0, 300)}`,
+      note: 'No payment was made: nothing is paid until the rule is right, under the old rule either. Nothing was signed, sent or recorded.',
+      person: RULE_FILE_NOT_USABLE,
+      askAgainNote: 'Safe to ask again: nothing was paid. It will say the same until a person has put the rule right, and then needs no restart.',
+    };
+  }
+
+  /** Make the payment, and answer for it. Every look at the rule in here is at the one this payment is decided under. */
+  private async payUnderRule(url: string, maxUnits: string, intentId: string | undefined, asked: AskedRequest): Promise<PayAnswer> {
     const approvals = this.approvalsFor(url);
     const readsBefore = this.lastRead?.count ?? 0;
     const seller: { networks?: AskedNetworks } = {};
@@ -1512,7 +1543,7 @@ export class PaymentService {
     const refused = payment.state === 'rejected';
     // What only a person can put right. The caller's own maximum is the caller's, and an approval is said with its command below.
     const needed = overMaximum || needsPerson ? undefined : this.personFor(payment, result.reason);
-    return this.withPerson(needed?.person, {
+    return this.withPerson(needed, {
       state: payment.state,
       ...intent,
       ...(refused ? {} : { attempt: result.attempt }),
@@ -1531,8 +1562,7 @@ export class PaymentService {
           : !delivered && this.lostAnswer(payment, asked)
             ? ' If the seller keeps paid answers, calling pay again with the same method and the same body asks it for this one again, free, before anything is paid. This server does not ask by itself for the answer to a POST: it does not keep the body.'
             : '') +
-        (about?.note ?? '') +
-        (needed?.newRule ? NEW_RULE_AFTER_RESTART : ''),
+        (about?.note ?? ''),
       reference: payment.id,
       ...(payment.verifiedRef ?? payment.providerRef ? { provider_reference: payment.verifiedRef ?? payment.providerRef } : {}),
       price: this.human(payment.request.amount),

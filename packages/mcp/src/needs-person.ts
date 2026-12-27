@@ -17,24 +17,25 @@
  * own words, and no words of a stranger's may make Anchor say what is here.
  *
  * Every command a sentence names is one the command line has today
- * (packages/cli/test/needs-person.test.ts holds that). A new rule is signed
- * with a `policy create` line that holds the whole rule. Whoever knows the
- * settings can write that line (packages/cli/src/new-rule.ts) and gives it;
- * otherwise the sentence names `status`, which shows it. When `withanchor
- * rule`, `withanchor allow <url>` and `withanchor setup` exist, the
- * sentences to change are `ruleEnded`, `ruleEndsSoon`, `ruleTotalUsedUp`,
- * `signerTotalUsedUp` (rule), `sellerNotNamed` (allow) and `otherNetwork`
- * (setup, which has no command today).
+ * (packages/cli/test/needs-person.test.ts holds that). A rule that ended or
+ * is used up is followed by `withanchor rule`, a seller it does not name by
+ * `withanchor allow <url>`, and another network by `withanchor setup
+ * --network <name>`. The first two sign for one settings file. Whoever knows
+ * which gives the line (packages/cli/src/new-rule.ts); otherwise, and where
+ * funds are real, which neither command signs for, the sentence names
+ * `status`, which shows what to do.
  *
  * Starting the signer, lifting a pause and signing a rule ask for a
  * passphrase at a terminal. Each sentence that names one says that a person
  * does it. Nothing here signs, reads or asks anything.
  */
 import type { Policy } from '@withanchor/core';
+import { MPP_NETWORKS } from '@withanchor/mpp';
+import { NETWORKS } from '@withanchor/x402';
 
 const CLI = 'npx @withanchor/cli';
 
-/** The commands the sentences name. A rule's own line, when one can be written, takes the place of the last two. */
+/** The commands the sentences name. */
 export const PERSON_COMMANDS = {
   /** Starts the signer. */
   signer: `${CLI} signer`,
@@ -44,7 +45,13 @@ export const PERSON_COMMANDS = {
   wallet: `${CLI} wallet`,
   /** Shows how things stand, with the line that signs a new rule. */
   status: `${CLI} status`,
-  /** Signs a rule. Named bare only by `status`, when it cannot write the whole line. */
+  /** Signs the next rule, with the one there is as the default. */
+  rule: `${CLI} rule`,
+  /** Adds the seller of a URL to the rule. `<url>` is for the person to fill in: what a stranger's address looks like is never put into a command. */
+  allow: `${CLI} allow <url>`,
+  /** Sets Anchor up for another network, whose name follows. */
+  setupNetwork: `${CLI} setup --network`,
+  /** Signs a rule from its options. Named by `status`, where `rule` does not sign. */
   policyCreate: `${CLI} policy create`,
 } as const;
 
@@ -74,7 +81,7 @@ export const forThePerson = (one: ForPerson): string => ` ${PASS_ON} ${said(one)
  */
 export type RuleNeed = 'again' | 'new-total' | { addSeller: string };
 
-/** Writes the line that signs a rule like this one for that need, or undefined when it cannot be written as a line that is safe to run. */
+/** Writes the line that signs a rule for that need, or undefined when there is none that is safe to run. */
 export type RuleCommand = (policy: Policy, need: RuleNeed) => string | undefined;
 
 /**
@@ -90,7 +97,7 @@ export interface PersonCommands {
   newRule?: RuleCommand;
 }
 
-/** The commands here that read the settings file. The signer's own does not, and a rule's line names it already. */
+/** The commands here that read the settings file and are named bare. The signer's own does not read it, and a rule's line names it already. */
 const READS_SETTINGS: ReadonlySet<string | undefined> = new Set([PERSON_COMMANDS.resume, PERSON_COMMANDS.wallet, PERSON_COMMANDS.status, PERSON_COMMANDS.policyCreate]);
 
 /** The same sentence, with its command naming the settings it is to read. */
@@ -144,6 +151,12 @@ export function endsWithinADay(policy: Pick<Policy, 'expiresAt'>, nowMs: number)
   return left > 0 && left <= DAY_MS;
 }
 
+/** The rule's file was changed while the server ran, and is not one it can use. Nothing the file holds is repeated. */
+export const RULE_FILE_NOT_USABLE: ForPerson = {
+  sentence: 'The rule was changed and the new one cannot be used, so nothing is paid until a person puts that right; what is wrong with it is shown by',
+  command: PERSON_COMMANDS.status,
+};
+
 /** The rule ends within a day. A warning: the payment it is said of was made. */
 export const ruleEndsSoon = (policy: Pick<Policy, 'expiresAt'>, line?: string): ForPerson =>
   signedWith(`The rule ends at ${timeOf(policy.expiresAt)}, within a day, and nothing is paid after that until a person signs a new one at a terminal`, line);
@@ -155,7 +168,7 @@ export const ruleEndsSoon = (policy: Pick<Policy, 'expiresAt'>, line?: string): 
  */
 export function sellerNotNamed(address: string, line?: string): ForPerson | undefined {
   if (!ADDRESS.test(address)) return undefined;
-  return signedWith(`The rule does not name ${address}, the address this seller is paid at, so it is paid only if a person signs a rule that does, at a terminal`, line);
+  return signedWith(`The rule does not name ${address}, the address this seller is paid at, so it is paid only if a person adds it to the rule at a terminal${line?.includes('<url>') ? ', with the URL that was to be paid in place of <url>' : ''}`, line);
 }
 
 /**
@@ -206,8 +219,20 @@ export function walletTooLittle(about: { holds: string; network: string; price?:
 /**
  * The seller is paid on a network this payment server is not set up for.
  * Both are names from Anchor's own lists of networks, never the seller's
- * words. There is no command for it yet.
+ * words. `setup` sets test networks up and no others, so where the seller is
+ * paid with real funds only there is no command.
  */
-export const otherNetwork = (theirs: readonly string[], ours: string): ForPerson => ({
-  sentence: `This seller is paid on ${theirs.join(' or ')}, and this payment server is set up for ${ours} only, so it is paid only if a person sets up a payment server for that network`,
-});
+export const otherNetwork = (theirs: readonly string[], ours: string): ForPerson => {
+  const command = setupCommandFor(theirs);
+  return {
+    sentence: `This seller is paid on ${theirs.join(' or ')}, and this payment server is set up for ${ours} only, so it is paid only if a person sets up a payment server for that network${command === undefined ? '' : ', at a terminal'}`,
+    ...(command === undefined ? {} : { command }),
+  };
+};
+
+/** The command that sets up the first of these networks that is a test network, or undefined when none is. */
+export function setupCommandFor(names: readonly string[]): string | undefined {
+  const listed = [...Object.values(NETWORKS), ...Object.values(MPP_NETWORKS)];
+  const name = names.find((one) => listed.some((network) => network.name === one && !network.realFunds));
+  return name === undefined ? undefined : `${PERSON_COMMANDS.setupNetwork} ${name}`;
+}

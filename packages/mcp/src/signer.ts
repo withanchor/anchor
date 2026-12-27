@@ -4,7 +4,7 @@
  *
  * The link is two things. `signer` is what the x402 adapter is given as its
  * signer; each signature it is asked for is asked of the separate signer,
- * with the rule this server was started with. `ready` is asked before every
+ * with the rule that payment was decided under. `ready` is asked before every
  * payment, before a price is asked for and before anything is recorded: it
  * finds out whether a signer is there and whether it is the one this
  * server's rule is for. A payment that is authorised and then finds no
@@ -19,6 +19,7 @@ import type { KeyObject } from 'node:crypto';
 import type { SignedPolicy } from '@withanchor/core';
 import type { MppNetwork } from '@withanchor/mpp';
 import type { X402Network } from '@withanchor/x402';
+import { ruleInForce, type RuleInForce } from './rule.ts';
 import { PAYMENTS_PAUSED, SIGNER_NOT_RUNNING, type ForPerson } from './needs-person.ts';
 import { fingerprintOf, remoteSigner, remoteTempoSigner, SignerUnreachable, type RemoteSigner, type RemoteTempoSigner, type SignerInfo } from '@withanchor/signer/client';
 
@@ -26,8 +27,8 @@ export interface SignerLinkOptions {
   /** `http://127.0.0.1:<port>`. */
   url: string;
   network: X402Network;
-  /** The rule sent to the signer with every request for a signature. */
-  signedPolicy: SignedPolicy;
+  /** The rule sent to the signer with every request for a signature: the one of the payment that asks. */
+  signedPolicy: SignedPolicy | RuleInForce;
   /** The developer's PUBLIC key, as this server was given it. */
   publicKey: KeyObject;
   /** Give up on the signer after this long. Default 5 seconds. */
@@ -69,10 +70,11 @@ export const reasonOf = (why: string | NotReady): string => (typeof why === 'str
 const short = (fingerprint: string) => `${fingerprint.slice(0, 16)}…`;
 
 export function signerLink(options: SignerLinkOptions): SignerLink {
+  const rule = ruleInForce(options.signedPolicy);
   const signer = remoteSigner({
     url: options.url,
     network: options.network.id,
-    rule: options.signedPolicy,
+    rule: () => rule.signed,
     ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
     ...(options.fetch ? { fetch: options.fetch } : {}),
@@ -88,9 +90,10 @@ export interface TempoSignerLink {
 }
 
 export function tempoSignerLink(options: Omit<SignerLinkOptions, 'network'> & { network: MppNetwork }): TempoSignerLink {
+  const rule = ruleInForce(options.signedPolicy);
   const signer = remoteTempoSigner({
     url: options.url,
-    rule: options.signedPolicy,
+    rule: () => rule.signed,
     ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
     ...(options.fetch ? { fetch: options.fetch } : {}),
