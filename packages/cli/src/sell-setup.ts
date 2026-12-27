@@ -39,8 +39,13 @@
  * here writes or starts a seller for real funds. Without a terminal it needs
  * every answer as an option, for on a test network the same file can be
  * written by hand.
+ *
+ * With `--deploy <domain>` it sells nothing here: it writes a folder for a
+ * server of the person's (sell-deploy.ts), from the seller that is there or
+ * from the answers, and ends. The API and this machine's port are then not
+ * looked at, because it is on that server that they have to be right.
  */
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { decimalFromUnits, SaleLedger } from '@withanchor/core';
 import { MPP_NETWORKS, selfPaidFeeCeiling } from '@withanchor/mpp';
@@ -48,7 +53,10 @@ import type { SellerConfig } from '@withanchor/seller';
 import { Interrupted, portTaken } from '@withanchor/signer';
 import { fetchOnNewConnection, NETWORKS } from '@withanchor/x402';
 import { plain, Stop, titleOf, Usage } from './rule-terms.ts';
+import { folderFor, hostNameFrom, NOT_A_HOST_NAME, refuseOther, runDeploy, serverProblem, type Deploy } from './sell-deploy.ts';
 import type { SellIo } from './sell.ts';
+import { cliVersion } from './version.ts';
+import { writeWhole } from './whole-file.ts';
 
 type Seller = typeof import('@withanchor/seller');
 
@@ -57,6 +65,8 @@ export interface SellCommands {
   start: (path: string, io: SellIo) => Promise<number>;
   check: (path: string, url: string | undefined, io: SellIo) => Promise<number>;
   load: () => Promise<Seller>;
+  /** The configuration, read with no value from the environment. */
+  read: (path: string) => Promise<SellerConfig>;
   /** The sales ledgers of a configuration at this path: the x402 one, and the MPP one where it sells over MPP. */
   ledgers: (path: string, config: SellerConfig, env: SellIo['env']) => { x402: string; mpp?: string };
   untilStopped: () => Promise<void>;
@@ -112,12 +122,21 @@ Never asked about:
   --seller <name>            another seller, kept beside the default one
   --config <file>            a seller's file of your own, named directly
 
+To sell from a server of your own, over HTTPS:
+  --deploy <domain>          write a folder to copy to that server, for this host
+                             name, such as api.example.com, and end. It starts
+                             nothing, and contacts neither your API nor anyone.
+                             A seller that is there is used as it is; with none,
+                             the questions come first
+  --deploy-to <folder>       where to write it. Default: anchor-seller-<domain>,
+                             in this folder
+
 A seller's file that is there already is never replaced: run again, this
 starts that seller and checks it, and asks nothing.
 
-Exit 0: it sold until you stopped it, and the check passed. 1: it could not go
-on, or the check did not pass. 2: a wrong option, or an answer missing and
-nobody at a terminal to ask.`;
+Exit 0: it sold until you stopped it, and the check passed; with --deploy, the
+folder is written. 1: it could not go on, or the check did not pass. 2: a wrong
+option, or an answer missing and nobody at a terminal to ask.`;
 
 type Method = 'GET' | 'POST';
 const METHODS: Record<string, Method[]> = { get: ['GET'], post: ['POST'], both: ['GET', 'POST'] };
@@ -137,6 +156,7 @@ interface Options {
   x402Only: boolean;
   facilitator?: string;
   port?: number;
+  deploy?: Deploy;
 }
 
 /** A 32-byte key in hex. No answer here is one, so one is refused wherever it is typed. */
@@ -155,6 +175,8 @@ export function sellSetupArgs(args: string[]): { options: Options; given: boolea
   const options: Options = { charge: [], example: [], x402Only: false };
   const rest: string[] = [];
   let given = false;
+  let domain: string | undefined;
+  let to: string | undefined;
   const one = (name: string, field: 'api' | 'method' | 'price' | 'payTo' | 'payToIs' | 'tempoPayTo' | 'refundTerms' | 'refundContact' | 'refundDays' | 'facilitator') => (value: string) => {
     if (options[field] !== undefined) throw new Usage(`${name} is given once`);
     options[field] = value;
@@ -183,6 +205,15 @@ export function sellSetupArgs(args: string[]): { options: Options; given: boolea
       if (!/^\d{1,5}$/.test(value) || Number(value) < 1 || Number(value) > 65535) throw new Usage('--port must be a number from 1 to 65535');
       options.port = Number(value);
     },
+    '--deploy': (value) => {
+      if (domain !== undefined) throw new Usage('--deploy is given once');
+      domain = hostNameFrom(value);
+      if (domain === undefined) throw new Usage(NOT_A_HOST_NAME);
+    },
+    '--deploy-to': (value) => {
+      if (to !== undefined) throw new Usage('--deploy-to is given once');
+      to = value;
+    },
   };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
@@ -197,13 +228,16 @@ export function sellSetupArgs(args: string[]): { options: Options; given: boolea
     refuseKey(value);
     if (ours) {
       values[name]!(value.trim());
-      given = true;
+      // What it does, and no answer of the seller's: never "an option that was not used".
+      if (!name.startsWith('--deploy')) given = true;
     } else rest.push(name, value);
   }
   if (options.method !== undefined && !Object.hasOwn(METHODS, options.method.toLowerCase())) throw new Usage('--method must be get, post or both');
   if (options.payToIs !== undefined && !['own', 'exchange'].includes(options.payToIs.toLowerCase())) throw new Usage('--pay-to-is must be own or exchange');
   if (options.facilitator !== undefined && !['x402org', 'payai', 'coinbase'].includes(options.facilitator)) throw new Usage('--facilitator must be x402org, payai or coinbase');
   if (options.x402Only && options.tempoPayTo !== undefined && options.tempoPayTo !== NONE) throw new Usage(`--tempo-pay-to is for selling over MPP, and --network ${BASE} sells over x402 only`);
+  if (to !== undefined && domain === undefined) throw new Usage('--deploy-to goes with --deploy <domain>');
+  if (domain !== undefined) options.deploy = { domain, ...(to === undefined ? {} : { to }) };
   return { options, given, rest };
 }
 
@@ -381,7 +415,7 @@ async function askAll(options: Options, seller: Seller, commands: SellCommands, 
   };
 
   if (unanswered(options).length > 0) {
-    io.out('Put a price on an API of yours, and sell it. Test networks only: what buyers pay is test money.');
+    io.out(`Put a price on an API of yours, and sell it${options.deploy ? ` at https://${options.deploy.domain}` : ''}. Test networks only: what buyers pay is test money.`);
     io.out('Nothing is written until the last question. Enter takes what is in brackets.');
     io.out('');
   }
@@ -392,8 +426,10 @@ async function askAll(options: Options, seller: Seller, commands: SellCommands, 
     orNot(problemWith(seller, { upstream: { url: text } }));
     return new URL(text).href.replace(/\/+$/, '');
   };
-  let api = await answer('--api', options.api, 'The address of your API, such as http://127.0.0.1:8080', undefined, apiFrom);
-  for (;;) {
+  const there = options.deploy ? ', as the server will reach it' : '';
+  let api = await answer('--api', options.api, `The address of your API${there}, such as http://127.0.0.1:8080`, undefined, apiFrom);
+  // On its way to a server, what answers at that address on this machine says nothing.
+  while (options.deploy === undefined) {
     const found = await answers(api, waitMs);
     if ('status' in found) {
       io.out(`  It answers: ${found.status} to GET ${new URL(api).pathname}. Any answer will do here.`);
@@ -526,25 +562,6 @@ async function askAll(options: Options, seller: Seller, commands: SellCommands, 
 
 // ---- The files
 
-/** Write a file whole or not at all: under another name, onto the disk, and then to its own name. A file already at that name is never replaced. */
-function writeWhole(path: string, text: string): void {
-  const unfinished = `${path}.unfinished`;
-  try {
-    const fd = openSync(unfinished, 'w');
-    try {
-      writeFileSync(fd, text);
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-    if (existsSync(path)) throw new Stop(`${path} was made while you answered, and is never replaced. Run this again to start that seller`);
-    renameSync(unfinished, path);
-  } catch (error) {
-    rmSync(unfinished, { force: true });
-    throw error;
-  }
-}
-
 /** A name for a path's example, beside the seller's file. One of the same content is used as it is, there already or about to be written; another one is never replaced. */
 function exampleName(dir: string, path: string, text: string, toWrite: ReadonlyMap<string, string>): string {
   const words = path.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'root';
@@ -561,6 +578,8 @@ function exampleName(dir: string, path: string, text: string, toWrite: ReadonlyM
 }
 
 const asText = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
+
+const NOW_THERE = 'Run this again to start that seller';
 
 async function write(path: string, answers: Answers, options: Options, seller: Seller, commands: SellCommands, io: SellIo): Promise<void> {
   const dir = dirname(path);
@@ -591,11 +610,15 @@ async function write(path: string, answers: Answers, options: Options, seller: S
   // Read as `sell start` will read it, before anything is written.
   let config: SellerConfig;
   try {
-    config = seller.parseSellerConfig(JSON.stringify(file), io.env);
+    // On its way to a server, a credential is set there and not here.
+    const standIns = options.deploy ? Object.fromEntries(seller.CDP_VARIABLES.map((name) => [name, 'set on the server'])) : {};
+    config = seller.parseSellerConfig(JSON.stringify(file), { ...io.env, ...standIns });
   } catch (error) {
     if (error instanceof seller.SellerConfigError) throw new Stop(`${error.message}. Nothing was written`);
     throw error;
   }
+  const problem = options.deploy ? serverProblem(config) : undefined;
+  if (problem !== undefined) throw new Stop(`${problem}. Nothing was written`);
   // A sales ledger left here by an earlier seller belongs to its address for good, and the proxy would not open it for another.
   const ledgers = commands.ledgers(path, config, io.env);
   for (const [ledger, network, payTo] of [[ledgers.x402, config.network, config.payTo], ...(config.mpp && ledgers.mpp ? [[ledgers.mpp, config.mpp.network, config.mpp.payTo] as const] : [])] as const) {
@@ -606,18 +629,18 @@ async function write(path: string, answers: Answers, options: Options, seller: S
       throw new Stop(`there is a sales ledger here already, ${ledger}, and this seller cannot use it (${plain((error as Error).message)}). Name a seller of its own with --seller <name>. Nothing was written`);
     }
   }
-  await portFree(options.port ?? DEFAULT_PORT, 'Name another with --port <n>. Nothing was written', io);
+  if (options.deploy === undefined) await portFree(options.port ?? DEFAULT_PORT, 'Name another with --port <n>. Nothing was written', io);
 
   const wrote: string[] = [];
   try {
     mkdirSync(examples.size > 0 ? join(dir, 'schemas') : dir, { recursive: true });
     io.wrote?.('folder');
     for (const [name, text] of examples) {
-      writeWhole(join(dir, name), text);
+      writeWhole(join(dir, name), text, NOW_THERE);
       wrote.push(name);
       io.wrote?.('example');
     }
-    writeWhole(path, asText(file));
+    writeWhole(path, asText(file), NOW_THERE);
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
     if (error instanceof Stop || typeof code !== 'string') throw error;
@@ -732,6 +755,7 @@ function sayEnding(path: string, config: SellerConfig, url: string, passed: bool
 
 export async function runSellSetup(options: Options, given: boolean, named: SellerNamed, commands: SellCommands, io: SellIo): Promise<number> {
   const { path } = named;
+  const { deploy } = options;
   const there = existsSync(path);
   if (!there) {
     const missing = unanswered(options);
@@ -746,14 +770,16 @@ export async function runSellSetup(options: Options, given: boolean, named: Sell
 
   if (there) {
     io.out(`There is a seller here already: ${path}`);
-    io.out(`It is left as it is, and started and checked now. ${given ? 'The options you gave were not used. ' : ''}To change it, edit that file; for another seller, name it with --seller <name>.`);
+    io.out(`It is left as it is, and ${deploy ? 'copied for a server' : 'started and checked'} now. ${given ? 'The options you gave were not used. ' : ''}To change it, edit that file; for another seller, name it with --seller <name>.`);
     io.out('');
   } else {
-    if (options.facilitator === 'coinbase') {
+    // Said before the first question, and not after the last.
+    if (deploy) refuseOther(folderFor(deploy, io.cwd));
+    if (options.facilitator === 'coinbase' && deploy === undefined) {
       const unset = seller.CDP_VARIABLES.filter((name) => io.env[name] === undefined || io.env[name] === '');
       if (unset.length > 0) throw new Stop(`Coinbase's facilitator needs a CDP API key, from the environment only, and ${unset.join(' and ')} ${unset.length === 1 ? 'is' : 'are'} not set in this terminal. It is never written in a file: https://withanchor.dev/docs/facilitators/. Nothing was written`);
     }
-    await portFree(options.port ?? DEFAULT_PORT, 'Name another with --port <n>. Nothing was written', io);
+    if (deploy === undefined) await portFree(options.port ?? DEFAULT_PORT, 'Name another with --port <n>. Nothing was written', io);
     let answers: Answers;
     try {
       answers = await askAll(options, seller, commands, io);
@@ -763,6 +789,11 @@ export async function runSellSetup(options: Options, given: boolean, named: Sell
     }
     await write(path, answers, options, seller, commands, io);
     io.out('');
+  }
+
+  if (deploy) {
+    const config = await commands.read(path);
+    return runDeploy({ deploy, named, config, ledgers: commands.ledgers(path, config, io.env), seller, version: cliVersion(), npx: commands.npx }, io);
   }
 
   let config: SellerConfig;

@@ -3,7 +3,8 @@
  * (docs/seller.md).
  *
  *   sell setup   the questions, the file, `start` and `check` in one run, on
- *                test networks only (sell-setup.ts).
+ *                test networks only (sell-setup.ts); with `--deploy <domain>`,
+ *                the files for a server instead (sell-deploy.ts).
  *   sell init    writes the seller's configuration by asking plain
  *                questions. It takes the address payments go to; it never
  *                makes, asks for or keeps a key. With no address, it says how
@@ -193,7 +194,8 @@ const USAGE = `usage:
 
 setup does it all in one run, on test networks only: it asks, writes the
 seller's configuration, starts the proxy, checks it, and goes on selling
-until Ctrl-C. It sells over x402 and over MPP. Its options: sell setup --help
+until Ctrl-C. It sells over x402 and over MPP. With --deploy <domain> it writes
+the files for a server of yours instead. Its options: sell setup --help
 
 init asks a few plain questions and writes the seller's configuration: the
 API to put a price on, the address payments go to, the routes and their
@@ -315,7 +317,7 @@ export async function runSell(args: string[], io: SellIo): Promise<number> {
         x402: salesLedgerFor(at, config, env),
         ...(config.mpp ? { mpp: mppSalesLedgerFor(at, config.mpp, env) } : {}),
       });
-      return await runSellSetup(options, given, { path, naming: namingOf(named) }, { start, check, load: loadSeller, ledgers, untilStopped, npx: npxCommand() }, io);
+      return await runSellSetup(options, given, { path, naming: namingOf(named) }, { start, check, load: loadSeller, read: configForReading, ledgers, untilStopped, npx: npxCommand() }, io);
     }
     if (command === 'init') return await init(parse(rest, io).path, io);
     if (command === 'start') return await start(parse(rest, io).path, io);
