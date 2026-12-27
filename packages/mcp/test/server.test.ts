@@ -1480,7 +1480,7 @@ test("the ledger shows room and the signer's count has none: the answer says who
   assert.match(answer.json.note, /This server's ledger does not count those, so it allowed a payment the signer has no room for\./);
   // Nothing an agent can do, and what a person does.
   assert.match(answer.json.note, /Nothing this caller can do changes that, and asking again will be refused the same way: only a person can sign a rule\./);
-  assert.match(answer.json.note, /"npx @withanchor\/cli status", run at a terminal, shows what is counted and the command that signs a rule under a new id\./);
+  assert.match(answer.json.note, /a person has to sign a rule with a new id and a new total at a terminal; the command for that is shown by: npx @withanchor\/cli status$/);
   // Asking again is not offered as the next thing to do.
   assert.match(answer.json.ask_again_note, /^No money moved\. Asking again will be refused the same way: the signer's count does not go down\. Tell a person instead/);
   assert.doesNotMatch(answer.text, /total budget|Safe to ask again|attempt 2 of/);

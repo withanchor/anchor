@@ -39,6 +39,7 @@ import { ConfigError, loadConfig, protocolOf, servedOverMpp } from './config.ts'
 import { sharedTotal } from './ledgers.ts';
 import { assertLedgersAsRecorded, guardedByRegistry, LedgerNotAsRecorded, recordLedgerSize, registerAtStart } from './registry.ts';
 import { PaymentService } from './service.ts';
+import { PAYMENTS_PAUSED, type PersonCommands } from './needs-person.ts';
 import { reasonOf, signerLink, tempoSignerLink } from './signer.ts';
 import { StandbyService, type ToolService } from './standby.ts';
 import { runServer } from './stdio.ts';
@@ -61,12 +62,14 @@ export interface ServeOptions {
   env: Record<string, string | undefined>;
   /** Where the ledgers of the networks with real funds are kept. Given in code by the entry point; no setting reaches it. */
   home: string;
+  /** How the commands a person is told of name these settings. Given in code, by whoever read the settings file. See `PaymentServiceOptions`. */
+  personCommands?: PersonCommands;
 }
 
 /** Run the payment server on this process's standard input and output until the input ends. */
-export async function serve({ env, home }: ServeOptions): Promise<void> {
+export async function serve({ env, home, personCommands }: ServeOptions): Promise<void> {
   try {
-    await run(env, home);
+    await run(env, home, personCommands);
     leave(0);
   } catch (error) {
     // Only the message: a stack trace has no place in a log someone may paste elsewhere.
@@ -83,7 +86,7 @@ export async function serve({ env, home }: ServeOptions): Promise<void> {
   }
 }
 
-async function run(env: ServeOptions['env'], home: string): Promise<void> {
+async function run(env: ServeOptions['env'], home: string, personCommands?: PersonCommands): Promise<void> {
   // Every setting is checked before anything is opened, so a refusal leaves no file behind.
   const config = loadConfig(env, home);
 
@@ -175,6 +178,7 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
       approvals: () => readApprovals(approvalsDir(config.policyFile)),
       ...(alerts ? { alerts } : {}),
       ...(config.refillBelow === undefined ? {} : { refillBelow: config.refillBelow }),
+      ...(personCommands ? { personCommands } : {}),
       ...shared,
       log,
     });
@@ -216,7 +220,8 @@ async function run(env: ServeOptions['env'], home: string): Promise<void> {
   // Not waited for: the server starts with or without a signer. What it finds is said when it is found.
   void ready().then((why) => {
     if (why === undefined || closing.signal.aborted) return;
-    log(typeof why === 'string' ? `signer: ${why}. A price can still be asked; nothing can be paid until a signer answers` : `signer: ${reasonOf(why)}. A price can still be asked`);
+    const paused = typeof why !== 'string' && why.person === PAYMENTS_PAUSED;
+    log(`signer: ${reasonOf(why)}. A price can still be asked${paused ? '' : '; nothing can be paid until a signer answers'}`);
   });
   log(
     `rule ${policy.id}, version ${policy.version}: up to ${amount(policy.maxPerPayment)} per payment, ${amount(policy.maxTotal)} in total, ` +

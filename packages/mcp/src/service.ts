@@ -27,6 +27,7 @@
  * wallet key is in this process. It holds no key that can write a rule, and
  * nothing here can change the rule it was given.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { KeyObject } from 'node:crypto';
 import {
   askAgain,
@@ -45,10 +46,30 @@ import {
   type SignedApproval,
   type SignedPolicy,
 } from '@withanchor/core';
-import { MppAdapter, type MppOffer, type TempoChainReader, type TempoSigner } from '@withanchor/mpp';
-import { checkRefund, redeliver, X402Adapter, type ChainReader, type Offer, type Redelivery, type RefundPointer, type TypedDataSigner } from '@withanchor/x402';
+import { fetchOnNewConnection as fetchOverMpp, MppAdapter, mppNetworkWithId, selfPaidFeeCeiling, type MppOffer, type TempoChainReader, type TempoSigner } from '@withanchor/mpp';
+import { checkRefund, fetchOnNewConnection, NETWORKS, redeliver, X402Adapter, type ChainReader, type Offer, type Redelivery, type RefundPointer, type TypedDataSigner } from '@withanchor/x402';
 import { withoutQuery, type Alerts } from './alerts.ts';
+import { askedNetworks, watchingAnswers, type AskedNetworks } from './asked-networks.ts';
 import { refillLevel, watchingBalance } from './low-balance.ts';
+import {
+  endsWithinADay,
+  forThePerson,
+  otherNetwork,
+  RULE_HAS_ENDED,
+  RULE_TOTAL_REFUSAL,
+  ruleEnded,
+  ruleEndsSoon,
+  ruleTotalUsedUp,
+  sellerNotNamed,
+  sellerRefusal,
+  shortWallet,
+  signerTotalUsedUp,
+  walletTooLittle,
+  withSettings,
+  type ForPerson,
+  type PersonCommands,
+  type RuleNeed,
+} from './needs-person.ts';
 import { otherRequest, requestFor, requestOf, sameRequest, type AskedRequest, type CallOptions } from './request.ts';
 import { DEFAULT_CEILING_BYTES, DEFAULT_INLINE_BYTES, isText, keepResponse, keptFileFor, mediaTypeOfKept, previewOf, readKept, type KeptResponse } from './responses.ts';
 import type { NotReady } from './signer.ts';
@@ -162,11 +183,18 @@ export interface PaymentServiceOptions {
    * see `alertLow`. Without `alerts` it is not used.
    */
   refillBelow?: string;
+  /**
+   * How the commands a person is told of name this service's settings, and
+   * the line that signs a new rule. The service does not know which settings
+   * file it was started from; whoever started it does. Left out, the
+   * commands are named bare.
+   */
+  personCommands?: PersonCommands;
   /** Where log lines go. Never the protocol stream, and never a key. */
   log?: (line: string) => void;
   /** When a seller is asked again for an answer that did not arrive. Default `REDELIVER_AFTER_MS`. */
   redeliverAfterMs?: readonly number[];
-  /** For tests: this machine's clock, in milliseconds. Only the asking again reads it. */
+  /** For tests: this machine's clock, in milliseconds. Only the asking again, and the warning that the rule ends within a day, read it. */
   now?: () => number;
 }
 
@@ -351,7 +379,7 @@ function describe(kept: KeptResponse, inlineBytes: number, ceilingBytes: number)
 const NEEDS_A_PERSON =
   ' The rule asks for a person\'s approval above a set amount, and this payment is above it. A person can approve this one payment at a terminal, with the command in "approve_with"; ' +
   'it asks for a passphrase that only they have. Asking again before that will say the same. Asking again after it is a new payment, and that one is paid.';
-/** Said when the signer could not be asked, or is not the one this rule is for. */
+/** Said when the signer that answers is not one that signs under this rule here. */
 const NO_SIGNER = 'No payment was made: there is no signer to sign it. Nothing was signed, sent or recorded. A person has to start the signer; paying again before that will say the same.';
 
 const NOTES: Record<PayAnswer['state'], string> = {
@@ -400,8 +428,9 @@ export const SIGNER_COUNTS = 'The signer counts everything it has signed for und
 /** Added to what is said of a payment the signer refused for the rule's total. */
 const SIGNER_HAS_NO_ROOM =
   ` ${SIGNER_COUNTS} This server's ledger does not count those, so it allowed a payment the signer has no room for. ` +
-  'Nothing this caller can do changes that, and asking again will be refused the same way: only a person can sign a rule. ' +
-  'Tell them that "npx @withanchor/cli status", run at a terminal, shows what is counted and the command that signs a rule under a new id.';
+  'Nothing this caller can do changes that, and asking again will be refused the same way: only a person can sign a rule.';
+/** Said before the sentence for a person when what they do is sign a rule: signing it is not all of it. */
+const NEW_RULE_AFTER_RESTART = ' This server uses a new rule only once it has been started again.';
 /** And whether to ask again: no money moved, and asking again is no use. */
 const SIGNER_HAS_NO_ROOM_ASK_AGAIN =
   "No money moved. Asking again will be refused the same way: the signer's count does not go down. Tell a person instead: only a person can sign a rule the signer has room under, " +
@@ -535,6 +564,14 @@ export class PaymentService {
    */
   private readonly unseen = new Map<string, KeptResponse>();
   private pass?: Promise<void>;
+  private readonly personCommands: PersonCommands;
+  /** The network paid on, by the name on Anchor's own list, and the most its fee can cost where the wallet pays that. */
+  private readonly networkName: string;
+  private readonly feeCeiling?: string;
+  /** What the seller of the purchase under way asked to be paid on, as its own answer said. One for each call to `pay`. */
+  private readonly asked = new AsyncLocalStorage<{ networks?: AskedNetworks }>();
+  /** The sentence for a person that an answer's note ends with, kept beside the answer: no field of the answer holds it. */
+  private readonly forPerson = new WeakMap<PayAnswer, ForPerson>();
 
   constructor(options: PaymentServiceOptions) {
     this.inlineBytes = options.maxContentBytes ?? DEFAULT_INLINE_BYTES;
@@ -555,8 +592,12 @@ export class PaymentService {
     this.chain = options.chain;
     this.redeliverAfterMs = options.redeliverAfterMs ?? REDELIVER_AFTER_MS;
     this.now = options.now ?? Date.now;
+    this.personCommands = options.personCommands ?? {};
     const submitTimeoutMs = options.submitTimeoutMs ?? SUBMIT_TIMEOUT_MS;
     const { mpp } = options;
+    const tempo = mpp ? mppNetworkWithId(options.network) : undefined;
+    this.networkName = tempo?.name ?? Object.values(NETWORKS).find((network) => network.id === options.network)?.name ?? options.network;
+    if (tempo) this.feeCeiling = selfPaidFeeCeiling(tempo).toString();
     if (!mpp && (!options.signer || !options.chain)) throw new TypeError('a payment service is given a signer and a chain, or what it pays over MPP with');
     // When somebody is to be told of a wallet that runs low: the look at the balance that a payment already
     // takes is listened in on. Nothing more is read from the chain, and the adapter is answered as it would be.
@@ -567,7 +608,12 @@ export class PaymentService {
       // The look at the wallet's balance, before anything is signed, is given a small share of the time a
       // payment has: a chain that is slow to answer must never be what leaves a payment's outcome unknown.
       balanceTimeoutMs: Math.max(1, Math.min(3000, Math.floor(submitTimeoutMs / 4))),
-      ...(options.fetch ? { fetch: options.fetch } : {}),
+      // As the adapter reaches a seller by itself, with the seller's request for payment listened in on:
+      // which networks it asks to be paid on is said to a person when this server's is not one of them.
+      fetch: watchingAnswers(options.fetch ?? (mpp ? fetchOverMpp : fetchOnNewConnection), (headers) => {
+        const about = this.asked.getStore();
+        if (about) about.networks = askedNetworks(headers);
+      }),
       ...(options.httpTimeoutMs ? { httpTimeoutMs: options.httpTimeoutMs } : {}),
       // The whole body goes to disk as it arrives, before the adapter reports
       // the delivery and before `pay` answers. What is returned here is what
@@ -1069,7 +1115,8 @@ export class PaymentService {
           : result.outcome === 'attempts-used'
             ? `Its last ${MAX_ATTEMPTS} attempts failed.`
             : '';
-    return {
+    const person = noRoom ? signerTotalUsedUp(this.newRuleLine('new-total')) : undefined;
+    return this.withPerson(person, {
       state: payment.state,
       replayed: true,
       ...(result.intentId ? { intent_id: result.intentId } : {}),
@@ -1077,7 +1124,7 @@ export class PaymentService {
       ask_again: ask,
       ask_again_note: noRoom ? SIGNER_HAS_NO_ROOM_ASK_AGAIN : askAgainNote(ask, { derived: result.derived, attempt: this.attemptOf(payment), used: result.outcome === 'attempts-used' }),
       ...(notPaid && reason ? { reason } : {}),
-      note: `${why ? `${why} ` : ''}${NOTES[payment.state]}${noRoom ? SIGNER_HAS_NO_ROOM : ''} This is the payment already recorded for this purchase; nothing was sent now.`,
+      note: `${why ? `${why} ` : ''}${NOTES[payment.state]}${noRoom ? SIGNER_HAS_NO_ROOM : ''} This is the payment already recorded for this purchase; nothing was sent now.${person ? NEW_RULE_AFTER_RESTART : ''}`,
       reference: payment.id,
       ...(payment.verifiedRef ?? payment.providerRef ? { provider_reference: payment.verifiedRef ?? payment.providerRef } : {}),
       price: this.human(payment.request.amount),
@@ -1087,7 +1134,72 @@ export class PaymentService {
       delivered: payment.delivered,
       // What arrived then, as the ledger recorded it. The content is on disk, under the reference.
       ...(payment.delivery ? { sha256: payment.delivery.sha256, ...(payment.delivery.complete ? { bytes: payment.delivery.bytes } : { incomplete: true, bytes_received: payment.delivery.bytes }) } : {}),
-    };
+    });
+  }
+
+  /** The line that signs a rule like the one this server was started with, when whoever started it can write one. */
+  private newRuleLine(need: RuleNeed): string | undefined {
+    try {
+      return this.personCommands.newRule?.(this.signedPolicy.policy, need);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** An answer whose note ends with what a person is told, when there is something only a person can do. Nothing else of it changes. */
+  private withPerson(needed: ForPerson | undefined, answer: PayAnswer): PayAnswer {
+    if (needed === undefined) return answer;
+    const person = withSettings(needed, this.personCommands.settings);
+    const told = { ...answer, note: answer.note + forThePerson(person) };
+    this.forPerson.set(told, person);
+    return told;
+  }
+
+  /**
+   * The sentence for a person that this answer's note ends with, and its
+   * command, for a caller that shows them in a place of their own. Undefined
+   * for an answer with nothing for a person to do. Reads what is in hand.
+   */
+  needsPerson(answer: PayAnswer): ForPerson | undefined {
+    return this.forPerson.get(answer);
+  }
+
+  /**
+   * What only a person can put right about a payment this server was just
+   * asked for, or undefined. Told by the engine's or the adapter's own
+   * reason, whole. Never for a payment whose money may have moved and is not
+   * known to have: nothing is to be done about that one but wait.
+   */
+  private personFor(payment: Payment, reason: string | undefined): { person: ForPerson; newRule: boolean } | undefined {
+    const { policy } = this.signedPolicy;
+    const { amount, destination } = payment.request;
+    const shown = (units: string) => `${this.human(units)} ${this.assetLabel}`;
+    const rule = (person: ForPerson | undefined) => (person ? { person, newRule: true } : undefined);
+    if (payment.state === 'rejected') {
+      if (reason === RULE_HAS_ENDED) return rule(ruleEnded(policy, this.newRuleLine('again')));
+      if (reason === sellerRefusal(destination)) return rule(sellerNotNamed(destination, this.newRuleLine({ addSeller: destination })));
+      if (reason === RULE_TOTAL_REFUSAL) {
+        const left = BigInt(policy.maxTotal) - this.spentUnderRule();
+        return rule(ruleTotalUsedUp(left > 0n ? { left: shown(left.toString()), price: shown(amount) } : undefined, this.newRuleLine('new-total')));
+      }
+    }
+    if (payment.state === 'failed') {
+      if (signerRefusedForTotal(reason)) return rule(signerTotalUsedUp(this.newRuleLine('new-total')));
+      const short = shortWallet(reason);
+      if (short) {
+        const fee = short.feeInPrice && this.feeCeiling !== undefined ? { feeCeiling: shown(this.feeCeiling) } : {};
+        return { person: walletTooLittle({ holds: short.holds, network: this.networkName, price: shown(amount), ...fee }), newRule: false };
+      }
+    }
+    // A warning beside a payment that went through. It is worked out after the payment and never holds one up.
+    if ((payment.state === 'submitted' || payment.state === 'completed') && endsWithinADay(policy, this.now())) return rule(ruleEndsSoon(policy, this.newRuleLine('again')));
+    return undefined;
+  }
+
+  /** The networks a seller asks to be paid on, when this server's is not among them and Anchor can name one. */
+  private paidElsewhere(networks: AskedNetworks | undefined): ForPerson | undefined {
+    if (!networks || networks.ids.includes(this.reading.network) || networks.names.length === 0) return undefined;
+    return otherNetwork(networks.names, this.networkName);
   }
 
   /**
@@ -1175,21 +1287,24 @@ export class PaymentService {
         why = 'the signer could not be asked';
       }
       if (why !== undefined) {
-        const { reason, note, askAgainNote } = typeof why === 'string' ? { reason: why, note: NO_SIGNER, askAgainNote: 'Safe to ask again: nothing was paid. It will say the same until a person starts the signer.' } : why;
+        const { reason, note, askAgainNote, person }: NotReady = typeof why === 'string' ? { reason: why, note: NO_SIGNER, askAgainNote: 'Safe to ask again: nothing was paid. It will say the same until a person starts the signer.' } : why;
         this.log(`pay: not paid, ${reason}`);
         // A payment for this URL that is still open is the answer, signer or not: saying "no payment was made" would be untrue.
         const open = intentId === undefined ? this.ledger.all().filter((payment) => sameRequest(payment, asked.key) && NEEDS_RECOVERY.has(payment.state)).at(-1) : undefined;
         if (open) return this.replay(open, { intentId: open.request.intentId, derived: open.request.intentId?.startsWith(DERIVED_INTENT) ?? true, outcome: 'in-progress' });
-        return { state: 'not_paid', reason, note, ...(intentId ? { intent_id: intentId } : {}), delivered: false, ask_again: 'safe', ask_again_note: askAgainNote };
+        return this.withPerson(person, { state: 'not_paid', reason, note, ...(intentId ? { intent_id: intentId } : {}), delivered: false, ask_again: 'safe', ask_again_note: askAgainNote });
       }
     }
     const approvals = this.approvalsFor(url);
     const readsBefore = this.lastRead?.count ?? 0;
-    const result = await this.engine.payIntent(
-      { agentId: this.signedPolicy.policy.agentId, asset: this.assetLabel, resource: url, maxAmount: maxUnits, ...asked.fields, ...(intentId === undefined ? {} : { intentId }), ...(approvals.length > 0 ? { approvals } : {}) },
-      this.signedPolicy,
+    const seller: { networks?: AskedNetworks } = {};
+    const result = await this.asked.run(seller, () =>
+      this.engine.payIntent(
+        { agentId: this.signedPolicy.policy.agentId, asset: this.assetLabel, resource: url, maxAmount: maxUnits, ...asked.fields, ...(intentId === undefined ? {} : { intentId }), ...(approvals.length > 0 ? { approvals } : {}) },
+        this.signedPolicy,
+      ),
     );
-    const answer = this.answer(asked, maxUnits, result);
+    const answer = this.answer(asked, maxUnits, result, seller.networks);
     // After the ledger has it, and without waiting: an alert is never in the path of a payment.
     if (result.outcome === 'paid' && result.payment) this.alertPaid(result.payment, answer, maxUnits);
     if (result.outcome === 'paid' && result.payment) this.balanceAfter(result.payment, readsBefore);
@@ -1349,12 +1464,20 @@ export class PaymentService {
   }
 
   /** What `pay` says about what the engine did. */
-  private answer(asked: AskedRequest, maxUnits: string, result: IntentPayResult): PayAnswer {
+  private answer(asked: AskedRequest, maxUnits: string, result: IntentPayResult, sellerAsks?: AskedNetworks): PayAnswer {
     const payment = result.payment;
     const intent = result.intentId === undefined ? {} : { intent_id: result.intentId };
     if (!payment) {
       const note = result.outcome === 'in-progress' ? 'Another call was paying for this at the same moment; this one sent nothing, and that one recorded no payment.' : NOTES.not_paid;
-      return { state: 'not_paid', ...(result.reason ? { reason: result.reason } : {}), note, ...intent, delivered: false, ask_again: 'safe', ask_again_note: askAgainNote('safe', { derived: result.derived, nothingRecorded: true }) };
+      return this.withPerson(result.outcome === 'no-price' ? this.paidElsewhere(sellerAsks) : undefined, {
+        state: 'not_paid',
+        ...(result.reason ? { reason: result.reason } : {}),
+        note,
+        ...intent,
+        delivered: false,
+        ask_again: 'safe',
+        ask_again_note: askAgainNote('safe', { derived: result.derived, nothingRecorded: true }),
+      });
     }
     if (result.outcome !== 'paid') {
       // Another call for this intent, with another request, got there first.
@@ -1382,7 +1505,9 @@ export class PaymentService {
     const about = delivered ? describe(delivery, this.inlineBytes, this.ceilingBytes) : undefined;
     const ask = result.askAgain ?? askAgain(payment);
     const refused = payment.state === 'rejected';
-    return {
+    // What only a person can put right. The caller's own maximum is the caller's, and an approval is said with its command below.
+    const needed = overMaximum || needsPerson ? undefined : this.personFor(payment, result.reason);
+    return this.withPerson(needed?.person, {
       state: payment.state,
       ...intent,
       ...(refused ? {} : { attempt: result.attempt }),
@@ -1401,7 +1526,8 @@ export class PaymentService {
           : !delivered && this.lostAnswer(payment, asked)
             ? ' If the seller keeps paid answers, calling pay again with the same method and the same body asks it for this one again, free, before anything is paid. This server does not ask by itself for the answer to a POST: it does not keep the body.'
             : '') +
-        (about?.note ?? ''),
+        (about?.note ?? '') +
+        (needed?.newRule ? NEW_RULE_AFTER_RESTART : ''),
       reference: payment.id,
       ...(payment.verifiedRef ?? payment.providerRef ? { provider_reference: payment.verifiedRef ?? payment.providerRef } : {}),
       price: this.human(payment.request.amount),
@@ -1410,7 +1536,7 @@ export class PaymentService {
       pay_to: payment.request.destination,
       delivered,
       ...(about?.fields ?? {}),
-    };
+    });
   }
 
   /** The approvals in hand that name this URL. Whatever goes wrong in reading them, there are none. */

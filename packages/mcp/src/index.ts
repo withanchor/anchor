@@ -3,6 +3,7 @@ export * from './approvals.ts';
 export * from './config.ts';
 export * from './ledgers.ts';
 export * from './low-balance.ts';
+export * from './needs-person.ts';
 export * from './registry.ts';
 export * from './request.ts';
 export * from './responses.ts';

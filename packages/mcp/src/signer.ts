@@ -19,6 +19,7 @@ import type { KeyObject } from 'node:crypto';
 import type { SignedPolicy } from '@withanchor/core';
 import type { MppNetwork } from '@withanchor/mpp';
 import type { X402Network } from '@withanchor/x402';
+import { PAYMENTS_PAUSED, SIGNER_NOT_RUNNING, type ForPerson } from './needs-person.ts';
 import { fingerprintOf, remoteSigner, remoteTempoSigner, SignerUnreachable, type RemoteSigner, type RemoteTempoSigner, type SignerInfo } from '@withanchor/signer/client';
 
 export interface SignerLinkOptions {
@@ -39,12 +40,15 @@ export interface SignerLinkOptions {
 }
 
 /**
- * Why a payment cannot be signed for now, when the plain reason is not that
- * the signer is missing: what to say of it, and what asking again would do.
+ * Why a payment cannot be signed for now, when a person can put it right
+ * with one command: what to say of it, and what asking again would do.
  */
 export interface NotReady {
   reason: string;
+  /** What to make of it. What `person` says comes after it. */
   note: string;
+  /** What a person is told, and the command they run: the signer is not running, or it is paused. */
+  person?: ForPerson;
   askAgainNote: string;
 }
 
@@ -53,7 +57,7 @@ export interface SignerLink {
   /**
    * Whether a payment can be signed for now. A reason means no, and nothing
    * was asked for, recorded or sent. A reason with a note of its own is a
-   * signer that is there and will not sign: one that is paused. Never throws.
+   * signer that does not answer, or one that is paused. Never throws.
    */
   ready(): Promise<string | NotReady | undefined>;
 }
@@ -109,7 +113,12 @@ function readiness(
       info = await signer.info();
     } catch (error) {
       // Only the client's own words. Anything else is not ours to pass on.
-      return error instanceof SignerUnreachable ? error.message : `the signer at ${options.url} could not be asked`;
+      return {
+        reason: error instanceof SignerUnreachable ? error.message : `the signer at ${options.url} could not be asked`,
+        note: 'No payment was made: there is no signer to sign it. Nothing was signed, sent or recorded.',
+        person: SIGNER_NOT_RUNNING,
+        askAgainNote: 'Safe to ask again: nothing was paid. It will say the same until a person starts the signer.',
+      };
     }
     if (info.address !== wallet) {
       wallet = info.address;
@@ -120,9 +129,8 @@ function readiness(
       const since = info.paused.at ? `, since ${info.paused.at.slice(0, 40).replace(/[^\x20-\x7e]/g, '?')}` : '';
       return {
         reason: `payments are paused${since}: the signer at ${options.url} signs nothing until a person resumes it`,
-        note:
-          'No payment was made: payments are paused. Nothing was signed, sent or recorded. A person lifts the pause at a terminal with "npx @withanchor/cli resume", ' +
-          'which asks for a passphrase that only they have; paying again before that will say the same.',
+        note: 'No payment was made: payments are paused. Nothing was signed, sent or recorded.',
+        person: PAYMENTS_PAUSED,
         askAgainNote: 'Safe to ask again: nothing was paid. It will say the same until a person lifts the pause.',
       };
     }
