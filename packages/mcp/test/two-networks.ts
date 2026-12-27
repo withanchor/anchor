@@ -199,7 +199,8 @@ export function makeFolder(networks: Networks): Folder {
   writeFileSync(publicKeyFile, developer.publicKey.export({ type: 'spki', format: 'pem' }));
   const ledgers: Record<Way, string> = { x402: join(dir, 'anchor.ledger.jsonl'), mpp: join(dir, 'tempo-moderato.ledger.jsonl') };
   const rules: Record<Way, string> = { x402: join(dir, 'policy.json'), mpp: join(dir, 'tempo-policy.json') };
-  const id = randomUUID().slice(0, 8);
+  // Never all digits: `rule` would take that for a number and go on counting from it.
+  const id = `f${randomUUID().slice(0, 7)}`;
   const rule: Folder['rule'] = (way, over) => signedRule(way, { id: `pol_${NAMES[way]}-${id}`, ...over });
   for (const way of WAYS) writeFileSync(rules[way], JSON.stringify(rule(way)));
   const common = { ANCHOR_SIGNER_URL: networks.signer.url, POLICY_PUBLIC_KEY_FILE: publicKeyFile, RECOVER_EVERY_SECONDS: '3600' };
