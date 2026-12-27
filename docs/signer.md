@@ -166,12 +166,27 @@ It makes no network request, and reads nothing but its own folder and the two
 rule files. If a sealed rule key is there with no keystore, it asks for that
 key's passphrase once and seals the new wallet under the same.
 
+With `--second-network <name>` and `--second-rule <file>` it makes a rule for
+each of two test networks, with the same terms: the amounts are given once, so
+two tokens with other smallest units are refused. (`withanchor setup` does not
+use this yet.) Both rules are shown whole, then what they allow together, and
+the same two typings sign both. The second is written after the first, before
+the public key. Each has an id of its own, `pol_tempo-moderato-1` beside
+`pol_base-sepolia-1`, and so a count of its own.
+
 A run that finds the note finishes nothing. It says what the stopped run left
 and, on the words `start again`, moves those files into a dated folder beside
 them. Nothing is deleted. `start` and `init` refuse such a folder. Anyone can
 write a note, so it is believed only so far: it holds a hash for each file and
 no path, a file with another hash stops the move, and a keystore whose signer
 has kept a log or counted a signature is never offered to be moved.
+
+The note of two rules is another kind, `setup-under-way/v2`: it has a hash for
+the second rule, and a hash of the place each rule and the public key go to. A
+run that would not look at all three places, one for a single network for
+example, moves nothing and says how to go on: something would be left behind
+with no note beside it. The order of the two networks does not matter. A
+version from before this one cannot read that note, says so and moves nothing.
 
 ## 4. Sealing
 

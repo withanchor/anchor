@@ -90,6 +90,18 @@ Not published yet: what 0.2.0 will hold.
   one of two networks; without it none is given. `@withanchor/cli` no longer
   exports `QUOTE_NETWORK`: `quote` has no one default network now.
 
+- **The signer's first run can sign a rule for each of two networks.**
+  `signer first-run` takes `--second-network` and `--second-rule` (and
+  `--second-rule-number`): the same terms on both test networks, both rules
+  shown whole with their sum, and one new passphrase, typed twice, that makes
+  the wallet and signs both. Each rule has its own total. A run that stops
+  between the two leaves nothing that is used, and the next one moves all of
+  it aside or, if it would not look everywhere, nothing, and says why. An
+  older copy of Anchor cannot read the note of such a run, and moves nothing.
+  With one network nothing changes. `setup` does not use this yet. For who
+  builds on the packages: `@withanchor/signer` exports `togetherLine` and
+  `inAll`, the words for what two rules allow together. Test networks only.
+
 - **A ledger that belongs with another one is not opened by itself.** Two
   ledgers that a server has held together get a small file beside each,
   `<ledger>.pair`, that names the other. A program with settings for one
