@@ -82,7 +82,7 @@ import { networkNamed, NETWORKS, UnknownNetwork, UntestedNetwork, usableNetwork,
 import { DEFAULT_SIGNER_URL, signerOrigin } from '@withanchor/signer/client';
 import { unitsFromDecimal } from '@withanchor/core';
 import { alertWebhookProblem } from './alerts.ts';
-import { REFILL_SETTING } from './low-balance.ts';
+import { REFILL_SETTING, SECOND_REFILL_SETTING } from './low-balance.ts';
 import { ledgerNameFor, OLD_MAINNET_LEDGER, realFundsLedgers } from './ledgers.ts';
 import { sameFile } from './pair.ts';
 import { DEFAULT_CEILING_BYTES, DEFAULT_INLINE_BYTES } from './responses.ts';
@@ -165,7 +165,7 @@ export interface SecondNetwork {
 }
 
 /** The settings of a second network, in the order they are written in. */
-export const SECOND_SETTINGS = ['ANCHOR_SECOND_NETWORK', 'ANCHOR_SECOND_POLICY_FILE', 'ANCHOR_SECOND_LEDGER_PATH', 'ANCHOR_SECOND_RPC_URL', 'ANCHOR_SECOND_REFILL_BELOW'] as const;
+export const SECOND_SETTINGS = ['ANCHOR_SECOND_NETWORK', 'ANCHOR_SECOND_POLICY_FILE', 'ANCHOR_SECOND_LEDGER_PATH', 'ANCHOR_SECOND_RPC_URL', SECOND_REFILL_SETTING] as const;
 
 /** The server was configured wrongly. The message is safe to print: it never quotes a value that could be a key. */
 export class ConfigError extends Error {}
@@ -353,6 +353,6 @@ function secondNetwork(env: Env, first: ServerNetwork, firstLedger: string, home
   refuseRealLedger('ANCHOR_SECOND_LEDGER_PATH', ledgerPath, network, home);
   if (env.POLICY_FILE && sameFile(env.POLICY_FILE, policyFile)) throw new ConfigError(`ANCHOR_SECOND_POLICY_FILE names the file that POLICY_FILE names. Each network has a rule of its own, for its own token`);
   if (sameFile(firstLedger, ledgerPath)) throw new ConfigError(`ANCHOR_SECOND_LEDGER_PATH names the file that ${env.LEDGER_PATH ? 'LEDGER_PATH names' : 'is the first network\'s ledger when LEDGER_PATH is not set'}. Each network has a ledger of its own`);
-  const refillBelow = refillLevelIn(env, 'ANCHOR_SECOND_REFILL_BELOW', network);
+  const refillBelow = refillLevelIn(env, SECOND_REFILL_SETTING, network);
   return { network, policyFile, ledgerPath, rpcUrl: env.ANCHOR_SECOND_RPC_URL || network.rpcUrl, ...(refillBelow === undefined ? {} : { refillBelow }) };
 }

@@ -66,8 +66,17 @@ Not published yet: what 0.2.0 will hold.
   wrapper and `withanchor fetch` pay on both; `send` pays on Base as before
   and refuses a name that is used in the other ledger. A second session on
   the same settings stands by over both ledgers and takes over both or
-  neither. Nothing changes for settings that name one network. `setup` and
-  the other commands do not know a second network yet. Test networks only.
+  neither. Nothing changes for settings that name one network. `setup` does
+  not write such settings yet. Test networks only.
+
+- **The commands know both networks too.** With settings for two networks,
+  `status` shows both rules, both totals and both ledgers beside the one
+  signer, and `wallet` shows what is held on each under the one address;
+  `wallet --wait` ends when either has money. `approve` and `receipt` find a
+  payment in whichever ledger holds it: an approval goes beside the rule of
+  that network, and a refund is recorded in that ledger while both are held.
+  Each takes `--network <name>` for one of the two, and one that cannot tell
+  which is meant asks for it.
 
 - **A ledger that belongs with another one is not opened by itself.** Two
   ledgers that a server has held together get a small file beside each,

@@ -41,6 +41,10 @@
  * once the chain has shown a refund, for the one line that records it. A
  * ledger has one writer: while a payment server holds it, the receipt shows
  * the refund and says it was not recorded.
+ *
+ * With settings for two networks the payment is found in the ledger that
+ * holds it. To record a refund both ledgers are held, as by a server that
+ * pays on both, and the one line goes to the ledger that has the payment.
  */
 import { existsSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
@@ -48,6 +52,7 @@ import { decimalFromUnits, Ledger, LedgerLocked, NEEDS_RECOVERY, type Payment, t
 import { assertLedgersAsRecorded, ConfigError, HOME, LedgerNotAsRecorded, loadConfig, openFirstLedger, PairedLedger, protocolOf, registerAtStart } from '@withanchor/mcp';
 import { askSaleStatus, chainReaderFor, checkRefund, fetchOnNewConnection, isTransferResource, type ChainReader, type SaleStatus, type X402Network } from '@withanchor/x402';
 import { madeAt, plain, startedRefundText, wasDelivered, type StartedRefund } from './earnings.ts';
+import { networkHolding, networksMeant, WhichNetwork } from './networks.ts';
 import type { Io } from './policy.ts';
 import { findSettings, SettingsNotFound, SettingsRefused } from './settings.ts';
 
@@ -237,7 +242,7 @@ export interface ReceiptIo extends Io {
   fundsHome?: string;
 }
 
-const USAGE = `usage: withanchor receipt <payment> [--env <settings file> | --profile <name>]
+const USAGE = `usage: withanchor receipt <payment> [--env <settings file> | --profile <name>] [--network <name>]
        withanchor receipt <payment> --ask-seller
        withanchor receipt <payment> --refund <transaction>
 
@@ -269,7 +274,8 @@ stopped.
 
 The ledger is the one the payment server's settings name, found as every
 command finds them: --env, --profile, ./.env if it is the server's settings,
-then your default profile, "test".
+then your default profile, "test". Where they name two networks, both ledgers
+are looked in, or the one of the network named with --network.
 
 Exit code: 0 the receipt; 1 no such payment, or one that was not paid, or
            the chain does not show the refund, or the seller could not be
@@ -298,11 +304,14 @@ export async function runReceipt(args: string[], io: ReceiptIo): Promise<number>
   let folder: string;
   let network;
   let config;
+  // The settings whole: what writes to a ledger that is one of two holds both.
+  let settings;
   let namedRefund: string | undefined;
   let askSeller = false;
   const home = io.fundsHome ?? HOME;
   try {
     const named: { env?: string; profile?: string } = {};
+    let namedNetwork: string | undefined;
     for (let i = 0; i < args.length; i++) {
       const arg = args[i]!;
       if (arg === '--help') {
@@ -320,7 +329,7 @@ export async function runReceipt(args: string[], io: ReceiptIo): Promise<number>
       }
       const equals = arg.indexOf('=');
       const name = equals < 0 ? arg : arg.slice(0, equals);
-      if (name !== '--env' && name !== '--profile' && name !== '--refund') throw new Usage(`unknown option ${name.slice(0, 30)}`);
+      if (name !== '--env' && name !== '--profile' && name !== '--refund' && name !== '--network') throw new Usage(`unknown option ${name.slice(0, 30)}`);
       const value = equals < 0 ? args[++i] : arg.slice(equals + 1);
       if (value === undefined || value === '') throw new Usage(`${name} needs a value`);
       if (name === '--refund') {
@@ -328,17 +337,33 @@ export async function runReceipt(args: string[], io: ReceiptIo): Promise<number>
         namedRefund = value.toLowerCase();
         continue;
       }
+      if (name === '--network') {
+        namedNetwork = value;
+        continue;
+      }
       named[name === '--env' ? 'env' : 'profile'] = value;
     }
     if (asked === undefined || asked === '') throw new Usage('name the payment: its id, or its transaction');
     if (askSeller && namedRefund !== undefined) throw new Usage('--ask-seller or --refund, one at a time');
     const found = findSettings(named, io);
-    config = loadConfig(found.settings, home);
-    network = config.network;
+    settings = loadConfig(found.settings, home);
     // As the server reads it, and as "ledger check" does: a path that is not whole is in the settings' folder.
     folder = found.folder;
-    ledgerPath = isAbsolute(config.ledgerPath) ? config.ledgerPath : resolve(folder, config.ledgerPath);
+    const at = (path: string) => (isAbsolute(path) ? path : resolve(found.folder, path));
+    const meant = networksMeant(settings, namedNetwork);
+    const wanted = asked;
+    config = meant.length === 1 ? meant[0] : networkHolding(meant, wanted, (all) => findPayment(all, wanted) !== undefined, at);
+    if (config === undefined) {
+      io.err(`receipt: no receipt: neither ledger holds a payment ${plain(asked, 80)}: ${meant.map((one) => `${at(one.ledgerPath)} (${one.network.name})`).join(', ')}. A receipt is made only from a payment the ledger holds`);
+      return 1;
+    }
+    network = config.network;
+    ledgerPath = at(config.ledgerPath);
   } catch (error) {
+    if (error instanceof WhichNetwork) {
+      io.err(`receipt: ${error.message}`);
+      return error.code;
+    }
     if (error instanceof Usage || error instanceof SettingsNotFound) {
       io.err(`receipt: ${error.message}`);
       io.err(USAGE);
@@ -460,8 +485,9 @@ export async function runReceipt(args: string[], io: ReceiptIo): Promise<number>
   try {
     // Where funds are real, as every writer does before it opens a ledger: each registered ledger is there and as long as it was.
     if (network.realFunds) assertLedgersAsRecorded(home);
-    opened = openFirstLedger(config, (path) => (isAbsolute(path) ? path : resolve(folder, path)));
-    const { ledger } = opened;
+    opened = openFirstLedger(settings, (path) => (isAbsolute(path) ? path : resolve(folder, path)));
+    // The ledger that has the payment. With two networks both are held, and it is either of them.
+    const { ledger } = opened.other?.network === network ? opened.other : opened;
     if (network.realFunds) registerAtStart(listed, home);
     // As the ledger is now, under its lock: it may have gained lines since it was read. What it says now decides.
     const now = ledger.all();

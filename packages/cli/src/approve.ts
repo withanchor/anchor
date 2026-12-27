@@ -22,6 +22,11 @@
  * What is shown comes from the ledger, which the payment server wrote. It
  * is what will be signed. Read it before typing anything.
  *
+ * With settings for two networks the payment is found in the ledger that
+ * holds it, and that decides the rest: the rule it was refused under, the
+ * token, and the folder the approval goes to, beside that rule. An approval
+ * names its network, so it is good on no other.
+ *
  * For a POST the approval names the body too, by its SHA-256. The ledger has
  * that hash and never the body, so the person names a file that holds it. The
  * file is hashed first. One that is not the body, to the byte, is not shown
@@ -59,6 +64,7 @@ import { approvalsDir, ConfigError, loadConfig, needsBody, requestOf } from '@wi
 import { fingerprintOf, openRuleKey, readSealed, SealError } from '@withanchor/signer';
 import { isTransferResource } from '@withanchor/x402';
 import { bodyFromFile, CallRefused } from './call.ts';
+import { networkHolding, networksMeant, WhichNetwork } from './networks.ts';
 import { defaultSealedKey, type PolicyIo } from './policy.ts';
 
 export interface ApproveIo extends PolicyIo {
@@ -66,7 +72,7 @@ export interface ApproveIo extends PolicyIo {
   cwd: string;
 }
 
-const USAGE = `usage: withanchor approve <payment id> [--env <settings file> | --profile <name>] [--data-file <file>] [--signing-key <sealed file>]
+const USAGE = `usage: withanchor approve <payment id> [--env <settings file> | --profile <name>] [--data-file <file>] [--signing-key <sealed file>] [--network <name>]
   <payment id>   the id of a payment that was refused for want of an approval.
                  The refusal gives it, and so does the ledger.
   --data-file    for a POST with a body: a file that holds that body exactly.
@@ -75,6 +81,8 @@ const USAGE = `usage: withanchor approve <payment id> [--env <settings file> | -
                  With neither: ./.env if it is the payment server's settings, then your default profile, "test"
   --signing-key  the sealed key rules are signed with. Default: the one in
                  your own state folder, where "withanchor policy create" keeps it
+  --network      with settings for two networks, the one the payment is on.
+                 Without it the payment is looked for in both ledgers
 Shows the payment, asks for the rule passphrase, and writes an approval for
 that one payment beside the rule. It needs a person at a terminal: the
 passphrase is typed there, and no option takes one. Nothing is paid by this
@@ -160,6 +168,10 @@ export async function runApprove(args: string[], io: ApproveIo): Promise<number>
       io.err(`approve: ${error.message}`);
       return 2;
     }
+    if (error instanceof WhichNetwork) {
+      io.err(`approve: ${error.message}. Nothing was approved`);
+      return error.code;
+    }
     // A sealed file that does not open says so in words of its own, which name the file and nothing from it.
     if (error instanceof Stop || error instanceof PolicyNotUsable || error instanceof SealError) {
       io.err(`approve: ${error.message}`);
@@ -180,7 +192,7 @@ async function approve(args: string[], io: ApproveIo): Promise<number> {
     }
     const equals = arg.indexOf('=');
     const name = equals < 0 ? arg : arg.slice(0, equals);
-    if (name !== '--env' && name !== '--profile' && name !== '--signing-key' && name !== '--data-file') throw new Usage(`unknown option ${name.slice(0, 30)}`);
+    if (name !== '--env' && name !== '--profile' && name !== '--signing-key' && name !== '--data-file' && name !== '--network') throw new Usage(`unknown option ${name.slice(0, 30)}`);
     const value = equals < 0 ? args[++i] : arg.slice(equals + 1);
     if (value === undefined || value === '') throw new Usage(`${name} needs a value`);
     options.set(name, value);
@@ -198,10 +210,14 @@ async function approve(args: string[], io: ApproveIo): Promise<number> {
 
   // ---- The settings the payment server runs on: which network, which rule, which ledger.
   // Found as every command finds them: the file or profile named, ./.env, then the default profile. The environment wins over the file.
-  const config = loadConfig(findSettings({ env: options.get('--env'), profile: options.get('--profile') }, io).settings);
+  const settings = loadConfig(findSettings({ env: options.get('--env'), profile: options.get('--profile') }, io).settings);
+  const here = (path: string) => (isAbsolute(path) ? path : resolve(io.cwd, path));
+  const meant = networksMeant(settings, options.get('--network'));
+  // Two networks: the ledger that holds the payment says which one this is about, and so which rule. With one there is nothing to choose.
+  const config = meant.length === 1 ? meant[0] : networkHolding(meant, paymentId, (payments) => payments.some(({ id }) => id === paymentId), here);
+  if (config === undefined) throw new Stop(`neither ledger has a payment ${paymentId}: ${meant.map((one) => `${here(one.ledgerPath)} (${one.network.name})`).join(', ')}`);
   const { network } = config;
   const { token } = network;
-  const here = (path: string) => (isAbsolute(path) ? path : resolve(io.cwd, path));
   const now = io.now?.() ?? new Date();
   const amount = (units: string) => `${decimalFromUnits(units, token.decimals)} ${token.label}`;
 

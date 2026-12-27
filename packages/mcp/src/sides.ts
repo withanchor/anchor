@@ -94,8 +94,9 @@ export function sidesOf(config: ServerConfig): { x402: SideSettings & { network:
  * work to it by itself (`send`, a refund recorded by `receipt`). With one
  * network, as `openAlone`. With two, both ledgers are held while it works,
  * as by a server that pays on both, so that what the other one holds cannot
- * change under it: `other` is that ledger. `at` makes a path of the settings
- * whole.
+ * change under it: `other` is that ledger, and is open for writing as much
+ * as the first one is: a refund goes to whichever has the payment. `at`
+ * makes a path of the settings whole.
  */
 export function openFirstLedger(config: ServerConfig, at: (path: string) => string = (path) => path): { ledger: Ledger; other?: { ledger: Ledger; network: ServerNetwork }; close(): void } {
   if (config.second === undefined) {

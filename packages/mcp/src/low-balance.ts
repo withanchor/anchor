@@ -18,6 +18,8 @@
 
 /** The setting that names the level, in whole tokens: `ANCHOR_REFILL_BELOW=0.05`. */
 export const REFILL_SETTING = 'ANCHOR_REFILL_BELOW';
+/** The same for the second network, where the settings name one: an amount of that network's token. */
+export const SECOND_REFILL_SETTING = 'ANCHOR_SECOND_REFILL_BELOW';
 
 /** How many payments, at the most the rule allows for one, the level is when nobody set one. */
 export const REFILL_PAYMENTS = 5n;

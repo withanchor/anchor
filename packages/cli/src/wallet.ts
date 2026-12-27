@@ -5,7 +5,8 @@
  *   withanchor wallet --wait
  *
  * Its first lines are the answer a person came for, one for each network
- * their settings name: yes or no, with what the wallet holds. Below that is
+ * their settings name (one settings file may name two, networks.ts): yes or
+ * no, with what the wallet holds. Below that is
  * what they need to act on a yes: the wallet's address in full, the network,
  * the token and its contract, the balance there, and where test money comes
  * from or, where funds are real, that only this token on this network
@@ -40,11 +41,12 @@
  */
 import { isAbsolute, resolve } from 'node:path';
 import { decimalFromUnits, readPublicKey, readSignedPolicy, verifyPolicy } from '@withanchor/core';
-import { ConfigError, loadConfig, protocolOf, REFILL_SETTING, refillLevel, type ServerConfig } from '@withanchor/mcp';
+import { ConfigError, loadConfig, protocolOf, REFILL_SETTING, refillLevel, SECOND_REFILL_SETTING, type ServerConfig } from '@withanchor/mcp';
 import { tempoChainReaderFor, type MppNetwork } from '@withanchor/mpp';
 import { signerControl, type SignerInfo } from '@withanchor/signer';
 import { chainReaderFor, type ChainReader, type X402Network } from '@withanchor/x402';
 import { FAUCET_URL } from './init.ts';
+import { networksMeant, WhichNetwork } from './networks.ts';
 import type { Io } from './policy.ts';
 import { findSettings, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
 
@@ -71,7 +73,7 @@ export interface WalletIo extends Io {
   pause?: (ms: number) => Promise<void>;
 }
 
-const USAGE = `usage: withanchor wallet [--wait [<minutes>]] [--faucet] [--json] [--env <settings file> | --profile <name>]...
+const USAGE = `usage: withanchor wallet [--wait [<minutes>]] [--faucet] [--json] [--env <settings file> | --profile <name>]... [--network <name>]
 
 Says whether the wallet needs a refill, yes or no, on each network your
 settings name. Then the wallet's address in full, the network, the token and
@@ -79,10 +81,12 @@ its contract, and what the wallet holds there. Reads only: it holds no key,
 asks for no passphrase, and pays, signs and sends nothing.
 
   --wait    stay until money arrives, then say how much and end. Gives up after ${WAIT_MINUTES} minutes, or the number given
+            Where your settings name two networks, it ends when either wallet has money
   --faucet  on Tempo's test network only: ask Tempo's faucet for test money for this wallet, then wait ${WAIT_MINUTES_AFTER_FAUCET} minutes for it
   --json    one line of JSON for a program
   --env     the settings file the payment server reads, by path. Or --profile <name>: a profile in your own state folder.
             Either may be given more than once, one for each network.
+  --network where your settings name two networks, show this one only, and wait for this one only
             With neither: ./.env if it is the payment server's settings, then your default profile, "test"
 
 A refill is due when the wallet holds less than ${REFILL_SETTING} in your settings, an amount such as 0.05.
@@ -116,7 +120,10 @@ type Level = { units: bigint; from: 'settings' } | { units: bigint; from: 'rule'
 /** One network a settings file names, and what is known of the wallet there. */
 interface Place {
   found: FoundSettings;
+  /** The settings for this network alone. */
   config: ServerConfig;
+  /** The setting that says at what level the wallet is refilled here. */
+  refillSetting: string;
   /** The wallet, when a signer that pays on this network said which it is. */
   wallet?: `0x${string}`;
   /** Why the wallet is not known, as the rest of a sentence. */
@@ -175,6 +182,7 @@ export async function runWallet(args: string[], io: WalletIo): Promise<number> {
   let minutes: number | undefined;
   let faucet = false;
   let json = false;
+  let network: string | undefined;
   const places: Place[] = [];
   try {
     for (let i = 0; i < args.length; i++) {
@@ -195,18 +203,22 @@ export async function runWallet(args: string[], io: WalletIo): Promise<number> {
           minutes = Number(value);
         }
         waitAsked = true;
-      } else if (name === '--env' || name === '--profile') {
+      } else if (name === '--env' || name === '--profile' || name === '--network') {
         const value = equals < 0 ? args[++i] : arg.slice(equals + 1);
         if (value === undefined || value === '') throw new Usage(`${name} needs a value`);
-        named.push(name === '--env' ? { env: value } : { profile: value });
+        if (name === '--network') network = value;
+        else named.push(name === '--env' ? { env: value } : { profile: value });
       } else {
         throw new Usage(`unknown option ${name.slice(0, 30)}`);
       }
     }
-    // Each is found as every command finds its settings. One settings file names one network.
+    // Each is found as every command finds its settings. One settings file names one network, or two.
     for (const one of named.length === 0 ? [{}] : named) {
       const found = findSettings(one, io);
-      places.push({ found, config: loadConfig(found.settings), level: { none: '' } });
+      const settings = loadConfig(found.settings);
+      for (const config of networksMeant(settings, network)) {
+        places.push({ found, config, refillSetting: config.network === settings.network ? REFILL_SETTING : SECOND_REFILL_SETTING, level: { none: '' } });
+      }
     }
   } catch (error) {
     if (error instanceof Usage || error instanceof SettingsNotFound) {
@@ -214,7 +226,7 @@ export async function runWallet(args: string[], io: WalletIo): Promise<number> {
       io.err(USAGE);
       return 2;
     }
-    if (error instanceof ConfigError || error instanceof SettingsRefused) {
+    if (error instanceof ConfigError || error instanceof SettingsRefused || error instanceof WhichNetwork) {
       io.err(`wallet: ${error.message}`);
       return 2;
     }
@@ -275,12 +287,13 @@ export async function runWallet(args: string[], io: WalletIo): Promise<number> {
         // A rule that has expired still says what one payment was allowed to be.
         if (!usable.allowed && !usable.reason.includes('expired') && !usable.reason.includes('not valid yet')) throw new Error('the rule cannot be used');
         if (signed.policy.asset !== network.token.label) {
-          place.level = { none: `the signed rule is for ${plain(signed.policy.asset, 20)}, not ${network.token.label}, and your settings set none. Set one: ${REFILL_SETTING} in ${place.found.path}` };
+          place.level = { none: `the signed rule is for ${plain(signed.policy.asset, 20)}, not ${network.token.label}, and your settings set none. Set one: ${place.refillSetting} in ${place.found.path}` };
         } else {
           place.level = { units: refillLevel(signed.policy)!, from: 'rule', perPayment: signed.policy.maxPerPayment };
         }
       } catch {
-        place.level = { none: 'no signed rule could be read, and your settings set none. Sign a rule: npx @withanchor/cli policy create' };
+        // `policy create` signs for the settings' first network.
+        place.level = { none: `no signed rule could be read, and your settings set none. ${place.refillSetting === REFILL_SETTING ? 'Sign a rule: npx @withanchor/cli policy create' : `Set one: ${place.refillSetting} in ${place.found.path}`}` };
       }
     }
 
@@ -294,7 +307,7 @@ export async function runWallet(args: string[], io: WalletIo): Promise<number> {
     if (!read || place.held === undefined) return { needs: null, said: 'what the wallet holds could not be read from the chain just now. It was not read as empty. Run this again in a moment' };
     const holds = `the wallet holds ${amount(place, place.held)}`;
     if ('none' in level) return { needs: null, said: `${holds}, and there is no level to hold that against: ${level.none}` };
-    if (level.units === 0n) return { needs: false, said: `${holds}, and your settings ask for no refill (${REFILL_SETTING} is 0)` };
+    if (level.units === 0n) return { needs: false, said: `${holds}, and your settings ask for no refill (${place.refillSetting} is 0)` };
     if (place.held < level.units) return { needs: true, said: `${holds}, less than the ${amount(place, level.units)} it is to be refilled at` };
     return { needs: false, said: `${holds}, and a refill is due below ${amount(place, level.units)}` };
   };
@@ -359,8 +372,8 @@ export async function runWallet(args: string[], io: WalletIo): Promise<number> {
       line('token', `${token.label}, the contract ${token.address}`);
       if (place.wallet !== undefined) line('holds', place.held === undefined ? 'not read' : amount(place, place.held));
       if ('none' in level) line('refill', `no level: ${level.none}`);
-      else if (level.units === 0n) line('refill', `never: your settings ask for none (${REFILL_SETTING} is 0)`);
-      else if (level.from === 'settings') line('refill', `below ${amount(place, level.units)}: the level your settings set (${REFILL_SETTING})`);
+      else if (level.units === 0n) line('refill', `never: your settings ask for none (${place.refillSetting} is 0)`);
+      else if (level.from === 'settings') line('refill', `below ${amount(place, level.units)}: the level your settings set (${place.refillSetting})`);
       else line('refill', `below ${amount(place, level.units)}: five payments at the most this rule allows for one, ${amount(place, level.perPayment)}`);
       if (network.realFunds) {
         line('top up', `send ${token.label} on ${network.name} only, and this token only: the contract above. ${token.label} sent on another network, or another token sent here, does not reach this balance. Send a small amount first and see it arrive`);

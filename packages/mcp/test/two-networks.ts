@@ -184,6 +184,8 @@ export interface Folder {
   rules: Record<Way, string>;
   /** Settings that name both networks, Base first. */
   both: Record<string, string>;
+  /** Settings that name both networks, this one first. */
+  first(way: Way): Record<string, string>;
   /** Settings that name one network, on the same files. */
   one: Record<Way, Record<string, string>>;
   held(way: Way): Payment[];
@@ -206,9 +208,15 @@ export function makeFolder(networks: Networks): Folder {
     mpp: { ...common, ANCHOR_NETWORK: NAMES.mpp, POLICY_FILE: rules.mpp, LEDGER_PATH: ledgers.mpp, RPC_URL: networks.tempo.url },
   };
   const held = (way: Way): Payment[] => Ledger.read(ledgers[way], way === 'x402' ? SEPOLIA : MODERATO);
+  const first = (way: Way) => {
+    const { ANCHOR_NETWORK, POLICY_FILE, LEDGER_PATH, RPC_URL } = one[otherWay(way)] as Record<string, string>;
+    return { ...one[way], ANCHOR_SECOND_NETWORK: ANCHOR_NETWORK!, ANCHOR_SECOND_POLICY_FILE: POLICY_FILE!, ANCHOR_SECOND_LEDGER_PATH: LEDGER_PATH!, ANCHOR_SECOND_RPC_URL: RPC_URL! };
+  };
   return {
-    dir, rule, ledgers, rules, one, held,
-    both: { ...one.x402, ANCHOR_SECOND_NETWORK: NAMES.mpp, ANCHOR_SECOND_POLICY_FILE: rules.mpp, ANCHOR_SECOND_LEDGER_PATH: ledgers.mpp, ANCHOR_SECOND_RPC_URL: networks.tempo.url },
+    dir, rule, ledgers, rules, one, held, first,
+    get both() {
+      return first('x402');
+    },
     submittingOnDisk: (way) => (way ? [way] : WAYS).some((each) => existsSync(ledgers[each]) && readFileSync(ledgers[each], 'utf8').includes('"submitting"')),
   };
 }
