@@ -12,6 +12,23 @@ description: "What the signer and the rule do not protect against."
   being typed, or read the signer's memory where the system allows it.
   Running the signer as another user or on another machine closes that, and
   nothing here does it for you.
+- **The wallet key is in memory for days, not minutes.** A signer goes on
+  when its terminal is closed, until you stop it or restart the computer.
+  For all that time a program that can read another program's memory can
+  look for the key, and every signed rule that has not expired is open to
+  use. Run `withanchor signer stop` when you are done, or start the signer
+  with `--here`, and it ends with its terminal. An agent can stop a signer
+  too, and cannot start one again. A pause outlives a stop.
+- **Two signers on one keystore can pass a rule's total.** Each, on a port
+  of its own, keeps its own count. Nothing stops you from starting the
+  second, and the count they both wrote does not open again afterwards. Run
+  one signer for a keystore.
+- **On Windows, a window named "Anchor signer" can be opened by any
+  program.** If one opens and you did not just run `withanchor signer`,
+  close it, and type nothing into it.
+- **The signer's log is there to be read, and proves nothing.** What it
+  signs and refuses is in `signer.log`, in its folder, never with a key or a
+  passphrase, and kept to about 10 MB. The journal is the record.
 - **A signature asked of the signer directly leaves no ledger entry.** It is
   within the rule and the signer counts it, but there is no record of what
   was bought, no recovery and no delivery. The signer's journal is then the

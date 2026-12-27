@@ -254,6 +254,9 @@ confirm before it starts from zero. It then listens and stays in that
 terminal, logging each decision. It is not a service and nothing restarts it:
 a restart needs the person.
 
+(Since 27 December 2026 it goes on when that terminal is closed, unless it is
+started with `--here`. Section 13.)
+
 It refuses to start under a debugger flag, and its start command passes
 `--disable-sigusr1` so that the inspector cannot be switched on from outside
 by a signal. That closes one easy way into its memory and no others.
@@ -688,3 +691,86 @@ send.
 Section 7 holds for this request as it is written. A direct call gets what
 a rule signed by the pinned key allows, is counted, and leaves no entry in
 the ledger.
+
+## 13. A signer that goes on after its terminal
+
+Added on 27 December 2026. It changes "stays in that terminal" in section 5.
+The rest of this document holds.
+
+`withanchor signer` starts a signer that runs until it is stopped or the
+computer restarts. `--here` gives the signer of section 5. It is still not a
+service: nothing starts it at login and nothing restarts it.
+
+### How it goes on
+
+The passphrase is typed into the process that holds the key, in every form.
+No option, variable, file, pipe or request carries it. So the process cannot
+be started again in the background after the typing: that one would have to be
+handed the passphrase or the key. The same process has to go on.
+
+- **macOS and Linux.** The command starts the signer in a session of its own
+  and hands it the terminal. Closing the terminal, or Ctrl-C in it, then does
+  not reach the signer. Once it listens it lets go of the terminal: it reads
+  nothing from it and writes nothing to it, and does not put its settings
+  back when it ends, which may be days later.
+- **Windows.** A program ends with the window it reads from. So the signer is
+  started in a console window of its own, named "Anchor signer", and the
+  passphrase is typed there. Its first lines say to close it if you did not
+  start it. It is opened in the console host by name, whatever terminal is
+  the default. It can be minimised. Closing it stops the signer.
+
+When the signer answers `/v1/info` with the keystore's address, the command
+says so and ends. It knows nothing about the signer that another program
+could not ask.
+
+### What is checked before the passphrase
+
+The terminal and the debugger, as before. Now also that Node was started with
+`--disable-sigusr1`. The command always passed it; the signer did not check.
+A signer started without it refuses, in every form. `npm run signer` and
+`withanchor signer` pass it.
+
+### `POST /v1/stop`
+
+It ends the signer: nothing more is signed, requests in hand are finished (for
+two seconds at most), the journal is closed and the port is free. It is
+refused from a web page, by the checks every request passes. It asks for no
+passphrase, for the reason `pause` asks for none: it only ever stops money,
+and an agent could already end the process. The agent cannot start it again.
+A pause is a file, so it is in force again at the next start.
+
+`withanchor signer stop` sends it, then waits until the port is free. There
+is no file with the process's number in it: such a file can end the wrong
+program.
+
+### `signer.log`
+
+What the terminal showed is written to `signer.log` in the signer's folder:
+the wallet's address, the rule key's fingerprint, each decision, a pause, a
+stop. Never a key or a passphrase. It is evidence of nothing; the journal is
+the record. Three choices:
+
+- **Size.** Anybody who can call the signer can make it write lines. At 5 MB
+  the file is moved to `signer.log.1`, over the one before it. The two are the
+  most there is.
+- **Permissions.** Only its owner can read it on macOS and Linux (`0600`). On
+  Windows it has those of its folder, as the keystore has.
+- **A caller's words.** A rule nobody signed can carry any text in its id.
+  Each line is cut at 1,000 characters, and what is not plain printable ASCII
+  is written as `?`. So a caller cannot make a line of its own. The terminal
+  gets the same.
+
+If the log cannot be written, the signer says so when it starts, and goes on.
+With `--here` there is no log.
+
+### What this costs
+
+- **The key is in memory for days, not minutes.** Item 7 of section 7, a
+  program that reads the signer's memory, has that much longer. So do items 1
+  and 2: a signer that is there can be asked.
+- **Two signers on one keystore are easier to have.** Section 5 says one
+  process for each keystore, and nothing holds it to that. Two of them, on two
+  ports, each count from what they read at the start, so a total can be passed
+  by as much again, and the journal they both wrote does not open afterwards.
+  The command starts no second signer on the same port. It does not know of one
+  on another port.

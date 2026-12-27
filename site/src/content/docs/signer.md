@@ -15,16 +15,22 @@ and is given a signature or a refusal with the reason.
 
 ```bash
 withanchor signer init     # once: makes a wallet, seals it, and seals the rule's public key with it
-withanchor signer          # asks for the wallet passphrase, then signs until you stop it with Ctrl-C
+withanchor signer          # asks for the wallet passphrase, then signs until you stop it or restart the computer
+withanchor signer --here   # the same, but it ends with this terminal, or with Ctrl-C
+withanchor signer stop     # ends it. Needs no passphrase
 ```
 
-Both need you at a terminal, and neither takes a passphrase or a key from an
+All but `stop` need you at a terminal, and none takes a passphrase or a key from an
 option, a variable or a file.
 
 :::tip[Start it yourself]
-Start the signer in a terminal of your own, and not from the program the
-agent runs in. Nothing restarts it: a restart needs you.
+Start the signer in your own terminal, not from the program the agent runs
+in. Nothing restarts it: a restart needs you.
 :::
+
+It outlives that terminal. On Windows it has its own window; closing that
+stops it. So [the wallet key is in memory for days, not
+minutes](/docs/signer-limits/).
 
 ## Stopping every payment
 
@@ -59,7 +65,7 @@ folder can make the next start an unpaused one. Read what the signer prints
 when you start it.
 :::
 
-The design, and what was considered and left out, is in
+The design is in
 [`docs/signer.md`](https://github.com/withanchor/anchor/blob/main/docs/signer.md).
 
 What it checks on every request, whoever sends it:
@@ -119,9 +125,9 @@ The memo is signed as it is sent, and the signer checks only its length.
 What that means is under
 [the memo is the seller's](/docs/mpp/#the-memo-is-the-sellers).
 
-Its files are kept outside the project by default, in your own state folder
-(the same one as the sealed rule key): `wallet.keystore.json`,
-`rule-key.sealed.json` and `signatures.journal.jsonl`. `--dir` moves them.
+Its files are kept outside the project by default, in your own state folder:
+`wallet.keystore.json`,
+`rule-key.sealed.json`, `signatures.journal.jsonl` and `signer.log`. `--dir` moves them.
 The keystore is sealed, so a copy of it is a backup that gives nothing away
 without the passphrase. Nobody can recover a lost passphrase.
 

@@ -73,8 +73,9 @@ and the settings are those of
 One transfer of real funds is on record, in
 [the evidence](https://github.com/withanchor/anchor/blob/main/docs/evidence/transfers.json).
 
-`withanchor pause` stops every payment at once, and `withanchor resume`
-lets them go on. See [the signer](/docs/signer/#stopping-every-payment).
+`withanchor pause` [stops every payment](/docs/signer/#stopping-every-payment),
+`withanchor resume` lets them go on, and `withanchor signer stop` ends
+[the signer](/docs/signer/).
 
 `withanchor fetch <url> --max <amount>` pays for a URL, on a test network,
 and prints what it bought. Exit 0 means the content is here; 1, it is not
