@@ -1,4 +1,5 @@
 export * from './alerts.ts';
+export * from './allow.ts';
 export * from './approve.ts';
 export * from './cli.ts';
 export * from './fetch.ts';
@@ -8,6 +9,7 @@ export * from './mcp.ts';
 export * from './pause.ts';
 export * from './policy.ts';
 export * from './quote.ts';
+export * from './rule.ts';
 export * from './send.ts';
 export * from './sell.ts';
 export * from './settings.ts';

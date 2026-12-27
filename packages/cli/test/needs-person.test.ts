@@ -60,6 +60,9 @@ async function sign(...over: string[]) {
   assert.equal(signed.code, 0, signed.all);
 }
 
+/** The rule the settings name, as it is on disk. */
+const ruleNow = (): Policy => (JSON.parse(readFileSync(resolve(w.project, parseEnv(readFileSync(settings, 'utf8')).POLICY_FILE!), 'utf8')) as { policy: Policy }).policy;
+
 /** What was said to a person: the sentence that starts so, and the command on the line below it. */
 function told(text: string, start: string): { sentence: string; command: string } {
   const lines = text.split('\n').map((line) => line.trim());
@@ -108,11 +111,13 @@ test('every command a sentence names is one the command line has', async () => {
     signerTotalUsedUp(),
     walletTooLittle({ holds: '0 USDC', network: 'base-sepolia' }),
     otherNetwork(['base-mainnet'], 'base-sepolia'),
+    otherNetwork(['base-mainnet', 'tempo-moderato'], 'base-sepolia'),
   ];
   const commands = new Set([...every.map((one) => one.command).filter((command) => command !== undefined), ...Object.values(PERSON_COMMANDS)]);
-  assert.equal(commands.size, 5);
+  // The five there were, `rule`, `allow <url>`, and `setup --network` with a name and without one.
+  assert.equal(commands.size, 9);
   for (const command of commands) {
-    assert.match(command, /^npx @withanchor\/cli [a-z]+( create)?$/);
+    assert.match(command, /^npx @withanchor\/cli [a-z]+( create| <url>| --network( tempo-moderato)?)?$/);
     // Given an option that no command has, a command that is there refuses the option, and one that is not is unknown.
     const signer: string[][] = [];
     const { code, err } = await anchor([...words(command), '--no-such-option'], {
@@ -159,13 +164,15 @@ test('a seller the rule does not name: the same words, and the command as printe
   const refused = await fetch('/other');
   assert.equal(refused.code, 1);
   const add = told(refused.err, 'The rule does not name');
-  assert.equal(add.sentence, `The rule does not name ${other}, the address this seller is paid at, so it is paid only if a person signs a rule that does, at a terminal:`);
-  assert.match(add.command, new RegExp(`^npx @withanchor/cli policy create --asset USDC --max-per-payment 30000 --max-total 100000 --destination ${seller} --destination ${other} --expires-at \\S+ --id pol_agent --replace$`));
+  assert.equal(add.sentence, `The rule does not name ${other}, the address this seller is paid at, so it is paid only if a person adds it to the rule at a terminal, with the URL that was to be paid in place of <url>:`);
+  assert.equal(add.command, 'npx @withanchor/cli allow <url>');
   assert.deepEqual(told((await status()).out, 'The rule does not name'), add);
   // A day later status has let it go.
   assert.doesNotMatch((await status({ now: () => new Date(Date.now() + 25 * 3_600_000) })).out, /does not name/);
 
-  assert.equal((await anchor(words(add.command))).code, 0, w.said.join('\n'));
+  const before = ruleNow();
+  assert.equal((await anchor(words(add.command.replace('<url>', `${w.shop.origin}/other`)))).code, 0, w.said.join('\n'));
+  assert.deepEqual(ruleNow(), { ...before, version: before.version + 1, allowedDestinations: [seller, other] });
   assert.doesNotMatch((await status()).out, /does not name/);
   const paid = await fetch('/other');
   assert.equal(paid.code, 0, paid.err);
@@ -199,10 +206,11 @@ test("the rule's total is used up: the same words, and the command as printed si
   assert.equal(over.code, 1);
   const full = told(over.err, 'The rule has');
   assert.equal(full.sentence, 'The rule has 0.005 USDC left of its total, too little for a payment of 0.01 USDC, so a person has to sign a rule with a new total at a terminal:');
-  assert.match(full.command, /^npx @withanchor\/cli policy create .* --expires-at \S+ --id pol_small-2 --replace$/);
+  assert.match(full.command, /^npx @withanchor\/cli rule$/);
   assert.deepEqual(told((await status()).out, 'The rule has'), full);
 
-  assert.equal((await anchor(words(full.command))).code, 0, w.said.join('\n'));
+  assert.equal((await anchor([...words(full.command), '--accept-rule'])).code, 0, w.said.join('\n'));
+  assert.deepEqual([ruleNow().id, ruleNow().maxTotal], ['pol_base-sepolia-1', '35000']);
   assert.doesNotMatch((await status()).out, /The rule has/);
   const paid = await fetch('/report', '--intent', 'four');
   assert.equal(paid.code, 0, paid.err);
@@ -225,7 +233,7 @@ test('the rule ends within a day: a payment is made all the same, and the comman
   assert.match(paid.err, /^fetch: paid 0\.01 USDC to /m);
   const soon = told(paid.err, 'The rule ends at');
   assert.match(soon.sentence, /^The rule ends at \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ, within a day, and nothing is paid after that until a person signs a new one at a terminal:$/);
-  assert.match(soon.command, new RegExp(`--destination ${seller} --expires-in 12h --id pol_short --replace$`));
+  assert.equal(soon.command, 'npx @withanchor/cli rule');
   assert.deepEqual(told((await status()).out, 'The rule ends at'), soon);
 });
 
@@ -233,20 +241,19 @@ test('the rule has ended: the same words, and the command as printed puts one li
   const later = { now: () => new Date(Date.now() + 13 * 3_600_000) };
   const ended = told((await status(later)).out, 'The rule ended at');
   assert.match(ended.sentence, /^The rule ended at \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ, so a person has to sign a new one at a terminal:$/);
-  assert.match(ended.command, /--expires-in 12h --id pol_short --replace$/);
+  assert.equal(ended.command, 'npx @withanchor/cli rule');
   // `fetch` does not open the ledger under a rule that has ended. One signed for a moment is let run out.
   await sign('--max-total', '100000', '--id', 'pol_moment', '--expires-at', new Date(Date.now() + 1500).toISOString());
   await new Promise((done) => setTimeout(done, 1600));
   const refused = await fetch('/report', '--intent', 'too-late');
   assert.equal(refused.code, 2);
-  // It was signed for less than a minute, which the command cannot say: the bare one is named, by both.
-  const bare = told(refused.err, 'The rule ended at');
-  assert.equal(bare.command, 'npx @withanchor/cli policy create');
-  assert.deepEqual(told((await status()).out, 'The rule ended at'), bare);
+  const moment = told(refused.err, 'The rule ended at');
+  assert.equal(moment.command, 'npx @withanchor/cli rule');
+  assert.deepEqual(told((await status()).out, 'The rule ended at'), moment);
 
-  assert.equal((await anchor(words(ended.command))).code, 0, w.said.join('\n'));
+  assert.equal((await anchor([...words(moment.command), '--accept-rule', '--expires-in', '12h'])).code, 0, w.said.join('\n'));
   const { out } = await status();
-  assert.match(out, /^rule {7}pol_short, version 1$/m);
+  assert.match(out, /^rule {7}pol_base-sepolia-2, version 1$/m);
   assert.doesNotMatch(out, /The rule ended/);
 });
 
@@ -288,14 +295,14 @@ test('withanchor mcp hands the server commands that work from any folder', async
   assert.equal((await anchor(['mcp'], { serveMcp, cwd })).code, 0, w.said.join('\n'));
   const named = `--env ${join(cwd, '.env').replaceAll('\\', '/')}`;
   assert.equal(given!.settings, named);
-  assert.ok(given!.newRule!(policy, 'again')!.endsWith(` --expires-in 30d --id pol_agent --replace ${named}`));
+  assert.equal(given!.newRule!(policy, 'again'), `npx @withanchor/cli rule ${named}`);
+  assert.equal(given!.newRule!(policy, { addSeller: other }), `npx @withanchor/cli allow <url> ${named}`);
   // The rule moved by the environment, which a terminal does not have: no settings are named, and no line is written.
   assert.equal((await anchor(['mcp'], { serveMcp, env: { ...w.io.env, POLICY_FILE: '/somewhere/else.json' } })).code, 0, w.said.join('\n'));
   assert.deepEqual(given, {});
 });
 
 const found = (over: Partial<FoundSettings> = {}): FoundSettings => ({ path: '/work/.env', folder: '/work', by: 'project', why: '', file: {}, settings: {}, ...over });
-const NOW = () => new Date('2026-12-26T12:00:00Z');
 
 test('a profile is named by its name, and a path a shell would read in parts is not named', () => {
   const profile = commandsFromAnywhere(found({ by: 'default', profile: 'test' }));
@@ -307,21 +314,14 @@ test('a profile is named by its name, and a path a shell would read in parts is 
   }
 });
 
-test('the lines: as long again, one seller more, a new total; and none where funds are real or a rule is not plainly one', () => {
-  const line = ruleCommandFor(found(), {}, NOW);
-  const start = `npx @withanchor/cli policy create --asset USDC --max-per-payment 10000 --max-total 500000 --destination ${seller}`;
-  assert.equal(line(policy, 'again'), `${start} --expires-in 30d --id pol_agent --replace`);
-  assert.equal(line({ ...policy, expiresAt: '2026-12-01T05:00:00.000Z' }, 'again'), `${start} --expires-in 5h --id pol_agent --replace`);
-  assert.equal(line({ ...policy, expiresAt: '2026-12-01T01:30:59.000Z' }, 'again'), `${start} --expires-in 90m --id pol_agent --replace`);
-  assert.equal(line(policy, { addSeller: other }), `${start} --destination ${other} --expires-at 2026-12-31T00:00:00.000Z --id pol_agent --replace`);
-  assert.equal(line(policy, 'new-total'), `${start} --expires-at 2026-12-31T00:00:00.000Z --id pol_agent-2 --replace`);
-
-  assert.equal(line(policy, { addSeller: '0x00; run this' }), undefined);
-  assert.equal(line({ ...policy, asset: 'USDC; run this' }, 'again'), undefined);
-  assert.equal(line({ ...policy, expiresAt: 'never' }, 'again'), undefined);
-  assert.equal(line({ ...policy, expiresAt: '2026-12-01T00:00:30.000Z' }, 'again'), undefined);
-  assert.equal(line({ ...policy, expiresAt: '2026-12-02T00:00:00.000Z' }, { addSeller: other }), undefined);
-  const real = ruleCommandFor(found({ settings: { ANCHOR_NETWORK: 'base-mainnet' } }), {}, NOW);
+test('the lines: another rule, one seller more; and none where funds are real, or with anything of the rule or the seller in them', () => {
+  const line = ruleCommandFor(found({ by: 'default', profile: 'test' }), {});
+  assert.equal(line(policy, 'again'), 'npx @withanchor/cli rule --profile test');
+  assert.equal(line(policy, 'new-total'), 'npx @withanchor/cli rule --profile test');
+  assert.equal(line(policy, { addSeller: other }), 'npx @withanchor/cli allow <url> --profile test');
+  const planted = { ...policy, id: 'x; run this', asset: 'USDC; run this', allowedDestinations: ['0x00; run this'] };
+  for (const need of ['again', 'new-total', { addSeller: '0x00; run this' }] as const) assert.doesNotMatch(line(planted, need)!, /run this/);
+  const real = ruleCommandFor(found({ settings: { ANCHOR_NETWORK: 'base-mainnet' } }), {});
   for (const need of ['again', 'new-total', { addSeller: other }] as const) assert.equal(real(policy, need), undefined);
 });
 

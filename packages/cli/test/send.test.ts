@@ -223,6 +223,8 @@ test('the rule decides: an address it does not list, an amount over its limit, a
   assert.match(unlisted.err, /^send: nothing was sent: the rule refused it/);
   assert.match(unlisted.err, /destination/);
   assert.equal(unlisted.out, '');
+  // A transfer has no URL for `allow` to read an address from: status names `rule`, where one is typed.
+  assert.match((await anchor('status')).out, new RegExp(`The rule does not name ${stranger}.*:\\n +npx @withanchor/cli rule$`, 'm'));
 
   const over = await anchor('send', friend, '0.03');
   assert.equal(over.code, 1, over.err);

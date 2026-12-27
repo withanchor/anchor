@@ -71,7 +71,7 @@ import {
 } from '@withanchor/mcp';
 import { fingerprintOf, signerControl, type SignerInfo } from '@withanchor/signer';
 import { selfPaidFeeCeiling, tempoChainReaderFor, type MppNetwork } from '@withanchor/mpp';
-import { chainReaderFor, type ChainReader, type X402Network } from '@withanchor/x402';
+import { chainReaderFor, isTransferResource, type ChainReader, type X402Network } from '@withanchor/x402';
 import { BODY_FILE_IS } from './call.ts';
 import { NEW_ID_IS_NEW_TOTAL, NEW_VERSION_NO_ROOM, newRuleCommand, newRuleLines, ruleCommandFor, settingsOptions } from './new-rule.ts';
 import type { Io } from './policy.ts';
@@ -176,7 +176,7 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
   const tell = (one: ForPerson | undefined) => {
     if (one) for (const line of saidOnLines(withSettings(one, settingsNamed))) more(line);
   };
-  const ruleLine = ruleCommandFor(found, named, () => now);
+  const ruleLine = ruleCommandFor(found, named);
   /** The line that signs the rule. Where none can be written it is the bare command: `status` does not send anyone to `status`. */
   const lineFor = (policy: Policy, need: RuleNeed): string => ruleLine(policy, need) ?? PERSON_COMMANDS.policyCreate;
   /** Whether something in the ledger happened within the last day. */
@@ -299,7 +299,9 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
       }
       if (inForce && last !== undefined && policy.anySeller !== true) {
         const { destination } = last.request;
-        if (why === sellerRefusal(destination) && !policy.allowedDestinations.includes(destination)) tell(sellerNotNamed(destination, lineFor(policy, { addSeller: destination })));
+        // `allow` reads an address from a seller's URL. A transfer has none, and its address is typed at `rule`.
+        const need: RuleNeed = isTransferResource(last.request.resource) ? 'again' : { addSeller: destination };
+        if (why === sellerRefusal(destination) && !policy.allowedDestinations.includes(destination)) tell(sellerNotNamed(destination, lineFor(policy, need)));
       }
     }
 

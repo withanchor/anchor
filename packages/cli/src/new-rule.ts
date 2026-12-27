@@ -1,7 +1,14 @@
 /**
- * The `policy create` lines a person is shown when a rule stands in the way
- * of a payment, and what they are told when the signer has less room under
- * a rule than the ledger shows.
+ * The command a person is shown when a rule stands in the way of a payment,
+ * and what they are told when the signer has less room under a rule than the
+ * ledger shows.
+ *
+ * On a test network the command is `withanchor rule`, which signs the next
+ * rule with the one there is as the default, or `withanchor allow <url>`,
+ * which adds a seller to it. Both name the settings again, so that a person
+ * signs the rule of the server that asked. Where funds are real neither
+ * signs, and the payment server's sentences have no line; `status` then
+ * shows the whole `policy create` line for a new total.
  *
  * Two things count what is spent under a rule. A ledger counts money that
  * may have moved: a payment the chain shows to have failed stops counting.
@@ -13,24 +20,15 @@
  * The signer's count is by the rule's id, across its versions. So a new
  * version of the same id makes no room unless its total is larger, and a
  * rule under a new id starts a count of its own. That is also what it is: a
- * new total, on top of everything signed for before. `newRuleCommand` writes
- * the command for one, with the limits and the end of the rule in force, so
- * that a person signs for as much again and no more, until the same time.
- * Only a person can run it: it asks for the rule passphrase at a terminal.
+ * new total, on top of everything signed for before.
  *
- * A rule that has ended, or is about to, is signed again as it was: the
- * same id, so that what was spent under it goes on counting, the same limits
- * and as long as it was signed for (`ruleCommandFor`). A seller it does not
- * name is added to its list, and nothing else of it changes. The sentences
- * these lines follow are the payment server's (needs-person.ts there).
- *
- * Nothing here signs, writes or asks anything. Every word of the rule that
- * goes into the command is checked first: a rule file is a file, and what it
- * holds is not pasted into a line somebody will run unless it is plainly an
- * amount, an address, a name or a time.
+ * Nothing here signs, writes or asks anything. Every word of a rule that
+ * goes into a `policy create` line is checked first: a rule file is a file,
+ * and what it holds is not pasted into a line somebody will run unless it is
+ * plainly an amount, an address, a name or a time.
  */
 import type { Policy } from '@withanchor/core';
-import type { PersonCommands, RuleCommand } from '@withanchor/mcp';
+import { PERSON_COMMANDS, type PersonCommands, type RuleCommand } from '@withanchor/mcp';
 import { namesRealFunds, type FoundSettings } from './settings.ts';
 
 /** What a new id starts and what it is. Said wherever the command is shown. */
@@ -60,13 +58,21 @@ export function settingsOptions(found: FoundSettings, named: { env?: string; pro
   return [];
 }
 
+/** This command with the settings named again, or undefined when they cannot be named in a line. */
+function withThese(command: string, found: FoundSettings, named: { env?: string; profile?: string }): string | undefined {
+  const settings = settingsOptions(found, named);
+  return settings === undefined ? undefined : [command, ...settings].join(' ');
+}
+
 /**
- * The command that signs a rule like this one under the next id, or
- * undefined when it cannot be written as a line that is safe to run: the
- * rule has expired, or something in it is not what a rule made by
- * `policy create` holds.
+ * The command that signs a rule under the next id, or undefined when it
+ * cannot be written as a line that is safe to run. On a test network it is
+ * `withanchor rule`. Where funds are real it is a whole `policy create` line
+ * with the limits and the end of the rule in force, and there is none when
+ * that rule has expired or holds something `policy create` does not write.
  */
 export function newRuleCommand(policy: Policy, found: FoundSettings, named: { env?: string; profile?: string }, now: Date): string | undefined {
+  if (namesRealFunds(found.settings) === undefined) return withThese(PERSON_COMMANDS.rule, found, named);
   const end = sameEnd(policy, now);
   return end === undefined ? undefined : createCommand({ ...policy, id: nextRuleId(policy.id) }, end, found, named);
 }
@@ -77,35 +83,23 @@ function sameEnd(policy: Policy, now: Date): string[] | undefined {
   return Number.isNaN(expires) || expires <= now.getTime() ? undefined : ['--expires-at', new Date(expires).toISOString()];
 }
 
-/** As long as the rule was signed for, counted from when the new one is signed, in whole minutes, hours or days. */
-function sameLength(policy: Policy): string[] | undefined {
-  const minutes = Math.floor((Date.parse(policy.expiresAt) - Date.parse(policy.notBefore)) / 60_000);
-  if (!Number.isSafeInteger(minutes) || minutes < 1) return undefined;
-  return ['--expires-in', minutes % 1440 === 0 ? `${minutes / 1440}d` : minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`];
-}
-
 /**
- * Writes the line for each need the payment server has a sentence for.
- * None is written where funds are real: the rule there is signed with a key
- * this cannot know the place of, and docs/mainnet.md has the whole command.
+ * The line for each need the payment server has a sentence for. None is
+ * written where funds are real: `rule` and `allow` do not sign there, and
+ * docs/mainnet.md has the whole command. A seller's URL is not put into the
+ * line: the person fills it in.
  */
-export function ruleCommandFor(found: FoundSettings, named: { env?: string; profile?: string }, now: () => Date = () => new Date()): RuleCommand {
-  return (policy, need) => {
+export function ruleCommandFor(found: FoundSettings, named: { env?: string; profile?: string }): RuleCommand {
+  return (_policy, need) => {
     if (namesRealFunds(found.settings) !== undefined) return undefined;
-    if (need === 'new-total') return newRuleCommand(policy, found, named, now());
-    if (need === 'again') {
-      const end = sameLength(policy);
-      return end === undefined ? undefined : createCommand(policy, end, found, named);
-    }
-    const end = sameEnd(policy, now());
-    return end === undefined ? undefined : createCommand({ ...policy, allowedDestinations: [...policy.allowedDestinations, need.addSeller] }, end, found, named);
+    return withThese(typeof need === 'string' ? PERSON_COMMANDS.rule : PERSON_COMMANDS.allow, found, named);
   };
 }
 
 /** How the commands a person is told of name these settings again, and the rule's own line. */
-export function personCommandsFor(found: FoundSettings, named: { env?: string; profile?: string }, now?: () => Date): PersonCommands {
+export function personCommandsFor(found: FoundSettings, named: { env?: string; profile?: string }): PersonCommands {
   const settings = settingsOptions(found, named);
-  return { ...(settings === undefined ? {} : { settings: settings.join(' ') }), newRule: ruleCommandFor(found, named, now) };
+  return { ...(settings === undefined ? {} : { settings: settings.join(' ') }), newRule: ruleCommandFor(found, named) };
 }
 
 /** The line that signs this rule until this end, under these settings, or undefined when it cannot be written safely. */

@@ -1,0 +1,99 @@
+/**
+ * `withanchor rule`: sign the next rule, with the one there is as the
+ * default. A longer end, another total, any seller or named ones.
+ *
+ * It asks what `setup` asks about a rule, through the same code
+ * (rule-terms.ts), and Enter throughout signs the same terms again, for as
+ * long as they were signed for. The rule takes the next id, and not a new
+ * version of the old one: both the ledger and the signer count what is spent
+ * by the id, so a new version would keep the old count and make no room. That
+ * also makes it a new total, on top of what the old rule has left, and the
+ * old rule is obeyed until its own end. The command says both, with the
+ * numbers, before anything is signed. To add one seller and no room there is
+ * `withanchor allow`.
+ *
+ * Only a person runs this. The rule passphrase is typed at a terminal, into
+ * `policy create`, which signs. Test networks only: a rule for real funds is
+ * signed as docs/mainnet.md says.
+ */
+import type { Policy } from '@withanchor/core';
+import type { PolicyIo } from './policy.ts';
+import {
+  chooseRule, countLine, day, DEFAULT_RULE, ending, nextNumber, onTopLines, plain, readOptions, ruleNamed, signAsShown, stillObeyed, Stop, TERM_OPTIONS, TERM_USAGE, termsOf,
+  Usage, withGiven, type GivenTerms,
+} from './rule-terms.ts';
+
+export interface RuleIo extends PolicyIo {
+  cwd: string;
+}
+
+const USAGE = `usage: withanchor rule [option]... [--env <settings file> | --profile <name>]
+
+Signs a new spending rule, with the one you have as the default: Enter takes
+the same limits again, for as long. It is a new total, on top of what the old
+rule has left, and is shown before it is signed. The old rule is kept beside
+the new one. You type the rule passphrase; no option takes it.
+
+Each question has an option:
+${TERM_USAGE}
+
+To add one seller to the rule you have, and no money: withanchor allow <url>.
+Test networks only.
+
+Exit 0: signed. 1: it could not go on, and nothing was signed. 2: a wrong
+option, or nobody at a terminal.`;
+
+/** Said once a rule is signed: what has to happen for it to be used. */
+export const usedFromNow = (keyChanged: boolean): string =>
+  keyChanged
+    ? 'The public key beside the rule changed too. A payment server that is running checks rules with the key it started with, so restart your agent tool.'
+    : 'A payment server that is running uses it from the next payment on. It needs no restart.';
+
+/** Run `withanchor rule ...`. Returns the exit code. */
+export async function runRule(args: string[], io: RuleIo): Promise<number> {
+  return ending('rule', USAGE, io.err, async () => {
+    const { given, rest, named } = readOptions(args, ['--any-seller', '--accept-rule'], Object.keys(TERM_OPTIONS));
+    if (rest.length > 0) throw new Usage('unexpected argument');
+    const asked: GivenTerms = { destinations: [] };
+    for (const [name, value] of given) {
+      if (name === '--any-seller') asked.anySeller = true;
+      else TERM_OPTIONS[name]?.(asked, value);
+    }
+    const acceptRule = given.some(([name]) => name === '--accept-rule');
+    if (!io.terminal || (!io.line && !acceptRule)) {
+      io.err('rule: this needs a person at a terminal. The rule passphrase is typed there, and is taken from nowhere else. Nothing was signed');
+      return 2;
+    }
+
+    const { place, settings, ruleKey, rule, counts } = ruleNamed(named, io);
+    const now = io.now?.() ?? new Date();
+    const old: Policy | undefined = rule.is === 'in force' || rule.is === 'ended' ? rule.policy : undefined;
+    if (rule.is === 'in force') {
+      io.out(`The rule in force is ${plain(rule.policy.id, 60)}, until ${day(rule.policy.expiresAt)}.`);
+      io.out(countLine(rule.policy, counts!, place));
+    }
+    if (rule.is === 'ended') io.out(`The rule ${plain(rule.policy.id, 60)} ended on ${day(rule.policy.expiresAt)}, so nothing more is paid under it. This is a new one, with a total of its own.`);
+    if (rule.is === 'of no use') io.out(`The rule in ${place.rulePath} cannot be used: ${rule.why}. It is kept under another name when a new one is signed.`);
+    if (rule.is !== 'none') io.out('');
+
+    const base = old === undefined ? { ...DEFAULT_RULE, anySeller: true, destinations: [] } : termsOf(old, place.network.token.decimals);
+    const { policy } = await chooseRule(
+      {
+        terms: withGiven(base, asked),
+        acceptRule,
+        ...(old === undefined ? {} : { kept: { agentId: old.agentId, ...(old.approvalLastsSeconds === undefined ? {} : { approvalLastsSeconds: old.approvalLastsSeconds }) } }),
+      },
+      place, nextNumber(place), false, io,
+    );
+    if (rule.is === 'in force') {
+      for (const line of onTopLines(policy, rule.policy, stillObeyed(place, ruleKey, now), place)) io.out(line);
+      io.out('');
+    }
+
+    const signed = await signAsShown(policy, settings, place, ruleKey, io);
+    if (signed.code !== 0) return signed.code;
+    io.out('');
+    io.out(usedFromNow(signed.keyChanged));
+    return 0;
+  });
+}

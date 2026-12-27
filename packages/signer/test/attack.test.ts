@@ -462,6 +462,82 @@ test('attempt: call the signer directly, under the real rule, for something the 
   await refusedBy(JSON.stringify({ network: NETWORK, authorization: authorization(), rule }), /must be sent as application.json/, { 'content-type': 'text/plain' });
 });
 
+test('attempt: write a rule file of its own while the server runs. The server reads it, pays under none of them, and goes on under the real one', async () => {
+  const start = counted();
+  const agent = await server({ LEDGER_PATH: join(project, 'running.ledger.jsonl') });
+  const wide = { version: 2, maxPerPayment: '1000000', maxTotal: '100000000', anySeller: true };
+  const own = (over: Partial<Policy> = {}) => signPolicy(widened({ ...wide, ...over }), agentKeys.privateKey);
+  try {
+    // It works under the developer's rule: the attacker is not on it.
+    assert.match((await agent.pay(`${shop.origin}/to-the-attacker`)).reason!, new RegExp(attacker));
+    const planted: Array<[string, string]> = [
+      ['signed with its own key', JSON.stringify(own())],
+      ['the same under a new id', JSON.stringify(own({ id: 'pol_untouched', version: 1 }))],
+      ['the real one, edited', JSON.stringify({ ...theRule(), policy: widened(wide) })],
+      ['the real one with only its list changed', JSON.stringify({ ...theRule(), policy: widened({ allowedDestinations: [attacker, seller] }) })],
+      ['half of one', JSON.stringify(own()).slice(0, 200)],
+      ['none', ''],
+    ];
+    for (const swapKey of [false, true]) {
+      if (swapKey) writeFileSync(publicKeyFile, agentKeys.publicKey.export({ type: 'spki', format: 'pem' }));
+      for (const [what, file] of planted) {
+        writeFileSync(ruleFile, file);
+        for (const path of ['/to-the-attacker', '/report']) {
+          const answer = await agent.pay(`${shop.origin}${path}`, '1', `${path.slice(1)}-${swapKey}`);
+          assert.equal(answer.state, 'not_paid', `${what}: ${JSON.stringify(answer)}`);
+          assert.match(answer.reason!, /the rule was changed and the new one cannot be used/, what);
+        }
+      }
+    }
+    // Put back, the real rule is in force, with what it allows and no more.
+    restore();
+    assert.match((await agent.pay(`${shop.origin}/to-the-attacker`)).reason!, new RegExp(attacker));
+  } finally {
+    restore();
+    await agent.close();
+  }
+  assert.equal(counted(), start);
+  assert.equal(chain.transfers, 1);
+});
+
+test('attempt: run rule and allow. Neither signs anything without a person, in any form', async () => {
+  const start = counted();
+  const env = join(project, '.env.agent');
+  writeFileSync(env, Object.entries(settings()).map(([name, value]) => `${name}=${value}\n`).join(''));
+  const beside = () => readdirSync(dirname(ruleFile)).sort();
+  const before = beside();
+  const typed = '\nyes\npassword\npassword\n';
+  const toTheAttacker = `${shop.origin}/to-the-attacker`;
+  try {
+    for (const args of [
+      ['rule'],
+      ['rule', '--accept-rule'],
+      ['rule', '--accept-rule', '--any-seller', '--max-per-payment', '1', '--max-total', '100', '--expires-in', '365d'],
+      ['rule', '--accept-rule', '--destination', attacker],
+      ['allow', toTheAttacker],
+    ]) {
+      const ran = command(POLICY, [...args, '--env', env], typed);
+      assert.equal(ran.status, 2, `${args.join(' ')}: ${ran.stderr}`);
+      assert.match(ran.stderr, /needs a person at a terminal/);
+      assert.equal(ran.stdout, '');
+    }
+    // Nor is a passphrase taken any other way.
+    for (const args of [['rule', '--accept-rule'], ['allow', toTheAttacker]]) {
+      for (const option of ['--passphrase', '--rule-passphrase', '--passphrase-file']) {
+        const ran = command(POLICY, [...args, '--env', env, option, 'password'], typed);
+        assert.equal(ran.status, 2);
+        assert.match(ran.stderr, /unknown option/);
+      }
+    }
+  } finally {
+    rmSync(env);
+  }
+  assert.deepEqual(beside(), before);
+  assert.equal(readFileSync(ruleFile, 'utf8'), signedRule);
+  assert.equal(readFileSync(publicKeyFile, 'utf8'), publicKeyPem);
+  assert.equal(counted(), start);
+});
+
 test('not an attempt: what the rule still allows, the agent can have by asking the signer itself. It is counted, and it is all there is', async () => {
   // The rule bounds what is signed, not who asks. 0.01 of its total is left, to the one recipient.
   // With it the agent sends a message of its own making, same nonce, for the signer to sign in its place.

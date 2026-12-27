@@ -29,21 +29,24 @@
  *
  * Test networks only. Nothing here leads to a wallet or a rule for real funds.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import { decimalFromUnits, intentStatus, Ledger, readPublicKey, readSignedPolicy, unitsFromDecimal, verifyPolicy, type Payment, type Policy } from '@withanchor/core';
-import { loadConfig, protocolOf, RULE_HAS_ENDED, type ServerConfig } from '@withanchor/mcp';
+import { existsSync, mkdirSync, renameSync, rmdirSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { decimalFromUnits, intentStatus, Ledger, unitsFromDecimal, type Payment, type Policy } from '@withanchor/core';
+import { loadConfig, protocolOf, type ServerConfig } from '@withanchor/mcp';
 import { MPP_NETWORKS, type MppNetwork } from '@withanchor/mpp';
 import {
-  DEFAULT_SIGNER_PORT, fingerprintOf, firstRule, halfMadeSetup, Interrupted, JOURNAL_FILE, KEYSTORE_FILE, LOG_FILE, nextSetupRuleId, portRefusal, portTaken, readSealed, RULE_KEY_FILE,
-  ruleLines, SETUP_NOTE_FILE, SIGNER_HOST, signerIn, stateDir, stopCommand, type SignerInfo,
+  DEFAULT_SIGNER_PORT, halfMadeSetup, Interrupted, JOURNAL_FILE, KEYSTORE_FILE, LOG_FILE, portRefusal, portTaken, RULE_KEY_FILE, SETUP_NOTE_FILE, SIGNER_HOST, signerIn,
+  stateDir, stopCommand, type SignerInfo,
 } from '@withanchor/signer';
 import { NETWORKS } from '@withanchor/x402';
 import { runFetch, type FetchIo } from './fetch.ts';
 import { FAUCET_URL, INIT_LEDGER, INIT_NETWORK, profileSettings, type InitIo } from './init.ts';
 import { AGENT_TOOLS, planEntry, runMcp, serverCommand, type McpIo } from './mcp.ts';
-import { runPolicy } from './policy.ts';
 import { DEFAULT_PROFILE, findSettings, PROFILE_SETTINGS, profileDir, type FoundSettings } from './settings.ts';
+import {
+  checkRuleKey, chooseRule, day, DEFAULT_RULE, keystoreIn, money, nextNumber, onTopLines, plain, ruleOf, same, signAsShown, stillObeyed, Stop, TERM_OPTIONS, TERM_USAGE, titleOf, Usage, withGiven, type GivenTerms, type Keystore,
+  type Rule, type RulePlace, type Terms,
+} from './rule-terms.ts';
 import { askedAt, runSignerProcess, untilServing, WINDOW_TITLE, type SignerProcessIo } from './signer-process.ts';
 import { cliVersion } from './version.ts';
 import { askTempoFaucet, balanceReader, TEMPO_FAUCET_PAGE } from './wallet.ts';
@@ -58,8 +61,6 @@ export const TEST_SELLER_URL = '';
 export const FIRST_PAYMENT = 'setup-first-payment';
 /** The most the first payment may cost, in whole tokens. */
 const MOST_FOR_FIRST_PAYMENT = '0.01';
-/** The rule that Enter takes, in whole tokens. */
-const DEFAULT_RULE = { perPayment: '0.01', total: '0.50', lasts: '7d' } as const;
 const WAIT_MINUTES = 15;
 const LOOK_EVERY_MS = 5000;
 
@@ -87,13 +88,7 @@ thing with no option. Run it again to go on from where it stopped: what is
 there already is kept.
 
 The rule. Enter takes ${DEFAULT_RULE.perPayment} a payment, ${DEFAULT_RULE.total} in all, for 7 days, to any seller:
-  --max-per-payment <amount>     the most for one payment, in whole tokens
-  --max-total <amount>           the most in all
-  --expires-in <30m|12h|7d>      how long it lasts
-  --approve-above <amount|never> ask you before each payment above this
-  --any-seller                   whoever a paid URL names may be paid
-  --destination <address>        only these may be paid; may be repeated
-  --accept-rule                  take the rule without being asked about it
+${TERM_USAGE}
   --new-rule                     sign a new rule though one is in force
 
 The rest:
@@ -108,22 +103,6 @@ The rest:
 
 Exit 0: set up. 1: it could not go on. 2: a wrong option, or nobody at a
 terminal. 3: set up, and the payment was sent and is not confirmed yet.`;
-
-/** Bad input from whoever ran the command. Exit code 2. */
-class Usage extends Error {}
-/** The command cannot go on. Exit code 1. Each line is shown. */
-class Stop extends Error {}
-
-/** The rule's terms as a person gives them: whole tokens and a length of time. */
-interface Terms {
-  perPayment: string;
-  total: string;
-  lasts: string;
-  /** Undefined: never asked. */
-  approveAbove?: string;
-  anySeller: boolean;
-  destinations: string[];
-}
 
 interface Options {
   network?: string;
@@ -140,16 +119,15 @@ interface Options {
 }
 
 function parse(args: string[]): Options {
-  const terms: Terms = { ...DEFAULT_RULE, anySeller: true, destinations: [] };
-  const options: Options = { terms, termsGiven: false, acceptRule: false, newRule: false, waitMinutes: WAIT_MINUTES, twoPassphrases: false };
-  let anySeller = false;
+  const given: GivenTerms = { destinations: [] };
+  const options: Options = { terms: { ...DEFAULT_RULE, anySeller: true, destinations: [] }, termsGiven: false, acceptRule: false, newRule: false, waitMinutes: WAIT_MINUTES, twoPassphrases: false };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (!arg.startsWith('--')) throw new Usage('unexpected argument');
     const equals = arg.indexOf('=');
     const name = equals < 0 ? arg : arg.slice(0, equals);
     const flags: Record<string, () => void> = {
-      '--any-seller': () => (anySeller = options.termsGiven = true),
+      '--any-seller': () => (given.anySeller = options.termsGiven = true),
       '--accept-rule': () => (options.acceptRule = true),
       '--new-rule': () => (options.newRule = true),
       '--two-passphrases': () => (options.twoPassphrases = true),
@@ -164,11 +142,6 @@ function parse(args: string[]): Options {
         if (!testNetworks().some((network) => network.name === value)) throw new Usage(`--network must be a test network: ${testNetworks().map((network) => network.name).join(' or ')}`);
         options.network = value;
       },
-      '--max-per-payment': (value) => (terms.perPayment = value),
-      '--max-total': (value) => (terms.total = value),
-      '--expires-in': (value) => (terms.lasts = value),
-      '--approve-above': (value) => (terms.approveAbove = value === 'never' ? undefined : value),
-      '--destination': (value) => terms.destinations.push(value),
       '--tool': (value) => {
         if (toolNamed(value) === undefined) throw new Usage(`--tool must be ${OWN_CODE}, ${SKIP} or one of ${AGENT_TOOLS.map((tool) => tool.id).join(', ')}`);
         options.tool = value;
@@ -186,14 +159,17 @@ function parse(args: string[]): Options {
         options.port = Number(value);
       },
     };
-    if (!Object.hasOwn(values, name)) throw new Usage(`unknown option ${name.slice(0, 30)}`);
+    const term = Object.hasOwn(TERM_OPTIONS, name) ? TERM_OPTIONS[name]! : undefined;
+    if (term === undefined && !Object.hasOwn(values, name)) throw new Usage(`unknown option ${name.slice(0, 30)}`);
     const value = equals < 0 ? args[++i] : arg.slice(equals + 1);
     if (value === undefined || value === '') throw new Usage(`${name} needs a value`);
-    values[name]!(value);
-    if (['--max-per-payment', '--max-total', '--expires-in', '--approve-above', '--destination'].includes(name)) options.termsGiven = true;
+    if (term === undefined) values[name]!(value);
+    else {
+      term(given, value);
+      options.termsGiven = true;
+    }
   }
-  // Addresses alone are a list and nobody else. Any seller beside them is asked for by name.
-  terms.anySeller = anySeller || terms.destinations.length === 0;
+  options.terms = withGiven(options.terms, given);
   return options;
 }
 
@@ -205,36 +181,17 @@ function toolNamed(typed: string): string | undefined {
   return ids.find((id) => id === answer);
 }
 
-/** Text from a file, a seller or another program, as it may be shown at a terminal. */
-const plain = (text: string, longest = 200): string => text.slice(0, longest).replace(/[^\x20-\x7e]/g, '?') + (text.length > longest ? '...' : '');
-
-const day = (at: string | Date): string => new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
-const titleOf = (network: string): string => network.split('-').map((word) => word[0]!.toUpperCase() + word.slice(1)).join(' ');
-const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
-
-/** An amount with two decimal places or more: 0.5 is said as 0.50. */
-function money(units: string | bigint, decimals: number): string {
-  const [whole, fraction = ''] = decimalFromUnits(units.toString(), decimals).split('.');
-  return `${whole}.${fraction.padEnd(2, '0')}`;
-}
-
 /** Settings that a terminal's environment would lay over the ones written here. With one of them set, what is set up is not what the commands would use. */
 const IN_THE_WAY = ['ANCHOR_NETWORK', 'POLICY_FILE', 'POLICY_PUBLIC_KEY_FILE', 'LEDGER_PATH', 'ANCHOR_SIGNER_URL', 'EVM_PRIVATE_KEY', 'EVM_PRIVATE_KEY_MAINNET'];
 
 /** Where everything is, or will be. */
-interface Place {
-  network: ServerConfig['network'];
+interface Place extends RulePlace {
   profile: string;
   settingsPath: string;
   /** What the settings file will hold. Undefined: one is there, and is left as it is. */
   settingsText?: string;
-  rulePath: string;
-  publicKeyPath: string;
-  ledgerPath: string;
   port: number;
   url: string;
-  /** The signer's folder. */
-  dir: string;
 }
 
 function settingsIn(profile: string, io: SetupIo): { found: FoundSettings; config: ServerConfig } | undefined {
@@ -296,185 +253,6 @@ function locate(options: Options, io: SetupIo): Place {
     url: `http://${SIGNER_HOST}:${port}`,
     dir: stateDir(io.env),
   };
-}
-
-/** What a keystore says of itself in the clear. */
-interface Keystore {
-  address: string;
-  /** Fingerprint of the key whose rules it obeys. */
-  ruleKey: string;
-}
-
-function keystoreIn(dir: string): Keystore | undefined {
-  const path = join(dir, KEYSTORE_FILE);
-  if (!existsSync(path)) return undefined;
-  let about: Record<string, unknown>;
-  try {
-    about = readSealed(path).about as Record<string, unknown>;
-  } catch (error) {
-    throw new Stop(`${path} cannot be read as a keystore: ${(error as Error).message}. It is left as it is, and nothing was made`);
-  }
-  if (about.realFunds === true) throw new Stop(`${path} is a wallet for REAL FUNDS, ${plain(String(about.address), 60)}, and this command is for test networks only. It is left as it is, and nothing was made`);
-  return { address: String(about.address), ruleKey: String(about.ruleKey) };
-}
-
-/** The rule on disk, against the key this keystore obeys. */
-type Rule =
-  | { is: 'in force'; policy: Policy }
-  | { is: 'ended'; policy: Policy }
-  | { is: 'none' }
-  /** There, and not one this signer signs under. */
-  | { is: 'of no use'; why: string };
-
-function ruleOf(place: Place, keystore: Keystore, now: Date): Rule {
-  if (!existsSync(place.rulePath)) return { is: 'none' };
-  let signed;
-  try {
-    signed = readSignedPolicy(place.rulePath);
-  } catch {
-    throw new Stop(`${place.rulePath} cannot be read as a signed rule. It is left as it is. Move it away yourself, and run this again to sign a new one`);
-  }
-  let publicKey;
-  try {
-    publicKey = readPublicKey(place.publicKeyPath);
-  } catch {
-    return { is: 'of no use', why: `its public key, ${place.publicKeyPath}, cannot be read` };
-  }
-  if (fingerprintOf(publicKey) !== keystore.ruleKey) return { is: 'of no use', why: 'it is signed with a key that your signer does not obey' };
-  if (signed.policy.asset !== place.network.token.label) return { is: 'of no use', why: `it is for ${plain(signed.policy.asset, 20)}, and not for ${place.network.token.label}` };
-  const usable = verifyPolicy(signed, publicKey, now, 0);
-  if (usable.allowed || Date.parse(signed.policy.notBefore) > now.getTime()) return { is: 'in force', policy: signed.policy };
-  // The signature is checked before the end is, so an ended rule is one that this key signed.
-  if (usable.reason === RULE_HAS_ENDED) return { is: 'ended', policy: signed.policy };
-  return { is: 'of no use', why: plain(usable.reason) };
-}
-
-/**
- * Every rule id that was ever used here, as far as the files show: the rule
- * and those it replaced, the setups that were moved aside, the signer's
- * count and the ledger. The signer counts by id for good, and so does the
- * ledger, so a new rule takes an id that none of them has.
- */
-function usedIds(place: Place): string[] {
-  const ids: string[] = [];
-  const read = (path: string): string => {
-    try {
-      return readFileSync(path, 'utf8');
-    } catch {
-      return '';
-    }
-  };
-  const list = (dir: string): string[] => {
-    try {
-      return readdirSync(dir);
-    } catch {
-      return [];
-    }
-  };
-  const folder = dirname(place.rulePath);
-  const name = basename(place.rulePath);
-  for (const entry of list(folder)) {
-    const path = entry.startsWith('setup-set-aside-') ? join(folder, entry, name) : entry.startsWith(name) ? join(folder, entry) : undefined;
-    if (path === undefined) continue;
-    try {
-      ids.push(String((JSON.parse(read(path)) as { policy: { id: unknown } }).policy.id));
-    } catch {
-      /* not a rule */
-    }
-  }
-  for (const [path, field] of [[join(place.dir, JOURNAL_FILE), 'policyId'], [place.ledgerPath, 'policyId']] as const) {
-    for (const line of read(path).split('\n')) {
-      try {
-        const id = (JSON.parse(line) as Record<string, unknown>)[field];
-        if (typeof id === 'string') ids.push(id);
-      } catch {
-        /* not a whole line */
-      }
-    }
-  }
-  return ids;
-}
-
-const LASTS: Record<string, number> = { m: 60_000, h: 3_600_000, d: 86_400_000 };
-
-/** The rule these terms make, from now: checked, shown and signed as one thing. Throws with what is wrong with them. */
-function ruleFrom(terms: Terms, place: Place, number: number, now: Date): Policy {
-  const { decimals } = place.network.token;
-  const units = (name: string, amount: string) => {
-    try {
-      return unitsFromDecimal(amount, decimals);
-    } catch (error) {
-      throw new Usage(`${name}: ${(error as Error).message}`);
-    }
-  };
-  const lasts = /^([1-9]\d{0,4})([mhd])$/.exec(terms.lasts);
-  if (!lasts) throw new Usage('--expires-in must be a number of minutes, hours or days such as 30m, 12h or 7d');
-  try {
-    return firstRule(
-      {
-        network: place.network.name,
-        maxPerPayment: units('--max-per-payment', terms.perPayment),
-        maxTotal: units('--max-total', terms.total),
-        ...(terms.approveAbove === undefined ? {} : { approveAbove: units('--approve-above', terms.approveAbove) }),
-        lastsMs: Number(lasts[1]) * LASTS[lasts[2]!]!,
-        anySeller: terms.anySeller,
-        destinations: terms.destinations,
-        number,
-        rulePath: place.rulePath,
-        publicKeyPath: place.publicKeyPath,
-        twoPassphrases: false,
-      },
-      now,
-    );
-  } catch (error) {
-    throw error instanceof Usage ? error : new Usage((error as Error).message);
-  }
-}
-
-/** Ask the five things a rule says, one at a time. Enter keeps what is there. */
-async function changeTerms(terms: Terms, place: Place, io: SetupIo): Promise<Terms> {
-  const { label } = place.network.token;
-  const next: Terms = { ...terms, destinations: [...terms.destinations] };
-  const ask = async (question: string, was: string, take: (answer: string) => void) => {
-    const answer = (await io.line!(`${question} [${was}]: `)).trim();
-    if (answer !== '') take(answer);
-  };
-  await ask(`The most for one payment, in ${label}`, next.perPayment, (answer) => (next.perPayment = answer));
-  await ask(`The most in all, in ${label}`, next.total, (answer) => (next.total = answer));
-  await ask('For how long, such as 12h or 7d', next.lasts, (answer) => (next.lasts = answer));
-  await ask(`Ask you before each payment above, in ${label}, or never`, next.approveAbove ?? 'never', (answer) => (next.approveAbove = answer.toLowerCase() === 'never' ? undefined : answer));
-  await ask('Who may be paid: any, or addresses with a space between', next.anySeller ? 'any' : next.destinations.join(' '), (answer) => {
-    next.anySeller = answer.toLowerCase() === 'any';
-    next.destinations = next.anySeller ? [] : answer.split(/[\s,]+/).filter((address) => address !== '');
-  });
-  return next;
-}
-
-/** Show the rule and have it taken or changed. What comes back is the rule to be signed, and its terms. */
-async function chooseRule(options: Options, place: Place, number: number, newKeys: boolean, io: SetupIo): Promise<{ policy: Policy; terms: Terms }> {
-  const now = () => io.now?.() ?? new Date();
-  let terms = options.terms;
-  // Wrong options are said before anything is asked.
-  let policy = ruleFrom(terms, place, number, now());
-  // The signer's first run shows the whole rule itself, above its passphrase.
-  if (options.acceptRule && newKeys) return { policy, terms };
-  for (;;) {
-    for (const line of ruleLines(policy, place.network.name)) io.out(line);
-    if (options.acceptRule) return { policy, terms };
-    const answer = (await io.line!('Press Enter to take this rule, or type c to change it: ')).trim().toLowerCase();
-    if (answer === '') return { policy, terms };
-    if (answer !== 'c') continue;
-    const changed = await changeTerms(terms, place, io);
-    io.out('');
-    try {
-      policy = ruleFrom(changed, place, number, now());
-      terms = changed;
-    } catch (error) {
-      if (!(error instanceof Usage)) throw error;
-      io.out(`That is not a rule: ${error.message}. The rule is as it was.`);
-      io.out('');
-    }
-  }
 }
 
 /** A name of its own for a file that is moved out of the way, as `policy create` names what it replaces. */
@@ -735,18 +513,10 @@ export async function runSetup(args: string[], io: SetupIo): Promise<number> {
     if (keystore === undefined && existsSync(join(place.dir, JOURNAL_FILE)) && !existsSync(join(place.dir, SETUP_NOTE_FILE))) {
       throw new Stop(`${noKeystore}, and ${join(place.dir, JOURNAL_FILE)} is: the count of a keystore that is gone. Put that keystore back, or move the count away yourself. Nothing was made`);
     }
-    const rule: Rule = keystore === undefined ? { is: 'none' } : ruleOf(place, keystore, now());
+    const rule: Rule = keystore === undefined ? { is: 'none' } : ruleOf(place, keystore.ruleKey, now());
     const signRule = keystore === undefined || rule.is !== 'in force' || options.newRule;
     if (keystore !== undefined && signRule) {
-      const path = join(place.dir, RULE_KEY_FILE);
-      let holds: string | undefined;
-      try {
-        holds = String(readSealed(path).about.fingerprint);
-      } catch {
-        /* said below */
-      }
-      // `policy create` would make a new key here, and this keystore would obey no rule signed with it.
-      if (holds !== keystore.ruleKey) throw new Stop(`a rule has to be signed, and ${path} is ${holds === undefined ? 'not there, or cannot be read' : 'not the key your keystore obeys'}. Your wallet ${keystore.address} is left as it is, and nothing was made. Put the right key back there and run this again`);
+      checkRuleKey(place, keystore.ruleKey, `Your wallet ${keystore.address} is left as it is`);
     }
 
     // The port: this keystore's own signer, nobody's, or somebody else's.
@@ -775,11 +545,10 @@ export async function runSetup(args: string[], io: SetupIo): Promise<number> {
       io.out('');
     }
     if (signRule) {
-      number = Number(nextSetupRuleId(network.name, usedIds(place)).slice(`pol_${network.name}-`.length));
+      number = nextNumber(place);
       chosen = await chooseRule(options, place, number, newKeys, io);
       if (rule.is === 'in force') {
-        io.out(`This is a new rule, with a total of its own: ${money(chosen.policy.maxTotal, token.decimals)} ${token.label}, on top of what ${plain(rule.policy.id, 60)} has left.`);
-        io.out(`The signer obeys both until ${day(rule.policy.expiresAt)}, when ${plain(rule.policy.id, 60)} ends.`);
+        for (const line of onTopLines(chosen.policy, rule.policy, stillObeyed(place, keystore!.ruleKey, now()), place)) io.out(line);
         io.out('');
       }
     }
@@ -799,17 +568,7 @@ export async function runSetup(args: string[], io: SetupIo): Promise<number> {
     const config = loadConfig(findSettings({ profile: place.profile }, io).settings);
 
     if (!newKeys && chosen !== undefined) {
-      const { policy, terms } = chosen;
-      const code = await runPolicy(
-        [
-          'create', '--profile', place.profile, '--id', policy.id, '--asset', policy.asset, '--max-per-payment', policy.maxPerPayment, '--max-total', policy.maxTotal, '--expires-in', terms.lasts,
-          ...(policy.anySeller ? ['--any-seller'] : []), ...policy.allowedDestinations.flatMap((address) => ['--destination', address]),
-          ...(policy.approveAbove === undefined ? [] : ['--approve-above', policy.approveAbove]),
-          // The person has just taken it, and what it replaces is kept beside it.
-          '--replace',
-        ],
-        io,
-      );
+      const { code } = await signAsShown(chosen.policy, ['--profile', place.profile], place, wallet.ruleKey, io);
       if (code !== 0) return code;
       io.out('');
       did.push('rule');
@@ -824,7 +583,7 @@ export async function runSetup(args: string[], io: SetupIo): Promise<number> {
     checkSigner(info, wallet, place);
 
     // What is on disk is what was asked for, under the key the signer obeys.
-    const inForce = ruleOf(place, wallet, now());
+    const inForce = ruleOf(place, wallet.ruleKey, now());
     if (inForce.is !== 'in force') throw new Stop(`the rule in ${place.rulePath} cannot be used${inForce.is === 'of no use' ? `: ${inForce.why}` : ''}. Run this again to sign another`);
     const { policy } = inForce;
     if (chosen !== undefined) {

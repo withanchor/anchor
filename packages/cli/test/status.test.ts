@@ -156,7 +156,7 @@ test('an expired rule is said to be expired, and what was spent under it is stil
   assert.equal(later, 0);
   const out = w.out.join('\n');
   assert.match(line(out, 'rule'), /IT CANNOT BE USED: /);
-  assert.match(out, /The rule ended at \S+Z, so a person has to sign a new one at a terminal:\n {13}npx @withanchor\/cli policy create .* --expires-in 2h --id pol_agent --replace$/m);
+  assert.match(out, /The rule ended at \S+Z, so a person has to sign a new one at a terminal:\n {13}npx @withanchor\/cli rule$/m);
   assert.match(line(out, 'spent'), /0\.02 USDC of 0\.1 USDC/);
 });
 

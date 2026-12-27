@@ -4,6 +4,8 @@
  *   withanchor setup                          everything for a first test payment, in one run
  *   withanchor init                           a test wallet, a rule key, settings and ignore lines
  *   withanchor policy create|seal-key|show ...
+ *   withanchor rule                           sign the next rule, with the one in force as the default
+ *   withanchor allow <url>                    add one seller to the rule, and no money
  *   withanchor signer [init|start] ...        the separate signer, which goes on when its terminal is closed
  *   withanchor signer stop                    end it
  *   withanchor quote <url> [--network <name>] what a paid URL costs, and who would be paid; pays nothing
@@ -27,11 +29,13 @@
  * the person and for the terminal. `run.ts` gives it the real ones.
  */
 import { runAlerts } from './alerts.ts';
+import { runAllow } from './allow.ts';
 import { runApprove, type ApproveIo } from './approve.ts';
 import { runFetch, type FetchIo } from './fetch.ts';
 import { runInit, type InitIo } from './init.ts';
 import { runLedger } from './ledger.ts';
 import { runMcp, type McpIo } from './mcp.ts';
+import { runRule } from './rule.ts';
 import { runSell, type SellIo } from './sell.ts';
 import { runPause, runResume } from './pause.ts';
 import { runPolicy } from './policy.ts';
@@ -60,6 +64,8 @@ export const CLI_USAGE = `usage: withanchor <command> ...
   setup                everything for a first test payment: a test wallet, a rule, the signer,
                        settings and your agent tool. Run it again to go on from where it stopped
   init                 make a test wallet, a rule key, settings and ignore lines
+  rule                 sign the next spending rule, with the one you have as the default. A new total
+  allow <url>          let one more seller be paid under the rule you have. Adds no money
   policy create ...    sign a spending rule (run "withanchor policy" for the options)
   policy show ...      read a signed rule
   signer               start the signer. It goes on when this terminal is closed; --here keeps it here.
@@ -107,6 +113,8 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
   }
   if (command === 'setup') return runSetup(rest, io);
   if (command === 'init') return runInit(rest, io);
+  if (command === 'rule') return runRule(rest, io);
+  if (command === 'allow') return runAllow(rest, io);
   if (command === 'policy') return runPolicy(rest, io);
   // Ending a signer is asked of the signer that runs, and needs no process of its own.
   if (command === 'signer') return rest[0] === 'stop' ? runSignerStop(rest.slice(1), io) : io.signer(rest);

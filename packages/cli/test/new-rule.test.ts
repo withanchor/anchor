@@ -1,6 +1,10 @@
 /**
  * The command `status` and `send` show for a rule under a new id.
  *
+ * On a test network it is `withanchor rule`, with nothing of the rule in it.
+ * Where funds are real, which that command does not sign for, it is a whole
+ * `policy create` line, and most of what is held here is about that one.
+ *
  * It is a line a person will run, built from a rule file. So it carries the
  * rule's own limits and end, names the settings the command was run with,
  * and is not written at all when anything in the rule is not plainly an
@@ -30,7 +34,8 @@ const rule = (over: Partial<Policy> = {}): Policy => ({
   ...over,
 });
 
-const found = (by: FoundSettings['by'], profile?: string): FoundSettings => ({ path: '/somewhere/.env', folder: '/somewhere', by, ...(profile === undefined ? {} : { profile }), why: '', file: {}, settings: {} });
+const found = (by: FoundSettings['by'], profile?: string): FoundSettings => ({ path: '/somewhere/.env', folder: '/somewhere', by, ...(profile === undefined ? {} : { profile }), why: '', file: {}, settings: { ANCHOR_NETWORK: 'base-mainnet' } });
+const onTest = (by: FoundSettings['by'], profile?: string): FoundSettings => ({ ...found(by, profile), settings: {} });
 
 test('the next id: a number is added, or the number an id ends with goes up by one', () => {
   assert.equal(nextRuleId('pol_agent'), 'pol_agent-2');
@@ -59,6 +64,13 @@ test('a rule that may pay any seller is signed again as one, with the addresses 
   assert.doesNotMatch(none, /--destination/);
   const listed = newRuleCommand(rule({ anySeller: true }), found('project'), {}, NOW)!;
   assert.match(listed, new RegExp(` --any-seller --destination ${SELLER} --expires-at `));
+});
+
+test('on a test network the command is "rule", with the settings named and nothing of the rule in it', () => {
+  assert.equal(newRuleCommand(rule(), onTest('project'), {}, NOW), 'npx @withanchor/cli rule');
+  assert.equal(newRuleCommand(rule({ id: '$(whoami)', expiresAt: 'never' }), onTest('default', 'test'), {}, NOW), 'npx @withanchor/cli rule --profile test');
+  assert.equal(newRuleCommand(rule(), onTest('env'), { env: 'my settings/.env' }, NOW), undefined);
+  assert.equal(newRuleLines(rule(), onTest('project'), {}, NOW)[1], '  npx @withanchor/cli rule');
 });
 
 test('the command names the settings the first command was run with', () => {

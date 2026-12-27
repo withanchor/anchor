@@ -46,10 +46,10 @@ async function anchor(...args: string[]) {
 /** The line of the status that begins with this word. */
 const line = (out: string, word: string): string => out.split('\n').find((text) => text.startsWith(word)) ?? assert.fail(`no "${word}" line in:\n${out}`);
 
-/** The `policy create` command a message shows, as the words a person would type after `npx @withanchor/cli`. */
+/** The `rule` command a message shows, as the words a person would type after `npx @withanchor/cli`. */
 function commandIn(text: string): string[] {
-  const shown = /npx @withanchor\/cli (policy create \S.*)$/m.exec(text);
-  assert.ok(shown, `no policy create command in:\n${text}`);
+  const shown = /npx @withanchor\/cli (rule.*)$/m.exec(text);
+  assert.ok(shown, `no rule command in:\n${text}`);
   return shown[1]!.trim().split(/\s+/);
 }
 
@@ -90,7 +90,7 @@ test('with nothing paid, status says whose count it shows and that the signer ke
   assert.match(out, /That is this ledger's count\. The signer keeps its own, and its count decides: it may allow less than is shown here\./);
   assert.match(out, /The signer counts everything it has signed for under this rule, for good, payments that failed afterwards included\./);
   // Nothing has failed and nothing was refused: no warning, and no rule to sign.
-  assert.doesNotMatch(out, /failed after the signer|THE SIGNER REFUSED|policy create/);
+  assert.doesNotMatch(out, /failed after the signer|THE SIGNER REFUSED|npx @withanchor\/cli rule/);
 });
 
 test('two transfers that were signed for and then failed: the ledger counts neither, and status says the signer still does', async () => {
@@ -119,7 +119,7 @@ test('two transfers that were signed for and then failed: the ledger counts neit
   assert.match(out, /2 payments under this rule failed after the signer may have signed for them: 0\.02 USDC in all\. Counting those, 0 USDC is left, not 0\.02 USDC\./);
   // Nothing is left by that count, so the way out is shown: a rule under a new id, said as what it is.
   assert.match(out, /A rule under a new id starts a count of its own, and is a new total on top of what was signed for before/);
-  assert.deepEqual(commandIn(out).slice(0, 2), ['policy', 'create']);
+  assert.deepEqual(commandIn(out), ['rule']);
   assert.match(out, /A new version of the same id makes no room unless its total is larger\./);
   // The signer has refused nothing yet, and status does not say it has.
   assert.doesNotMatch(out, /THE SIGNER REFUSED/);
@@ -135,7 +135,7 @@ test('the next transfer: the ledger allows it, the signer refuses it, and send s
   assert.match(refused.err, /The ledger does not count those, so it showed room the signer does not have\./);
   assert.match(refused.err, /No money moved\. Running this again will be refused the same way: the signer's count does not go down\./);
   assert.match(refused.err, /A rule under a new id starts a count of its own, and is a new total on top of what was signed for before/);
-  assert.match(refused.err, /npx @withanchor\/cli policy create .* --id pol_agent-2 --replace$/m);
+  assert.match(refused.err, /npx @withanchor\/cli rule$/m);
   // Not the bare words, and not an invitation to try again.
   assert.doesNotMatch(refused.err, /total budget|Safe to run again/);
   assert.equal(settles(), asked, 'nothing was sent to the facilitator');
@@ -157,8 +157,7 @@ test('after the refusal, status says the signer refused, by how much, and shows 
   assert.equal(code, 0);
   assert.match(line(out, 'spent'), /^spent {6}0 USDC of 0\.02 USDC under this rule; 0\.02 USDC left$/);
   assert.match(out, /THE SIGNER REFUSED a payment of 0\.01 USDC under this rule at \S+: by its own count, less than that is left\./);
-  assert.match(out, /npx @withanchor\/cli policy create --asset USDC --max-per-payment 10000 --max-total 20000 --destination 0x[0-9a-fA-F]{40} --destination 0x[0-9a-fA-F]{40} --expires-at \S+ --id pol_agent-2 --replace$/m);
-  assert.match(out, /By the signer's own count too little is left of the rule's total, so a person has to sign a rule with a new id and a new total at a terminal:\n +npx @withanchor\/cli policy create /);
+  assert.match(out, /By the signer's own count too little is left of the rule's total, so a person has to sign a rule with a new id and a new total at a terminal:\n +npx @withanchor\/cli rule$/m);
   assert.match(out, /The signer's terminal shows each refusal, and its count when it starts\./);
 });
 
@@ -176,20 +175,22 @@ test('a purchase is refused the same way: fetch says it is the signer\'s count, 
 
 test('the command status shows, run as shown, signs a rule under a new id, and the next transfer is sent', async () => {
   const shown = commandIn((await anchor('status')).out);
-  const signed = await anchor(...shown);
+  const signed = await anchor(...shown, '--accept-rule');
   assert.equal(signed.code, 0, signed.all);
+  // The number the person is shown before they sign is the signer's, not the ledger's.
+  assert.match(signed.out, /pol_agent has 0\.00 USDC left of 0\.02 USDC: 0\.00 USDC is spent by your ledger, and 0\.02 USDC by the signer's count, which holds\./);
 
   const sent = await anchor('send', friend, '0.01', '--intent', 'fifth');
   assert.equal(sent.code, 0, sent.all);
   assert.equal(payments().at(-1)!.state, 'completed');
-  assert.equal(payments().at(-1)!.policyId, 'pol_agent-2');
+  assert.equal(payments().at(-1)!.policyId, 'pol_base-sepolia-1');
 
-  // The same limits and the same end as the rule it replaced, and both counts start again.
+  // The same limits as the rule it replaced, and as long, and both counts start again.
   const { out } = await anchor('status');
-  assert.match(line(out, 'rule'), /^rule {7}pol_agent-2, version 1$/);
+  assert.match(line(out, 'rule'), /^rule {7}pol_base-sepolia-1, version 1$/);
   assert.match(out, new RegExp(`up to 0\\.01 USDC a payment, 0\\.02 USDC in total, to ${friend}, ${seller}`));
   assert.match(line(out, 'spent'), /^spent {6}0\.01 USDC of 0\.02 USDC under this rule; 0\.01 USDC left$/);
-  assert.doesNotMatch(out, /THE SIGNER REFUSED|failed after the signer|policy create/);
+  assert.doesNotMatch(out, /THE SIGNER REFUSED|failed after the signer|npx @withanchor\/cli rule/);
 });
 
 test('a new version of the same id, with the same total, makes no room: status goes on saying so', async () => {
