@@ -131,8 +131,8 @@ confirmed the payment or cannot show the refund, or the seller could not
 be reached or names no transaction. Ask again later.
 
 `withanchor sell` puts a price on an API you run: see
-[Sell an API](/docs/sell/), and the pages from
-[Prices and the order of work](/docs/sell-pricing/) on.
+[Sell an API](/docs/sell/), or from 0.2.0
+[`sell setup`](/docs/sell-setup/).
 
 Before a payment is signed, the wallet's balance is read from the chain. A
 wallet that holds less than the price is refused there, with what it holds

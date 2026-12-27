@@ -191,14 +191,15 @@ server.listen(port, '127.0.0.1', () => console.log(`Fact API on http://127.0.0.1
 
 ## Your own API
 
+From 0.2.0, [`sell setup`](/docs/sell-setup/) does steps 2 and 3 in one run.
+
 Run `sell init` again with `--seller <name>` for another seller beside this
 one, or edit `seller.json`. Give your API's address, your own routes and
 prices; a route such as `GET /v1/reports/*` covers every path under it.
 The proxy listens on `127.0.0.1` only: put it behind the HTTPS server you
 already have. To use Coinbase's facilitator, answer `coinbase` and set
 `CDP_API_KEY_ID` and `CDP_API_KEY_SECRET` in the terminal that runs
-`sell start`; they are never written in the file, and `sell start` checks
-the key with Coinbase before it takes a request. Step by step:
+`sell start`; they are never written in the file. Step by step:
 [Choosing a facilitator](/docs/facilitators/). `sell init` never writes a
 network with real funds. The design, every setting and its
 limits:

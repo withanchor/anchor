@@ -128,9 +128,11 @@ authentication page before building the Coinbase switch.
   `@withanchor/core`, `@withanchor/x402`, `@x402/core`, `@x402/evm` and
   `viem`. The commands (`withanchor sell init`, `sell start`, later
   `earnings`, `receipt`, `refund`, `publish`, `check`) live in
-  `@withanchor/cli` and call it. Released as a beta in 0.2.0-beta.0, under
-  npm's `beta` tag: `npx @withanchor/cli@beta sell init`. Selling has been
-  run on Base Sepolia, and with real funds once, in a worked example
+  `@withanchor/cli` and call it, as does `sell setup` (0.2.0), which asks,
+  writes the file, starts the proxy and checks it in one run. Released as a
+  beta in 0.2.0-beta.0, under npm's `beta` tag:
+  `npx @withanchor/cli@beta sell init`. Selling has been run on Base
+  Sepolia, and with real funds once, in a worked example
   (`docs/evidence/social-sales.json`).
 
 ### What the proxy forwards, and what it does not
@@ -161,6 +163,18 @@ authentication page before building the Coinbase switch.
 One JSON file. JSON because the rule files already are, and because core
 has no dependencies to parse anything else. `sell init` writes it by asking
 plain questions; a person may edit it.
+
+**In one run, from 0.2.0.** `sell setup` (`packages/cli/src/sell-setup.ts`)
+asks for the API and a URL of it, one price, an address and the refund terms,
+writes this file, runs `sell start` with it and `sell check` against it, and
+goes on selling. It is for test networks only. It writes `GET` and `POST`
+routes at one price, and `mpp` beside x402 with `mpp.payTo` written out, once
+the person has said that the address is their own wallet's or has given another
+for Tempo. It never sends the API a POST. On the default order of work an API
+that answers 400 or more ends the sale `cancelled` before `/settle`, or before
+an MPP transaction is sent, so a method the API refuses costs the buyer
+nothing. A file that is there is started and never replaced. `sell init` is as
+it was.
 
 **Where it lives.** By `DECISIONS-4.md` line 7, settings live in the
 per-user folder. A seller gets its own folder beside `payments/`:

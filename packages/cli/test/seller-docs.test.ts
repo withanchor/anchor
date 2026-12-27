@@ -2,7 +2,7 @@
  * The seller's pages on the docs site say what the code does, and this test
  * holds the claims a test can hold (PLAN-4 task 4.9.1):
  *
- *   - the six pages are there, in a group of their own in the sidebar;
+ *   - the seven pages are there, in a group of their own in the sidebar;
  *   - every command and option they name is one the command line has;
  *   - the example settings file on the pricing page is one the proxy would
  *     start with, and every default in its table is the default the parser
@@ -32,10 +32,11 @@ const doc = (name: string) => read(DOCS_DIR, `${name}.md`);
 const flat = (text: string) => text.replace(/\s+/g, ' ');
 
 /** The seller's pages, in the order the sidebar has them. */
-const PAGES = ['sell-pricing', 'sell-redelivery', 'sell-refunds', 'sell-earnings', 'sell-mpp', 'sell-limits'];
+const PAGES = ['sell-setup', 'sell-pricing', 'sell-redelivery', 'sell-refunds', 'sell-earnings', 'sell-mpp', 'sell-limits'];
 
 /** Where each command reads its options. */
 const SOURCES: Record<string, string[]> = {
+  'sell setup': ['sell.ts', 'sell-setup.ts'],
   'sell init': ['sell.ts'],
   'sell start': ['sell.ts'],
   'sell earnings': ['sell.ts'],
@@ -91,7 +92,7 @@ test('every command and option the seller pages name is one the command line has
     }
   }
   // An option named by itself on a seller page is an option of a command the page is about.
-  const all = source(['sell.ts', 'refund.ts', 'receipt.ts', 'fetch.ts', 'send.ts', 'policy.ts', 'init.ts']);
+  const all = source(['sell.ts', 'sell-setup.ts', 'refund.ts', 'receipt.ts', 'fetch.ts', 'send.ts', 'policy.ts', 'init.ts']);
   for (const page of PAGES) {
     for (const [, option] of doc(page).matchAll(/`(--[a-z-]+)(?: [^`]*)?`/g)) {
       assert.ok(all.includes(`'${option}'`), `${page} names ${option}, which no command takes`);

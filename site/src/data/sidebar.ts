@@ -130,6 +130,10 @@ export const sidebar = [
     label: "Selling",
     items: [
       {
+        label: "Everything in one run",
+        link: "/docs/sell-setup/"
+      },
+      {
         label: "Prices and the order of work",
         link: "/docs/sell-pricing/"
       },

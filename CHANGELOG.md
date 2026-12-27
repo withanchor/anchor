@@ -46,6 +46,23 @@ Not published yet: what 0.2.0 will hold.
   tool entry that starts a server on that profile: the two cannot run at one
   moment.
 
+- **`withanchor sell setup`: from an API of yours to one that is on sale, with
+  one command.** It asks for the API's address and a URL of it to charge for,
+  the price, the address payments go to and your refund terms; writes the
+  seller's file; starts the proxy; runs `sell check` against it; and goes on
+  selling until Ctrl-C. It ends with the address buyers call, the price, who
+  is paid, a command for a test purchase, every file it wrote and the command
+  for each step by hand. By default the API is sold by GET and by POST, over
+  x402 on Base Sepolia and over MPP on Tempo Moderato, at one price. It asks
+  whether the address is your own wallet's or an exchange's, because an
+  exchange's may not be yours on Tempo. For POST you may give one example of a
+  body for buyers to see. Your API is sent one GET and never a POST; a request
+  it refuses with a status of 400 or more is not charged. Every question has an
+  option, and with all of them given it needs no terminal. Run it again and it
+  starts and checks the seller that is there, and changes nothing in its file.
+  It never asks for a key. Test networks only. `sell init`, `sell start` and
+  `sell check` are as they were.
+
 - **`withanchor rule`: another rule, in one command.** It asks what `setup`
   asks about a rule, with the terms of the rule in force as the answers that
   Enter takes, and signs a rule under the next id. Every question has an
