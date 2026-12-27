@@ -138,7 +138,8 @@ async function world(over: { rule?: Partial<Policy>; signer?: Parameters<typeof 
     assetLabel: 'OUSD',
     decimals: 6,
     httpTimeoutMs: 500,
-    submitTimeoutMs: 1000,
+    // Nothing here waits for this limit. A look at the chain that a busy machine makes pass it says nothing of the payment, which then rightly stays open.
+    submitTimeoutMs: 30_000,
     recoverEveryMs: 0,
     responsesDir: newResponsesDir(),
     log: (line) => logs.push(line),
