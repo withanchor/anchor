@@ -8,6 +8,22 @@ change behaviour.
 
 Not published yet: what 0.2.0 will hold.
 
+- **One plain sentence when something needs you.** When a payment cannot be
+  made for a reason only a person can fix, the `note` of the payment
+  server's `pay` ends with one sentence in Anchor's own words and the one
+  command to run: the signer is not running, payments are paused, the rule
+  has ended, the rule does not name this seller, its total is used up (by
+  the ledger's count or the signer's), the wallet holds too little, or the
+  seller is paid on another network, with its name. `withanchor status` and
+  `withanchor fetch` say the same sentences, from the same code, and the
+  `fetch` wrapper has them as `forPerson`. For a rule on a test network the
+  command is the whole `policy create` line, when the server was started
+  with `withanchor mcp`; otherwise the sentence names `withanchor status`.
+  A payment made under a rule that ends within a day carries a warning.
+  No field was added to the tool's answer, and every state, reason and
+  `ask_again` is as it was. No sentence repeats anything a seller wrote,
+  except the address it asks to be paid at, which is checked to be one.
+
 - **`withanchor wallet`: does the wallet need a refill, and where is one
   sent.** Its first lines say yes or no for each network the settings name,
   with what the wallet holds there. Below that are the wallet's address in

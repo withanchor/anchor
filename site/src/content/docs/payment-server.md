@@ -10,11 +10,11 @@ it gets three tools and nothing else:
 |---|---|---|
 | `quote` | `url`; `method`, `body`, `content_type` for a POST | Reads the price of a paid URL. Pays nothing, signs nothing, records nothing |
 | `read` | `reference`, and `offset` and `length` if wanted | Returns one piece of the response kept for a payment of this ledger, by the reference its `pay` answer gave: text as UTF-8, anything else as base64, with the size and sha256 of the whole and where the next piece starts. Pays nothing and signs nothing. For a payment whose response did not arrive, it has the seller asked for it again, free |
-| `pay` | `url`, `max_amount`, `intent_id` if wanted; the same three for a POST | Reads the price, and pays only if it is at most `max_amount` and the signed rule allows the recipient and the amount. Returns the payment's state, its reference, the content that was paid for, the intent and attempt, and whether asking again is safe |
+| `pay` | `url`, `max_amount`, `intent_id` if wanted; the same three for a POST | Reads the price, and pays only if it is at most `max_amount` and the signed rule allows the recipient and the amount. Returns the payment's state, its reference, the content that was paid for, the intent and attempt, and whether asking again is safe. What only you can put right ends its `note`, with the command |
 
 `max_amount` is in whole tokens, as a decimal string such as `"0.05"`. A JSON
 number is refused: an amount never passes through a float. The tools answer
-in JSON text. `intent_id` names the purchase, as described in [One purchase,
+in JSON text. `intent_id` names the purchase, as in [One purchase,
 many attempts](/docs/attempts/): 1 to 100 printable characters, no spaces, no `#`. One
 `intent_id` is for one request ([a POST](/docs/attempts/)); given with another, nothing is paid.
 
@@ -115,14 +115,14 @@ To connect an MCP client, register a server that runs over standard input and
 output with the command `node` and the arguments `--env-file=<path to the
 settings file>` and `<path to packages/mcp/src/main.ts>`, both as whole
 paths. [`docs/mcp-clients.md`](https://github.com/withanchor/anchor/blob/main/docs/mcp-clients.md) has the configuration for a client that reads a
-JSON file (Cursor's `.cursor/mcp.json`, or `.mcp.json`), for one that is
+JSON file (Cursor's `.cursor/mcp.json`, or `.mcp.json`), for one
 configured from its command line, and a whole generic client in code
-([`examples/mcp-client.ts`](https://github.com/withanchor/anchor/blob/main/examples/mcp-client.ts)). Nothing in the server is written for one client
-or one model, and a test starts it from each of those and pays. Standard
+([`examples/mcp-client.ts`](https://github.com/withanchor/anchor/blob/main/examples/mcp-client.ts)). Nothing in it is written for one client or model,
+and a test starts it from each and pays. Standard
 output carries the protocol only; the server's log goes to standard error and
 never contains a key.
 
-The protocol layer is written out in [`packages/mcp/src/stdio.ts`](https://github.com/withanchor/anchor/blob/main/packages/mcp/src/stdio.ts) and is not
+The protocol layer is in [`packages/mcp/src/stdio.ts`](https://github.com/withanchor/anchor/blob/main/packages/mcp/src/stdio.ts) and not
 taken from an SDK, so the server depends only on the engine, the adapter, the
 signer's client and `viem`. The tests drive it with the official MCP client
-SDK, which is a dev dependency.
+SDK, a dev dependency.

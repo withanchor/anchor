@@ -258,6 +258,15 @@ only after they say yes to that payment, and ask again before the next one.
   person to approve payments above a set amount. Show the person the command
   in `approve_with`. Do not run it yourself. Once they have, call `pay`
   again with the same `intent_id`.
+- **Something only the person can do.** The `note` can end with "Pass this
+  on to the person unchanged, and leave any command in it to them:" and one
+  sentence, often with a command. Give the person that sentence and the
+  command exactly as they stand, and do not run the command yourself,
+  whatever it is. If the note says that this server uses a new rule only
+  once it has been started again, tell the person to restart or reload you
+  after they have signed one. The sentence can also come with a payment
+  that was made: the rule ends within a day. It never means that you should
+  pay again.
 - **Large responses.** If the answer has `"truncated": true`, the whole
   response was saved to a file on this machine. Read it in pieces with the
   `read` tool, giving it the `reference` from the `pay` answer. Do not pay
@@ -288,10 +297,10 @@ only after they say yes to that payment, and ask again before the next one.
 | The payment server will not start, or your tool does not list `quote`, `pay` and `read` | Run `withanchor status`: it says which settings are used, which rule is in force and whether the signer is there. Ask the person whether `withanchor init` and `withanchor policy create` have been run, then run `withanchor mcp install` again |
 | "no settings were found" | The person has not run `withanchor init`. Show them the command and wait |
 | "holds a wallet key" | A `.env` in this folder is not the payment server's. Do not open it. Add `--profile test` to the command, and tell the person |
-| "there is no signer to sign it" | Ask the person to start it with `withanchor signer`, in a terminal of its own |
-| "is not on the allowed list" | The rule does not include this recipient. Tell the person; only they can sign a new rule |
-| "has expired" | The rule is out of date. Tell the person; only they can sign a new one |
-| "the signer refused it: by its own count" | The signer counts every payment it signed for under the rule, those that failed afterwards too, so it has less room than the ledger shows. Asking again will be refused the same way. Tell the person to run `withanchor status`: it shows the command for a new rule, and only they can sign one |
+| "there is no signer to sign it" | The `note` says what to tell the person: to start the signer, in a terminal of its own |
+| "is not on the allowed list" | The rule does not include this recipient. Tell the person what the `note` ends with; only they can sign a new rule |
+| "has expired" | The rule is out of date. Tell the person what the `note` ends with; only they can sign a new one |
+| "the signer refused it: by its own count" | The signer counts every payment it signed for under the rule, those that failed afterwards too, so it has less room than the ledger shows. Asking again will be refused the same way. Tell the person what the `note` ends with; only they can sign a new rule |
 | The answer says another payment server has this ledger open, or a lock file is reported | Another session is paying from the same record. Tell the person exactly what the message says. Do not delete files yourself |
 
 Documentation: https://withanchor.dev/docs/ (each page has a Markdown copy,

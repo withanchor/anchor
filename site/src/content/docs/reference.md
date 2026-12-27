@@ -38,9 +38,9 @@ thing, and so are the older
 and when it ends, what is spent and left under it by the ledger's count
 ([the signer keeps its own](/docs/rules/#what-is-left)), payments that are
 open or waiting for your approval, whether the signer answers and whether
-it is paused, what the wallet holds, and where alerts go. It only reads:
-the ledger is not opened for writing, and nothing is signed, sent or
-recovered.
+it is paused, what the wallet holds, and where alerts go. What only
+you can put right is said, with the command.
+It only reads: nothing is written, signed, sent or recovered.
 
 `withanchor wallet` says whether the wallet
 [needs a refill](/docs/init/#topping-up-the-wallet), and where one is sent.

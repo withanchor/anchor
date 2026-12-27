@@ -42,7 +42,9 @@ hands back what the first call bought, read from the file it was kept in and
 checked against the hash in the ledger. After a failed payment it is the
 retry. An `intentId` given with another URL is an error, and nothing is paid.
 Without one, the purchase is the URL at its price. `response.payment` and
-`PaymentError` carry `intentId`, `attempt`, `askAgain` and `askAgainNote`.
+`PaymentError` carry `intentId`, `attempt`, `askAgain` and `askAgainNote`,
+and `forPerson` when only you can put something right: one `sentence`, and
+the `command` you run at a terminal, if there is one.
 
 `response.payment.state` is the state when the seller answered: usually
 `submitted`, the seller's word. `close()` asks the chain about it once more,
