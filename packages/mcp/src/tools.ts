@@ -69,7 +69,7 @@ export function toolDefinitions(service: ToolService): ToolDefinition[] {
         `max_amount and the spending rule signed by the developer allows that recipient and amount; this tool cannot change the rule. ` +
         `A refusal says why, and nothing is signed. A refusal with "approval_needed": true means the rule asks for a person's approval above a set amount: ` +
         `only a person at a terminal can give it, with the command in "approve_with", and until then calling again changes nothing. ` +
-        `A POST is not paid on a person's approval: above that amount it is refused, without "approval_needed". ` +
+        `For a POST the approval is for that one body, and the command needs a file that holds it exactly: write the body to a file for the person if you can. ` +
         `Calls for the same purchase are one purchase, named by intent_id, or, without one, by the request (the URL, the method and the body), the recipient and the price: ` +
         `while a payment for it may still move money, calling again sends nothing and says how it stands; after one that failed, calling again is the retry, ` +
         `up to ${MAX_ATTEMPTS} attempts; after one that completed, calling again with the same intent_id pays nothing, while without one it buys the same thing again. ` +

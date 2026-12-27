@@ -18,7 +18,8 @@
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import type { SignedApproval } from '@withanchor/core';
+import type { Payment, SignedApproval } from '@withanchor/core';
+import { EMPTY_BODY_SHA256, requestOf } from './request.ts';
 
 /** The folder's name. It sits beside the signed rule: `.anchor/approvals/` for a rule in `.anchor/policy.json`. */
 export const APPROVALS_FOLDER = 'approvals';
@@ -27,6 +28,22 @@ export const APPROVALS_FOLDER = 'approvals';
 const LARGEST_FILE = 16 * 1024;
 /** The newest this many files are looked at. An approval lasts minutes, so an old one is of no use anyway. */
 const MOST_FILES = 200;
+
+/** Stands, in a command a person is to run, for the file that holds the body of the POST they approve. */
+export const BODY_FILE = 'FILE';
+
+/** Whether approving this payment takes the body it was refused for: it was for a POST that had one. */
+export function needsBody(payment: Payment): boolean {
+  const request = requestOf(payment);
+  return request?.method === 'POST' && request.bodySha256 !== EMPTY_BODY_SHA256;
+}
+
+/**
+ * The command a person runs to approve a refused payment. The ledger has
+ * the hash of a body and never the body, so for a POST with one the person
+ * names a file that holds it. `file` is that file, where it is known.
+ */
+export const approveCommand = (payment: Payment, file: string = BODY_FILE): string => `npx @withanchor/cli approve ${payment.id}${needsBody(payment) ? ` --data-file ${file}` : ''}`;
 
 /** Where the approvals for the rule in `policyFile` are kept. */
 export function approvalsDir(policyFile: string): string {
