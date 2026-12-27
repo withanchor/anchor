@@ -467,8 +467,8 @@ export class Engine {
       };
       const refusal =
         !fixed && BigInt(amount) > BigInt(request.maxAmount!) ? `price ${amount} is above the caller's maximum of ${request.maxAmount}` : undefined;
-      // An approval says which URL, how much and to whom. It does not say what body, so none is used for a POST.
-      const approval = refusal === undefined && call === undefined ? this.approvalFor(request.approvals, priced, signedPolicy.policy) : undefined;
+      // Only now is it known what an approval would have to be for: the price, the recipient, and for a POST the body.
+      const approval = refusal === undefined ? this.approvalFor(request.approvals, priced, signedPolicy.policy) : undefined;
       // `execute` writes the payment and runs up to the provider call before it returns its promise.
       const running = this.execute(approval === undefined ? priced : { ...priced, approval }, signedPolicy, refusal, call);
       seen.paymentId = this.ledger.findByKey(priced.idempotencyKey)?.id;
@@ -501,7 +501,7 @@ export class Engine {
   private approvalFor(candidates: readonly SignedApproval[] | undefined, request: PaymentRequest, policy: Policy): SignedApproval | undefined {
     if (!Array.isArray(candidates)) return undefined;
     const used = new Set(this.ledger.all().map((payment) => payment.approvalId));
-    const payment = { policy, network: this.network?.id, resource: request.resource, destination: request.destination, amount: request.amount, asset: request.asset };
+    const payment = { policy, network: this.network?.id, resource: request.resource, method: request.method, bodySha256: request.bodySha256, destination: request.destination, amount: request.amount, asset: request.asset };
     const now = this.now();
     let forThis: SignedApproval | undefined;
     for (const candidate of candidates.slice(0, 1000) as readonly unknown[]) {
@@ -510,7 +510,8 @@ export class Engine {
       if (verifyApproval(candidate as SignedApproval, this.developerPublicKey, now, payment).allowed && !used.has(stated.id as string)) {
         return candidate as SignedApproval;
       }
-      if (stated.resource === request.resource && stated.destination === request.destination && stated.amount === request.amount) {
+      const sameCall = (stated.method ?? 'GET') === (request.method ?? 'GET') && stated.bodySha256 === request.bodySha256;
+      if (stated.resource === request.resource && sameCall && stated.destination === request.destination && stated.amount === request.amount) {
         forThis ??= candidate as SignedApproval;
       }
     }
@@ -563,13 +564,6 @@ export class Engine {
       const decision = valid.allowed
         ? evaluate(policy, request, others, { developerPublicKey: this.developerPublicKey, now: this.now(), network: this.network?.id })
         : valid;
-      // A POST the rule wants a person to approve is not paid at all: an approval could not say which body it is for.
-      // The answer does not ask for one, because one would change nothing.
-      if (!decision.allowed && decision.approvalNeeded && call !== undefined) {
-        return {
-          reason: `amount ${request.amount} is above ${policy.approveAbove}, the most this rule pays without a person's approval. An approval names a URL and not a request body, so a ${call.method} is not paid on one. Nothing was signed`,
-        };
-      }
       if (!decision.allowed) return { reason: decision.reason, ...(decision.approvalNeeded ? { approvalNeeded: true as const } : {}) };
       // An approval that let the payment through is on record from this line on, and pays nothing else.
       this.ledger.transition(id, 'authorized', 'reported', {

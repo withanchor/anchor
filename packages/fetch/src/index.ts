@@ -202,6 +202,9 @@ export class PaymentError extends Error {
    * Set when the payment was refused for want of a person's approval and for
    * nothing else: the command a person runs at a terminal to approve this
    * one payment. After it, fetch again, with the same `intentId` or none.
+   * For a POST with a body the command ends in `--data-file FILE`: FILE
+   * stands for a file that holds exactly the body that was sent, which the
+   * person is shown and approves.
    */
   readonly approveWith?: string;
   /**

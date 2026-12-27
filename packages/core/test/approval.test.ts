@@ -372,7 +372,7 @@ test('an approval signed by another key, edited after signing, or with no signat
 });
 
 test('a rule is not an approval and an approval is not a rule, though one key signs both', () => {
-  const payment = { policy: policy(), network: TESTNET.id, resource: REPORT, destination: SERVICE, amount: '1000000', asset: 'USDC' };
+  const payment = { policy: policy(), network: TESTNET.id, resource: REPORT, method: undefined, bodySha256: undefined, destination: SERVICE, amount: '1000000', asset: 'USDC' };
 
   // The rule's own signature, put on an approval-shaped copy of the rule and on a real approval.
   const signedRule = rule();
@@ -392,7 +392,7 @@ test('a rule is not an approval and an approval is not a rule, though one key si
 });
 
 test('an approval that is not one: a missing field, a field of the wrong kind, a field this code does not know', async () => {
-  const payment = { policy: policy(), network: TESTNET.id, resource: REPORT, destination: SERVICE, amount: '1000000', asset: 'USDC' };
+  const payment = { policy: policy(), network: TESTNET.id, resource: REPORT, method: undefined, bodySha256: undefined, destination: SERVICE, amount: '1000000', asset: 'USDC' };
   const check = (approval: unknown) => verifyApproval(approval as SignedApproval, developer.publicKey, NOW, payment);
   assert.deepEqual(check(approved()), { allowed: true });
 

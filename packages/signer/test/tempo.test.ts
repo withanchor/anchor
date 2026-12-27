@@ -506,7 +506,11 @@ test('a rule that asks for a person\'s approval: no signature without one for ex
     assert.equal(w.journal.entries.at(-1)!.approvalId, good.approval.id);
     // The same approval again, for another transaction of the same amount.
     refused(await ask(w, transfer(w, { value: '9000' }), signed, { approval: good }), /approval/i);
-    assert.equal(w.signed.length, 1);
+    // One for a POST is signed under in the same way.
+    const forPost = approval({ id: 'apr_for_a_post', method: 'POST', bodySha256: 'ab'.repeat(32) });
+    assert.equal((await ask(w, transfer(w, { value: '9000' }), signed, { approval: forPost })).status, 200);
+    assert.equal(w.journal.entries.at(-1)!.approvalId, 'apr_for_a_post');
+    assert.equal(w.signed.length, 2);
   } finally {
     w.close();
   }

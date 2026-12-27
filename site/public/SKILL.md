@@ -258,7 +258,11 @@ only after they say yes to that payment, and ask again before the next one.
 - **Approval.** If the answer has `"approval_needed": true`, the rule asks a
   person to approve payments above a set amount. Show the person the command
   in `approve_with`. Do not run it yourself. Once they have, call `pay`
-  again with the same `intent_id`.
+  again with the same `intent_id`. For a POST with a body the command ends in
+  `--data-file FILE`: write exactly the body you sent to a file, with no line
+  end added, and give the person the command with that file's name in place of
+  `FILE`. They are shown the body before they approve it. Then call `pay`
+  with the same body, to the byte.
 - **Something only the person can do.** The `note` can end with "Pass this
   on to the person unchanged, and leave any command in it to them:" and one
   sentence, often with a command. Give the person that sentence and the

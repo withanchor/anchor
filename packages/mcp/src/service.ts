@@ -70,6 +70,7 @@ import {
   type PersonCommands,
   type RuleNeed,
 } from './needs-person.ts';
+import { approveCommand, needsBody } from './approvals.ts';
 import { otherRequest, requestFor, requestOf, sameRequest, type AskedRequest, type CallOptions } from './request.ts';
 import { DEFAULT_CEILING_BYTES, DEFAULT_INLINE_BYTES, isText, keepResponse, keptFileFor, mediaTypeOfKept, previewOf, readKept, type KeptResponse } from './responses.ts';
 import type { NotReady } from './signer.ts';
@@ -379,6 +380,10 @@ function describe(kept: KeptResponse, inlineBytes: number, ceilingBytes: number)
 const NEEDS_A_PERSON =
   ' The rule asks for a person\'s approval above a set amount, and this payment is above it. A person can approve this one payment at a terminal, with the command in "approve_with"; ' +
   'it asks for a passphrase that only they have. Asking again before that will say the same. Asking again after it is a new payment, and that one is paid.';
+/** And for a POST with a body, which the person has to be shown and this server does not keep. */
+const NEEDS_THE_BODY =
+  ' The approval is for this body and no other, and this server does not keep the body. In the command, FILE stands for a file that holds exactly the body you sent, with no line end added: ' +
+  'write it to one for the person if you can, and give them the command with that file. They are shown the body before they approve it.';
 /** Said when the signer that answers is not one that signs under this rule here. */
 const NO_SIGNER = 'No payment was made: there is no signer to sign it. Nothing was signed, sent or recorded. A person has to start the signer; paying again before that will say the same.';
 
@@ -1343,7 +1348,7 @@ export class PaymentService {
     try {
       // A price above what the caller itself said it would pay is the caller's own no, not news for a person.
       if (payment.state === 'rejected' && BigInt(payment.request.amount) > BigInt(maxUnits)) return;
-      const what = `${this.human(payment.request.amount)} ${this.assetLabel} to ${payment.request.destination}${withoutQuery(payment.request.resource) ? ` for ${withoutQuery(payment.request.resource)}` : ''}`;
+      const what = `${this.human(payment.request.amount)} ${this.assetLabel} to ${payment.request.destination}${withoutQuery(payment.request.resource) ? ` for ${payment.request.method === 'POST' ? 'POST ' : ''}${withoutQuery(payment.request.resource)}` : ''}`;
       const why = answer.reason ? `: ${answer.reason.slice(0, 300)}` : '';
       const details = this.aboutPayment(payment, answer.reason);
       if (payment.state === 'rejected' && answer.approval_needed) {
@@ -1514,10 +1519,10 @@ export class PaymentService {
       ask_again: ask,
       ask_again_note: noRoom ? SIGNER_HAS_NO_ROOM_ASK_AGAIN : askAgainNote(ask, { derived: result.derived, ...(refused ? { nothingRecorded: true } : { attempt: result.attempt }) }),
       ...(reason ? { reason } : {}),
-      ...(needsPerson ? { approval_needed: true, approve_with: `npx @withanchor/cli approve ${payment.id}` } : {}),
+      ...(needsPerson ? { approval_needed: true, approve_with: approveCommand(payment) } : {}),
       note:
         NOTES[payment.state] +
-        (needsPerson ? NEEDS_A_PERSON : '') +
+        (needsPerson ? NEEDS_A_PERSON + (needsBody(payment) ? NEEDS_THE_BODY : '') : '') +
         (noRoom ? SIGNER_HAS_NO_ROOM : '') +
         (paid && !delivered ? ' The content did not arrive; paying again would pay twice.' : '') +
         // Said only when there is something to ask again with. Whether the seller keeps answers is the seller's to say.

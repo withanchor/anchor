@@ -13,7 +13,7 @@
  * touched, and nothing here says how Tempo or a real seller behaves.
  */
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,7 +21,7 @@ import { after, afterEach, before, beforeEach, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { Ledger, signPolicy, type Policy, type SignedPolicy } from '@withanchor/core';
+import { Ledger, signApproval, signPolicy, type Policy, type SignedApproval, type SignedPolicy } from '@withanchor/core';
 import { MPP_NETWORKS, signingHash, tempoChainReaderFor, type TempoTransfer } from '@withanchor/mpp';
 import { FakeTempo, MODERATO, NETWORK as TEMPO, OUSD, startMppSeller, type MppSeller } from '@withanchor/mpp/testing';
 import { networkNamed } from '@withanchor/x402';
@@ -81,6 +81,7 @@ before(async () => {
     { path: '/pays-a-stranger', amount: PRICE, recipient: stranger, body: {} },
     { path: '/dear', amount: '500000', recipient: seller, body: {} },
     { path: '/buyer-pays-fee', amount: PRICE, recipient: seller, body: { report: 'the answer is 42' }, feePayer: false },
+    { path: '/ask', method: 'POST', amount: PRICE, recipient: seller, body: { answer: 'yes' } },
   ]);
   report = `${shop.origin}/report`;
 });
@@ -292,6 +293,53 @@ test('under a rule that may pay any seller: a recipient on no list is paid over 
   assert.equal(dear.state, 'rejected');
   assert.match(dear.reason!, /per-payment limit/);
   assert.equal(signed.length, before + 1);
+});
+
+test('a POST above the amount that needs a person, over MPP: paid on an approval for that body, once, and on no other', async () => {
+  const given: SignedApproval[] = [];
+  const w = await world({ rule: { approveAbove: '5000' }, service: { approvals: () => given } });
+  const url = `${shop.origin}/ask`;
+  const body = '{"query":"one question"}';
+  const ask = (text: string, intentId?: string) => w.service.pay(url, '1', { method: 'POST', body: new TextEncoder().encode(text), ...(intentId === undefined ? {} : { intentId }) });
+  const yes = (text: string) => {
+    const now = Date.now();
+    return signApproval(
+      {
+        id: `apr_${randomUUID()}`,
+        policyId: w.signedPolicy.policy.id,
+        policyVersion: w.signedPolicy.policy.version,
+        network: TEMPO,
+        resource: url,
+        method: 'POST',
+        bodySha256: createHash('sha256').update(text).digest('hex'),
+        destination: seller,
+        amount: PRICE,
+        asset: 'OUSD',
+        approvedAt: new Date(now - 1000).toISOString(),
+        expiresAt: new Date(now + 600_000).toISOString(),
+      },
+      developer.privateKey,
+    );
+  };
+
+  const refused = await ask(body);
+  assert.equal(refused.approval_needed, true, refused.reason);
+  assert.equal(refused.approve_with, `npx @withanchor/cli approve ${refused.reference} --data-file FILE`);
+  given.push(yes(`${body}\n`));
+  assert.equal((await ask(body)).state, 'rejected', 'an approval for the same words and a line end is for another body');
+  assert.equal(signed.length, 0);
+
+  given.push(yes(body));
+  const paid = await ask(body);
+  assert.equal(paid.state, 'submitted', paid.reason);
+  assert.equal(shop.lastBody!.toString('utf8'), body);
+  assert.equal(signed.length, 1);
+  // Asked again, the same purchase is the answer. A new purchase of the same thing finds the approval used.
+  assert.equal((await ask(body)).reference, paid.reference);
+  const another = await ask(body, 'another-one');
+  assert.equal(another.state, 'rejected');
+  assert.match(another.reason!, /already been used/);
+  assert.equal(signed.length, 1);
 });
 
 test('a seller that does not pay the fee: the price holds the most the fee can cost, and the maximum, the rule, the signer and the ledger count it', async () => {

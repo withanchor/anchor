@@ -1,17 +1,33 @@
-name: trial
+# Checks run on every push and pull request.
+#
+# No secret is used, no wallet key exists here, and nothing runs on a network
+# with real funds. The tests are offline; the install check and `npm ci` reach
+# the npm registry and nothing else.
+#
+# Two jobs. `check` runs the packages' checks on every system and Node in the
+# matrix. `site` builds the website offline and runs its static tests, once:
+# they hold what the landing page and the docs say against the code, and
+# nothing in them depends on the system.
+name: ci
+
 on:
   push:
+  pull_request:
+
 permissions:
   contents: read
+
 jobs:
-  trial:
+  check:
     name: ${{ matrix.os }}, Node ${{ matrix.node }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        # The oldest Node the packages support, and the newest with long-term
+        # support. Not 'current': between releases that is an alpha build.
         node: ['22.18.0', 'lts/*']
     steps:
       - uses: actions/checkout@v4
@@ -22,63 +38,48 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
-      - run: npm run typecheck
-      - run: node --test packages/signer/test/terminal.test.ts packages/signer/test/lasting.test.ts packages/signer/test/main.test.ts packages/cli/test/signer-process.test.ts
-      - if: matrix.os == 'ubuntu-latest'
-        run: |
-          cat > "$RUNNER_TEMP/mutate.py" <<'PY'
-          # Breaks the code in one place at a time and says whether a test notices. Restores every file.
-          import subprocess, sys, os
-          which = sys.argv[1]
-          L='packages/signer/test/lasting.test.ts'; M='packages/signer/test/main.test.ts'; C='packages/cli/test/signer-process.test.ts'; T='packages/signer/test/terminal.test.ts'
-          c='packages/signer/src/commands.ts'; h='packages/signer/src/http.ts'; lg='packages/signer/src/log.ts'; p='packages/cli/src/signer-process.ts'; s='packages/cli/src/signer-stop.ts'; pr='packages/signer/src/prompt.ts'; mn='packages/signer/src/main.ts'
-          anyw=[
-           ('no check of the option', c, "if (!asked.includes(NO_DEBUGGER) || ", "if (", M),
-           ('its opposite not looked for', c, " || asked.includes(`--no-${NO_DEBUGGER.slice(2)}`)", "", M),
-           ('a debugger that listens is not looked at', c, "io.debugger === true || ", "", M),
-           ('no terminal check', c, "if (!io.terminal) {", "if (false) {", L),
-           ('a web page may stop it', h, "if (req.headers.origin !== undefined", "if (path !== '/v1/stop' && req.headers.origin !== undefined", L),
-           ('signs after a stop', h, "if (stopping) return send(", "if (false) return send(", L),
-           ('waits for ever for a request in hand', h, "setTimeout(stopped, STOP_WAIT_MS).unref();", "", L),
-           ('a stop that only says so', c, "listening.stopAsked.then(() => event('stopping: it was asked to at its port'))", "new Promise<void>(() => {})", L),
-           ('the terminal is never let go of', c, "        there = false;\n", "", L),
-           ('port not looked at first', c, "if (await portTaken(options.port)) throw new Stop(portRefusal(options.port));", "", L),
-           ('no first lines in the window', c, "if (options.lasting && io.lasting?.window) for (const line of WINDOW_LINES) io.out(line);", "", L),
-           ('a caller can add a line', lg, ".replace(/[^\\x20-\\x7e]/g, '?')", "", L),
-           ('the log grows for ever', lg, "size + text.length > this.maxBytes", "false", L),
-           ('a log in the terminal form too', c, "options.lasting ? new SignerLog(join(options.dir, LOG_FILE)) : undefined", "new SignerLog(join(options.dir, LOG_FILE))", L),
-           ('a second signer on the same port', p, "  if (found) {", "  if (false && found) {", C),
-           ('starts with no terminal', p, " || !io.terminal) return io.here(args);", ") return io.here(args);", C),
-           ('--here goes on too', p, "start.here || ", "", C),
-           ('a dead signer is waited for', p, "if (ended !== undefined) {", "if (false) {", C),
-           ('percent let through', p, '["%\\r\\n\\0]', '["\\r\\n\\0]', C),
-           ('backslash not doubled', p, "part.replace(/\\\\+$/, '$&$&')", "part", C),
-           ('conhost by bare name', p, "win32.join(system, 'conhost.exe')", "'conhost.exe'", C),
-           ('stop does not wait for the port', s, "while (await portTaken(port)) {", "while (false) {", C),
-           ('stop ends what is not a signer quietly', s, "if (await portTaken(port)) throw", "if (false) throw", C),
-          ]
-          posix=[
-           ('no session of its own', p, "{ detached: true, stdio: 'inherit' }", "{ stdio: 'inherit' }", T),
-           ('the terminal is kept', mn, "if (!ownWindow) leaveTerminal();", "", T),
-           ('errors of the closed terminal not caught', pr, "  process.stderr.on('error', noone);\n", "", T),
-           ('streams still lead to the terminal', pr, "    closeSync(fd);\n", "    if (fd >= 0) continue;\n    closeSync(fd);\n", T),
-           ('the prompt outlives its terminal', pr, "    input.once('end', onGone);\n    input.once('error', onGone);\n", "    input.on('error', () => {}); setInterval(() => {}, 1000);\n", T),
-           ('a hang-up ends it', mn, "(ownWindow ? resolve() : undefined)", "resolve()", None),
-           ('others can read the log', lg, "chmodSync(path, 0o600)", "chmodSync(path, 0o644)", L),
-          ]
-          bad=0
-          for name,f,a,b,t in (posix if which=='posix' else anyw):
-              if t is None: continue
-              raw=open(f,'rb').read(); text=raw.decode().replace('\r\n','\n')
-              if text.count(a)!=1: print('NOT APPLIED', text.count(a), name, flush=True); bad+=1; continue
-              try:
-                  open(f,'wb').write(text.replace(a,b).encode())
-                  q=subprocess.Popen(['node','--test','--test-timeout=60000',t],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
-                  try: r=q.wait(150)
-                  except subprocess.TimeoutExpired:
-                      r='hung'; import signal; os.killpg(q.pid, signal.SIGKILL)
-              finally: open(f,'wb').write(raw)
-              print('noticed   ' if r else 'NOT NOTICED', name, flush=True); bad+= (not r)
-          print('bad',bad); 
-          PY
-          if [ '${{ matrix.node }}' = 22.18.0 ]; then python3 "$RUNNER_TEMP/mutate.py" any; else python3 "$RUNNER_TEMP/mutate.py" posix; fi
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Tests (includes the quickstart test and the pack test)
+        run: npm test
+      - name: Build the packages as JavaScript
+        run: npm run build
+      - name: Tests against the built JavaScript
+        run: npm run test:dist
+      - name: Offline benchmark, seed 1; fails if Anchor shows any duplicate
+        run: npm run bench -- --seed 1 --out "${{ runner.temp }}/bench"
+      - name: Install the tarballs outside the repository and run the quickstart
+        run: npm run install-check
+
+  site:
+    name: site, static tests
+    # One system and one Node. The tests read the built pages and the
+    # repository's files, and ask the same of both everywhere. Linux has the
+    # most runners. Node is the newest 22, the image the site is built with
+    # for deploy (site/deploy/Dockerfile): Astro needs a newer 22 than the
+    # packages' oldest.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Astro would send usage counts when it builds. Nothing here calls out.
+      ASTRO_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            site/package-lock.json
+      # The site's tests load the packages' source, which needs the root's packages.
+      - run: npm ci
+      - name: Install the site's own packages
+        working-directory: site
+        run: npm ci
+      # Not the browser tests: they need a browser installed, and are run by hand.
+      - name: Build the site offline and run its static tests
+        working-directory: site
+        run: npm run test:static

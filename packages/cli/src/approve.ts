@@ -2,6 +2,8 @@
  * `withanchor approve <payment id>`: a person's yes to one payment.
  *
  *   withanchor approve 3f0c6a1e-...            the id a refused payment was given
+ *   withanchor approve 3f0c6a1e-... --data-file body.json
+ *                                              and for a POST, the body it was refused for
  *
  * A rule may say `approveAbove`: above that amount it pays nothing on its
  * own. Such a payment is refused and recorded, and the refusal names this
@@ -20,6 +22,13 @@
  * What is shown comes from the ledger, which the payment server wrote. It
  * is what will be signed. Read it before typing anything.
  *
+ * For a POST the approval names the body too, by its SHA-256. The ledger has
+ * that hash and never the body, so the person names a file that holds it. The
+ * file is hashed first. One that is not the body, to the byte, is not shown
+ * and nothing is signed. The body itself is shown at the terminal, and is
+ * written nowhere: not in the approval, and not in anything printed to an
+ * output that could be a file.
+ *
  * It sends nothing and pays nothing. It writes one file.
  *
  *   exit 0   the approval is written
@@ -27,7 +36,7 @@
  *   exit 2   the command or the settings could not be used, or there is
  *            nobody at a terminal to ask
  */
-import { createPublicKey, randomUUID, type KeyObject } from 'node:crypto';
+import { createHash, createPublicKey, randomUUID, type KeyObject } from 'node:crypto';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { findSettings, SettingsNotFound, SettingsRefused } from './settings.ts';
@@ -46,9 +55,10 @@ import {
   type Approval,
   type Payment,
 } from '@withanchor/core';
-import { approvalsDir, ConfigError, loadConfig } from '@withanchor/mcp';
+import { approvalsDir, ConfigError, loadConfig, needsBody, requestOf } from '@withanchor/mcp';
 import { fingerprintOf, openRuleKey, readSealed, SealError } from '@withanchor/signer';
 import { isTransferResource } from '@withanchor/x402';
+import { bodyFromFile, CallRefused } from './call.ts';
 import { defaultSealedKey, type PolicyIo } from './policy.ts';
 
 export interface ApproveIo extends PolicyIo {
@@ -56,9 +66,11 @@ export interface ApproveIo extends PolicyIo {
   cwd: string;
 }
 
-const USAGE = `usage: withanchor approve <payment id> [--env <settings file> | --profile <name>] [--signing-key <sealed file>]
+const USAGE = `usage: withanchor approve <payment id> [--env <settings file> | --profile <name>] [--data-file <file>] [--signing-key <sealed file>]
   <payment id>   the id of a payment that was refused for want of an approval.
                  The refusal gives it, and so does the ledger.
+  --data-file    for a POST with a body: a file that holds that body exactly.
+                 It is shown to you, and the approval is for it and no other
   --env          the settings file the payment server reads, by path. Or --profile <name>: a profile in your own state folder.
                  With neither: ./.env if it is the payment server's settings, then your default profile, "test"
   --signing-key  the sealed key rules are signed with. Default: the one in
@@ -76,11 +88,63 @@ class Stop extends Error {}
 /** Text from a file, as it may be shown at a terminal: nothing in it that a terminal would act on. */
 const plain = (text: string, longest = 300): string => text.slice(0, longest).replace(/[^\x20-\x7e]/g, '?') + (text.length > longest ? '...' : '');
 
+/** The most of a body that is shown: characters, and lines. The rest is in the file. */
+const SHOWN_CHARACTERS = 2000;
+const SHOWN_LINES = 40;
+/** Columns. With the margin and the mark in front, a line fits a terminal 80 wide: one that wrapped would go on in a row with no mark. */
+const LINE_WIDTH = 60;
+/** The columns a piece takes. A letter from U+1100 on may be drawn two wide, so each is counted as two. */
+const columns = (text: string): number => [...text].reduce((sum, letter) => sum + (letter.codePointAt(0)! >= 0x1100 ? 2 : 1), 0);
+
+/**
+ * A body, as lines for a person to read at a terminal. Each is marked and
+ * short, so that nothing in a body can stand as a line of the command's own.
+ * Letters of any script are shown. What a terminal would act on, and what a
+ * reader would not see, is spelled out as its number.
+ */
+export function bodyShown(body: Uint8Array): string[] {
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(body);
+  } catch {
+    return ['It is not text, so only its size is shown.'];
+  }
+  const lines: string[] = [];
+  let line = '';
+  let width = 0;
+  let shownBytes = 0;
+  let characters = 0;
+  const end = () => {
+    lines.push(`| ${line}`);
+    line = '';
+    width = 0;
+  };
+  for (const [part] of text.matchAll(/\r\n|[^]/gu)) {
+    if (characters >= SHOWN_CHARACTERS || lines.length >= SHOWN_LINES) break;
+    characters += 1;
+    shownBytes += Buffer.byteLength(part);
+    if (part === '\n' || part === '\r\n') {
+      end();
+      continue;
+    }
+    const seen = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u.test(part) ? `\\u{${part.codePointAt(0)!.toString(16)}}` : part;
+    if (width + columns(seen) > LINE_WIDTH) end();
+    line += seen;
+    width += columns(seen);
+  }
+  if (line !== '') end();
+  const rest = body.byteLength - shownBytes;
+  if (rest > 0) lines.push(`${rest} more byte${rest === 1 ? ' is' : 's are'} not shown. Read the file before you approve.`);
+  return lines;
+}
+
 function lasting(seconds: number): string {
   if (seconds % 3600 === 0) return `${seconds / 3600} h`;
   if (seconds % 60 === 0) return `${seconds / 60} min`;
   return `${seconds} s`;
 }
+
+const bytesOf = (body: Uint8Array): string => `${body.byteLength} byte${body.byteLength === 1 ? '' : 's'}`;
 
 /** Run `withanchor approve ...`. Returns the exit code. */
 export async function runApprove(args: string[], io: ApproveIo): Promise<number> {
@@ -116,7 +180,7 @@ async function approve(args: string[], io: ApproveIo): Promise<number> {
     }
     const equals = arg.indexOf('=');
     const name = equals < 0 ? arg : arg.slice(0, equals);
-    if (name !== '--env' && name !== '--profile' && name !== '--signing-key') throw new Usage(`unknown option ${name.slice(0, 30)}`);
+    if (name !== '--env' && name !== '--profile' && name !== '--signing-key' && name !== '--data-file') throw new Usage(`unknown option ${name.slice(0, 30)}`);
     const value = equals < 0 ? args[++i] : arg.slice(equals + 1);
     if (value === undefined || value === '') throw new Usage(`${name} needs a value`);
     options.set(name, value);
@@ -160,10 +224,13 @@ async function approve(args: string[], io: ApproveIo): Promise<number> {
     throw new Stop(`payment ${paymentId} is ${payment.state}, not refused. Only a payment that was refused for want of an approval is approved`);
   }
   if (request.resource === undefined) throw new Stop(`payment ${paymentId} does not say what it was for, so an approval cannot name it`);
-  // An approval says which URL, how much and to whom. It could not say which body, so it is not made for a request that has one.
-  if (request.method !== undefined && request.method !== 'GET') {
-    throw new Stop(`payment ${paymentId} was for a ${plain(request.method, 10)}. An approval names a URL and not a request body, so it cannot approve one, and nothing is signed`);
-  }
+  // An approval for a POST names its body, by the hash the ledger has of it.
+  const asked = requestOf(payment)!;
+  if (asked.method !== 'GET' && asked.method !== 'POST') throw new Stop(`payment ${paymentId} was for neither a GET nor a POST, and nothing else is approved`);
+  const post = asked.method === 'POST';
+  if (post && request.bodySha256 === undefined) throw new Stop(`payment ${paymentId} was for a POST and the ledger does not say with which body, so an approval cannot name it`);
+  const file = options.get('--data-file');
+  if (!post && file !== undefined) throw new Stop(`payment ${paymentId} was for a GET, which has no body. Leave out --data-file`);
   if (!/^\d+$/.test(request.amount) || BigInt(request.amount) <= BigInt(policy.approveAbove)) {
     throw new Stop(`payment ${paymentId} is for ${amount(request.amount)}, which is not above ${amount(policy.approveAbove)}. It needs no approval: ask again`);
   }
@@ -171,17 +238,44 @@ async function approve(args: string[], io: ApproveIo): Promise<number> {
   // with the rule as it is but for the one line this approval answers.
   const others = payments.filter((other) => other.id !== payment.id);
   const { approveAbove: _answered, ...otherLimits } = policy;
-  const { approval: _old, ...asked } = request;
-  const capped = checkHardCaps(network, asked, others);
-  const within = capped.allowed ? evaluate(otherLimits, asked, others) : capped;
+  const { approval: _old, ...wanted } = request;
+  const capped = checkHardCaps(network, wanted, others);
+  const within = capped.allowed ? evaluate(otherLimits, wanted, others) : capped;
   if (!within.allowed) throw new Stop(`an approval would not get payment ${paymentId} paid: ${within.reason}`);
+
+  // ---- For a POST, the body, from the person's own file. It is the one that was refused, or it is not looked at any further.
+  let body: Uint8Array | undefined;
+  if (post && file === undefined && needsBody(payment)) {
+    throw new Stop(`payment ${paymentId} was for a POST with a body, and you approve that body. The ledger has only its hash, so name a file that holds the body exactly: --data-file <file>`);
+  }
+  if (post && file !== undefined) {
+    try {
+      body = bodyFromFile(file, io.cwd);
+    } catch (error) {
+      if (error instanceof CallRefused) throw new Stop(error.message);
+      throw error;
+    }
+    if (createHash('sha256').update(body).digest('hex') !== asked.bodySha256) {
+      throw new Stop(
+        `${plain(file)} (${bytesOf(body)}) is not the body payment ${paymentId} was refused for. One byte more or less is another body, and so is a line end that an editor added. Nothing was signed`,
+      );
+    }
+  }
 
   // ---- What is being approved, for the person to read.
   const seconds = approvalSeconds(policy);
   const expiresAt = new Date(now.getTime() + seconds * 1000);
   const refusedAt = payment.history.at(-1)?.at ?? '';
   io.out('Approve one payment');
-  io.out(`  for          ${plain(request.resource, 2048)}`);
+  io.out(`  for          ${post ? 'POST ' : ''}${plain(request.resource, 2048)}`);
+  if (post) {
+    if (body === undefined || body.byteLength === 0) io.out('  body         none');
+    else {
+      io.out(`  body         ${bytesOf(body)}, from ${plain(file!)}. It is the body that was refused:`);
+      // To standard error, which is a terminal here (`io.terminal`): standard output may be a file, and a body may hold a secret.
+      for (const line of bodyShown(body)) io.err(`               ${line}`);
+    }
+  }
   io.out(`  pay          ${amount(request.amount)} (${request.amount} units)`);
   io.out(`  to           ${plain(request.destination)}`);
   io.out(`  on           ${network.name}${network.realFunds ? ', where FUNDS ARE REAL' : ', a test network'}`);
@@ -209,6 +303,7 @@ async function approve(args: string[], io: ApproveIo): Promise<number> {
     policyVersion: policy.version,
     network: network.id,
     resource: request.resource,
+    ...(post ? { method: 'POST' as const, bodySha256: asked.bodySha256 } : {}),
     destination: request.destination,
     amount: BigInt(request.amount).toString(),
     asset: request.asset,
@@ -217,17 +312,17 @@ async function approve(args: string[], io: ApproveIo): Promise<number> {
   };
   const signed = signApproval(approval, signingKey);
   // What was just made must be what the server will accept. If it is not, say so here and not at the next payment.
-  const fits = verifyApproval(signed, publicKey, now, { policy, network: network.id, resource: request.resource, destination: request.destination, amount: request.amount, asset: request.asset });
+  const fits = verifyApproval(signed, publicKey, now, { policy, network: network.id, resource: request.resource, method: request.method, bodySha256: request.bodySha256, destination: request.destination, amount: request.amount, asset: request.asset });
   if (!fits.allowed) throw new Stop(`the approval that was made would be refused (${fits.reason}). Nothing was written`);
 
   const dir = approvalsDir(here(config.policyFile));
-  const file = join(dir, `${approval.id}.json`);
+  const written = join(dir, `${approval.id}.json`);
   mkdirSync(dir, { recursive: true });
   // `wx`: an approval is never written over another.
-  writeFileSync(file, JSON.stringify(signed, null, 2) + '\n', { flag: 'wx' });
+  writeFileSync(written, JSON.stringify(signed, null, 2) + '\n', { flag: 'wx' });
 
   io.out('');
-  io.out(`approved       ${file}`);
+  io.out(`approved       ${written}`);
   io.out(`               Ask for it again within ${lasting(seconds)}. That is a new payment: it is paid, once, and the approval is then used up.`);
   return 0;
 }

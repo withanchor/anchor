@@ -36,8 +36,10 @@ SHA-256. The body is never written or logged. The x402 adapter asks the
 price and pays with the same request, and does not follow a redirect for a
 POST. Recovery sends nothing, so it needs no body.
 
-A POST above the amount a rule sets for a person's approval is refused, and
-nothing is signed: an approval names a URL and not a body.
+A POST above the amount a rule sets for a person's approval waits for one
+like a GET does. The approval names the method and the body's SHA-256 as well
+as the URL, so it pays for that body and no other. See
+[Approval](/docs/approval/).
 
 The tools take a POST too. `quote` and `pay` take `method`, `body` (text,
 sent as UTF-8) and `content_type`. `anchor.fetch` takes `method`, `body`

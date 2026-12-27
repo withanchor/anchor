@@ -791,6 +791,17 @@ test('a POST is paid once and its answer comes back: the body arrives as given, 
   assert.equal(signatures, 3);
 });
 
+test('a POST above the amount that needs a person: the error has the command, which asks for the body in a file', async () => {
+  const w = await world({ rule: { approveAbove: '5000' } });
+  const url = `${shop.origin}/ask`;
+  await rejects(w.anchor.fetch(url, { maxAmount: '0.05', method: 'POST', body: 'a question' }), (error) => {
+    assert.match(error.approveWith ?? '', /^npx @withanchor\/cli approve [0-9a-f-]{36} --data-file FILE$/);
+    assert.ok(!error.message.includes('a question'));
+  });
+  await rejects(w.anchor.fetch(url, { maxAmount: '0.05', method: 'POST' }), (error) => assert.match(error.approveWith ?? '', /^npx @withanchor\/cli approve [0-9a-f-]{36}$/));
+  assert.equal(signatures, 0);
+});
+
 test('a POST that asks for no payment is sent once, with its body, and comes back as it is; a redirect is not followed for it', async () => {
   const w = await world();
   const free = await w.anchor.fetch(`${plainOrigin}/echo`, { maxAmount: '0.05', method: 'POST', body: 'plain words', contentType: 'text/plain' });

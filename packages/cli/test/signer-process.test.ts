@@ -246,7 +246,7 @@ test('when a window cannot be opened safely it says so, and how to start it here
 });
 
 test('signer stop: ends the signer at a port, with nobody at a terminal and nothing asked', async () => {
-  assert.match(CLI_USAGE, /"signer stop" ends it/);
+  assert.match(CLI_USAGE, /"withanchor signer stop" ends it/);
   const port = await freePort();
   assert.equal(await runSignerProcess(['--port', String(port)], world().io), 0);
   const stopped = await cli(['signer', 'stop', '--port', String(port)]);
@@ -263,6 +263,30 @@ test('signer stop: ends the signer at a port, with nobody at a terminal and noth
   const named = await cli(['signer', 'stop'], { env: { ...env, ANCHOR_SIGNER_URL: `http://127.0.0.1:${port}` } });
   assert.equal(named.code, 0, named.err);
   assert.equal(await portTaken(port), false);
+});
+
+test('signer stop: it says stopped once the port is free, and not when the signer has only said that it will', async () => {
+  const port = await freePort();
+  assert.equal(await runSignerProcess(['--port', String(port)], world().io), 0);
+  const info = await (await fetch(`http://127.0.0.1:${port}/v1/info`)).text();
+  await signerControl({ url: `http://127.0.0.1:${port}` }).stop();
+  while (await portTaken(port)) await new Promise((resolve) => setTimeout(resolve, 20));
+  // One that takes its time to end, as one with requests in hand does.
+  let closed = false;
+  const slow = createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json', connection: 'close' });
+    if (req.url !== '/v1/stop') return void res.end(info);
+    res.end('{"stopping":true}');
+    setTimeout(() => {
+      closed = true;
+      slow.close();
+    }, 700);
+  }).listen(port, '127.0.0.1');
+  await new Promise((resolve) => slow.once('listening', resolve));
+  const stopped = await cli(['signer', 'stop', '--port', String(port)]);
+  assert.equal(stopped.code, 0, stopped.err);
+  assert.match(stopped.out, /^stopped /);
+  assert.ok(closed, 'it said stopped with the port still in use');
 });
 
 test('signer stop: what is not a signer is left alone, and what it is given is checked', async () => {

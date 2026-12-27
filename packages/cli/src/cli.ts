@@ -59,7 +59,7 @@ export const CLI_USAGE = `usage: withanchor <command> ...
   policy create ...    sign a spending rule (run "withanchor policy" for the options)
   policy show ...      read a signed rule
   signer               start the signer. It goes on when this terminal is closed; --here keeps it here.
-                       "signer stop" ends it; "signer init" makes a keystore by itself
+                       "withanchor signer stop" ends it; "withanchor signer init" makes a keystore by itself
   quote <url> [--network <name>]
                        what a paid URL costs, and who would be paid. Pays nothing
   fetch <url> --max <amount>

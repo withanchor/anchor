@@ -12,6 +12,23 @@ description: "What the signer and the rule do not protect against."
   being typed, or read the signer's memory where the system allows it.
   Running the signer as another user or on another machine closes that, and
   nothing here does it for you.
+- **The wallet key is in memory for days, not minutes.** A signer goes on
+  when its terminal is closed, until you stop it or restart the computer.
+  For all that time a program that can read another program's memory can
+  look for the key, and every signed rule that has not expired is open to
+  use. Run `withanchor signer stop` when you are done, or start the signer
+  with `--here`, and it ends with its terminal. An agent can stop a signer
+  too, and cannot start one again. A pause outlives a stop.
+- **Two signers on one keystore can pass a rule's total.** Each, on a port
+  of its own, keeps its own count. Nothing stops you from starting the
+  second, and the count they both wrote does not open again afterwards. Run
+  one signer for a keystore.
+- **On Windows, a window named "Anchor signer" can be opened by any
+  program.** If one opens and you did not just run `withanchor signer`,
+  close it, and type nothing into it.
+- **The signer's log is there to be read, and proves nothing.** What it
+  signs and refuses is in `signer.log`, in its folder, never with a key or a
+  passphrase, and kept to about 10 MB. The journal is the record.
 - **A signature asked of the signer directly leaves no ledger entry.** It is
   within the rule and the signer counts it, but there is no record of what
   was bought, no recovery and no delivery. The signer's journal is then the
@@ -50,14 +67,16 @@ description: "What the signer and the rule do not protect against."
   without the line. And what `withanchor approve` shows, which it reads from
   the ledger: a ledger that was edited shows what the editor wrote, and
   that is what gets signed. Read the URL, the amount and the recipient
-  before typing.
+  before typing. For a POST, read the body too: it comes from the file you
+  name, and an agent may have written that file. What is shown is what the
+  approval pays for, to the byte.
 - **The signer takes an approval's word for what is bought.** It is asked
-  for a transfer and sees no URL, so it holds an approval to its rule,
-  network, recipient, amount, time and single use, and the engine alone
-  holds it to the URL. Anything on this machine that reads an unused
-  approval can ask the signer directly for the transfer it approves, once:
-  the money goes to the approved recipient in the approved amount, and no
-  ledger records what for.
+  for a transfer and sees no URL, method or body, so it holds an approval to
+  its rule, network, recipient, amount, time and single use, and the engine
+  alone holds it to the URL, the method and the body. Anything on this
+  machine that reads an unused approval can ask the signer directly for the
+  transfer it approves, once: the money goes to the approved recipient in
+  the approved amount, and no ledger records what for.
 - **An approval can be spent on a payment that then fails.** It is used
   from the moment the engine authorises a payment with it. If the signer is
   down, the approval runs out between the two checks, or the seller

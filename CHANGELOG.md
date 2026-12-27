@@ -8,6 +8,19 @@ change behaviour.
 
 Not published yet: what 0.2.0 will hold.
 
+- **A person can approve a POST.** A POST above the amount a rule sets for a
+  person's approval was refused with no way forward. Now an approval can say
+  `method: "POST"` and `bodySha256`, the SHA-256 of the exact body, and it
+  pays for that body once and for nothing else: no other body, and no GET.
+  `withanchor approve <id> --data-file <file>` shows the person the body
+  before the passphrase. A file that is not the body that was refused, to
+  the byte, is not shown and nothing is signed. The body is written to no
+  approval, ledger or log. The payment server's `pay`, `withanchor fetch`,
+  `withanchor status` and the `fetch` wrapper give the command for a POST as
+  they do for a GET. An approval for a GET is signed over the same bytes as
+  before. Version 0.1.0 and the 0.2.0 betas refuse an approval for a POST
+  and pay nothing on it.
+
 - **The signer goes on when its terminal is closed.** `withanchor signer`
   now starts a signer that runs until you stop it or restart the computer.
   On macOS and Linux you type the passphrase where you are, and can then
@@ -24,7 +37,8 @@ Not published yet: what 0.2.0 will hold.
   does is written in `signer.log` in its folder, never with a key or a
   passphrase, and kept to about 10 MB. `status` says how to stop a signer
   that runs. See
-  [the signer](https://withanchor.dev/docs/signer/#it-goes-on-when-the-terminal-closes).
+  [the signer](https://withanchor.dev/docs/signer/) and
+  [its limits](https://withanchor.dev/docs/signer-limits/).
 
 - **The signer checks that no debugger can be attached later.** It refuses
   to start when Node was started without `--disable-sigusr1`. The command

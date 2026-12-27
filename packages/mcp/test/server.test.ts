@@ -698,18 +698,41 @@ test('a method, body or content type that cannot be sent is refused before anyth
   await client.close();
 });
 
-test('a POST above the amount that needs a person is refused, and is not said to wait for an approval', async () => {
-  const { service, ledger } = await world({ rule: { maxPerPayment: '1000000', approveAbove: '5000' } });
+test('a POST above the amount that needs a person: the command asks for the body in a file, and the approval pays that body and no other', async () => {
+  const given: SignedApproval[] = [];
+  const { service, ledger } = await world({ rule: { maxPerPayment: '1000000', approveAbove: '5000' }, service: { approvals: () => given } });
   const client = await connect(service);
-  const refused = await call(client, 'pay', { url: `${shop.origin}/ask`, max_amount: '0.01', method: 'POST', body: QUESTION });
+  const url = `${shop.origin}/ask`;
+  const ask = (body?: string) => call(client, 'pay', { url, max_amount: '0.01', method: 'POST', ...(body === undefined ? {} : { body }) });
+
+  const refused = await ask(QUESTION);
   assert.equal(refused.isError, true);
   assert.equal(refused.json.state, 'rejected', refused.text);
-  assert.match(refused.json.reason, /An approval names a URL and not a request body, so a POST is not paid on one/);
-  assert.equal(refused.json.approval_needed, undefined);
-  assert.equal(refused.json.approve_with, undefined);
+  assert.equal(refused.json.approval_needed, true);
+  assert.equal(refused.json.approve_with, `npx @withanchor/cli approve ${refused.json.reference} --data-file FILE`);
+  assert.match(refused.json.note, /FILE stands for a file that holds exactly the body you sent/);
   assert.equal(refused.json.ask_again, 'safe');
+  assert.ok(!refused.text.includes(QUESTION), 'the body is not said back');
+  const empty = await ask();
+  assert.equal(empty.json.approve_with, `npx @withanchor/cli approve ${empty.json.reference}`, 'no body, no file');
+  assert.ok(!/FILE/.test(empty.json.note));
   nothingSigned();
-  assert.equal(ledger.all().length, 1);
+
+  const forBody = (body: string) => ({ resource: url, method: 'POST', bodySha256: createHash('sha256').update(body).digest('hex') }) as const;
+  // An approval for a GET of the URL, and one for another body: neither is this payment's.
+  given.push(approvalOf({ resource: url }), approvalOf(forBody(`${QUESTION} `)));
+  assert.equal((await ask(QUESTION)).json.approval_needed, true);
+  nothingSigned();
+
+  const yes = approvalOf(forBody(QUESTION));
+  given.push(yes);
+  const paid = await ask(QUESTION);
+  assert.equal(paid.isError, false, paid.text);
+  assert.equal(ledger.get(paid.json.reference)!.approvalId, yes.approval.id);
+  assert.equal(signatures, 1);
+  const again = await ask(QUESTION);
+  assert.match(again.json.reason, /already been used for a payment/);
+  assert.equal(signatures, 1);
   await client.close();
 });
 

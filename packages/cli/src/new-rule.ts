@@ -46,6 +46,8 @@ export function nextRuleId(id: string): string {
 
 /** Words that can stand in a command line as they are, in any shell: no spaces, no quotes, nothing a shell reads. */
 const WORD = /^[A-Za-z0-9._\/][A-Za-z0-9._:\/+-]{0,199}$/;
+/** Whether this can stand in a command line as it is. */
+export const isWord = (text: string): boolean => WORD.test(text);
 const UNITS = /^\d{1,40}$/;
 
 /** The settings a command was run with, as the options that name them again. */

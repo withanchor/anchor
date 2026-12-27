@@ -48,8 +48,9 @@ description: "The payment server, GET and POST, what was paid for, and what is n
   with no payment in it, and a POST's body is not kept, only its hash. The
   payment server does not ask by itself, `read` does not, and `withanchor
   receipt --ask-seller` does not. No GET is sent in its place.
-- **A POST is not paid on a person's approval.** Above the amount a rule
-  sets for one, it is refused.
+- **An approval for a POST does not name the content type.** It names the
+  URL, the method and the exact body. The same body sent as another content
+  type is paid on the same approval, once.
 - **A seller that prices a GET and declares POST is not paid.** Some sellers
   ask for payment on a GET while their 402 answer declares, in the `bazaar`
   extension (`extensions.bazaar.info.input`), that the URL is called with

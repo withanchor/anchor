@@ -174,6 +174,24 @@ function counted(entry: JournalEntry): Payment {
   };
 }
 
+/**
+ * What an approval says is being bought: the URL, and for a POST the method
+ * and the hash of the body.
+ *
+ * The signer is asked for a transfer and is told nothing of the request it
+ * pays for, so it cannot check these. It takes the approval's own word for
+ * them, and holds the approval to everything it can see. The engine, which
+ * makes the request, holds the approval to the URL, the method and the body.
+ */
+function statedRequest(signed: SignedApproval): Pick<PaymentRequest, 'resource' | 'method' | 'bodySha256'> {
+  const { resource, method, bodySha256 } = signed.approval as { resource?: unknown; method?: unknown; bodySha256?: unknown };
+  return {
+    ...(typeof resource === 'string' ? { resource } : {}),
+    ...(method === 'POST' ? { method } : {}),
+    ...(typeof bodySha256 === 'string' ? { bodySha256 } : {}),
+  };
+}
+
 const no = (reason: string): SignDecision => ({ allowed: false, reason });
 
 /** Every check, in order. The first that fails is the reason. */
@@ -213,18 +231,15 @@ export function decide(request: SignRequest, context: DecideContext): SignDecisi
   // is checked here as the engine checks it: signed by the pinned key, for
   // this rule and version, this network, this recipient, this amount, in its
   // time, and not signed under before. One thing an approval names cannot be
-  // seen from here: what is being bought. The signer is asked for a transfer
-  // and is told nothing else it could check, so the approval's own word for
-  // it is taken. The engine, which knows the URL, holds the approval to it.
+  // seen from here: what is being bought (see `statedRequest`).
   const approval = request.approval;
-  const stated = (approval as { approval?: { resource?: unknown } } | undefined)?.approval?.resource;
   const asked: PaymentRequest = {
     idempotencyKey: auth.nonce,
     agentId: policy.agentId,
     destination: to,
     amount: BigInt(auth.value).toString(),
     asset: policy.asset,
-    ...(approval === undefined ? {} : { approval, ...(typeof stated === 'string' ? { resource: stated } : {}) }),
+    ...(approval === undefined ? {} : { approval, ...statedRequest(approval) }),
   };
   const others = context.entries.map(counted);
   const capped = checkHardCaps(network, asked, others);
@@ -392,14 +407,13 @@ export function decideTempo(request: TempoSignRequest, context: DecideContext): 
   const most = asked.form === 'self-paid' ? value + selfPaidFeeCeiling(network) : value;
   const to = getAddress(asked.to.toLowerCase());
   const approval = request.approval;
-  const stated = (approval as { approval?: { resource?: unknown } } | undefined)?.approval?.resource;
   const payment: PaymentRequest = {
     idempotencyKey: counted32,
     agentId: policy.agentId,
     destination: to,
     amount: most.toString(),
     asset: policy.asset,
-    ...(approval === undefined ? {} : { approval, ...(typeof stated === 'string' ? { resource: stated } : {}) }),
+    ...(approval === undefined ? {} : { approval, ...statedRequest(approval) }),
   };
   const others = context.entries.map(counted);
   const capped = checkHardCaps(network, payment, others);
