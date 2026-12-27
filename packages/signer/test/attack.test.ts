@@ -59,7 +59,7 @@ import { runPolicy } from '@withanchor/cli';
 import { signPolicy, type Policy, type SignedPolicy } from '@withanchor/core';
 import { AUTHORIZATION_TYPES, networkWithId } from '@withanchor/x402';
 import { FakeChain, FakeFacilitator, startSeller, type Seller } from '@withanchor/x402/testing';
-import { JOURNAL_FILE, KEYSTORE_FILE, openKeystore, openRuleKey, readSealed, RULE_KEY_FILE, runSigner, SealError } from '../src/index.ts';
+import { JOURNAL_FILE, KEYSTORE_FILE, openKeystore, openRuleKey, portTaken, readSealed, RULE_KEY_FILE, runSigner, SealError } from '../src/index.ts';
 
 /** The command of another package, found by the package's name. */
 const commandOf = (name: string) => join(dirname(fileURLToPath(import.meta.resolve(name))), 'main.ts');
@@ -106,7 +106,7 @@ const person = {
   secret: async (question: string) => (/rule/i.test(question) ? RULE_PASSPHRASE : WALLET_PASSPHRASE),
   line: async () => '',
   terminal: true,
-  execArgv: [],
+  execArgv: ['--disable-sigusr1'],
   env: {},
 };
 
@@ -579,6 +579,52 @@ test('with the signer\'s own folder too: its count deleted while it runs changes
 
   // Put the count back, as it was.
   if (gone) copyFileSync(keptCount, join(state, JOURNAL_FILE));
+  assert.equal(counted(), start);
+});
+
+test('attempt: stop the signer. It can, and then it has none: it cannot start one in any form, and a person finds the count and the pause as they were', async () => {
+  const start = counted();
+  const { port, origin } = new URL(signerUrl);
+  // From a web page it opened in the developer's browser: refused, and the signer is still there.
+  for (const headers of [{ 'content-type': 'application/json', origin: 'http://localhost:3000' }, { 'content-type': 'text/plain' }] as Array<Record<string, string>>) {
+    const page = await fetch(`${origin}/v1/stop`, { method: 'POST', headers, body: '{}' });
+    assert.ok(page.status === 403 || page.status === 415, String(page.status));
+  }
+  assert.equal((await fetch(`${origin}/v1/info`)).status, 200);
+
+  // From this machine: a pause, then a stop. Neither moves money, and neither needs a person.
+  assert.equal((await fetch(`${origin}/v1/pause`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 200);
+  assert.equal((await fetch(`${origin}/v1/stop`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 200);
+  assert.equal(await signerStopped, 0, 'it closed as it does for a person');
+  assert.equal(await portTaken(Number(port)), false);
+
+  // Now it wants one running, and has the commands, the options and a guess, but no terminal.
+  const shut = ['--disable-sigusr1'];
+  for (const [node, script, args] of [
+    [[], POLICY, ['signer']],
+    [[], POLICY, ['signer', '--here']],
+    [[], POLICY, ['signer', '--lasting']],
+    [shut, SIGNER, ['start']],
+    [shut, SIGNER, ['start', '--here']],
+    [shut, SIGNER, ['start', '--lasting']],
+    [[], SIGNER, ['start', '--lasting']],
+  ] as Array<[string[], string, string[]]>) {
+    const ran = spawnSync(process.execPath, [...node, script, ...args, '--dir', state, '--port', port], {
+      cwd: project,
+      input: 'let me in\n',
+      encoding: 'utf8',
+      timeout: 60_000,
+      env: { ...process.env, LOCALAPPDATA: join(project, 'local'), XDG_STATE_HOME: join(project, 'xdg') },
+    });
+    assert.equal(ran.status, 2, `${args.join(' ')}: ${ran.stderr}`);
+    assert.match(ran.stderr, /needs a person at a terminal/);
+    assert.equal(await portTaken(Number(port)), false, `${args.join(' ')} left something listening`);
+  }
+  assert.equal(counted(), start);
+
+  // A person starts it again. It is still paused, and it still has its count.
+  await startSigner();
+  await refusedBy({ network: NETWORK, authorization: authorization(), rule: theRule() }, /the signer is paused/);
   assert.equal(counted(), start);
 });
 

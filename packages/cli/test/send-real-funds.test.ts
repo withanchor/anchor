@@ -123,7 +123,7 @@ before(async () => {
     secret,
     line: async () => '',
     terminal: true,
-    execArgv: [],
+    execArgv: ['--disable-sigusr1'],
     env,
     serving,
   });

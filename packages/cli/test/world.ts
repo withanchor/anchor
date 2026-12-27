@@ -99,7 +99,7 @@ export async function makeWorld(routes: Routes, sellerAt?: string): Promise<Worl
           secret,
           line: async () => '',
           terminal: true,
-          execArgv: [],
+          execArgv: ['--disable-sigusr1'],
           env,
           serving: ({ url }) => {
             env.ANCHOR_SIGNER_URL = url;

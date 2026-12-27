@@ -131,13 +131,15 @@ export interface SignerControl {
   info(): Promise<SignerInfo>;
   /** Stop it signing. Answers with the pause in force. Throws `SignerUnreachable` if it is not there. */
   pause(): Promise<Pause>;
+  /** End it. Settles when it has said that it will. Throws `SignerUnreachable` if it is not there, or is too old to be asked. */
+  stop(): Promise<void>;
   /** Hand it the statement that lifts a pause. Throws `SignerRefused` with its reason if it does not take it. */
   resume(signed: SignedResume): Promise<void>;
 }
 
 /**
  * The signer's switch, for a command a person runs: ask what it is, pause
- * it, and hand it a signed statement that lifts a pause. Nothing here signs
+ * it, end it, and hand it a signed statement that lifts a pause. Nothing here signs
  * a payment, and nothing here can make that statement.
  */
 export function signerControl(options: { url?: string; timeoutMs?: number; fetch?: typeof fetch } = {}): SignerControl {
@@ -152,6 +154,13 @@ export function signerControl(options: { url?: string; timeoutMs?: number; fetch
       // A signer from before there was a pause answers that there is nothing here.
       if (!pause) throw new SignerUnreachable(`the signer at ${origin} did not pause${status === 404 ? ': it is an older signer, with no pause. Stop it with Ctrl-C in its terminal' : ''}`);
       return pause;
+    },
+    async stop() {
+      const { status, body } = await call('/v1/stop', json({}));
+      // A signer from before there was a stop answers that there is nothing here.
+      if (status !== 200 || body.stopping !== true) {
+        throw new SignerUnreachable(`the signer at ${origin} did not stop${status === 404 ? ': it is an older signer, which cannot be asked to. Stop it with Ctrl-C in its terminal' : ''}`);
+      }
     },
     async resume(signed) {
       const { status, body } = await call('/v1/resume', json(signed));

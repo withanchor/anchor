@@ -174,7 +174,7 @@ export async function installCheck(origin: 'tarballs' | 'registry' = 'tarballs')
           secret,
           line: async () => '',
           terminal: true,
-          execArgv: [],
+          execArgv: ['--disable-sigusr1'],
           env,
           serving: ({ url }: { url: string }) => {
             env.ANCHOR_SIGNER_URL = url;

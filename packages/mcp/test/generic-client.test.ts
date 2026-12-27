@@ -111,7 +111,7 @@ before(async () => {
       secret: person.secret,
       line: async () => '',
       terminal: true,
-      execArgv: [],
+      execArgv: ['--disable-sigusr1'],
       env: ownEnv,
       serving: ({ url }) => {
         listening(url);

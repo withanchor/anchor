@@ -83,7 +83,7 @@ function io(env: Record<string, string> = {}): { io: CliIo; said: string[] } {
         secret,
         line: async () => '',
         terminal: true,
-        execArgv: [],
+        execArgv: ['--disable-sigusr1'],
         env,
         serving: async () => {},
       }),
