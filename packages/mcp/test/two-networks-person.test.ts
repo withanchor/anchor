@@ -307,6 +307,19 @@ test('status shows the rest when the rule or the ledger of one network cannot be
   assert.match(out, /spent      0\.01 OUSD of 1 OUSD/);
 });
 
+test('status: a rule that has ended and was changed after it was signed is signed again for its own network', async () => {
+  for (const way of WAYS) {
+    const folder = makeFolder(n);
+    const signed = folder.rule(way, { expiresAt: '2026-02-01T00:00:00Z' });
+    writeFileSync(folder.rules[way], JSON.stringify({ ...signed, policy: { ...signed.policy, maxTotal: '9000000' } }));
+    const { code, out } = await personIn(n, folder).run(['status'], folder.both);
+    assert.equal(code, 0);
+    const lines = out.split('\n').filter((line) => line.includes('policy create'));
+    assert.ok(lines.length > 0, out);
+    for (const line of lines) assert.match(line, new RegExp(`policy create --network ${NAMES[way]}`));
+  }
+});
+
 // ---- receipt ----
 
 for (const first of WAYS) {

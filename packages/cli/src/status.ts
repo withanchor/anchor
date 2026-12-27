@@ -231,7 +231,7 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
       if (expires > now.getTime()) more(`until ${plain(policy.expiresAt, 40)}, ${lasting(expires - now.getTime())} from now`);
       // A line is written from a rule only when the developer's key signed it: what an edited file holds is not offered to be signed.
       if (usable.allowed && endsWithinADay(policy, now.getTime())) tell(ruleEndsSoon(policy, lineFor(policy, 'again')));
-      if (expires <= now.getTime()) tell(ruleEnded(policy, usable.allowed || usable.reason === RULE_HAS_ENDED ? lineFor(policy, 'again') : PERSON_COMMANDS.policyCreate));
+      if (expires <= now.getTime()) tell(ruleEnded(policy, usable.allowed || usable.reason === RULE_HAS_ENDED ? lineFor(policy, 'again') : byHand));
       if (!usable.allowed) signed = usable.reason.includes('expired') || usable.reason.includes('not valid yet') ? signed : undefined;
     } catch (error) {
       signed = undefined;
