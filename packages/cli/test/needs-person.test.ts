@@ -12,7 +12,7 @@
  * or the default signer port.
  */
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { after, afterEach, before, test } from 'node:test';
 import { parseEnv } from 'node:util';
@@ -283,8 +283,10 @@ test('withanchor mcp hands the server commands that work from any folder', async
     return 0;
   };
   // Started in the project, with no option: a person's terminal may be anywhere, so the file is named whole.
-  assert.equal((await anchor(['mcp'], { serveMcp })).code, 0, w.said.join('\n'));
-  const named = `--env ${settings.replaceAll('\\', '/')}`;
+  // By its long name: Windows may give the temporary folder a short one with a ~ in it, which is not put in a command.
+  const cwd = realpathSync.native(w.project);
+  assert.equal((await anchor(['mcp'], { serveMcp, cwd })).code, 0, w.said.join('\n'));
+  const named = `--env ${join(cwd, '.env').replaceAll('\\', '/')}`;
   assert.equal(given!.settings, named);
   assert.ok(given!.newRule!(policy, 'again')!.endsWith(` --expires-in 30d --id pol_agent --replace ${named}`));
   // The rule moved by the environment, which a terminal does not have: no settings are named, and no line is written.
@@ -298,9 +300,11 @@ const NOW = () => new Date('2026-12-26T12:00:00Z');
 test('a profile is named by its name, and a path a shell would read in parts is not named', () => {
   const profile = commandsFromAnywhere(found({ by: 'default', profile: 'test' }));
   assert.equal(profile.settings, '--profile test');
-  const spaced = commandsFromAnywhere(found({ path: 'C:\\My work\\.env' }));
-  assert.equal(spaced.settings, undefined);
-  assert.equal(spaced.newRule!(policy, 'again'), undefined);
+  for (const path of ['C:\\My work\\.env', 'C:\\Users\\RUNNER~1\\.env']) {
+    const refused = commandsFromAnywhere(found({ path }));
+    assert.equal(refused.settings, undefined);
+    assert.equal(refused.newRule!(policy, 'again'), undefined);
+  }
 });
 
 test('the lines: as long again, one seller more, a new total; and none where funds are real or a rule is not plainly one', () => {
