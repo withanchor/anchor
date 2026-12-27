@@ -86,8 +86,8 @@ asks for no passphrase, and pays, signs and sends nothing.
   --json    one line of JSON for a program
   --env     the settings file the payment server reads, by path. Or --profile <name>: a profile in your own state folder.
             Either may be given more than once, one for each network.
-  --network where your settings name two networks, show this one only, and wait for this one only
             With neither: ./.env if it is the payment server's settings, then your default profile, "test"
+  --network where your settings name two networks, show this one only, and wait for this one only
 
 A refill is due when the wallet holds less than ${REFILL_SETTING} in your settings, an amount such as 0.05.
 Without that setting: five payments at the most your rule allows for one.`;

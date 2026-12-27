@@ -174,6 +174,23 @@ test('rule stopped between the two files: one new rule and one old, both pay, st
   assert.equal(ruleIn(folder, 'x402').id, next.id);
 });
 
+test('rule: when a file does not hold the rule that was shown, on either network, the command does not say it is done', async () => {
+  for (const way of WAYS) {
+    const folder = makeFolder(n);
+    for (const each of WAYS) put(folder, each, WEEK);
+    const said: string[] = [];
+    // Written over by another program, between the signing and the last look.
+    const out = (line: string) => {
+      said.push(line);
+      if (line.startsWith('signed rule')) put(folder, way, WEEK);
+    };
+    const changed = await personIn(n, folder).run(['rule', '--accept-rule'], folder.both, { out });
+    assert.equal(changed.code, 1);
+    assert.match(changed.err, new RegExp(`is not the one that was shown.*policy show --network ${NAMES[way]}`));
+    assert.ok(!said.some((line) => /uses it from the next payment/.test(line)));
+  }
+});
+
 // ---- allow ----
 
 for (const first of WAYS) {
@@ -295,7 +312,9 @@ test('without a person at a terminal, or with a passphrase that is not the one, 
   for (const args of [['rule', '--accept-rule'], ['rule', '--accept-rule', '--network', NAMES.mpp], ['allow', url('/stranger')], create]) {
     const nobody = await person.run(args, folder.both, { terminal: false });
     assert.deepEqual([nobody.code, nobody.typed], [2, 0], args.join(' '));
-    assert.match(nobody.err, /needs a person at a terminal/);
+    // Said by the command itself, before it reads or shows anything. `policy create` asks for a person again where it signs.
+    assert.match(nobody.err, args === create ? /^policy: policy create needs a person at a terminal/ : new RegExp(`^${args[0]}: this needs a person at a terminal`));
+    assert.equal(nobody.out, '');
   }
   assert.equal(n.shop.count('look'), 0);
   for (const args of [['rule', '--accept-rule'], ['allow', url('/stranger')]]) {
@@ -305,6 +324,26 @@ test('without a person at a terminal, or with a passphrase that is not the one, 
   }
   assert.deepEqual(files(folder), before);
   assert.deepEqual(WAYS.flatMap((way) => kept(folder, way)), []);
+});
+
+test('a rule file or a network that this terminal\'s environment moves away from what the settings file says is not signed for', async () => {
+  const folder = makeFolder(n);
+  const person = personIn(n, folder);
+  for (const way of WAYS) put(folder, way, WEEK);
+  const before = files(folder);
+  const own = { LOCALAPPDATA: n.own, XDG_STATE_HOME: n.own };
+  const create = ['policy', 'create', '--asset', 'OUSD', '--max-per-payment', '1', '--max-total', '2', '--destination', seller, '--expires-in', '1d', '--replace', '--network', NAMES.mpp];
+  for (const [args, env, said] of [
+    [['rule', '--accept-rule'], { ANCHOR_SECOND_POLICY_FILE: join(folder.dir, 'elsewhere.json') }, /ANCHOR_SECOND_POLICY_FILE is set in this terminal's environment/],
+    [['allow', url('/stranger'), '--network', NAMES.mpp], { ANCHOR_SECOND_POLICY_FILE: join(folder.dir, 'elsewhere.json') }, /ANCHOR_SECOND_POLICY_FILE is set in this terminal's environment/],
+    [create, { ANCHOR_SECOND_NETWORK: NAMES.x402, ANCHOR_NETWORK: NAMES.mpp }, /ANCHOR_NETWORK is set in this terminal's environment/],
+  ] as Array<[string[], Record<string, string>, RegExp]>) {
+    const moved = await person.run(args, folder.both, { env: { ...own, ...env } });
+    assert.deepEqual([moved.code, moved.typed], [1, 0], args.join(' '));
+    assert.match(moved.err, said);
+  }
+  assert.deepEqual(files(folder), before);
+  assert.ok(!existsSync(join(folder.dir, 'elsewhere.json')));
 });
 
 // ---- policy create and policy show ----
