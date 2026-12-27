@@ -88,7 +88,7 @@ for (const way of WAYS) {
     const asked = n.shop.requests.length;
     const refused = await server.pay(url(), '0.02', 'order-1');
     assert.equal(refused.state, 'not_paid');
-    assert.match(refused.reason!, new RegExp(`has the ledger for ${NAMES[way]} open, .*Nothing is paid on either network without both ledgers\\.`));
+    assert.match(refused.reason!, new RegExp(`has this ledger open, the one for ${NAMES[way]}, and .*Nothing is paid on either network without both ledgers\\.`));
     assert.equal(n.shop.requests.length, asked, 'no seller was asked');
     assert.equal(n.paidInAll(), 0);
     // The one that was free is free still, for whoever comes for it.

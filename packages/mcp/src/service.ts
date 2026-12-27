@@ -1363,7 +1363,7 @@ export class PaymentService {
     const why = await this.rule.reread(this.ledger);
     if (why === undefined) return undefined;
     return {
-      reason: `the rule ${this.whoseRule === undefined ? '' : `for ${this.whoseRule} `}was changed and the new one cannot be used: ${why.slice(0, 300)}`,
+      reason: `the rule was changed and the new one cannot be used${this.whoseRule === undefined ? '' : `, on ${this.whoseRule}`}: ${why.slice(0, 300)}`,
       note: 'No payment was made: nothing is paid until the rule is right, under the old rule either. Nothing was signed, sent or recorded.',
       person: ruleFileNotUsable(this.whoseRule),
       askAgainNote: 'Safe to ask again: nothing was paid. It will say the same until a person has put the rule right, and then needs no restart.',

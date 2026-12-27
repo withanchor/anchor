@@ -129,7 +129,7 @@ export class StandbyService implements ToolService {
     if (running === true) {
       return {
         ...nothing,
-        reason: `another payment server${who} has ${network === undefined ? 'this ledger' : `the ledger for ${network}`} open, and a ledger has one writer at a time. ${network === undefined ? '' : 'Nothing is paid on either network without both ledgers. '}This one can quote and read, and cannot pay until that one stops`,
+        reason: `another payment server${who} has this ledger open${network === undefined ? '' : `, the one for ${network}`}, and a ledger has one writer at a time. ${network === undefined ? '' : 'Nothing is paid on either network without both ledgers. '}This one can quote and read, and cannot pay until that one stops`,
         note:
           'Nothing was paid, signed or recorded. This usually means another session of an agent tool is running with the same Anchor settings. ' +
           'Pay from that session, or ask the person to close it and then call pay again here: this server takes over the ledger as soon as it is free. ' +

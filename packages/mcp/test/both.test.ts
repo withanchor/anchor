@@ -1100,7 +1100,7 @@ for (const way of WAYS) {
       onlyFull(otherWay(way));
       const either = await buy(w, url());
       assert.equal(either.state, 'not_paid', JSON.stringify(either));
-      assert.match(either.reason!, new RegExp(`the rule for ${NAMES[way]} was changed and the new one cannot be used`));
+      assert.match(either.reason!, new RegExp(`the rule was changed and the new one cannot be used, on ${NAMES[way]}: `));
       assert.match(either.note, new RegExp(`${NAMES[way]}.*${NAMES[otherWay(way)]}`));
       assert.match(either.note, new RegExp(`The rule for ${NAMES[way]} was changed and the new one cannot be used, so nothing is paid under it until`));
       assert.ok(w.service.needsPerson(either));
