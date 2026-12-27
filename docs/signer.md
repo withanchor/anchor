@@ -82,7 +82,8 @@ request of section 12, also `@withanchor/mpp`.)
 | `signer.ts` | Decide, write the count, sign. In that order |
 | `http.ts` | The listener on 127.0.0.1 |
 | `client.ts`, `fingerprint.ts` | What the payment server uses: an object that satisfies the adapter's existing `TypedDataSigner` and asks the signer. Exported on its own as `@withanchor/signer/client` |
-| `commands.ts`, `main.ts` | The commands `init` and `start`, and the few lines that hand them the real terminal |
+| `first-run.ts` | What a first run makes, the order it writes it in, and what happens to one that stopped |
+| `commands.ts`, `main.ts` | The commands `init`, `first-run` and `start`, and the few lines that hand them the real terminal |
 
 The signer is specific to EIP-3009, because what it signs is. `decide.ts` and
 `journal.ts` are not, and are kept apart so that a signer for another kind of
@@ -112,8 +113,13 @@ the project (`.anchor/policy.json`) when the project has a settings file of
 its own. It is public, and the server needs it. The public key file stays too, for `policy show` and
 for the engine's own early check. Neither is read by the signer.
 
-Two passphrases, on purpose. A running signer cannot sign a rule, and
-whoever can sign a rule cannot thereby sign a payment.
+`signer init` seals the two under two passphrases, on purpose: whoever can
+sign a rule cannot thereby sign a payment. A first run seals both under one,
+unless asked for two, so there one passphrase opens both. Either way a running
+signer cannot sign a rule: it has no request that does, and no copy of the
+rule's key that the program can reach. For one that made the key itself, a
+first run, that is not the same as no trace: Node gives no way to wipe a key
+from memory, and a program that reads the signer's memory might still find it.
 
 ### Making the keystore
 
@@ -131,6 +137,39 @@ whoever can sign a rule cannot thereby sign a payment.
   keystore that exists.
 
 The pin is changed only by making a new keystore.
+
+### A first run
+
+`first-run` does in one process what `init`, `policy create` and `start` do in
+three. It is the part of `withanchor setup` that holds the keys; that command
+is not built yet. Test networks only. At a terminal, behind the same checks as
+`start`, it:
+
+1. takes the port, and refuses if another signer runs on the folder, or if a
+   keystore, a count, a rule or a public key is there already. None is ever
+   written over. The lock is taken, and all of this looked at again, before
+   the first write;
+2. shows the whole rule, then asks for one new passphrase, twice. Those are
+   the only two typings. With `--two-passphrases` it asks for one for each key;
+3. makes both keys, seals them, and opens each sealed copy again to prove it;
+4. signs the rule that was shown, once, and lets go of the rule's key and of
+   the passphrase. The rule's id counts up: `pol_base-sepolia-1`, then `-2`;
+5. writes a note, `setup-under-way.json`, then the sealed rule key, the
+   keystore, the empty count, the rule and its public key, and removes the
+   note. Each file is written whole under another name and then given its own;
+6. goes on as the signer. Only now is the wallet's address shown, so no money
+   can be in a half-made wallet.
+
+It makes no network request, and reads nothing but its own folder and the two
+rule files. If a sealed rule key is there with no keystore, it asks for that
+key's passphrase once and seals the new wallet under the same.
+
+A run that finds the note finishes nothing. It says what the stopped run left
+and, on the words `start again`, moves those files into a dated folder beside
+them. Nothing is deleted. `start` and `init` refuse such a folder. Anyone can
+write a note, so it is believed only so far: it holds a hash for each file and
+no path, a file with another hash stops the move, and a keystore whose signer
+has kept a log or counted a signature is never offered to be moved.
 
 ## 4. Sealing
 

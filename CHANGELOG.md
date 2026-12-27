@@ -48,6 +48,19 @@ Not published yet: what 0.2.0 will hold.
   of the next. A signer from before this release is not seen, so stop it
   first.
 
+- **The signer can make everything it needs in one run.** This is the part
+  of the coming `withanchor setup` that holds the keys; `setup` itself is not
+  built yet, and until it is, `withanchor init` stays the way to begin. In one
+  process at your terminal it makes the wallet's key and the key that signs
+  your rules, seals both under one passphrase that you type twice, shows you
+  the whole rule and signs exactly that, and goes on as the signer. With two
+  passphrases if you ask for them. Test networks only. It keeps no copy of the
+  rule's key or the passphrase that the program can reach; Node gives no way
+  to wipe every trace of them from memory. A keystore that exists is left as
+  it is. A run that stops part-way is never finished from halves: what it left
+  is moved aside when you say so, and never deleted. `signer` and
+  `signer init` refuse a folder that such a run left behind.
+
 - **The signer checks that no debugger can be attached later.** It refuses
   to start when Node was started without `--disable-sigusr1`. The command
   and `npm run signer` pass it, as before; whoever runs the signer's file

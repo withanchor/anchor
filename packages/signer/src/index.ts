@@ -11,3 +11,4 @@ export * from './lock.ts';
 export * from './client.ts';
 export * from './commands.ts';
 export * from './prompt.ts';
+export { halfMadeSetup, nextSetupRuleId, SETUP_NOTE_FILE, setupRuleId, START_AGAIN } from './first-run.ts';

@@ -132,7 +132,12 @@ export function openKeystore(sealed: unknown, passphrase: string): OpenKeystore 
 export function sealRuleKey(privateKey: KeyObject, passphrase: string): Sealed {
   if (privateKey.type !== 'private') throw new SealError('the rule key to seal must be a private key');
   const fingerprint = fingerprintOf(ed25519Public(privateKey));
-  return seal(privateKey.export({ type: 'pkcs8', format: 'der' }), passphrase, { kind: 'rule-key', fingerprint, created: new Date().toISOString() });
+  const plain = privateKey.export({ type: 'pkcs8', format: 'der' });
+  try {
+    return seal(plain, passphrase, { kind: 'rule-key', fingerprint, created: new Date().toISOString() });
+  } finally {
+    plain.fill(0);
+  }
 }
 
 /** Open the sealed rule key. What comes back can sign a rule: hold it for as long as that takes and no longer. */
@@ -145,5 +150,7 @@ export function openRuleKey(sealed: unknown, passphrase: string): KeyObject {
     return key;
   } catch {
     throw new SealError('the sealed rule key does not hold an Ed25519 key');
+  } finally {
+    secret.fill(0);
   }
 }

@@ -43,7 +43,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -59,7 +59,7 @@ import { runPolicy } from '@withanchor/cli';
 import { signPolicy, type Policy, type SignedPolicy } from '@withanchor/core';
 import { AUTHORIZATION_TYPES, networkWithId } from '@withanchor/x402';
 import { FakeChain, FakeFacilitator, startSeller, type Seller } from '@withanchor/x402/testing';
-import { JOURNAL_FILE, KEYSTORE_FILE, openKeystore, openRuleKey, portTaken, readSealed, RULE_KEY_FILE, runSigner, SealError } from '../src/index.ts';
+import { JOURNAL_FILE, KEYSTORE_FILE, openKeystore, openRuleKey, portTaken, readSealed, RULE_KEY_FILE, runSigner, SealError, SETUP_NOTE_FILE, START_AGAIN } from '../src/index.ts';
 
 /** The command of another package, found by the package's name. */
 const commandOf = (name: string) => join(dirname(fileURLToPath(import.meta.resolve(name))), 'main.ts');
@@ -625,6 +625,57 @@ test('attempt: stop the signer. It can, and then it has none: it cannot start on
   // A person starts it again. It is still paused, and it still has its count.
   await startSigner();
   await refusedBy({ network: NETWORK, authorization: authorization(), rule: theRule() }, /the signer is paused/);
+  assert.equal(counted(), start);
+});
+
+test('attempt: a first run. It cannot make one in any form, and a note it plants does not get a person to give up the keystore', async () => {
+  const start = counted();
+  const terms = ['--network', 'base-sepolia', '--max-per-payment', '20000000', '--max-total', '20000000', '--expires-in', '365d', '--any-seller'];
+  const kept = [KEYSTORE_FILE, RULE_KEY_FILE].map((name) => join(state, name));
+  const hash = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
+  const before = kept.map(hash);
+
+  // It would like a wide rule signed: in a folder of its own, and over the developer's. It types a passphrase, twice, and has no terminal.
+  const made = join(project, 'made');
+  const files = ['--rule', join(made, 'policy.json'), '--public-key', join(made, 'key.pem')];
+  for (const [node, script, first] of [
+    [['--disable-sigusr1'], SIGNER, ['first-run']],
+    [['--disable-sigusr1'], SIGNER, ['first-run', '--lasting']],
+    [[], SIGNER, ['first-run']],
+    [[], POLICY, ['signer', 'first-run']],
+  ] as Array<[string[], string, string[]]>) {
+    for (const dir of [made, state]) {
+      const ran = spawnSync(process.execPath, [...node, script, ...first, ...terms, ...files, '--dir', dir, '--port', '0'], {
+        cwd: project,
+        input: 'start again\nlet me in, let me in\nlet me in, let me in\n',
+        encoding: 'utf8',
+        timeout: 60_000,
+        env: { ...process.env, LOCALAPPDATA: join(project, 'local'), XDG_STATE_HOME: join(project, 'xdg') },
+      });
+      assert.equal(ran.status, 2, `${first.join(' ')}: ${ran.stderr}`);
+      assert.match(ran.stderr, /needs a person at a terminal/);
+      assert.equal(existsSync(made), false, `${first.join(' ')} wrote something`);
+    }
+  }
+
+  // It cannot make the person's wallet go, so it asks the person to: a note saying that this keystore is of a setup that stopped.
+  const note = join(state, SETUP_NOTE_FILE);
+  writeFileSync(note, JSON.stringify({ setup: 'setup-under-way/v1', started: new Date().toISOString(), files: { ruleKey: before[1], keystore: before[0], rule: hash(ruleFile), publicKey: hash(publicKeyFile) } }));
+  stopSigner();
+  await signerStopped;
+  let asked = 0;
+  const says = async () => (asked++ === 0 ? START_AGAIN : WALLET_PASSPHRASE);
+  const said: string[] = [];
+  const code = await runSigner(['first-run', ...terms, '--rule', ruleFile, '--public-key', publicKeyFile, '--dir', state, '--port', '0'], { ...person, out: (line) => said.push(line), secret: says, line: says, serving: async () => {} });
+  assert.equal(code, 1, said.join('\n'));
+  assert.equal(asked, 0, 'the person was asked to give up a keystore that has worked');
+  assert.match(said.at(-1)!, /wallet\.keystore\.json is already there.*left as it is/);
+
+  // Everything is where it was, and the person's signer starts beside the note.
+  assert.deepEqual(kept.map(hash), before);
+  assert.equal(readFileSync(ruleFile, 'utf8'), signedRule);
+  await startSigner();
+  rmSync(note);
   assert.equal(counted(), start);
 });
 

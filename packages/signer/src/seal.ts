@@ -56,7 +56,13 @@ const NOT_OPENED = 'the passphrase is wrong, or the file has been changed';
 
 function keyFrom(passphrase: string, salt: Buffer, n: number, r: number, p: number): Buffer {
   // The same text typed on another keyboard must give the same key.
-  return scryptSync(Buffer.from(passphrase.normalize('NFKC'), 'utf8'), salt, 32, { N: n, r, p, maxmem: 256 * n * r });
+  const bytes = Buffer.from(passphrase.normalize('NFKC'), 'utf8');
+  try {
+    return scryptSync(bytes, salt, 32, { N: n, r, p, maxmem: 256 * n * r });
+  } finally {
+    // A short buffer is a piece of a block that Node keeps and hands out again, so what was in it would stay within reach.
+    bytes.fill(0);
+  }
 }
 
 /** Everything in the file but the ciphertext and its tag, in one fixed order. */
