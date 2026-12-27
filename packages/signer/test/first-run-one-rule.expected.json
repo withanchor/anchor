@@ -1,0 +1,897 @@
+{
+ "Base Sepolia, any seller": [
+  {
+   "code": 0,
+   "served": true,
+   "wrote": [
+    "setup-under-way.json unfinished",
+    "setup-under-way.json named",
+    "setup-under-way.json",
+    "rule-key.sealed.json unfinished",
+    "rule-key.sealed.json named",
+    "rule-key.sealed.json",
+    "wallet.keystore.json unfinished",
+    "wallet.keystore.json named",
+    "wallet.keystore.json",
+    "signatures.journal.jsonl unfinished",
+    "signatures.journal.jsonl named",
+    "signatures.journal.jsonl",
+    "policy.json unfinished",
+    "policy.json named",
+    "policy.json",
+    "public-key.pem unfinished",
+    "public-key.pem named",
+    "public-key.pem",
+    "note removed"
+   ],
+   "note": [
+    "{",
+    "  \"setup\": \"setup-under-way/v1\",",
+    "  \"started\": \"<time>\",",
+    "  \"process\": <n>,",
+    "  \"files\": {",
+    "    \"ruleKey\": \"<hash>\",",
+    "    \"keystore\": \"<hash>\",",
+    "    \"rule\": \"<hash>\",",
+    "    \"publicKey\": \"<hash>\"",
+    "  }",
+    "}",
+    ""
+   ],
+   "seen": [
+    "The rule your agent will pay under. Base Sepolia, test money.",
+    "",
+    "  one payment      up to 0.01 USDC",
+    "  in all           up to 0.50 USDC",
+    "  until            <day>   (7 days)",
+    "  your approval    never asked",
+    "  who may be paid  any seller",
+    "  its name         pol_base-sepolia-1, version 1, for \"agent\"",
+    "",
+    "Any seller means any address a paid URL names. The total, 0.50 USDC,",
+    "is the most an agent can be talked into paying under this rule.",
+    "",
+    "Typing your passphrase makes your wallet, signs this rule and starts",
+    "the signer. Nothing is made before that. Nobody can recover it.",
+    "It protects both your wallet and the key that signs your rules. Several random words are a good choice.",
+    "",
+    "ASKED New passphrase (at least 14 characters, nothing is shown): ",
+    "ASKED The passphrase again: ",
+    "",
+    "made       <folder>/signer/wallet.keystore.json",
+    "           your wallet, sealed. Keep a copy of this file: with your passphrase it is the wallet",
+    "           <folder>/signer/rule-key.sealed.json, the key that signs rules, sealed",
+    "signed     <folder>/payments/policy.json",
+    "wallet     <wallet>  (test networks only)",
+    "rule key   <key>",
+    "           Rules signed by this key are obeyed, and no others. It was sealed in the keystore; no file changes it.",
+    "           A rule may say that any seller may be paid. Under one, this signer signs for any address, a plain transfer included:",
+    "           what is left of that rule's total is the limit, with its amount for one payment, its end date and its approval amount.",
+    "count      no signature counted yet",
+    "listening  http://127.0.0.1:<port>  (this machine only). Stop with Ctrl-C.",
+    "stopped"
+   ],
+   "files": [
+    "payments/policy.json",
+    "payments/public-key.pem",
+    "signer/rule-key.sealed.json",
+    "signer/signatures.journal.jsonl",
+    "signer/signer.log",
+    "signer/wallet.keystore.json"
+   ],
+   "rule": [
+    "{",
+    "  \"policy\": {",
+    "    \"id\": \"pol_base-sepolia-1\",",
+    "    \"version\": 1,",
+    "    \"agentId\": \"agent\",",
+    "    \"asset\": \"USDC\",",
+    "    \"maxPerPayment\": \"10000\",",
+    "    \"maxTotal\": \"500000\",",
+    "    \"anySeller\": true,",
+    "    \"allowedDestinations\": [],",
+    "    \"notBefore\": \"<time>\",",
+    "    \"expiresAt\": \"<time>\"",
+    "  },",
+    "  \"signature\": \"<signature>\"",
+    "}",
+    ""
+   ],
+   "log": [
+    "<time>  first run: wallet <wallet> and the rule in <folder>/payments/policy.json were made",
+    ""
+   ]
+  },
+  {
+   "code": 1,
+   "served": false,
+   "wrote": [],
+   "note": [
+    ""
+   ],
+   "seen": [
+    "signer: <folder>/signer/wallet.keystore.json is already there. A keystore is never replaced, and is left as it is. Start its signer with: npx @withanchor/cli signer. Nothing was made"
+   ],
+   "files": [
+    "payments/policy.json",
+    "payments/public-key.pem",
+    "signer/rule-key.sealed.json",
+    "signer/signatures.journal.jsonl",
+    "signer/signer.log",
+    "signer/wallet.keystore.json"
+   ],
+   "rule": [
+    "{",
+    "  \"policy\": {",
+    "    \"id\": \"pol_base-sepolia-1\",",
+    "    \"version\": 1,",
+    "    \"agentId\": \"agent\",",
+    "    \"asset\": \"USDC\",",
+    "    \"maxPerPayment\": \"10000\",",
+    "    \"maxTotal\": \"500000\",",
+    "    \"anySeller\": true,",
+    "    \"allowedDestinations\": [],",
+    "    \"notBefore\": \"<time>\",",
+    "    \"expiresAt\": \"<time>\"",
+    "  },",
+    "  \"signature\": \"<signature>\"",
+    "}",
+    ""
+   ],
+   "log": [
+    "<time>  first run: wallet <wallet> and the rule in <folder>/payments/policy.json were made",
+    ""
+   ]
+  },
+  {
+   "code": 0,
+   "served": true,
+   "wrote": [],
+   "note": [
+    ""
+   ],
+   "seen": [
+    "ASKED Wallet passphrase, for <folder>/signer/wallet.keystore.json (nothing is shown): ",
+    "wallet     <wallet>  (test networks only)",
+    "rule key   <key>",
+    "           Rules signed by this key are obeyed, and no others. It was sealed in the keystore; no file changes it.",
+    "           A rule may say that any seller may be paid. Under one, this signer signs for any address, a plain transfer included:",
+    "           what is left of that rule's total is the limit, with its amount for one payment, its end date and its approval amount.",
+    "count      no signature counted yet",
+    "listening  http://127.0.0.1:<port>  (this machine only). Stop with Ctrl-C.",
+    "stopped"
+   ],
+   "files": [
+    "payments/policy.json",
+    "payments/public-key.pem",
+    "signer/rule-key.sealed.json",
+    "signer/signatures.journal.jsonl",
+    "signer/signer.log",
+    "signer/wallet.keystore.json"
+   ],
+   "rule": [
+    "{",
+    "  \"policy\": {",
+    "    \"id\": \"pol_base-sepolia-1\",",
+    "    \"version\": 1,",
+    "    \"agentId\": \"agent\",",
+    "    \"asset\": \"USDC\",",
+    "    \"maxPerPayment\": \"10000\",",
+    "    \"maxTotal\": \"500000\",",
+    "    \"anySeller\": true,",
+    "    \"allowedDestinations\": [],",
+    "    \"notBefore\": \"<time>\",",
+    "    \"expiresAt\": \"<time>\"",
+    "  },",
+    "  \"signature\": \"<signature>\"",
+    "}",
+    ""
+   ],
+   "log": [
+    "<time>  first run: wallet <wallet> and the rule in <folder>/payments/policy.json were made",
+    ""
+   ]
+  }
+ ],
+ "Tempo Moderato, two passphrases, sellers and an approval, in a window": [
+  {
+   "code": 0,
+   "served": true,
+   "wrote": [
+    "setup-under-way.json unfinished",
+    "setup-under-way.json named",
+    "setup-under-way.json",
+    "rule-key.sealed.json unfinished",
+    "rule-key.sealed.json named",
+    "rule-key.sealed.json",
+    "wallet.keystore.json unfinished",
+    "wallet.keystore.json named",
+    "wallet.keystore.json",
+    "signatures.journal.jsonl unfinished",
+    "signatures.journal.jsonl named",
+    "signatures.journal.jsonl",
+    "policy.json unfinished",
+    "policy.json named",
+    "policy.json",
+    "public-key.pem unfinished",
+    "public-key.pem named",
+    "public-key.pem",
+    "note removed"
+   ],
+   "note": [
+    "{",
+    "  \"setup\": \"setup-under-way/v1\",",
+    "  \"started\": \"<time>\",",
+    "  \"process\": <n>,",
+    "  \"files\": {",
+    "    \"ruleKey\": \"<hash>\",",
+    "    \"keystore\": \"<hash>\",",
+    "    \"rule\": \"<hash>\",",
+    "    \"publicKey\": \"<hash>\"",
+    "  }",
+    "}",
+    ""
+   ],
+   "seen": [
+    "Anchor signer. It holds your wallet key and signs the payments your rules allow.",
+    "If you did not just run \"withanchor setup\" yourself, close this window.",
+    "",
+    "The rule your agent will pay under. Tempo Moderato, test money.",
+    "",
+    "  one payment      up to 0.01 OUSD",
+    "  in all           up to 0.50 OUSD",
+    "  until            <day>   (7 days)",
+    "  your approval    asked for each payment above 0.0025 OUSD",
+    "  who may be paid  0x1111111111111111111111111111111111111111",
+    "                   0x2222222222222222222222222222222222222222",
+    "  its name         pol_tempo-moderato-12, version 1, for \"agent\"",
+    "",
+    "Typing your passphrases makes your wallet, signs this rule and starts",
+    "the signer. Nothing is made before that. Nobody can recover it.",
+    "The rule passphrase signs rules; the wallet passphrase starts the signer. Make them different.",
+    "",
+    "ASKED New rule passphrase (at least 14 characters, nothing is shown): ",
+    "ASKED The rule passphrase again: ",
+    "ASKED New wallet passphrase (at least 14 characters, nothing is shown): ",
+    "ASKED The wallet passphrase again: ",
+    "",
+    "made       <folder>/signer/wallet.keystore.json",
+    "           your wallet, sealed. Keep a copy of this file: with your passphrase it is the wallet",
+    "           <folder>/signer/rule-key.sealed.json, the key that signs rules, sealed",
+    "signed     <folder>/payments/policy.json",
+    "wallet     <wallet>  (test networks only)",
+    "rule key   <key>",
+    "           Rules signed by this key are obeyed, and no others. It was sealed in the keystore; no file changes it.",
+    "           A rule may say that any seller may be paid. Under one, this signer signs for any address, a plain transfer included:",
+    "           what is left of that rule's total is the limit, with its amount for one payment, its end date and its approval amount.",
+    "count      no signature counted yet",
+    "listening  http://127.0.0.1:<port>  (this machine only). Stop with: npx @withanchor/cli signer stop --port <port>",
+    "           It runs until you restart this computer or close this window. You can minimise it.",
+    "           What it does from here is written in <folder>/signer/signer.log, and no longer shown here."
+   ],
+   "files": [
+    "payments/policy.json",
+    "payments/public-key.pem",
+    "signer/rule-key.sealed.json",
+    "signer/signatures.journal.jsonl",
+    "signer/signer.log",
+    "signer/wallet.keystore.json"
+   ],
+   "rule": [
+    "{",
+    "  \"policy\": {",
+    "    \"id\": \"pol_tempo-moderato-12\",",
+    "    \"version\": 1,",
+    "    \"agentId\": \"agent\",",
+    "    \"asset\": \"OUSD\",",
+    "    \"maxPerPayment\": \"10000\",",
+    "    \"maxTotal\": \"500000\",",
+    "    \"approveAbove\": \"2500\",",
+    "    \"allowedDestinations\": [",
+    "      \"0x1111111111111111111111111111111111111111\",",
+    "      \"0x2222222222222222222222222222222222222222\"",
+    "    ],",
+    "    \"notBefore\": \"<time>\",",
+    "    \"expiresAt\": \"<time>\"",
+    "  },",
+    "  \"signature\": \"<signature>\"",
+    "}",
+    ""
+   ],
+   "log": [
+    "<time>  first run: wallet <wallet> and the rule in <folder>/payments/policy.json were made",
+    "<time>  started, as process <n>",
+    "<time>  wallet     <wallet>  (test networks only)",
+    "<time>  rule key   <key>",
+    "<time>             Rules signed by this key are obeyed, and no others. It was sealed in the keystore; no file changes it.",
+    "<time>             A rule may say that any seller may be paid. Under one, this signer signs for any address, a plain transfer included:",
+    "<time>             what is left of that rule's total is the limit, with its amount for one payment, its end date and its approval amount.",
+    "<time>  count      no signature counted yet",
+    "<time>  listening  http://127.0.0.1:<port>  (this machine only). Stop with: npx @withanchor/cli signer stop --port <port>",
+    "<time>  stopped",
+    ""
+   ]
+  }
+ ],
+ "a rule key that is there": [
+  {
+   "code": 0,
+   "served": true,
+   "wrote": [
+    "setup-under-way.json unfinished",
+    "setup-under-way.json named",
+    "setup-under-way.json",
+    "wallet.keystore.json unfinished",
+    "wallet.keystore.json named",
+    "wallet.keystore.json",
+    "signatures.journal.jsonl unfinished",
+    "signatures.journal.jsonl named",
+    "signatures.journal.jsonl",
+    "policy.json unfinished",
+    "policy.json named",
+    "policy.json",
+    "public-key.pem unfinished",
+    "public-key.pem named",
+    "public-key.pem",
+    "note removed"
+   ],
+   "note": [
+    "{",
+    "  \"setup\": \"setup-under-way/v1\",",
+    "  \"started\": \"<time>\",",
+    "  \"process\": <n>,",
+    "  \"files\": {",
+    "    \"keystore\": \"<hash>\",",
+    "    \"rule\": \"<hash>\",",
+    "    \"publicKey\": \"<hash>\"",
+    "  }",
+    "}",
+    ""
+   ],
+   "seen": [
+    "The rule your agent will pay under. Base Sepolia, test money.",
+    "",
+    "  one payment      up to 0.01 USDC",
+    "  in all           up to 0.50 USDC",
+    "  until            <day>   (7 days)",
+    "  your approval    never asked",
+    "  who may be paid  any seller",
+    "  its name         pol_base-sepolia-1, version 1, for \"agent\"",
+    "",
+    "Any seller means any address a paid URL names. The total, 0.50 USDC,",
+    "is the most an agent can be talked into paying under this rule.",
+    "",
+    "Typing your passphrase makes your wallet, signs this rule and starts",
+    "the signer. Nothing is made before that. Nobody can recover it.",
+    "It protects both your wallet and the key that signs your rules. Several random words are a good choice.",
+    "",
+    "ASKED Passphrase of the rule key that is there, <folder>/signer/rule-key.sealed.json (nothing is shown): ",
+    "",
+    "made       <folder>/signer/wallet.keystore.json",
+    "           your wallet, sealed. Keep a copy of this file: with your passphrase it is the wallet",
+    "signed     <folder>/payments/policy.json",
+    "wallet     <wallet>  (test networks only)",
+    "rule key   <key>",
+    "           Rules signed by this key are obeyed, and no others. It was sealed in the keystore; no file changes it.",
+    "           A rule may say that any seller may be paid. Under one, this signer signs for any address, a plain transfer included:",
+    "           what is left of that rule's total is the limit, with its amount for one payment, its end date and its approval amount.",
+    "count      no signature counted yet",
+    "listening  http://127.0.0.1:<port>  (this machine only). Stop with Ctrl-C.",
+    "stopped"
+   ],
+   "files": [
+    "payments/policy.json",
+    "payments/public-key.pem",
+    "signer/rule-key.sealed.json",
+    "signer/signatures.journal.jsonl",
+    "signer/signer.log",
+    "signer/wallet.keystore.json"
+   ],
+   "rule": [
+    "{",
+    "  \"policy\": {",
+    "    \"id\": \"pol_base-sepolia-1\",",
+    "    \"version\": 1,",
+    "    \"agentId\": \"agent\",",
+    "    \"asset\": \"USDC\",",
+    "    \"maxPerPayment\": \"10000\",",
+    "    \"maxTotal\": \"500000\",",
+    "    \"anySeller\": true,",
+    "    \"allowedDestinations\": [],",
+    "    \"notBefore\": \"<time>\",",
+    "    \"expiresAt\": \"<time>\"",
+    "  },",
+    "  \"signature\": \"<signature>\"",
+    "}",
+    ""
+   ],
+   "log": [
+    "<time>  first run: wallet <wallet> and the rule in <folder>/payments/policy.json were made",
+    ""
+   ]
+  }
+ ],
+ "stopped, then started again": [
+  {
+   "code": 1,
+   "served": false,
+   "wrote": [
+    "setup-under-way.json unfinished",
+    "setup-under-way.json named",
+    "setup-under-way.json",
+    "rule-key.sealed.json unfinished",
+    "rule-key.sealed.json named",
+    "rule-key.sealed.json",
+    "wallet.keystore.json unfinished",
+    "wallet.keystore.json named",
+    "wallet.keystore.json",
+    "signatures.journal.jsonl unfinished",
+    "signatures.journal.jsonl named",
+    "signatures.journal.jsonl",
+    "policy.json unfinished"
+   ],
+   "note": [
+    "{",
+    "  \"setup\": \"setup-under-way/v1\",",
+    "  \"started\": \"<time>\",",
+    "  \"process\": <n>,",
+    "  \"files\": {",
+    "    \"ruleKey\": \"<hash>\",",
+    "    \"keystore\": \"<hash>\",",
+    "    \"rule\": \"<hash>\",",
+    "    \"publicKey\": \"<hash>\"",
+    "  }",
+    "}",
+    ""
+   ],
+   "seen": [
+    "The rule your agent will pay under. Base Sepolia, test money.",
+    "",
+    "  one payment      up to 0.01 USDC",
+    "  in all           up to 0.50 USDC",
+    "  until            <day>   (7 days)",
+    "  your approval    never asked",
+    "  who may be paid  any seller",
+    "  its name         pol_base-sepolia-1, version 1, for \"agent\"",
+    "",
+    "Any seller means any address a paid URL names. The total, 0.50 USDC,",
+    "is the most an agent can be talked into paying under this rule.",
+    "",
+    "Typing your passphrase makes your wallet, signs this rule and starts",
+    "the signer. Nothing is made before that. Nobody can recover it.",
+    "It protects both your wallet and the key that signs your rules. Several random words are a good choice.",
+    "",
+    "ASKED New passphrase (at least 14 characters, nothing is shown): ",
+    "ASKED The passphrase again: ",
+    "signer: unexpected error (Error)"
+   ],
+   "files": [
+    "payments/policy.json.<id>.unfinished",
+    "signer/rule-key.sealed.json",
+    "signer/setup-under-way.json",
+    "signer/signatures.journal.jsonl",
+    "signer/wallet.keystore.json"
+   ]
+  },
+  {
+   "code": 1,
+   "served": false,
+   "wrote": [],
+   "note": [
+    ""
+   ],
+   "seen": [
+    "A setup stopped part-way here, on <time>. A half-made setup is not used and not finished.",
+    "It never showed its wallet's address, so nothing can have been paid into it. It left:",
+    "  <folder>/signer/rule-key.sealed.json",
+    "  <folder>/signer/wallet.keystore.json",
+    "  <folder>/signer/signatures.journal.jsonl",
+    "  <folder>/payments/policy.json.<id>.unfinished",
+    "  <folder>/signer/setup-under-way.json",
+    "These are moved, as they are, into a dated folder beside them. Nothing is deleted.",
+    "If you have ever used the wallet in <folder>/signer, do not go on: this is then no setup that stopped.",
+    "ASKED Type \"start again\" to do that and begin from nothing: ",
+    "signer: not started. Nothing was moved and nothing was made"
+   ],
+   "files": [
+    "payments/policy.json.<id>.unfinished",
+    "signer/rule-key.sealed.json",
+    "signer/setup-under-way.json",
+    "signer/signatures.journal.jsonl",
+    "signer/wallet.keystore.json"
+   ]
+  },
+  {
+   "code": 1,
+   "served": false,
+   "wrote": [],
+   "note": [
+    ""
+   ],
+   "seen": [
+    "signer: <folder>/signer/wallet.keystore.json is not what the setup that stopped wrote, so nothing was moved. Move it away yourself if it is not wanted, or remove <folder>/signer/setup-under-way.json if no setup of yours stopped"
+   ],
+   "files": [
+    "payments/policy.json.<id>.unfinished",
+    "signer/rule-key.sealed.json",
+    "signer/setup-under-way.json",
+    "signer/signatures.journal.jsonl",
+    "signer/wallet.keystore.json"
+   ]
+  },
+  {
+   "code": 1,
+   "served": false,
+   "wrote": [],
+   "note": [
+    ""
+   ],
+   "seen": [
+    "signer: a setup in <folder>/signer stopped part-way, and what it left is not used. Run that setup again with \"npx @withanchor/cli setup\", and it will offer to start again"
+   ],
+   "files": [
+    "payments/policy.json.<id>.unfinished",
+    "signer/rule-key.sealed.json",
+    "signer/setup-under-way.json",
+    "signer/signatures.journal.jsonl",
+    "signer/wallet.keystore.json"
+   ]
+  },
+  {
+   "code": 0,
+   "served": true,
+   "wrote": [
+    "rule-key.sealed.json moved",
+    "wallet.keystore.json moved",
+    "signatures.journal.jsonl moved",
+    "policy.json.<id>.unfinished moved",
+    "setup-under-way.json moved",
+    "setup-under-way.json unfinished",
+    "setup-under-way.json named",
+    "setup-under-way.json",
+    "rule-key.sealed.json unfinished",
+    "rule-key.sealed.json named",
+    "rule-key.sealed.json",
+    "wallet.keystore.json unfinished",
+    "wallet.keystore.json named",
+    "wallet.keystore.json",
+    "signatures.journal.jsonl unfinished",
+    "signatures.journal.jsonl named",
+    "signatures.journal.jsonl",
+    "policy.json unfinished",
+    "policy.json named",
+    "policy.json",
+    "public-key.pem unfinished",
+    "public-key.pem named",
+    "public-key.pem",
+    "note removed"
+   ],
+   "note": [
+    "{",
+    "  \"setup\": \"setup-under-way/v1\",",
+    "  \"started\": \"<time>\",",
+    "  \"process\": <n>,",
+    "  \"files\": {",
+    "    \"ruleKey\": \"<hash>\",",
+    "    \"keystore\": \"<hash>\",",
+    "    \"rule\": \"<hash>\",",
+    "    \"publicKey\": \"<hash>\"",
+    "  }",
+    "}",
+    ""
+   ],
+   "seen": [
+    "A setup stopped part-way here, on <time>. A half-made setup is not used and not finished.",
+    "It never showed its wallet's address, so nothing can have been paid into it. It left:",
+    "  <folder>/signer/rule-key.sealed.json",
+    "  <folder>/signer/wallet.keystore.json",
+    "  <folder>/signer/signatures.journal.jsonl",
+    "  <folder>/payments/policy.json.<id>.unfinished",
+    "  <folder>/signer/setup-under-way.json",
+    "These are moved, as they are, into a dated folder beside them. Nothing is deleted.",
+    "If you have ever used the wallet in <folder>/signer, do not go on: this is then no setup that stopped.",
+    "ASKED Type \"start again\" to do that and begin from nothing: ",
+    "moved to   <folder>/signer/setup-set-aside-<time>",
+    "moved to   <folder>/payments/setup-set-aside-<time>",
+    "",
+    "The rule your agent will pay under. Base Sepolia, test money.",
+    "",
+    "  one payment      up to 0.01 USDC",
+    "  in all           up to 0.50 USDC",
+    "  until            <day>   (7 days)",
+    "  your approval    never asked",
+    "  who may be paid  any seller",
+    "  its name         pol_base-sepolia-1, version 1, for \"agent\"",
+    "",
+    "Any seller means any address a paid URL names. The total, 0.50 USDC,",
+    "is the most an agent can be talked into paying under this rule.",
+    "",
+    "Typing your passphrase makes your wallet, signs this rule and starts",
+    "the signer. Nothing is made before that. Nobody can recover it.",
+    "It protects both your wallet and the key that signs your rules. Several random words are a good choice.",
+    "",
+    "ASKED New passphrase (at least 14 characters, nothing is shown): ",
+    "ASKED The passphrase again: ",
+    "",
+    "made       <folder>/signer/wallet.keystore.json",
+    "           your wallet, sealed. Keep a copy of this file: with your passphrase it is the wallet",
+    "           <folder>/signer/rule-key.sealed.json, the key that signs rules, sealed",
+    "signed     <folder>/payments/policy.json",
+    "wallet     <wallet>  (test networks only)",
+    "rule key   <key>",
+    "           Rules signed by this key are obeyed, and no others. It was sealed in the keystore; no file changes it.",
+    "           A rule may say that any seller may be paid. Under one, this signer signs for any address, a plain transfer included:",
+    "           what is left of that rule's total is the limit, with its amount for one payment, its end date and its approval amount.",
+    "count      no signature counted yet",
+    "listening  http://127.0.0.1:<port>  (this machine only). Stop with Ctrl-C.",
+    "stopped"
+   ],
+   "files": [
+    "payments/policy.json",
+    "payments/public-key.pem",
+    "payments/setup-set-aside-<time>/policy.json.<id>.unfinished",
+    "signer/rule-key.sealed.json",
+    "signer/setup-set-aside-<time>/rule-key.sealed.json",
+    "signer/setup-set-aside-<time>/setup-under-way.json",
+    "signer/setup-set-aside-<time>/signatures.journal.jsonl",
+    "signer/setup-set-aside-<time>/wallet.keystore.json",
+    "signer/signatures.journal.jsonl",
+    "signer/signer.log",
+    "signer/wallet.keystore.json"
+   ],
+   "rule": [
+    "{",
+    "  \"policy\": {",
+    "    \"id\": \"pol_base-sepolia-1\",",
+    "    \"version\": 1,",
+    "    \"agentId\": \"agent\",",
+    "    \"asset\": \"USDC\",",
+    "    \"maxPerPayment\": \"10000\",",
+    "    \"maxTotal\": \"500000\",",
+    "    \"anySeller\": true,",
+    "    \"allowedDestinations\": [],",
+    "    \"notBefore\": \"<time>\",",
+    "    \"expiresAt\": \"<time>\"",
+    "  },",
+    "  \"signature\": \"<signature>\"",
+    "}",
+    ""
+   ],
+   "log": [
+    "<time>  first run: wallet <wallet> and the rule in <folder>/payments/policy.json were made",
+    ""
+   ]
+  }
+ ],
+ "what is refused": [
+  {
+   "code": 2,
+   "served": false,
+   "wrote": [],
+   "note": [
+    ""
+   ],
+   "seen": [
+    "signer: --network must be a test network: base-sepolia or tempo-moderato"
+   ],
+   "files": []
+  },
+  {
+   "code": 2,
+   "served": false,
+   "wrote": [],
+   "note": [
+    ""
+   ],
+   "seen": [
+    "signer: missing --rule"
+   ],
+   "files": []
+  },
+  {
+   "code": 2,
+   "served": false,
+   "wrote": [],
+   "note": [
+    ""
+   ],
+   "seen": [
+    "signer: missing --network"
+   ],
+   "files": []
+  },
+  {
+   "code": 2,
+   "served": false,
+   "wrote": [],
+   "note": [
+    ""
+   ],
+   "seen": [
+    "signer: missing --destination or --any-seller: who may be paid is never assumed"
+   ],
+   "files": []
+  },
+  {
+   "code": 2,
+   "served": false,
+   "wrote": [],
+   "note": [
+    ""
+   ],
+   "seen": [
+    "signer: --rule and --public-key must name two files of their own"
+   ],
+   "files": []
+  },
+  {
+   "code": 2,
+   "served": false,
+   "wrote": [],
+   "note": [
+    ""
+   ],
+   "seen": [
+    "signer: --rule and --public-key must name two files of their own"
+   ],
+   "files": []
+  },
+  {
+   "code": 2,
+   "served": false,
+   "wrote": [],
+   "note": [
+    ""
+   ],
+   "seen": [
+    "signer: --max-per-payment is above --max-total"
+   ],
+   "files": []
+  },
+  {
+   "code": 2,
+   "served": false,
+   "wrote": [],
+   "note": [
+    ""
+   ],
+   "seen": [
+    "signer: --approve-above must be below --max-per-payment, or no payment would ever need an approval"
+   ],
+   "files": []
+  },
+  {
+   "code": 2,
+   "served": false,
+   "wrote": [],
+   "note": [
+    ""
+   ],
+   "seen": [
+    "signer: --expires-in must be 5 minutes or more"
+   ],
+   "files": []
+  },
+  {
+   "code": 2,
+   "served": false,
+   "wrote": [],
+   "note": [
+    ""
+   ],
+   "seen": [
+    "signer: --rule-number must be a whole number above zero"
+   ],
+   "files": []
+  },
+  {
+   "code": 2,
+   "served": false,
+   "wrote": [],
+   "note": [
+    ""
+   ],
+   "seen": [
+    "signer: --rule was given twice"
+   ],
+   "files": []
+  },
+  {
+   "code": 2,
+   "served": false,
+   "wrote": [],
+   "note": [
+    ""
+   ],
+   "seen": [
+    "signer: first-run has no option --third-network"
+   ],
+   "files": []
+  },
+  {
+   "code": 1,
+   "served": false,
+   "wrote": [],
+   "note": [
+    ""
+   ],
+   "seen": [
+    "The rule your agent will pay under. Base Sepolia, test money.",
+    "",
+    "  one payment      up to 0.01 USDC",
+    "  in all           up to 0.50 USDC",
+    "  until            <day>   (7 days)",
+    "  your approval    never asked",
+    "  who may be paid  any seller",
+    "  its name         pol_base-sepolia-1, version 1, for \"agent\"",
+    "",
+    "Any seller means any address a paid URL names. The total, 0.50 USDC,",
+    "is the most an agent can be talked into paying under this rule.",
+    "",
+    "Typing your passphrase makes your wallet, signs this rule and starts",
+    "the signer. Nothing is made before that. Nobody can recover it.",
+    "It protects both your wallet and the key that signs your rules. Several random words are a good choice.",
+    "",
+    "ASKED New passphrase (at least 14 characters, nothing is shown): ",
+    "signer: stopped. Nothing was made"
+   ],
+   "files": []
+  },
+  {
+   "code": 1,
+   "served": false,
+   "wrote": [],
+   "note": [
+    ""
+   ],
+   "seen": [
+    "The rule your agent will pay under. Base Sepolia, test money.",
+    "",
+    "  one payment      up to 0.01 USDC",
+    "  in all           up to 0.50 USDC",
+    "  until            <day>   (7 days)",
+    "  your approval    never asked",
+    "  who may be paid  any seller",
+    "  its name         pol_base-sepolia-1, version 1, for \"agent\"",
+    "",
+    "Any seller means any address a paid URL names. The total, 0.50 USDC,",
+    "is the most an agent can be talked into paying under this rule.",
+    "",
+    "Typing your passphrase makes your wallet, signs this rule and starts",
+    "the signer. Nothing is made before that. Nobody can recover it.",
+    "It protects both your wallet and the key that signs your rules. Several random words are a good choice.",
+    "",
+    "ASKED New passphrase (at least 14 characters, nothing is shown): ",
+    "ASKED The passphrase again: ",
+    "signer: the two passphrases are not the same. Nothing was made"
+   ],
+   "files": []
+  },
+  {
+   "code": 2,
+   "served": false,
+   "wrote": [],
+   "note": [
+    ""
+   ],
+   "seen": [
+    "signer: this needs a person at a terminal. Its passphrase is typed, and is taken from nowhere else"
+   ],
+   "files": []
+  },
+  {
+   "code": 1,
+   "served": false,
+   "wrote": [],
+   "note": [
+    ""
+   ],
+   "seen": [
+    "signer: <folder>/payments/public-key.pem is already there. A first run never replaces a rule or its public key; move it away yourself. Nothing was made"
+   ],
+   "files": [
+    "payments/public-key.pem"
+   ]
+  }
+ ]
+}
