@@ -18,7 +18,8 @@
  */
 import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto';
 import { privateKeyToAccount } from 'viem/accounts';
-import { Engine, Ledger, paidNotDelivered, signPolicy, TERMINAL } from '@withanchor/core';
+import { Engine, paidNotDelivered, signPolicy, TERMINAL } from '@withanchor/core';
+import { openAlone } from '@withanchor/mcp';
 import { chainReaderFor, networkNamed, X402Adapter } from '@withanchor/x402';
 
 // The live scripts run on the test network only. This is not a setting.
@@ -30,7 +31,8 @@ if (!key || !payTo) throw new Error('Set EVM_PRIVATE_KEY (a TEST wallet only) an
 const resource = process.env.RESOURCE_URL ?? 'http://localhost:4021/report';
 
 const buyer = privateKeyToAccount(key);
-const ledger = new Ledger(process.env.LEDGER_PATH ?? 'live.ledger.jsonl', TESTNET);
+// A ledger that a payment server holds together with another network's is not opened by itself: this throws.
+const ledger = openAlone(process.env.LEDGER_PATH ?? 'live.ledger.jsonl', TESTNET);
 const adapter = new X402Adapter({
   signer: buyer,
   chain: chainReaderFor(TESTNET, process.env.RPC_URL ?? TESTNET.rpcUrl),

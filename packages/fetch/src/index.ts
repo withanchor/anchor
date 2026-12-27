@@ -80,6 +80,8 @@ import {
   readApprovals,
   RESPONSES_FOLDER,
   RuleInForce,
+  openAlone,
+  openSides,
   servedOverMpp,
   signerLink,
   tempoSignerLink,
@@ -87,6 +89,7 @@ import {
   type ForPerson,
   type PayAnswer,
   type PersonCommands,
+  type ServerConfig,
 } from '@withanchor/mcp';
 import { tempoChainReaderFor, type MppNetwork, type TempoChainReader } from '@withanchor/mpp';
 import { chainReaderFor, fetchOnNewConnection, type ChainReader, type X402Network } from '@withanchor/x402';
@@ -311,16 +314,59 @@ function checked(url: unknown, options: unknown): { url: string; maxAmount: stri
   return { url, maxAmount, ...(intentId === undefined ? {} : { intentId: intentId as string }), call };
 }
 
-/**
- * Open Anchor with the payment server's settings. Checks the rule, opens the
- * ledger, and asks the chain about every payment an earlier run left open
- * before it returns.
- *
- * Throws `ConfigError` for settings that cannot be used, and `PolicyNotUsable`
- * for a rule that is expired, edited or signed by another key.
- */
-export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
-  const config = loadConfig(options.env ?? process.env);
+/** What `fetch` and the rest need of a payment service: the one for one network, or the one for two. */
+type Pays = Pick<PaymentService, 'pay' | 'about' | 'needsPerson' | 'askLater' | 'recover' | 'stop'>;
+
+interface Opened {
+  service: Pays;
+  /** The ledger, or both. */
+  ledgers: readonly Ledger[];
+  /** After the last look at the chain: let the alerts arrive, the signer go, and close the ledger or both. */
+  letGo(): Promise<void>;
+}
+
+type Opening = AnchorOptions & { log: (line: string) => void; fetch: typeof fetch; responsesDir: string };
+
+/** For settings that name two networks: both ledgers, or none and this throws. Which wallet pays is decided as in the payment server, by the same code. */
+async function openBoth(config: ServerConfig, options: Opening): Promise<Opened> {
+  const { log, chain, tempoChain, personCommands, httpTimeoutMs, submitTimeoutMs, responsesDir } = options;
+  const closing = new AbortController();
+  const both = openSides(config, {
+    responsesDir,
+    signal: closing.signal,
+    log,
+    fetch: options.fetch,
+    who: ({ name }) => `${name} is paid`,
+    onRule: ({ network }, policy) => log(`rule: another rule is in force on ${network.name} from here on: ${policy.id}, version ${policy.version}`),
+    ...(chain ? { chain } : {}),
+    ...(tempoChain ? { tempoChain } : {}),
+    ...(personCommands ? { personCommands } : {}),
+    ...(httpTimeoutMs ? { httpTimeoutMs } : {}),
+    ...(submitTimeoutMs ? { submitTimeoutMs } : {}),
+  });
+  // As with one ledger: this does not wait for one, it says who has it.
+  if (both.held) throw both.held;
+  const { ledgers } = both;
+  try {
+    const service = both.service(ledgers);
+    await service.start();
+    return {
+      service,
+      ledgers: [ledgers.x402.ledger, ledgers.mpp.ledger],
+      async letGo() {
+        await both.flush();
+        closing.abort();
+        ledgers.close();
+      },
+    };
+  } catch (error) {
+    closing.abort();
+    ledgers.close();
+    throw error;
+  }
+}
+
+async function openOne(config: ServerConfig, options: Opening): Promise<Opened> {
   const { network } = config;
   const { token } = network;
   // The network as the list it is on has it: sellers are paid over MPP on a Tempo network, and over x402 on any other.
@@ -329,17 +375,13 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
   if (network.realFunds) {
     throw new ConfigError(`on ${network.name} funds are real, and real funds are paid by the payment server only. This wrapper pays on a test network`);
   }
-  const log = options.log ?? (() => {});
-  const doFetch = options.fetch ?? fetchOnNewConnection;
-  // For this wrapper's own unpaid request. The paid one is the payment service's, which has its own wait unless one was given here.
-  const httpTimeoutMs = options.httpTimeoutMs ?? 30_000;
-  // Beside the ledger, wherever this process was started.
-  const responsesDir = join(dirname(resolve(config.ledgerPath)), RESPONSES_FOLDER);
+  const { log, responsesDir } = options;
 
   // A ledger has one writer. If a payment server or another script has this
   // one open, this throws `LedgerLocked`, which says who has it; nothing is
-  // asked of any seller and nothing is paid.
-  const ledger = new Ledger(config.ledgerPath, network);
+  // asked of any seller and nothing is paid. One that was held together with
+  // another network's ledger is not opened by itself: `PairedLedger`.
+  const ledger = openAlone(config.ledgerPath, network);
   const closing = new AbortController();
   // The same alerts the payment server sends, when the settings name a webhook (ANCHOR_ALERT_WEBHOOK).
   const alerts = config.alertWebhook === undefined ? undefined : webhookAlerts({ url: config.alertWebhook, network, log });
@@ -378,7 +420,7 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
       ...(alerts ? { alerts } : {}),
       ...(config.refillBelow === undefined ? {} : { refillBelow: config.refillBelow }),
       ...(options.personCommands ? { personCommands: options.personCommands } : {}),
-      fetch: doFetch,
+      fetch: options.fetch,
       ...(options.httpTimeoutMs ? { httpTimeoutMs: options.httpTimeoutMs } : {}),
       ...(options.submitTimeoutMs ? { submitTimeoutMs: options.submitTimeoutMs } : {}),
       log,
@@ -389,6 +431,42 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
     ledger.close();
     throw error;
   }
+
+  return {
+    service,
+    ledgers: [ledger],
+    async letGo() {
+      // An alert on its way is let arrive, or give up, before the process is let go.
+      await alerts?.flush();
+      closing.abort();
+      ledger.close();
+    },
+  };
+}
+
+/**
+ * Open Anchor with the payment server's settings. Checks the rule, opens the
+ * ledger, and asks the chain about every payment an earlier run left open
+ * before it returns.
+ *
+ * Throws `ConfigError` for settings that cannot be used, `PolicyNotUsable`
+ * for a rule that is expired, edited or signed by another key, `LedgerLocked`
+ * for a ledger that another program holds, and `PairedLedger` for one that
+ * was held together with another network's when the settings name one
+ * network. Settings that name two networks (`ANCHOR_SECOND_NETWORK`) pay on
+ * both, each purchase on one of them.
+ */
+export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
+  const config = loadConfig(options.env ?? process.env);
+  const { token } = config.network;
+  // For this wrapper's own unpaid request. The paid one is the payment service's, which has its own wait unless one was given here.
+  const httpTimeoutMs = options.httpTimeoutMs ?? 30_000;
+  const doFetch = options.fetch ?? fetchOnNewConnection;
+  // Beside the ledger, the first one where there are two, wherever this process was started.
+  const responsesDir = join(dirname(resolve(config.ledgerPath)), RESPONSES_FOLDER);
+  const { service, ledgers, letGo } = await (config.second ? openBoth : openOne)(config, { ...options, log: options.log ?? (() => {}), fetch: doFetch, responsesDir });
+  /** The ledger's own record of a payment, whichever ledger has it. */
+  const recorded = (reference: string) => ledgers.map((ledger) => ledger.get(reference)).find((payment) => payment !== undefined);
 
   /** What only a person can put right, as the payment service says it. */
   const forPerson = (answer: PayAnswer): { forPerson?: ForPerson } => {
@@ -485,10 +563,10 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
       const intent = { ...asked.fields, ...(given.intentId === undefined ? {} : { intentId: given.intentId }) };
 
       // A purchase that has payments is answered from them, or refused for another request. The seller is not asked anything first.
-      if (given.intentId !== undefined && intentStatus(ledger.all(), given.intentId).payments.length > 0) {
-        const next = intentStatus(ledger.all(), given.intentId).next;
-        const elsewhere = intentStatus(ledger.all(), given.intentId).payments.some((payment) => otherRequest(payment, asked.key));
-        if (elsewhere || (next !== 'pay' && next !== 'retry')) return respond(await service.pay(given.url, given.maxAmount, intent));
+      const { intentId } = given;
+      const known = intentId === undefined ? [] : ledgers.map((ledger) => intentStatus(ledger.all(), intentId)).filter(({ payments }) => payments.length > 0);
+      if (known.some(({ next, payments }) => (next !== 'pay' && next !== 'retry') || payments.some((payment) => otherRequest(payment, asked.key)))) {
+        return respond(await service.pay(given.url, given.maxAmount, intent));
       }
 
       // Ask, unpaid. Whatever is not a request for payment is the answer.
@@ -511,15 +589,12 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
       service.stop();
       // One more look at the chain for whatever is still open, and for the pass a payment started.
       await service.recover();
-      // An alert on its way is let arrive, or give up, before the process is let go.
-      await alerts?.flush();
-      closing.abort();
-      ledger.close();
+      await letGo();
     },
 
     state(reference) {
       // The ledger keeps what it read and wrote in hand after its file is closed.
-      return ledger.get(reference)?.state;
+      return recorded(reference)?.state;
     },
 
     async kept(reference) {
@@ -541,5 +616,5 @@ export async function openAnchor(options: AnchorOptions = {}): Promise<Anchor> {
   };
 }
 
-export { ConfigError, type ForPerson, type PersonCommands } from '@withanchor/mcp';
+export { ConfigError, PairedLedger, type ForPerson, type PersonCommands } from '@withanchor/mcp';
 export { LedgerLocked, PolicyNotUsable } from '@withanchor/core';

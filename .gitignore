@@ -6,6 +6,8 @@ release/
 *.ledger.jsonl.torn
 # Held beside a ledger by its one writer while it is open, and for a moment while a lock left behind is taken over.
 *.ledger.jsonl.lock*
+# Beside each of two ledgers that one payment server for two networks holds: the path of the other one.
+*.ledger.jsonl.pair*
 .env
 NOTES.private.md
 .env.*

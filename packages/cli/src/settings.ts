@@ -46,7 +46,7 @@ const NETWORK_WHEN_UNNAMED = 'base-sepolia';
 /** Variables that hold a wallet key. A settings file with one is never used. */
 const WALLET_KEY_NAMES = ['EVM_PRIVATE_KEY', 'EVM_PRIVATE_KEY_MAINNET'] as const;
 /** The settings that are paths. In a profile, one that is not whole is read from the profile's folder. */
-const PATH_SETTINGS = ['POLICY_FILE', 'POLICY_PUBLIC_KEY_FILE', 'LEDGER_PATH'] as const;
+const PATH_SETTINGS = ['POLICY_FILE', 'POLICY_PUBLIC_KEY_FILE', 'LEDGER_PATH', 'ANCHOR_SECOND_POLICY_FILE', 'ANCHOR_SECOND_LEDGER_PATH'] as const;
 
 /** No settings are where the command looked. The message says where that was. */
 export class SettingsNotFound extends Error {}

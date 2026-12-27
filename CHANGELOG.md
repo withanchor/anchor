@@ -55,6 +55,32 @@ Not published yet: what 0.2.0 will hold.
   payment under way keeps the rule it was decided under. A change of public
   key still needs a restart.
 
+- **One payment server for both test networks, by settings.**
+  `ANCHOR_SECOND_NETWORK`, `ANCHOR_SECOND_POLICY_FILE` and
+  `ANCHOR_SECOND_LEDGER_PATH` name a second network beside `ANCHOR_NETWORK`:
+  Base Sepolia and Tempo Moderato, in either order, each with its own rule,
+  total and ledger, and one signer. A seller that takes either way is paid
+  from one wallet, never from both: which one is decided before anything is
+  signed, a purchase that has a payment stays on its network, and what
+  failed on one is not tried on the other. The payment server, the `fetch`
+  wrapper and `withanchor fetch` pay on both; `send` pays on Base as before
+  and refuses a name that is used in the other ledger. A second session on
+  the same settings stands by over both ledgers and takes over both or
+  neither. Nothing changes for settings that name one network. `setup` and
+  the other commands do not know a second network yet. Test networks only.
+
+- **A ledger that belongs with another one is not opened by itself.** Two
+  ledgers that a server has held together get a small file beside each,
+  `<ledger>.pair`, that names the other. A program with settings for one
+  network does not open such a ledger for writing: it could pay a second
+  time for what the other ledger holds. It says which settings are missing,
+  and how a person goes back to one network and what that gives up. What
+  only reads a ledger goes on working. **Do not start an older version of
+  Anchor on such a ledger: it does not look for the file.** Move or copy
+  both ledgers with their `.pair` files. `withanchor init` now has git
+  ignore them (`*.ledger.jsonl.pair*`); in a project made earlier, add that
+  line or run `init` again.
+
 - **One URL, however it is written.** `https://a.example` and
   `https://a.example/` are one URL, and Anchor has always taken them for one
   purchase. Yet an agent that named no `intent_id` and asked again with the

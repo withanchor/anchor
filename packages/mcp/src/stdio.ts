@@ -21,11 +21,19 @@ export const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '202
 /** The version is this package's, in package.json: a test holds the two together. */
 export const SERVER_INFO = { name: 'anchor-payments', version: '0.2.0-beta.1' } as const;
 
-/** What a client is told of the server. It names the one protocol this server pays over. */
-const instructionsFor = (protocol: 'x402' | 'mpp') =>
-  `Pays for ${protocol === 'mpp' ? 'URLs that charge over MPP on Tempo' : 'x402 URLs'} under a spending rule the developer signed. \`quote\` reads a price and pays nothing. ` +
+/** How a server pays, and what binds it, for the first sentence of what a client is told. */
+const PAYS_FOR = {
+  x402: 'x402 URLs under a spending rule the developer signed',
+  mpp: 'URLs that charge over MPP on Tempo under a spending rule the developer signed',
+  both: 'x402 URLs, and URLs that charge over MPP on Tempo, from two wallets, each under a spending rule the developer signed',
+} as const;
+
+/** What a client is told of the server. It names the protocol this server pays over, or both. */
+const instructionsFor = (protocol: keyof typeof PAYS_FOR) =>
+  `Pays for ${PAYS_FOR[protocol]}. \`quote\` reads a price and pays nothing. ` +
   '`pay` pays at most the maximum you give, and only if the rule allows the recipient and the amount. ' +
-  'This server cannot show or change the rule. A refusal is final for that call; do not retry it with other values to get around it.';
+  `This server cannot show or change ${protocol === 'both' ? 'a' : 'the'} rule. ` +
+  'A refusal is final for that call; do not retry it with other values to get around it.';
 
 const PARSE_ERROR = -32700;
 const INVALID_REQUEST = -32600;

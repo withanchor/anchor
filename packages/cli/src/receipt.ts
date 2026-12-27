@@ -45,7 +45,7 @@
 import { existsSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { decimalFromUnits, Ledger, LedgerLocked, NEEDS_RECOVERY, type Payment, type RefundRecord, type Sale } from '@withanchor/core';
-import { assertLedgersAsRecorded, ConfigError, HOME, LedgerNotAsRecorded, loadConfig, protocolOf, registerAtStart } from '@withanchor/mcp';
+import { assertLedgersAsRecorded, ConfigError, HOME, LedgerNotAsRecorded, loadConfig, openFirstLedger, PairedLedger, protocolOf, registerAtStart } from '@withanchor/mcp';
 import { askSaleStatus, chainReaderFor, checkRefund, fetchOnNewConnection, isTransferResource, type ChainReader, type SaleStatus, type X402Network } from '@withanchor/x402';
 import { madeAt, plain, startedRefundText, wasDelivered, type StartedRefund } from './earnings.ts';
 import type { Io } from './policy.ts';
@@ -295,6 +295,7 @@ export function printReceipt(result: ReceiptResult, io: Io, command: string): nu
 export async function runReceipt(args: string[], io: ReceiptIo): Promise<number> {
   let asked: string | undefined;
   let ledgerPath: string;
+  let folder: string;
   let network;
   let config;
   let namedRefund: string | undefined;
@@ -335,7 +336,8 @@ export async function runReceipt(args: string[], io: ReceiptIo): Promise<number>
     config = loadConfig(found.settings, home);
     network = config.network;
     // As the server reads it, and as "ledger check" does: a path that is not whole is in the settings' folder.
-    ledgerPath = isAbsolute(config.ledgerPath) ? config.ledgerPath : resolve(found.folder, config.ledgerPath);
+    folder = found.folder;
+    ledgerPath = isAbsolute(config.ledgerPath) ? config.ledgerPath : resolve(folder, config.ledgerPath);
   } catch (error) {
     if (error instanceof Usage || error instanceof SettingsNotFound) {
       io.err(`receipt: ${error.message}`);
@@ -454,11 +456,12 @@ export async function runReceipt(args: string[], io: ReceiptIo): Promise<number>
 
   // --- Recorded, by the ledger's one writer ------------------------------------------------------------------------
   let notRecorded: string | undefined;
-  let ledger: Ledger | undefined;
+  let opened: ReturnType<typeof openFirstLedger> | undefined;
   try {
     // Where funds are real, as every writer does before it opens a ledger: each registered ledger is there and as long as it was.
     if (network.realFunds) assertLedgersAsRecorded(home);
-    ledger = new Ledger(ledgerPath, network);
+    opened = openFirstLedger(config, (path) => (isAbsolute(path) ? path : resolve(folder, path)));
+    const { ledger } = opened;
     if (network.realFunds) registerAtStart(listed, home);
     // As the ledger is now, under its lock: it may have gained lines since it was read. What it says now decides.
     const now = ledger.all();
@@ -469,9 +472,10 @@ export async function runReceipt(args: string[], io: ReceiptIo): Promise<number>
   } catch (error) {
     if (error instanceof LedgerLocked) notRecorded = `another program holds the ledger, and a ledger has one writer (${plain(error.message, 300)}). A payment server on these settings holds the ledger while it runs: stop it, run this again, and start it again`;
     else if (error instanceof LedgerNotAsRecorded) notRecorded = plain(error.message, 400);
+    else if (error instanceof PairedLedger) notRecorded = plain(error.message, 4000);
     else throw error;
   } finally {
-    ledger?.close();
+    opened?.close();
   }
   if (notRecorded !== undefined) {
     printReceipt(paymentReceipt(payments, asked, network, ledgerPath, { refund: checked.refund, notRecorded }), io, 'receipt');

@@ -24,19 +24,21 @@
  *   asking          asking for a status sends no content, is not a
  *                   redelivery, and writes nothing in the sales ledger
  *   one writer      while another program holds the ledger, the receipt
- *                   shows the refund and says it was not recorded
+ *                   shows the refund and says it was not recorded; the
+ *                   same for a ledger that belongs with another network's
  *
  * All offline: the chain and the facilitator are fakes on localhost, the
  * signers are started in this process, and every passphrase is made up here.
  */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { Ledger, type Payment, type Sale } from '@withanchor/core';
+import { PAIR_SUFFIX } from '@withanchor/mcp';
 import { createRefundFile, removeRefundFile, type RefundFile } from '@withanchor/seller';
 import { CLI_USAGE, INIT_LEDGER } from '../src/index.ts';
 import { makeRefundWorld, PRICE, TESTNET, type RefundWorld } from './refund-world.ts';
@@ -260,6 +262,29 @@ test('while another program holds the ledger, the receipt shows the refund and s
   assert.equal(free.code, 0, free.all);
   assert.doesNotMatch(free.out, /NOT RECORDED/);
   assert.deepEqual(paymentNow(payment.id).refund, { transaction, amount: PRICE, sender: w.payTo.toLowerCase() });
+});
+
+test('a ledger that belongs with another network\'s is not written to by itself: the receipt shows the refund and says it was not recorded', async () => {
+  const sale = await w.sale();
+  const payment = paymentFor(sale);
+  const transaction = w.chain.transfer({ from: w.payTo, to: sale.request.payer, value: PRICE });
+  const text = ledgerText();
+  // Damaged, it still says that there is a second ledger: what cannot be read is not taken for nothing.
+  const pair = `${ledgerPath}${PAIR_SUFFIX}`;
+  writeFileSync(pair, 'not readable');
+  try {
+    const shown = await w.buy(['receipt', payment.id, '--refund', transaction]);
+    assert.equal(shown.code, 0, shown.all);
+    assert.match(shown.out, /NOT RECORDED/);
+    assert.match(shown.err, /^receipt: not recorded: /m);
+    assert.ok(shown.err.includes(pair), shown.err);
+    assert.equal(ledgerText(), text, 'nothing was written');
+    // What only reads goes on working.
+    assert.equal((await w.buy(['receipt', payment.id])).code, 0);
+  } finally {
+    rmSync(pair);
+  }
+  assert.doesNotMatch((await w.buy(['receipt', payment.id, '--refund', transaction])).out, /NOT RECORDED/);
 });
 
 test('a ledger that changes while the chain is read: the transfer is checked again under the lock, and is not recorded for two payments', async () => {

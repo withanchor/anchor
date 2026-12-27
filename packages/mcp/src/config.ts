@@ -33,6 +33,20 @@
  *                           below it. Left out, five payments at the most the
  *                           rule allows for one. See low-balance.ts.
  *
+ * A second network, for one server that pays on two. Three lines, and two
+ * that may be left out. Every line above goes on meaning the first network,
+ * and those that name none are for both: the signer, the public key, the
+ * webhook, the limits and the times.
+ *
+ *   ANCHOR_SECOND_NETWORK       its name. One of the two is paid over x402 and
+ *                               the other over MPP, in either order, and both
+ *                               are test networks: with real funds, one network.
+ *   ANCHOR_SECOND_POLICY_FILE   the signed rule for it
+ *   ANCHOR_SECOND_LEDGER_PATH   its ledger. The two ledgers belong together from
+ *                               then on: see pair.ts
+ *   ANCHOR_SECOND_RPC_URL       optional, as RPC_URL
+ *   ANCHOR_SECOND_REFILL_BELOW  optional, as ANCHOR_REFILL_BELOW
+ *
  * No key is among these, on purpose.
  *
  *   - The WALLET key is held by a separate signer, started by a person in a
@@ -64,12 +78,13 @@ import { homedir } from 'node:os';
 import { basename, join, posix, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MPP_NETWORKS, type MppNetwork } from '@withanchor/mpp';
-import { networkNamed, UnknownNetwork, UntestedNetwork, usableNetwork, type X402Network } from '@withanchor/x402';
+import { networkNamed, NETWORKS, UnknownNetwork, UntestedNetwork, usableNetwork, type X402Network } from '@withanchor/x402';
 import { DEFAULT_SIGNER_URL, signerOrigin } from '@withanchor/signer/client';
 import { unitsFromDecimal } from '@withanchor/core';
 import { alertWebhookProblem } from './alerts.ts';
 import { REFILL_SETTING } from './low-balance.ts';
 import { ledgerNameFor, OLD_MAINNET_LEDGER, realFundsLedgers } from './ledgers.ts';
+import { sameFile } from './pair.ts';
 import { DEFAULT_CEILING_BYTES, DEFAULT_INLINE_BYTES } from './responses.ts';
 
 /** The network paid on when none is named. Never one with real funds: those have to be asked for. */
@@ -136,7 +151,21 @@ export interface ServerConfig {
   alertWebhook?: string;
   /** The level below which the wallet needs a refill, when one was set, in the token's smallest units. Left out, the rule gives it: see `refillLevel`. */
   refillBelow?: string;
+  /** What is the second network's own, when the settings name one. Everything else above is for both. */
+  second?: SecondNetwork;
 }
+
+/** The second network of a server that pays on two. Never one with real funds, and never beside one. */
+export interface SecondNetwork {
+  network: ServerNetwork;
+  policyFile: string;
+  ledgerPath: string;
+  rpcUrl: string;
+  refillBelow?: string;
+}
+
+/** The settings of a second network, in the order they are written in. */
+export const SECOND_SETTINGS = ['ANCHOR_SECOND_NETWORK', 'ANCHOR_SECOND_POLICY_FILE', 'ANCHOR_SECOND_LEDGER_PATH', 'ANCHOR_SECOND_RPC_URL', 'ANCHOR_SECOND_REFILL_BELOW'] as const;
 
 /** The server was configured wrongly. The message is safe to print: it never quotes a value that could be a key. */
 export class ConfigError extends Error {}
@@ -234,11 +263,7 @@ export function loadConfig(env: Env, home: string = HOME): ServerConfig {
     ledgerPath = join(home, ledgerNameFor(withRealFunds));
   } else {
     ledgerPath = env.LEDGER_PATH || 'mcp.ledger.jsonl';
-    const name = basename(ledgerPath).toLowerCase();
-    const taken = [OLD_MAINNET_LEDGER, ...realFundsLedgers(home).map((entry) => basename(entry.path))];
-    if (taken.includes(name)) {
-      throw new ConfigError(`LEDGER_PATH names ${name}, which is the ledger of a network with real funds. A server on ${network.name} keeps its payments in another file`);
-    }
+    refuseRealLedger('LEDGER_PATH', ledgerPath, network, home);
   }
 
   // The value is never quoted: it may hold a token.
@@ -247,21 +272,14 @@ export function loadConfig(env: Env, home: string = HOME): ServerConfig {
   if (unusable !== undefined) throw new ConfigError(`ANCHOR_ALERT_WEBHOOK cannot be used: ${unusable}`);
 
   // The level a wallet is refilled at, as a person writes an amount. Kept in the token's smallest units.
-  let refillBelow: string | undefined;
-  if (env[REFILL_SETTING]) {
-    try {
-      refillBelow = unitsFromDecimal(env[REFILL_SETTING], network.token.decimals);
-    } catch (error) {
-      // The parser's own words, which quote nothing they were given.
-      throw new ConfigError(`${REFILL_SETTING} must be an amount in whole ${network.token.label}, such as 0.05: ${(error as Error).message}`);
-    }
-  }
+  const refillBelow = refillLevelIn(env, REFILL_SETTING, network);
 
   const required = (name: string): string => {
     const value = env[name];
     if (!value) throw new ConfigError(`${name} is not set`);
     return value;
   };
+  const second = secondNetwork(env, network, ledgerPath, home);
   return {
     network,
     policyFile: required('POLICY_FILE'),
@@ -275,5 +293,66 @@ export function loadConfig(env: Env, home: string = HOME): ServerConfig {
     responsesDir: withRealFunds ? join(home, RESPONSES_FOLDER) : RESPONSES_FOLDER,
     ...(alertWebhook === undefined ? {} : { alertWebhook }),
     ...(refillBelow === undefined ? {} : { refillBelow }),
+    ...(second === undefined ? {} : { second }),
   };
+}
+
+/** The ledger of a network with real funds is never named for one that has none. */
+function refuseRealLedger(setting: string, ledgerPath: string, network: ServerNetwork, home: string): void {
+  const name = basename(ledgerPath).toLowerCase();
+  const taken = [OLD_MAINNET_LEDGER, ...realFundsLedgers(home).map((entry) => basename(entry.path))];
+  if (taken.includes(name)) {
+    throw new ConfigError(`${setting} names ${name}, which is the ledger of a network with real funds. A server on ${network.name} keeps its payments in another file`);
+  }
+}
+
+function refillLevelIn(env: Env, setting: string, network: ServerNetwork): string | undefined {
+  const value = env[setting];
+  if (!value) return undefined;
+  try {
+    return unitsFromDecimal(value, network.token.decimals);
+  } catch (error) {
+    // The parser's own words, which quote nothing they were given.
+    throw new ConfigError(`${setting} must be an amount in whole ${network.token.label}, such as 0.05: ${(error as Error).message}`);
+  }
+}
+
+/** The second network the settings name, or undefined when no line speaks of one. Whatever cannot be held beside the first is refused, by the line that says it. */
+function secondNetwork(env: Env, first: ServerNetwork, firstLedger: string, home: string): SecondNetwork | undefined {
+  const named = env.ANCHOR_SECOND_NETWORK;
+  if (!named) {
+    const stray = Object.keys(env).find((name) => /^ANCHOR_SECOND_/i.test(name) && env[name]);
+    if (stray !== undefined) throw new ConfigError(`${stray} is set and ANCHOR_SECOND_NETWORK is not, so nothing says which network it is for. Name the second network, or take the line out`);
+    return undefined;
+  }
+  const tests = [...Object.values(NETWORKS), ...Object.values(MPP_NETWORKS)].filter((network) => !network.realFunds).map((network) => network.name);
+  const network: ServerNetwork | undefined = Object.hasOwn(MPP_NETWORKS, named) ? MPP_NETWORKS[named] : Object.hasOwn(NETWORKS, named) ? NETWORKS[named] : undefined;
+  // The value is not quoted, as with any setting that is not one of the names expected.
+  if (network === undefined) throw new ConfigError(`ANCHOR_SECOND_NETWORK names no network that this server knows. A second network is one of ${tests.sort().join(', ')}`);
+  const real = [first, network].find((one) => one.realFunds);
+  if (real !== undefined) {
+    throw new ConfigError(`ANCHOR_SECOND_NETWORK is set, and on ${real.name} funds are real. Two networks are held together on test networks only: where funds are real, give each network settings of its own`);
+  }
+  if (protocolOf(network) === protocolOf(first)) {
+    const over = protocolOf(first) === 'mpp' ? 'MPP' : 'x402';
+    throw new ConfigError(
+      network === first
+        ? `ANCHOR_SECOND_NETWORK names ${network.name}, which is the first network (ANCHOR_NETWORK) already`
+        : `ANCHOR_SECOND_NETWORK names ${network.name}, which is paid on over ${over}, as ${first.name} is (ANCHOR_NETWORK). One of the two is paid on over x402 and the other over MPP`,
+    );
+  }
+  if (protocolOf(network) === 'mpp') servedOverMpp(network as MppNetwork);
+
+  const needed = (name: string, what: string): string => {
+    const value = env[name];
+    if (!value) throw new ConfigError(`${name} is not set. ANCHOR_SECOND_NETWORK names ${network.name}, which needs ${what} of its own`);
+    return value;
+  };
+  const policyFile = needed('ANCHOR_SECOND_POLICY_FILE', 'a signed rule');
+  const ledgerPath = needed('ANCHOR_SECOND_LEDGER_PATH', 'a ledger');
+  refuseRealLedger('ANCHOR_SECOND_LEDGER_PATH', ledgerPath, network, home);
+  if (env.POLICY_FILE && sameFile(env.POLICY_FILE, policyFile)) throw new ConfigError(`ANCHOR_SECOND_POLICY_FILE names the file that POLICY_FILE names. Each network has a rule of its own, for its own token`);
+  if (sameFile(firstLedger, ledgerPath)) throw new ConfigError(`ANCHOR_SECOND_LEDGER_PATH names the file that ${env.LEDGER_PATH ? 'LEDGER_PATH names' : 'is the first network\'s ledger when LEDGER_PATH is not set'}. Each network has a ledger of its own`);
+  const refillBelow = refillLevelIn(env, 'ANCHOR_SECOND_REFILL_BELOW', network);
+  return { network, policyFile, ledgerPath, rpcUrl: env.ANCHOR_SECOND_RPC_URL || network.rpcUrl, ...(refillBelow === undefined ? {} : { refillBelow }) };
 }

@@ -1,0 +1,898 @@
+{
+ "configs": {
+  "the least": {
+   "network": "base-sepolia",
+   "policyFile": "policy.json",
+   "publicKeyFile": "key.pem",
+   "ledgerPath": "mcp.ledger.jsonl",
+   "signerUrl": "http://127.0.0.1:4025",
+   "rpcUrl": "https://sepolia.base.org",
+   "recoverEveryMs": 15000,
+   "maxContentBytes": 16384,
+   "maxResponseBytes": 10485760,
+   "responsesDir": ".anchor/responses"
+  },
+  "every setting, on Base Sepolia": {
+   "network": "base-sepolia",
+   "policyFile": "a/policy.json",
+   "publicKeyFile": "a/key.pem",
+   "ledgerPath": "a/anchor.ledger.jsonl",
+   "signerUrl": "http://127.0.0.1:4999",
+   "rpcUrl": "http://127.0.0.1:1",
+   "recoverEveryMs": 7000,
+   "maxContentBytes": 100,
+   "maxResponseBytes": 1000,
+   "responsesDir": ".anchor/responses",
+   "alertWebhook": "https://hooks.example/x",
+   "refillBelow": "50000"
+  },
+  "on Tempo": {
+   "network": "tempo-moderato",
+   "policyFile": "policy.json",
+   "publicKeyFile": "key.pem",
+   "ledgerPath": "tempo.ledger.jsonl",
+   "signerUrl": "http://127.0.0.1:4025",
+   "rpcUrl": "https://rpc.moderato.tempo.xyz",
+   "recoverEveryMs": 15000,
+   "maxContentBytes": 16384,
+   "maxResponseBytes": 10485760,
+   "responsesDir": ".anchor/responses"
+  },
+  "with real funds": {
+   "network": "base-mainnet",
+   "policyFile": "policy.json",
+   "publicKeyFile": "key.pem",
+   "ledgerPath": "/home/base-mainnet.ledger.jsonl",
+   "signerUrl": "http://127.0.0.1:4025",
+   "rpcUrl": "https://mainnet.base.org",
+   "recoverEveryMs": 15000,
+   "maxContentBytes": 16384,
+   "maxResponseBytes": 10485760,
+   "responsesDir": "/home/.anchor/responses"
+  },
+  "a network that is on no list": "ConfigError: unknown network \"base\". The networks are: arbitrum-one, avalanche, base-mainnet, base-sepolia, ethereum, optimism, polygon, tempo-moderato (ANCHOR_NETWORK)",
+  "no rule": "ConfigError: POLICY_FILE is not set",
+  "a ledger with real funds": "ConfigError: LEDGER_PATH names base-mainnet.ledger.jsonl, which is the ledger of a network with real funds. A server on base-sepolia keeps its payments in another file"
+ },
+ "base-sepolia": {
+  "instructions": "Pays for x402 URLs under a spending rule the developer signed. `quote` reads a price and pays nothing. `pay` pays at most the maximum you give, and only if the rule allows the recipient and the amount. This server cannot show or change the rule. A refusal is final for that call; do not retry it with other values to get around it.",
+  "tools": [
+   {
+    "name": "quote",
+    "description": "Ask what a paid URL costs. Returns the price in USDC, who would be paid, the network, the x402 protocol version and whether the seller declares the payment-identifier extension. It pays nothing and signs nothing. The URL is called with GET, or with POST and the body given: quote with the same method and body that pay will be called with, since a seller may price a POST and not a GET, or one body and not another.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "url": {
+       "type": "string",
+       "description": "The http or https URL of the paid resource."
+      },
+      "method": {
+       "type": "string",
+       "description": "Optional. \"GET\", the default, or \"POST\". Use the method the seller says the URL is called with."
+      },
+      "body": {
+       "type": "string",
+       "description": "Optional, with \"method\": \"POST\" only. The request body, as text; it is sent as UTF-8, exactly as given, at most 65536 bytes. For a JSON API, the JSON written out as one string, such as {\"query\":\"weather\"}. The body is part of the purchase: another body is another purchase."
+      },
+      "content_type": {
+       "type": "string",
+       "description": "Optional, with a body only. Its media type. Default \"application/json\"."
+      }
+     },
+     "required": [
+      "url"
+     ],
+     "additionalProperties": false
+    },
+    "annotations": {
+     "readOnlyHint": true,
+     "idempotentHint": true,
+     "openWorldHint": true
+    }
+   },
+   {
+    "name": "pay",
+    "description": "Pay for a URL and return its content. The URL is called with GET, or with POST and the body given in \"body\". The price is read from the seller. The payment is made only if the price is at most max_amount and the spending rule signed by the developer allows that recipient and amount; this tool cannot change the rule. A refusal says why, and nothing is signed. A refusal with \"approval_needed\": true means the rule asks for a person's approval above a set amount: only a person at a terminal can give it, with the command in \"approve_with\", and until then calling again changes nothing. For a POST the approval is for that one body, and the command needs a file that holds it exactly: write the body to a file for the person if you can. Calls for the same purchase are one purchase, named by intent_id, or, without one, by the request (the URL, the method and the body), the recipient and the price: while a payment for it may still move money, calling again sends nothing and says how it stands; after one that failed, calling again is the retry, up to 3 attempts; after one that completed, calling again with the same intent_id pays nothing, while without one it buys the same thing again. Every answer has \"ask_again\": \"safe\" (no money moved), \"check-status\" (money may have moved: do not pay again, call again to see how it stands) or \"done\", and \"ask_again_note\", which says the same in words. The whole response is saved to a file on the machine this server runs on. A small one is also returned in \"content\". A large one is not: the answer then has \"truncated\": true, its size, type, sha256 and the file's path, with a \"preview\" that is only the first bytes and is not the response. If a payment went through and its response did not arrive, this server asks the seller for it again by itself, free, where the seller keeps paid answers: calling again with the same intent_id returns it once it has come. Calling again without an intent_id, within 24 hours, for the same URL, recipient and price, asks for that lost response first: if it comes, it is returned with \"earlier_payment\": true, that payment's \"reference\" and \"paid_at\", and nothing is paid; it is what the seller kept then, so it may be up to 24 hours old. Otherwise, paying again does not fetch a response again; it pays again. For a POST, this server does not keep the body, so it asks for a lost response only when pay is called again with the same method and body.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "url": {
+       "type": "string",
+       "description": "The http or https URL of the paid resource."
+      },
+      "max_amount": {
+       "type": "string",
+       "description": "The most to pay, in USDC, as a decimal string such as \"0.05\". A string, not a number."
+      },
+      "intent_id": {
+       "type": "string",
+       "description": "Optional. Your own name for this purchase, 1 to 100 printable characters with no spaces and no #, such as \"order-17\". Give the same one to ask again about the same purchase: it is never paid twice, and once paid it is not paid again. One intent_id is for one request: one URL, one method, one body."
+      },
+      "method": {
+       "type": "string",
+       "description": "Optional. \"GET\", the default, or \"POST\". Use the method the seller says the URL is called with."
+      },
+      "body": {
+       "type": "string",
+       "description": "Optional, with \"method\": \"POST\" only. The request body, as text; it is sent as UTF-8, exactly as given, at most 65536 bytes. For a JSON API, the JSON written out as one string, such as {\"query\":\"weather\"}. The body is part of the purchase: another body is another purchase."
+      },
+      "content_type": {
+       "type": "string",
+       "description": "Optional, with a body only. Its media type. Default \"application/json\"."
+      }
+     },
+     "required": [
+      "url",
+      "max_amount"
+     ],
+     "additionalProperties": false
+    },
+    "annotations": {
+     "readOnlyHint": false,
+     "idempotentHint": false,
+     "openWorldHint": true
+    }
+   },
+   {
+    "name": "read",
+    "description": "Read back, in pieces, the response a payment of this server already paid for, by the \"reference\" its pay answer gave. For a response too large to return whole (\"truncated\": true), when you cannot open the file yourself. Each answer holds one piece in \"content\" (text as utf8, anything else as base64), \"next_offset\" for the next piece, \"done\" at the end, and the size and sha256 of the whole response. It pays nothing and signs nothing. For a payment whose response did not arrive, it has the seller asked for it again, free, and says to call again.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "reference": {
+       "type": "string",
+       "description": "The \"reference\" from the pay answer."
+      },
+      "offset": {
+       "type": "integer",
+       "description": "Optional. Where to start, in bytes from the beginning. Default 0. Use the \"next_offset\" of the last piece."
+      },
+      "length": {
+       "type": "integer",
+       "description": "Optional. The most bytes to return. At most the inline limit of this server, which is also the default."
+      }
+     },
+     "required": [
+      "reference"
+     ],
+     "additionalProperties": false
+    },
+    "annotations": {
+     "readOnlyHint": true,
+     "idempotentHint": true,
+     "openWorldHint": false
+    }
+   }
+  ],
+  "answers": [
+   {
+    "asked": "quote {\"url\":\"http://127.0.0.1:<port>/report\"}",
+    "isError": false,
+    "answer": [
+     "{",
+     "  \"status\": \"priced\",",
+     "  \"url\": \"http://127.0.0.1:<port>/report\",",
+     "  \"price\": \"0.01\",",
+     "  \"asset\": \"USDC\",",
+     "  \"amount_units\": \"10000\",",
+     "  \"pay_to\": \"<seller>\",",
+     "  \"network\": \"eip155:84532\",",
+     "  \"token\": \"0x036CbD53842c5426634e7929541eC2318f3dCF7e\",",
+     "  \"x402_version\": 2,",
+     "  \"payment_identifier\": false",
+     "}"
+    ]
+   },
+   {
+    "asked": "quote {\"url\":\"http://127.0.0.1:<port>/nothing-here\"}",
+    "isError": false,
+    "answer": [
+     "{",
+     "  \"status\": \"unavailable\",",
+     "  \"url\": \"http://127.0.0.1:<port>/nothing-here\",",
+     "  \"cause\": \"not_payable\",",
+     "  \"reason\": \"resource did not ask for payment (HTTP 404)\"",
+     "}"
+    ]
+   },
+   {
+    "asked": "pay {\"url\":\"http://127.0.0.1:<port>/report\",\"max_amount\":\"0.02\",\"intent_id\":\"order-1\"}",
+    "isError": false,
+    "answer": [
+     "{",
+     "  \"state\": \"submitted\",",
+     "  \"intent_id\": \"order-1\",",
+     "  \"attempt\": 1,",
+     "  \"ask_again\": \"check-status\",",
+     "  \"ask_again_note\": \"Do not ask to pay for this again: the money may have moved. Asking again with the same intent id sends nothing while this payment is open, and says how it stands.\",",
+     "  \"note\": \"Paid: the seller reported the transaction. The server confirms it on the chain by itself. Do not pay again for this.\",",
+     "  \"reference\": \"<id>\",",
+     "  \"provider_reference\": \"<hash>\",",
+     "  \"price\": \"0.01\",",
+     "  \"asset\": \"USDC\",",
+     "  \"amount_units\": \"10000\",",
+     "  \"pay_to\": \"<seller>\",",
+     "  \"delivered\": true,",
+     "  \"content\": \"{/\"report/\":/\"the answer is 42/\"}\",",
+     "  \"truncated\": false,",
+     "  \"bytes\": 29,",
+     "  \"content_type\": \"application/json\",",
+     "  \"sha256\": \"<hash>\",",
+     "  \"file\": \"<folder>/.anchor/responses/<id>.json\"",
+     "}"
+    ]
+   },
+   {
+    "asked": "pay {\"url\":\"http://127.0.0.1:<port>/report\",\"max_amount\":\"0.02\",\"intent_id\":\"order-1\"}",
+    "isError": false,
+    "answer": [
+     "{",
+     "  \"state\": \"submitted\",",
+     "  \"replayed\": true,",
+     "  \"intent_id\": \"order-1\",",
+     "  \"attempt\": 1,",
+     "  \"ask_again\": \"check-status\",",
+     "  \"ask_again_note\": \"Do not ask to pay for this again: the money may have moved. Asking again with the same intent id sends nothing while this payment is open, and says how it stands.\",",
+     "  \"note\": \"A payment for this is still in progress. Paid: the seller reported the transaction. The server confirms it on the chain by itself. Do not pay again for this. This is the payment already recorded for this purchase; nothing was sent now.\",",
+     "  \"reference\": \"<id>\",",
+     "  \"provider_reference\": \"<hash>\",",
+     "  \"price\": \"0.01\",",
+     "  \"asset\": \"USDC\",",
+     "  \"amount_units\": \"10000\",",
+     "  \"pay_to\": \"<seller>\",",
+     "  \"delivered\": true,",
+     "  \"sha256\": \"<hash>\",",
+     "  \"bytes\": 29",
+     "}"
+    ]
+   },
+   {
+    "asked": "pay {\"url\":\"http://127.0.0.1:<port>/dear\",\"max_amount\":\"0.02\",\"intent_id\":\"order-1\"}",
+    "isError": true,
+    "answer": [
+     "{",
+     "  \"state\": \"not_paid\",",
+     "  \"reason\": \"this intent id already has a payment, for another URL. One intent is one purchase: use another intent id for another URL\",",
+     "  \"note\": \"Nothing was paid now.\",",
+     "  \"reference\": \"<id>\",",
+     "  \"intent_id\": \"order-1\",",
+     "  \"delivered\": false,",
+     "  \"ask_again\": \"safe\",",
+     "  \"ask_again_note\": \"Safe to ask again: nothing was paid.\"",
+     "}"
+    ]
+   },
+   {
+    "asked": "pay {\"url\":\"http://127.0.0.1:<port>/dear\",\"max_amount\":\"1\"}",
+    "isError": true,
+    "answer": [
+     "{",
+     "  \"state\": \"rejected\",",
+     "  \"intent_id\": \"derived:<hash>\",",
+     "  \"ask_again\": \"safe\",",
+     "  \"ask_again_note\": \"Safe to ask again: nothing was paid.\",",
+     "  \"reason\": \"amount is above the per-payment limit\",",
+     "  \"note\": \"Refused before anything was signed. Nothing was paid.\",",
+     "  \"reference\": \"<id>\",",
+     "  \"price\": \"0.05\",",
+     "  \"asset\": \"USDC\",",
+     "  \"amount_units\": \"50000\",",
+     "  \"pay_to\": \"<seller>\",",
+     "  \"delivered\": false",
+     "}"
+    ]
+   },
+   {
+    "asked": "pay {\"url\":\"http://127.0.0.1:<port>/dear\",\"max_amount\":\"0.01\"}",
+    "isError": true,
+    "answer": [
+     "{",
+     "  \"state\": \"rejected\",",
+     "  \"intent_id\": \"derived:<hash>\",",
+     "  \"ask_again\": \"safe\",",
+     "  \"ask_again_note\": \"Safe to ask again: nothing was paid.\",",
+     "  \"reason\": \"price 0.05 USDC is above your maximum of 0.01 USDC\",",
+     "  \"note\": \"Refused before anything was signed. Nothing was paid.\",",
+     "  \"reference\": \"<id>\",",
+     "  \"price\": \"0.05\",",
+     "  \"asset\": \"USDC\",",
+     "  \"amount_units\": \"50000\",",
+     "  \"pay_to\": \"<seller>\",",
+     "  \"delivered\": false",
+     "}"
+    ]
+   },
+   {
+    "asked": "pay {\"url\":\"http://127.0.0.1:<port>/stranger\",\"max_amount\":\"0.02\"}",
+    "isError": true,
+    "answer": [
+     "{",
+     "  \"state\": \"rejected\",",
+     "  \"intent_id\": \"derived:<hash>\",",
+     "  \"ask_again\": \"safe\",",
+     "  \"ask_again_note\": \"Safe to ask again: nothing was paid.\",",
+     "  \"reason\": \"destination <stranger> is not on the allowed list\",",
+     "  \"note\": \"Refused before anything was signed. Nothing was paid. Pass this on to the person unchanged, and leave any command in it to them: The rule does not name <stranger>, the address this seller is paid at, so it is paid only if a person adds it to the rule at a terminal; the command for that is shown by: npx @withanchor/cli status\",",
+     "  \"reference\": \"<id>\",",
+     "  \"price\": \"0.01\",",
+     "  \"asset\": \"USDC\",",
+     "  \"amount_units\": \"10000\",",
+     "  \"pay_to\": \"<stranger>\",",
+     "  \"delivered\": false",
+     "}"
+    ]
+   },
+   {
+    "asked": "pay {\"url\":\"http://127.0.0.1:<port>/ask\",\"max_amount\":\"0.02\",\"method\":\"POST\",\"body\":\"{/\"q/\":1}\"}",
+    "isError": false,
+    "answer": [
+     "{",
+     "  \"state\": \"submitted\",",
+     "  \"intent_id\": \"derived:<hash>\",",
+     "  \"attempt\": 1,",
+     "  \"ask_again\": \"check-status\",",
+     "  \"ask_again_note\": \"Do not ask to pay for this again: the money may have moved. Asking again for the same URL at the same price sends nothing while this payment is open, and says how it stands.\",",
+     "  \"note\": \"Paid: the seller reported the transaction. The server confirms it on the chain by itself. Do not pay again for this.\",",
+     "  \"reference\": \"<id>\",",
+     "  \"provider_reference\": \"<hash>\",",
+     "  \"price\": \"0.01\",",
+     "  \"asset\": \"USDC\",",
+     "  \"amount_units\": \"10000\",",
+     "  \"pay_to\": \"<seller>\",",
+     "  \"delivered\": true,",
+     "  \"content\": \"{/\"report/\":/\"the answer is 42/\"}\",",
+     "  \"truncated\": false,",
+     "  \"bytes\": 29,",
+     "  \"content_type\": \"application/json\",",
+     "  \"sha256\": \"<hash>\",",
+     "  \"file\": \"<folder>/.anchor/responses/<id>.json\"",
+     "}"
+    ]
+   },
+   {
+    "asked": "pay {\"url\":\"http://127.0.0.1:<port>/ask\",\"max_amount\":\"0.02\",\"method\":\"POST\",\"body\":\"{/\"q/\":1}\"}",
+    "isError": false,
+    "answer": [
+     "{",
+     "  \"state\": \"submitted\",",
+     "  \"replayed\": true,",
+     "  \"intent_id\": \"derived:<hash>\",",
+     "  \"attempt\": 1,",
+     "  \"ask_again\": \"check-status\",",
+     "  \"ask_again_note\": \"Do not ask to pay for this again: the money may have moved. Asking again for the same URL at the same price sends nothing while this payment is open, and says how it stands.\",",
+     "  \"note\": \"A payment for this is still in progress. Paid: the seller reported the transaction. The server confirms it on the chain by itself. Do not pay again for this. This is the payment already recorded for this purchase; nothing was sent now.\",",
+     "  \"reference\": \"<id>\",",
+     "  \"provider_reference\": \"<hash>\",",
+     "  \"price\": \"0.01\",",
+     "  \"asset\": \"USDC\",",
+     "  \"amount_units\": \"10000\",",
+     "  \"pay_to\": \"<seller>\",",
+     "  \"delivered\": true,",
+     "  \"sha256\": \"<hash>\",",
+     "  \"bytes\": 29",
+     "}"
+    ]
+   },
+   {
+    "asked": "read {\"reference\":\"<id>\"}",
+    "isError": false,
+    "answer": [
+     "{",
+     "  \"reference\": \"<id>\",",
+     "  \"content_type\": \"application/json\",",
+     "  \"offset\": 0,",
+     "  \"bytes\": 29,",
+     "  \"total_bytes\": 29,",
+     "  \"sha256\": \"<hash>\",",
+     "  \"encoding\": \"utf8\",",
+     "  \"content\": \"{/\"report/\":/\"the answer is 42/\"}\",",
+     "  \"done\": true,",
+     "  \"next_offset\": null,",
+     "  \"note\": \"This is the end of the response. Reading pays nothing.\"",
+     "}"
+    ]
+   },
+   {
+    "asked": "read {\"reference\":\"none\"}",
+    "isError": true,
+    "answer": [
+     "There is no payment \"none\" in this ledger. Use the \"reference\" a pay answer gave. Nothing was read, nothing was paid, and no money moved."
+    ]
+   }
+  ],
+  "waiting": [
+   "{",
+   "  \"state\": \"not_paid\",",
+   "  \"delivered\": false,",
+   "  \"ask_again\": \"safe\",",
+   "  \"reason\": \"another payment server (process <pid>, started at <time>) has this ledger open, and a ledger has one writer at a time. This one can quote and read, and cannot pay until that one stops\",",
+   "  \"note\": \"Nothing was paid, signed or recorded. This usually means another session of an agent tool is running with the same Anchor settings. Pay from that session, or ask the person to close it and then call pay again here: this server takes over the ledger as soon as it is free. If the person finds no other session running, the payment server's own log says what they should check.\",",
+   "  \"ask_again_note\": \"Asking again is safe: nothing was sent. It pays once the other payment server has stopped.\"",
+   "}"
+  ],
+  "log": [
+   "anchor payment server: alerts: none. Name a webhook in ANCHOR_ALERT_WEBHOOK to be told of refusals, failures and spending",
+   "anchor payment server: no payments left open by an earlier run",
+   "anchor payment server: on base-sepolia (eip155:84532), ledger <folder>/anchor.ledger.jsonl",
+   "anchor payment server: pay: not_paid <id> (this intent id already has a payment, for another URL. One intent is one purchase: use another intent id for another URL)",
+   "anchor payment server: pay: rejected <id> (amount is above the per-payment limit)",
+   "anchor payment server: pay: rejected <id> (destination <stranger> is not on the allowed list)",
+   "anchor payment server: pay: rejected <id> (price 0.05 USDC is above your maximum of 0.01 USDC)",
+   "anchor payment server: pay: submitted <id>",
+   "anchor payment server: pay: submitted <id>",
+   "anchor payment server: pay: submitted <id>",
+   "anchor payment server: pay: submitted <id>",
+   "anchor payment server: recovery: payment <id> is submitted",
+   "anchor payment server: recovery: payment <id> is submitted",
+   "anchor payment server: recovery: payment <id> is submitted",
+   "anchor payment server: recovery: payment <id> is submitted",
+   "anchor payment server: recovery: payment <id> is submitted",
+   "anchor payment server: recovery: payment <id> is submitted",
+   "anchor payment server: recovery: payment <id> is submitted",
+   "anchor payment server: recovery: payment <id> is submitted",
+   "anchor payment server: rule pol_one, version 1: up to 0.02 USDC per payment, 1 USDC in total, to <seller>, until <time>",
+   "anchor payment server: serving the tools quote, pay and read",
+   "anchor payment server: signer: asked at http://127.0.0.1:<port> before every payment. This server holds no wallet key",
+   "anchor payment server: signer: the signer at http://127.0.0.1:<port> signs as <wallet>"
+  ],
+  "waitingLog": [
+   "anchor payment server: 2 payment(s) are open in the ledger; its writer asks the chain about them",
+   "anchor payment server: alerts: none. Name a webhook in ANCHOR_ALERT_WEBHOOK to be told of refusals, failures and spending",
+   "anchor payment server: ledger: ledger <folder>/anchor.ledger.jsonl has another writer, or one stopped without closing it: the lock file <folder>/anchor.ledger.jsonl.lock is there. It was taken at <time> by process <pid>, which started at <time>. A process with that id is running. If it is a payment server or another Anchor command, it is writing this ledger now, and the lock goes when it stops. If nothing of Anchor is running, the lock was left behind and the id has been given to another process since. What to do, for the person who runs it: make sure nothing else is writing this ledger, then remove the file yourself and start again. Nothing removes it for you",
+   "anchor payment server: ledger: this server starts all the same. It answers quote and read, and pays nothing until the ledger is free; it tries again at each pay",
+   "anchor payment server: on base-sepolia (eip155:84532), ledger <folder>/anchor.ledger.jsonl",
+   "anchor payment server: pay: not_paid (another payment server (process <pid>, started at <time>) has this ledger open, and a ledger has one writer at a time. This one can quote and read, and cannot pay until that one stops)",
+   "anchor payment server: rule pol_one, version 1: up to 0.02 USDC per payment, 1 USDC in total, to <seller>, until <time>",
+   "anchor payment server: serving the tools quote, pay and read",
+   "anchor payment server: signer: asked at http://127.0.0.1:<port> before every payment. This server holds no wallet key",
+   "anchor payment server: signer: the signer at http://127.0.0.1:<port> signs as <wallet>"
+  ],
+  "files": [
+   ".anchor",
+   ".anchor/responses",
+   ".anchor/responses/<id>.json",
+   ".anchor/responses/<id>.json",
+   "anchor.ledger.jsonl",
+   "anchor.ledger.jsonl.lock",
+   "policy.json",
+   "public-key.pem"
+  ],
+  "ledger": [
+   "{\"seq\":1,\"at\":\"<time>\",\"ledger\":{\"network\":\"eip155:84532\"}}",
+   "{\"seq\":2,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":null,\"to\":\"created\",\"source\":\"reported\",\"request\":{\"idempotencyKey\":\"order-1\",\"agentId\":\"agent\",\"destination\":\"<seller>\",\"amount\":\"10000\",\"asset\":\"USDC\",\"resource\":\"http://127.0.0.1:<port>/report\",\"maxAmount\":\"20000\",\"intentId\":\"order-1\"}}",
+   "{\"seq\":3,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":\"created\",\"to\":\"authorized\",\"source\":\"reported\",\"policyId\":\"pol_one\",\"policyVersion\":1}",
+   "{\"seq\":4,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":\"authorized\",\"to\":\"submitting\",\"source\":\"reported\",\"provider\":\"x402\",\"providerContext\":{\"maxValiditySeconds\":60,\"payer\":\"<wallet>\",\"deliverySecret\":\"<hash>\"}}",
+   "{\"seq\":5,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":\"submitting\",\"to\":\"submitting\",\"source\":\"reported\",\"kind\":\"delivery\",\"delivery\":{\"bytes\":29,\"sha256\":\"<hash>\",\"complete\":true}}",
+   "{\"seq\":6,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":\"submitting\",\"to\":\"submitted\",\"source\":\"reported\",\"providerRef\":\"<hash>\"}",
+   "{\"seq\":7,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":null,\"to\":\"created\",\"source\":\"reported\",\"request\":{\"idempotencyKey\":\"derived:<hash>\",\"agentId\":\"agent\",\"destination\":\"<seller>\",\"amount\":\"50000\",\"asset\":\"USDC\",\"resource\":\"http://127.0.0.1:<port>/dear\",\"maxAmount\":\"1000000\",\"intentId\":\"derived:<hash>\"}}",
+   "{\"seq\":8,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":\"created\",\"to\":\"rejected\",\"source\":\"reported\",\"note\":\"amount is above the per-payment limit\"}",
+   "{\"seq\":9,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":null,\"to\":\"created\",\"source\":\"reported\",\"request\":{\"idempotencyKey\":\"derived:<hash>#2\",\"agentId\":\"agent\",\"destination\":\"<seller>\",\"amount\":\"50000\",\"asset\":\"USDC\",\"resource\":\"http://127.0.0.1:<port>/dear\",\"maxAmount\":\"10000\",\"intentId\":\"derived:<hash>\"}}",
+   "{\"seq\":10,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":\"created\",\"to\":\"rejected\",\"source\":\"reported\",\"note\":\"price 50000 is above the caller's maximum of 10000\"}",
+   "{\"seq\":11,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":null,\"to\":\"created\",\"source\":\"reported\",\"request\":{\"idempotencyKey\":\"derived:<hash>\",\"agentId\":\"agent\",\"destination\":\"<stranger>\",\"amount\":\"10000\",\"asset\":\"USDC\",\"resource\":\"http://127.0.0.1:<port>/stranger\",\"maxAmount\":\"20000\",\"intentId\":\"derived:<hash>\"}}",
+   "{\"seq\":12,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":\"created\",\"to\":\"rejected\",\"source\":\"reported\",\"note\":\"destination <stranger> is not on the allowed list\"}",
+   "{\"seq\":13,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":null,\"to\":\"created\",\"source\":\"reported\",\"request\":{\"idempotencyKey\":\"derived:<hash>\",\"agentId\":\"agent\",\"destination\":\"<seller>\",\"amount\":\"10000\",\"asset\":\"USDC\",\"resource\":\"http://127.0.0.1:<port>/ask\",\"maxAmount\":\"20000\",\"intentId\":\"derived:<hash>\",\"method\":\"POST\",\"bodySha256\":\"<hash>\"}}",
+   "{\"seq\":14,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":\"created\",\"to\":\"authorized\",\"source\":\"reported\",\"policyId\":\"pol_one\",\"policyVersion\":1}",
+   "{\"seq\":15,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":\"authorized\",\"to\":\"submitting\",\"source\":\"reported\",\"provider\":\"x402\",\"providerContext\":{\"maxValiditySeconds\":60,\"payer\":\"<wallet>\",\"deliverySecret\":\"<hash>\"}}",
+   "{\"seq\":16,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":\"submitting\",\"to\":\"submitting\",\"source\":\"reported\",\"kind\":\"delivery\",\"delivery\":{\"bytes\":29,\"sha256\":\"<hash>\",\"complete\":true}}",
+   "{\"seq\":17,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":\"submitting\",\"to\":\"submitted\",\"source\":\"reported\",\"providerRef\":\"<hash>\"}"
+  ]
+ },
+ "tempo-moderato": {
+  "instructions": "Pays for URLs that charge over MPP on Tempo under a spending rule the developer signed. `quote` reads a price and pays nothing. `pay` pays at most the maximum you give, and only if the rule allows the recipient and the amount. This server cannot show or change the rule. A refusal is final for that call; do not retry it with other values to get around it.",
+  "tools": [
+   {
+    "name": "quote",
+    "description": "Ask what a paid URL costs. Returns the price in OUSD, who would be paid and the network. The URL is one that charges over MPP on Tempo. It pays nothing and signs nothing. When the seller does not pay the network fee, the wallet does: the price then includes \"fee_ceiling\", the most that fee can cost, and the price is what a payment is counted at and the most that can leave the wallet for it. The URL is called with GET, or with POST and the body given: quote with the same method and body that pay will be called with, since a seller may price a POST and not a GET, or one body and not another.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "url": {
+       "type": "string",
+       "description": "The http or https URL of the paid resource."
+      },
+      "method": {
+       "type": "string",
+       "description": "Optional. \"GET\", the default, or \"POST\". Use the method the seller says the URL is called with."
+      },
+      "body": {
+       "type": "string",
+       "description": "Optional, with \"method\": \"POST\" only. The request body, as text; it is sent as UTF-8, exactly as given, at most 65536 bytes. For a JSON API, the JSON written out as one string, such as {\"query\":\"weather\"}. The body is part of the purchase: another body is another purchase."
+      },
+      "content_type": {
+       "type": "string",
+       "description": "Optional, with a body only. Its media type. Default \"application/json\"."
+      }
+     },
+     "required": [
+      "url"
+     ],
+     "additionalProperties": false
+    },
+    "annotations": {
+     "readOnlyHint": true,
+     "idempotentHint": true,
+     "openWorldHint": true
+    }
+   },
+   {
+    "name": "pay",
+    "description": "Pay for a URL and return its content. The URL is called with GET, or with POST and the body given in \"body\". The price is read from the seller. The payment is made only if the price is at most max_amount and the spending rule signed by the developer allows that recipient and amount; this tool cannot change the rule. A refusal says why, and nothing is signed. A refusal with \"approval_needed\": true means the rule asks for a person's approval above a set amount: only a person at a terminal can give it, with the command in \"approve_with\", and until then calling again changes nothing. For a POST the approval is for that one body, and the command needs a file that holds it exactly: write the body to a file for the person if you can. Calls for the same purchase are one purchase, named by intent_id, or, without one, by the request (the URL, the method and the body), the recipient and the price: while a payment for it may still move money, calling again sends nothing and says how it stands; after one that failed, calling again is the retry, up to 3 attempts; after one that completed, calling again with the same intent_id pays nothing, while without one it buys the same thing again. Every answer has \"ask_again\": \"safe\" (no money moved), \"check-status\" (money may have moved: do not pay again, call again to see how it stands) or \"done\", and \"ask_again_note\", which says the same in words. The whole response is saved to a file on the machine this server runs on. A small one is also returned in \"content\". A large one is not: the answer then has \"truncated\": true, its size, type, sha256 and the file's path, with a \"preview\" that is only the first bytes and is not the response. If a payment went through and its response did not arrive, this server asks the seller for it again by itself, free, where the seller keeps paid answers: calling again with the same intent_id returns it once it has come. Calling again without an intent_id, within 24 hours, for the same URL, recipient and price, asks for that lost response first: if it comes, it is returned with \"earlier_payment\": true, that payment's \"reference\" and \"paid_at\", and nothing is paid; it is what the seller kept then, so it may be up to 24 hours old. Otherwise, paying again does not fetch a response again; it pays again. For a POST, this server does not keep the body, so it asks for a lost response only when pay is called again with the same method and body.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "url": {
+       "type": "string",
+       "description": "The http or https URL of the paid resource."
+      },
+      "max_amount": {
+       "type": "string",
+       "description": "The most to pay, in OUSD, as a decimal string such as \"0.05\". A string, not a number."
+      },
+      "intent_id": {
+       "type": "string",
+       "description": "Optional. Your own name for this purchase, 1 to 100 printable characters with no spaces and no #, such as \"order-17\". Give the same one to ask again about the same purchase: it is never paid twice, and once paid it is not paid again. One intent_id is for one request: one URL, one method, one body."
+      },
+      "method": {
+       "type": "string",
+       "description": "Optional. \"GET\", the default, or \"POST\". Use the method the seller says the URL is called with."
+      },
+      "body": {
+       "type": "string",
+       "description": "Optional, with \"method\": \"POST\" only. The request body, as text; it is sent as UTF-8, exactly as given, at most 65536 bytes. For a JSON API, the JSON written out as one string, such as {\"query\":\"weather\"}. The body is part of the purchase: another body is another purchase."
+      },
+      "content_type": {
+       "type": "string",
+       "description": "Optional, with a body only. Its media type. Default \"application/json\"."
+      }
+     },
+     "required": [
+      "url",
+      "max_amount"
+     ],
+     "additionalProperties": false
+    },
+    "annotations": {
+     "readOnlyHint": false,
+     "idempotentHint": false,
+     "openWorldHint": true
+    }
+   },
+   {
+    "name": "read",
+    "description": "Read back, in pieces, the response a payment of this server already paid for, by the \"reference\" its pay answer gave. For a response too large to return whole (\"truncated\": true), when you cannot open the file yourself. Each answer holds one piece in \"content\" (text as utf8, anything else as base64), \"next_offset\" for the next piece, \"done\" at the end, and the size and sha256 of the whole response. It pays nothing and signs nothing. For a payment whose response did not arrive, it has the seller asked for it again, free, and says to call again.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "reference": {
+       "type": "string",
+       "description": "The \"reference\" from the pay answer."
+      },
+      "offset": {
+       "type": "integer",
+       "description": "Optional. Where to start, in bytes from the beginning. Default 0. Use the \"next_offset\" of the last piece."
+      },
+      "length": {
+       "type": "integer",
+       "description": "Optional. The most bytes to return. At most the inline limit of this server, which is also the default."
+      }
+     },
+     "required": [
+      "reference"
+     ],
+     "additionalProperties": false
+    },
+    "annotations": {
+     "readOnlyHint": true,
+     "idempotentHint": true,
+     "openWorldHint": false
+    }
+   }
+  ],
+  "answers": [
+   {
+    "asked": "quote {\"url\":\"http://127.0.0.1:<port>/report\"}",
+    "isError": false,
+    "answer": [
+     "{",
+     "  \"status\": \"priced\",",
+     "  \"url\": \"http://127.0.0.1:<port>/report\",",
+     "  \"price\": \"0.01\",",
+     "  \"asset\": \"OUSD\",",
+     "  \"amount_units\": \"10000\",",
+     "  \"pay_to\": \"<seller>\",",
+     "  \"network\": \"tempo:42431\",",
+     "  \"token\": \"0x20c0000000000000000000006a37da5c996874be\",",
+     "  \"protocol\": \"mpp\"",
+     "}"
+    ]
+   },
+   {
+    "asked": "quote {\"url\":\"http://127.0.0.1:<port>/nothing-here\"}",
+    "isError": false,
+    "answer": [
+     "{",
+     "  \"status\": \"unavailable\",",
+     "  \"url\": \"http://127.0.0.1:<port>/nothing-here\",",
+     "  \"cause\": \"not_payable\",",
+     "  \"reason\": \"resource did not ask for payment (HTTP 404)\"",
+     "}"
+    ]
+   },
+   {
+    "asked": "pay {\"url\":\"http://127.0.0.1:<port>/report\",\"max_amount\":\"0.02\",\"intent_id\":\"order-1\"}",
+    "isError": false,
+    "answer": [
+     "{",
+     "  \"state\": \"submitted\",",
+     "  \"intent_id\": \"order-1\",",
+     "  \"attempt\": 1,",
+     "  \"ask_again\": \"check-status\",",
+     "  \"ask_again_note\": \"Do not ask to pay for this again: the money may have moved. Asking again with the same intent id sends nothing while this payment is open, and says how it stands.\",",
+     "  \"note\": \"Paid: the seller reported the transaction. The server confirms it on the chain by itself. Do not pay again for this.\",",
+     "  \"reference\": \"<id>\",",
+     "  \"provider_reference\": \"<hash>\",",
+     "  \"price\": \"0.01\",",
+     "  \"asset\": \"OUSD\",",
+     "  \"amount_units\": \"10000\",",
+     "  \"pay_to\": \"<seller>\",",
+     "  \"delivered\": true,",
+     "  \"content\": \"{/\"report/\":/\"the answer is 42/\"}\",",
+     "  \"truncated\": false,",
+     "  \"bytes\": 29,",
+     "  \"content_type\": \"application/json\",",
+     "  \"sha256\": \"<hash>\",",
+     "  \"file\": \"<folder>/.anchor/responses/<id>.json\"",
+     "}"
+    ]
+   },
+   {
+    "asked": "pay {\"url\":\"http://127.0.0.1:<port>/report\",\"max_amount\":\"0.02\",\"intent_id\":\"order-1\"}",
+    "isError": false,
+    "answer": [
+     "{",
+     "  \"state\": \"submitted\",",
+     "  \"replayed\": true,",
+     "  \"intent_id\": \"order-1\",",
+     "  \"attempt\": 1,",
+     "  \"ask_again\": \"check-status\",",
+     "  \"ask_again_note\": \"Do not ask to pay for this again: the money may have moved. Asking again with the same intent id sends nothing while this payment is open, and says how it stands.\",",
+     "  \"note\": \"A payment for this is still in progress. Paid: the seller reported the transaction. The server confirms it on the chain by itself. Do not pay again for this. This is the payment already recorded for this purchase; nothing was sent now.\",",
+     "  \"reference\": \"<id>\",",
+     "  \"provider_reference\": \"<hash>\",",
+     "  \"price\": \"0.01\",",
+     "  \"asset\": \"OUSD\",",
+     "  \"amount_units\": \"10000\",",
+     "  \"pay_to\": \"<seller>\",",
+     "  \"delivered\": true,",
+     "  \"sha256\": \"<hash>\",",
+     "  \"bytes\": 29",
+     "}"
+    ]
+   },
+   {
+    "asked": "pay {\"url\":\"http://127.0.0.1:<port>/dear\",\"max_amount\":\"0.02\",\"intent_id\":\"order-1\"}",
+    "isError": true,
+    "answer": [
+     "{",
+     "  \"state\": \"not_paid\",",
+     "  \"reason\": \"this intent id already has a payment, for another URL. One intent is one purchase: use another intent id for another URL\",",
+     "  \"note\": \"Nothing was paid now.\",",
+     "  \"reference\": \"<id>\",",
+     "  \"intent_id\": \"order-1\",",
+     "  \"delivered\": false,",
+     "  \"ask_again\": \"safe\",",
+     "  \"ask_again_note\": \"Safe to ask again: nothing was paid.\"",
+     "}"
+    ]
+   },
+   {
+    "asked": "pay {\"url\":\"http://127.0.0.1:<port>/dear\",\"max_amount\":\"1\"}",
+    "isError": true,
+    "answer": [
+     "{",
+     "  \"state\": \"rejected\",",
+     "  \"intent_id\": \"derived:<hash>\",",
+     "  \"ask_again\": \"safe\",",
+     "  \"ask_again_note\": \"Safe to ask again: nothing was paid.\",",
+     "  \"reason\": \"amount is above the per-payment limit\",",
+     "  \"note\": \"Refused before anything was signed. Nothing was paid.\",",
+     "  \"reference\": \"<id>\",",
+     "  \"price\": \"0.05\",",
+     "  \"asset\": \"OUSD\",",
+     "  \"amount_units\": \"50000\",",
+     "  \"pay_to\": \"<seller>\",",
+     "  \"delivered\": false",
+     "}"
+    ]
+   },
+   {
+    "asked": "pay {\"url\":\"http://127.0.0.1:<port>/dear\",\"max_amount\":\"0.01\"}",
+    "isError": true,
+    "answer": [
+     "{",
+     "  \"state\": \"rejected\",",
+     "  \"intent_id\": \"derived:<hash>\",",
+     "  \"ask_again\": \"safe\",",
+     "  \"ask_again_note\": \"Safe to ask again: nothing was paid.\",",
+     "  \"reason\": \"price 0.05 OUSD is above your maximum of 0.01 OUSD\",",
+     "  \"note\": \"Refused before anything was signed. Nothing was paid.\",",
+     "  \"reference\": \"<id>\",",
+     "  \"price\": \"0.05\",",
+     "  \"asset\": \"OUSD\",",
+     "  \"amount_units\": \"50000\",",
+     "  \"pay_to\": \"<seller>\",",
+     "  \"delivered\": false",
+     "}"
+    ]
+   },
+   {
+    "asked": "pay {\"url\":\"http://127.0.0.1:<port>/stranger\",\"max_amount\":\"0.02\"}",
+    "isError": true,
+    "answer": [
+     "{",
+     "  \"state\": \"rejected\",",
+     "  \"intent_id\": \"derived:<hash>\",",
+     "  \"ask_again\": \"safe\",",
+     "  \"ask_again_note\": \"Safe to ask again: nothing was paid.\",",
+     "  \"reason\": \"destination <stranger> is not on the allowed list\",",
+     "  \"note\": \"Refused before anything was signed. Nothing was paid. Pass this on to the person unchanged, and leave any command in it to them: The rule does not name <stranger>, the address this seller is paid at, so it is paid only if a person adds it to the rule at a terminal; the command for that is shown by: npx @withanchor/cli status\",",
+     "  \"reference\": \"<id>\",",
+     "  \"price\": \"0.01\",",
+     "  \"asset\": \"OUSD\",",
+     "  \"amount_units\": \"10000\",",
+     "  \"pay_to\": \"<stranger>\",",
+     "  \"delivered\": false",
+     "}"
+    ]
+   },
+   {
+    "asked": "pay {\"url\":\"http://127.0.0.1:<port>/ask\",\"max_amount\":\"0.02\",\"method\":\"POST\",\"body\":\"{/\"q/\":1}\"}",
+    "isError": false,
+    "answer": [
+     "{",
+     "  \"state\": \"submitted\",",
+     "  \"intent_id\": \"derived:<hash>\",",
+     "  \"attempt\": 1,",
+     "  \"ask_again\": \"check-status\",",
+     "  \"ask_again_note\": \"Do not ask to pay for this again: the money may have moved. Asking again for the same URL at the same price sends nothing while this payment is open, and says how it stands.\",",
+     "  \"note\": \"Paid: the seller reported the transaction. The server confirms it on the chain by itself. Do not pay again for this.\",",
+     "  \"reference\": \"<id>\",",
+     "  \"provider_reference\": \"<hash>\",",
+     "  \"price\": \"0.01\",",
+     "  \"asset\": \"OUSD\",",
+     "  \"amount_units\": \"10000\",",
+     "  \"pay_to\": \"<seller>\",",
+     "  \"delivered\": true,",
+     "  \"content\": \"{/\"report/\":/\"the answer is 42/\"}\",",
+     "  \"truncated\": false,",
+     "  \"bytes\": 29,",
+     "  \"content_type\": \"application/json\",",
+     "  \"sha256\": \"<hash>\",",
+     "  \"file\": \"<folder>/.anchor/responses/<id>.json\"",
+     "}"
+    ]
+   },
+   {
+    "asked": "pay {\"url\":\"http://127.0.0.1:<port>/ask\",\"max_amount\":\"0.02\",\"method\":\"POST\",\"body\":\"{/\"q/\":1}\"}",
+    "isError": false,
+    "answer": [
+     "{",
+     "  \"state\": \"submitted\",",
+     "  \"replayed\": true,",
+     "  \"intent_id\": \"derived:<hash>\",",
+     "  \"attempt\": 1,",
+     "  \"ask_again\": \"check-status\",",
+     "  \"ask_again_note\": \"Do not ask to pay for this again: the money may have moved. Asking again for the same URL at the same price sends nothing while this payment is open, and says how it stands.\",",
+     "  \"note\": \"A payment for this is still in progress. Paid: the seller reported the transaction. The server confirms it on the chain by itself. Do not pay again for this. This is the payment already recorded for this purchase; nothing was sent now.\",",
+     "  \"reference\": \"<id>\",",
+     "  \"provider_reference\": \"<hash>\",",
+     "  \"price\": \"0.01\",",
+     "  \"asset\": \"OUSD\",",
+     "  \"amount_units\": \"10000\",",
+     "  \"pay_to\": \"<seller>\",",
+     "  \"delivered\": true,",
+     "  \"sha256\": \"<hash>\",",
+     "  \"bytes\": 29",
+     "}"
+    ]
+   },
+   {
+    "asked": "read {\"reference\":\"<id>\"}",
+    "isError": false,
+    "answer": [
+     "{",
+     "  \"reference\": \"<id>\",",
+     "  \"content_type\": \"application/json\",",
+     "  \"offset\": 0,",
+     "  \"bytes\": 29,",
+     "  \"total_bytes\": 29,",
+     "  \"sha256\": \"<hash>\",",
+     "  \"encoding\": \"utf8\",",
+     "  \"content\": \"{/\"report/\":/\"the answer is 42/\"}\",",
+     "  \"done\": true,",
+     "  \"next_offset\": null,",
+     "  \"note\": \"This is the end of the response. Reading pays nothing.\"",
+     "}"
+    ]
+   },
+   {
+    "asked": "read {\"reference\":\"none\"}",
+    "isError": true,
+    "answer": [
+     "There is no payment \"none\" in this ledger. Use the \"reference\" a pay answer gave. Nothing was read, nothing was paid, and no money moved."
+    ]
+   }
+  ],
+  "waiting": [
+   "{",
+   "  \"state\": \"not_paid\",",
+   "  \"delivered\": false,",
+   "  \"ask_again\": \"safe\",",
+   "  \"reason\": \"another payment server (process <pid>, started at <time>) has this ledger open, and a ledger has one writer at a time. This one can quote and read, and cannot pay until that one stops\",",
+   "  \"note\": \"Nothing was paid, signed or recorded. This usually means another session of an agent tool is running with the same Anchor settings. Pay from that session, or ask the person to close it and then call pay again here: this server takes over the ledger as soon as it is free. If the person finds no other session running, the payment server's own log says what they should check.\",",
+   "  \"ask_again_note\": \"Asking again is safe: nothing was sent. It pays once the other payment server has stopped.\"",
+   "}"
+  ],
+  "log": [
+   "anchor payment server: alerts: none. Name a webhook in ANCHOR_ALERT_WEBHOOK to be told of refusals, failures and spending",
+   "anchor payment server: no payments left open by an earlier run",
+   "anchor payment server: on tempo-moderato (tempo:42431), ledger <folder>/anchor.ledger.jsonl",
+   "anchor payment server: pay: not_paid <id> (this intent id already has a payment, for another URL. One intent is one purchase: use another intent id for another URL)",
+   "anchor payment server: pay: rejected <id> (amount is above the per-payment limit)",
+   "anchor payment server: pay: rejected <id> (destination <stranger> is not on the allowed list)",
+   "anchor payment server: pay: rejected <id> (price 0.05 OUSD is above your maximum of 0.01 OUSD)",
+   "anchor payment server: pay: submitted <id>",
+   "anchor payment server: pay: submitted <id>",
+   "anchor payment server: pay: submitted <id>",
+   "anchor payment server: pay: submitted <id>",
+   "anchor payment server: rule pol_one, version 1: up to 0.02 OUSD per payment, 1 OUSD in total, to <seller>, until <time>",
+   "anchor payment server: sellers are paid over MPP (a Tempo charge), not over x402. A test network: nothing paid here is real",
+   "anchor payment server: serving the tools quote, pay and read",
+   "anchor payment server: signer: asked at http://127.0.0.1:<port> before every payment. This server holds no wallet key",
+   "anchor payment server: signer: the signer at http://127.0.0.1:<port> signs as <wallet>"
+  ],
+  "waitingLog": [
+   "anchor payment server: 2 payment(s) are open in the ledger; its writer asks the chain about them",
+   "anchor payment server: alerts: none. Name a webhook in ANCHOR_ALERT_WEBHOOK to be told of refusals, failures and spending",
+   "anchor payment server: ledger: ledger <folder>/anchor.ledger.jsonl has another writer, or one stopped without closing it: the lock file <folder>/anchor.ledger.jsonl.lock is there. It was taken at <time> by process <pid>, which started at <time>. A process with that id is running. If it is a payment server or another Anchor command, it is writing this ledger now, and the lock goes when it stops. If nothing of Anchor is running, the lock was left behind and the id has been given to another process since. What to do, for the person who runs it: make sure nothing else is writing this ledger, then remove the file yourself and start again. Nothing removes it for you",
+   "anchor payment server: ledger: this server starts all the same. It answers quote and read, and pays nothing until the ledger is free; it tries again at each pay",
+   "anchor payment server: on tempo-moderato (tempo:42431), ledger <folder>/anchor.ledger.jsonl",
+   "anchor payment server: pay: not_paid (another payment server (process <pid>, started at <time>) has this ledger open, and a ledger has one writer at a time. This one can quote and read, and cannot pay until that one stops)",
+   "anchor payment server: rule pol_one, version 1: up to 0.02 OUSD per payment, 1 OUSD in total, to <seller>, until <time>",
+   "anchor payment server: sellers are paid over MPP (a Tempo charge), not over x402. A test network: nothing paid here is real",
+   "anchor payment server: serving the tools quote, pay and read",
+   "anchor payment server: signer: asked at http://127.0.0.1:<port> before every payment. This server holds no wallet key",
+   "anchor payment server: signer: the signer at http://127.0.0.1:<port> signs as <wallet>"
+  ],
+  "files": [
+   ".anchor",
+   ".anchor/responses",
+   ".anchor/responses/<id>.json",
+   ".anchor/responses/<id>.json",
+   "anchor.ledger.jsonl",
+   "anchor.ledger.jsonl.lock",
+   "policy.json",
+   "public-key.pem"
+  ],
+  "ledger": [
+   "{\"seq\":1,\"at\":\"<time>\",\"ledger\":{\"network\":\"tempo:42431\"}}",
+   "{\"seq\":2,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":null,\"to\":\"created\",\"source\":\"reported\",\"request\":{\"idempotencyKey\":\"order-1\",\"agentId\":\"agent\",\"destination\":\"<seller>\",\"amount\":\"10000\",\"asset\":\"OUSD\",\"resource\":\"http://127.0.0.1:<port>/report\",\"maxAmount\":\"20000\",\"intentId\":\"order-1\"}}",
+   "{\"seq\":3,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":\"created\",\"to\":\"authorized\",\"source\":\"reported\",\"policyId\":\"pol_one\",\"policyVersion\":1}",
+   "{\"seq\":4,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":\"authorized\",\"to\":\"submitting\",\"source\":\"reported\",\"provider\":\"mpp\",\"providerContext\":{\"maxValiditySeconds\":60,\"payer\":\"<wallet>\"}}",
+   "{\"seq\":5,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":\"submitting\",\"to\":\"submitting\",\"source\":\"reported\",\"kind\":\"delivery\",\"delivery\":{\"bytes\":29,\"sha256\":\"<hash>\",\"complete\":true}}",
+   "{\"seq\":6,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":\"submitting\",\"to\":\"submitted\",\"source\":\"reported\",\"providerRef\":\"<hash>\"}",
+   "{\"seq\":7,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":null,\"to\":\"created\",\"source\":\"reported\",\"request\":{\"idempotencyKey\":\"derived:<hash>\",\"agentId\":\"agent\",\"destination\":\"<seller>\",\"amount\":\"50000\",\"asset\":\"OUSD\",\"resource\":\"http://127.0.0.1:<port>/dear\",\"maxAmount\":\"1000000\",\"intentId\":\"derived:<hash>\"}}",
+   "{\"seq\":8,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":\"created\",\"to\":\"rejected\",\"source\":\"reported\",\"note\":\"amount is above the per-payment limit\"}",
+   "{\"seq\":9,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":null,\"to\":\"created\",\"source\":\"reported\",\"request\":{\"idempotencyKey\":\"derived:<hash>#2\",\"agentId\":\"agent\",\"destination\":\"<seller>\",\"amount\":\"50000\",\"asset\":\"OUSD\",\"resource\":\"http://127.0.0.1:<port>/dear\",\"maxAmount\":\"10000\",\"intentId\":\"derived:<hash>\"}}",
+   "{\"seq\":10,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":\"created\",\"to\":\"rejected\",\"source\":\"reported\",\"note\":\"price 50000 is above the caller's maximum of 10000\"}",
+   "{\"seq\":11,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":null,\"to\":\"created\",\"source\":\"reported\",\"request\":{\"idempotencyKey\":\"derived:<hash>\",\"agentId\":\"agent\",\"destination\":\"<stranger>\",\"amount\":\"10000\",\"asset\":\"OUSD\",\"resource\":\"http://127.0.0.1:<port>/stranger\",\"maxAmount\":\"20000\",\"intentId\":\"derived:<hash>\"}}",
+   "{\"seq\":12,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":\"created\",\"to\":\"rejected\",\"source\":\"reported\",\"note\":\"destination <stranger> is not on the allowed list\"}",
+   "{\"seq\":13,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":null,\"to\":\"created\",\"source\":\"reported\",\"request\":{\"idempotencyKey\":\"derived:<hash>\",\"agentId\":\"agent\",\"destination\":\"<seller>\",\"amount\":\"10000\",\"asset\":\"OUSD\",\"resource\":\"http://127.0.0.1:<port>/ask\",\"maxAmount\":\"20000\",\"intentId\":\"derived:<hash>\",\"method\":\"POST\",\"bodySha256\":\"<hash>\"}}",
+   "{\"seq\":14,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":\"created\",\"to\":\"authorized\",\"source\":\"reported\",\"policyId\":\"pol_one\",\"policyVersion\":1}",
+   "{\"seq\":15,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":\"authorized\",\"to\":\"submitting\",\"source\":\"reported\",\"provider\":\"mpp\",\"providerContext\":{\"maxValiditySeconds\":60,\"payer\":\"<wallet>\"}}",
+   "{\"seq\":16,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":\"submitting\",\"to\":\"submitting\",\"source\":\"reported\",\"kind\":\"delivery\",\"delivery\":{\"bytes\":29,\"sha256\":\"<hash>\",\"complete\":true}}",
+   "{\"seq\":17,\"at\":\"<time>\",\"paymentId\":\"<id>\",\"from\":\"submitting\",\"to\":\"submitted\",\"source\":\"reported\",\"providerRef\":\"<hash>\"}"
+  ]
+ }
+}

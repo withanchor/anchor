@@ -26,14 +26,17 @@
  * Nothing is written about the choice. The payment's own line in its ledger
  * is the record of it.
  *
- * What this cannot do: a program that knows one of the two networks only,
- * started on one of these ledgers after this one has stopped, does not look
- * at the other ledger. An older version is such a program.
+ * A program that is given one of the two networks only, started on one of
+ * these ledgers after this one has stopped, would not look at the other. So
+ * opening the two leaves a file beside each that names the other, and no
+ * program of this version opens such a ledger alone (pair.ts). What this
+ * cannot do: an older version does not look for that file.
  *
  * Test networks only. Where funds are real one network is served, with every
  * guard serve.ts has for it, and none of this runs.
  *
- * Not exported from the package: nothing starts it yet.
+ * Made from the settings by sides.ts, for the payment server (serve-both.ts)
+ * and for the `fetch` wrapper.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, type KeyObject } from 'node:crypto';
@@ -42,6 +45,7 @@ import type { MppNetwork, TempoChainReader, TempoSigner } from '@withanchor/mpp'
 import { fetchOnNewConnection, type ChainReader, type TypedDataSigner, type X402Network } from '@withanchor/x402';
 import { askedNetworks } from './asked-networks.ts';
 import { forThePerson, PERSON_COMMANDS, withSettings, type ForPerson } from './needs-person.ts';
+import { assertPair, recordPair } from './pair.ts';
 import { comparedUrl, otherRequest, requestFor, sameRequest, type AskedRequest, type CallOptions, type RequestKey } from './request.ts';
 import { ruleInForce, type RuleInForce } from './rule.ts';
 import { intentIdProblem, PaymentService, SUBMIT_TIMEOUT_MS, type PayAnswer, type PaymentServiceOptions, type PayOptions, type QuoteAnswer, type ReadAnswer } from './service.ts';
@@ -60,6 +64,8 @@ export interface LedgerFiles {
 /**
  * The two ledgers, both held for writing or both only read. There is no
  * third state: `open` closes the first again when the second cannot be had.
+ * Both are opened by everyone in the same order, so of two programs that
+ * start at one moment, one gets the first ledger and the other neither.
  */
 export class BothLedgers {
   readonly x402: { readonly ledger: Ledger; readonly network: X402Network };
@@ -85,9 +91,25 @@ export class BothLedgers {
     this.writing = mode === 'write';
   }
 
-  /** Open both for writing. Throws, and leaves neither open, when either cannot be: `LedgerLocked` while another writer holds it. */
+  /**
+   * Open both for writing. Throws, and leaves neither open, when either
+   * cannot be: `LedgerLocked` while another writer holds it, `PairedLedger`
+   * when one of them was held together with a third. When it returns, the
+   * file that names the other is on disk beside each: nothing can have been
+   * paid before that, since nobody has these ledgers until then.
+   */
   static open(files: LedgerFiles): BothLedgers {
-    return new BothLedgers(files, 'write');
+    const pair = [files.x402, files.mpp] as const;
+    // Before anything is opened, so that a refusal makes no file.
+    if (!files.x402.network.realFunds && !files.mpp.network.realFunds) assertPair(pair);
+    const both = new BothLedgers(files, 'write');
+    try {
+      recordPair(pair);
+    } catch (error) {
+      both.close();
+      throw error;
+    }
+    return both;
   }
 
   /** What both hold now, read and not opened, for a server that is not their writer. Nothing is paid over these. */
@@ -388,6 +410,7 @@ export class BothService implements ToolService {
         ...shared,
         ...about(network),
         ...pays,
+        heldNetworks: [base, tempo],
         fetch: reaching,
         ledger,
         signedPolicy: rule,
@@ -409,7 +432,7 @@ export class BothService implements ToolService {
   }
 
   get unit(): ToolService['unit'] {
-    return { label: this.#sides.map(({ network }) => network.token.label).join(' or '), decimals: this.#decimals, protocol: 'x402' };
+    return { label: this.#sides.map(({ network }) => network.token.label).join(' or '), decimals: this.#decimals, protocol: 'both' };
   }
 
   /** Each side asks its own chain about what an earlier run left open. Wait for it before serving anything. */

@@ -32,7 +32,7 @@
 import { existsSync, mkdirSync, renameSync, rmdirSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { decimalFromUnits, intentStatus, Ledger, unitsFromDecimal, type Payment, type Policy } from '@withanchor/core';
-import { loadConfig, protocolOf, type ServerConfig } from '@withanchor/mcp';
+import { loadConfig, protocolOf, SECOND_SETTINGS, type ServerConfig } from '@withanchor/mcp';
 import { MPP_NETWORKS, type MppNetwork } from '@withanchor/mpp';
 import {
   DEFAULT_SIGNER_PORT, halfMadeSetup, Interrupted, JOURNAL_FILE, KEYSTORE_FILE, LOG_FILE, portRefusal, portTaken, RULE_KEY_FILE, SETUP_NOTE_FILE, SIGNER_HOST, signerIn,
@@ -182,7 +182,7 @@ function toolNamed(typed: string): string | undefined {
 }
 
 /** Settings that a terminal's environment would lay over the ones written here. With one of them set, what is set up is not what the commands would use. */
-const IN_THE_WAY = ['ANCHOR_NETWORK', 'POLICY_FILE', 'POLICY_PUBLIC_KEY_FILE', 'LEDGER_PATH', 'ANCHOR_SIGNER_URL', 'EVM_PRIVATE_KEY', 'EVM_PRIVATE_KEY_MAINNET'];
+const IN_THE_WAY = ['ANCHOR_NETWORK', 'POLICY_FILE', 'POLICY_PUBLIC_KEY_FILE', 'LEDGER_PATH', 'ANCHOR_SIGNER_URL', 'EVM_PRIVATE_KEY', 'EVM_PRIVATE_KEY_MAINNET', ...SECOND_SETTINGS];
 
 /** Where everything is, or will be. */
 interface Place extends RulePlace {

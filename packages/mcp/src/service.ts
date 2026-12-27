@@ -195,6 +195,12 @@ export interface PaymentServiceOptions {
    * commands are named bare.
    */
   personCommands?: PersonCommands;
+  /**
+   * Every network the server pays on, this service's among them, for one
+   * that holds two: what is said to a person of a seller that is paid
+   * somewhere else names them all. Left out, this service's own.
+   */
+  heldNetworks?: ReadonlyArray<{ readonly id: string; readonly name: string }>;
   /** Where log lines go. Never the protocol stream, and never a key. */
   log?: (line: string) => void;
   /** When a seller is asked again for an answer that did not arrive. Default `REDELIVER_AFTER_MS`. */
@@ -583,6 +589,7 @@ export class PaymentService {
   private readonly personCommands: PersonCommands;
   /** The network paid on, by the name on Anchor's own list, and the most its fee can cost where the wallet pays that. */
   private readonly networkName: string;
+  private readonly heldNetworks: ReadonlyArray<{ readonly id: string; readonly name: string }>;
   private readonly feeCeiling?: string;
   /** What the seller of the purchase under way asked to be paid on, as its own answer said. One for each call to `pay`. */
   private readonly asked = new AsyncLocalStorage<{ networks?: AskedNetworks }>();
@@ -613,6 +620,7 @@ export class PaymentService {
     const { mpp } = options;
     const tempo = mpp ? mppNetworkWithId(options.network) : undefined;
     this.networkName = tempo?.name ?? Object.values(NETWORKS).find((network) => network.id === options.network)?.name ?? options.network;
+    this.heldNetworks = options.heldNetworks ?? [{ id: options.network, name: this.networkName }];
     if (tempo) this.feeCeiling = selfPaidFeeCeiling(tempo).toString();
     if (!mpp && (!options.signer || !options.chain)) throw new TypeError('a payment service is given a signer and a chain, or what it pays over MPP with');
     // When somebody is to be told of a wallet that runs low: the look at the balance that a payment already
@@ -1229,8 +1237,9 @@ export class PaymentService {
 
   /** The networks a seller asks to be paid on, when this server's is not among them and Anchor can name one. */
   private paidElsewhere(networks: AskedNetworks | undefined): ForPerson | undefined {
-    if (!networks || networks.ids.includes(this.reading.network) || networks.names.length === 0) return undefined;
-    return otherNetwork(networks.names, this.networkName);
+    const held = this.heldNetworks;
+    if (!networks || held.some(({ id }) => networks.ids.includes(id)) || networks.names.length === 0) return undefined;
+    return otherNetwork(networks.names, held.map(({ name }) => name).join(' and '));
   }
 
   /**

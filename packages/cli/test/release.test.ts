@@ -39,7 +39,7 @@ const PACKAGES = readdirSync(join(REPO, 'packages'))
 const BESIDES_SRC: Record<string, string[]> = { x402: ['test/fakes.ts'], mpp: ['test/fakes.ts'] };
 
 /** A name that must never be in a tarball, whatever else is: settings, ledgers, the notebook, anything a key is kept in. */
-const NEVER = /(^|\/)\.env|\.jsonl(\.torn)?$|NOTES|\.keystore\.json$|\.sealed\.json$|signing-key|\.pem$|(^|\/)\.anchor\/|(^|\/)real-funds\./i;
+const NEVER = /(^|\/)\.env|\.jsonl(\.torn|\.pair)?$|NOTES|\.keystore\.json$|\.sealed\.json$|signing-key|\.pem$|(^|\/)\.anchor\/|(^|\/)real-funds\./i;
 
 /** Ask npm what it would pack in `dir`. Undefined when npm cannot be run here. */
 function wouldPack(dir: string): string[] | undefined {

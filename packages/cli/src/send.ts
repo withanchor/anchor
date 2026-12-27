@@ -54,7 +54,7 @@ import {
   Engine,
   hardCapFor,
   intentStatus,
-  Ledger,
+  type Ledger,
   LedgerLocked,
   loadPolicyForStart,
   MAX_ATTEMPTS,
@@ -75,6 +75,8 @@ import {
   intentIdProblem,
   LedgerNotAsRecorded,
   loadConfig,
+  openFirstLedger,
+  PairedLedger,
   protocolOf,
   readApprovals,
   recordLedgerSize,
@@ -354,16 +356,23 @@ export async function runSend(args: string[], io: SendIo): Promise<number> {
   }
 
   // A ledger has one writer. A payment server on these settings holds it for as long as it runs.
-  let ledger: Ledger;
+  // With settings for two networks the other ledger is held as well: a name that is used in it is used.
+  let opened: ReturnType<typeof openFirstLedger>;
   try {
-    ledger = new Ledger(here(config.ledgerPath), network);
+    opened = openFirstLedger(config, here);
   } catch (error) {
+    if (error instanceof PairedLedger) {
+      io.err(`send: ${error.message}`);
+      io.err('      Nothing was sent.');
+      return 2;
+    }
     if (!(error instanceof LedgerLocked)) throw error;
     io.err(`send: ${error.message}`);
     io.err('      Nothing was sent. A payment server on these settings holds the ledger while it runs: stop it, send, and start it again.');
     return 2;
   }
 
+  const { ledger } = opened;
   const closing = new AbortController();
   /** Say how it ended: to a person, and with --json to a program. */
   const say = (code: number, lines: string[], answer: SendAnswer): number => {
@@ -484,6 +493,14 @@ export async function runSend(args: string[], io: SendIo): Promise<number> {
       if (other) {
         const kind = isTransferResource(other.request.resource) ? 'transfer' : 'payment';
         io.err(`send: the intent ${intent} is already the name of another ${kind}: ${human(other.request.amount)} to ${plain(other.request.destination, 60)}, recorded as ${plain(other.request.resource ?? 'nothing', 120)}. Nothing was sent`);
+        io.err('      Give this transfer a name of its own.');
+        return 2;
+      }
+      // With two networks a name is one purchase over both ledgers. The payment server is told of this one by its own ledger, and this command of the other one here.
+      const [there] = opened.other === undefined ? [] : intentStatus(opened.other.ledger.all(), intent).payments;
+      if (there) {
+        const { name, token: theirs } = opened.other!.network;
+        io.err(`send: the intent ${intent} is already the name of a payment on ${name}: ${decimalFromUnits(there.request.amount, theirs.decimals)} ${theirs.label} to ${plain(there.request.destination, 60)}, recorded as ${plain(there.request.resource ?? 'nothing', 120)}. Nothing was sent`);
         io.err('      Give this transfer a name of its own.');
         return 2;
       }
@@ -653,7 +670,7 @@ export async function runSend(args: string[], io: SendIo): Promise<number> {
     );
   } finally {
     closing.abort();
-    ledger.close();
+    opened.close();
     // What this run wrote is on record before the command ends. Nothing on a test network.
     recordLedgerSize(network, home);
   }

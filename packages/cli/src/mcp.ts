@@ -262,7 +262,7 @@ async function start(args: string[], io: McpIo): Promise<number> {
  * environment, and a command naming the file would be about another rule.
  */
 export function commandsFromAnywhere(found: FoundSettings): PersonCommands {
-  const moved = ['POLICY_FILE', 'POLICY_PUBLIC_KEY_FILE', 'ANCHOR_NETWORK'].some((name) => found.settings[name] !== found.file[name]);
+  const moved = ['POLICY_FILE', 'POLICY_PUBLIC_KEY_FILE', 'ANCHOR_NETWORK', 'ANCHOR_SECOND_NETWORK', 'ANCHOR_SECOND_POLICY_FILE'].some((name) => found.settings[name] !== found.file[name]);
   if (moved) return {};
   if (found.profile !== undefined) return personCommandsFor(found, { profile: found.profile });
   return personCommandsFor({ ...found, by: 'env' }, { env: found.path.replaceAll('\\', '/') });

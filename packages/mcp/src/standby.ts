@@ -23,11 +23,12 @@
  * does not say how the file is removed: an agent reads these answers.
  */
 import { LedgerLocked, LOCK_SUFFIX } from '@withanchor/core';
+import { PairedLedger } from './pair.ts';
 import type { CallOptions } from './request.ts';
 import type { PayAnswer, PayOptions, PaymentService, QuoteAnswer, ReadAnswer } from './service.ts';
 
-/** What the tools need of a payment server: the full one, or this one. */
-export type ToolService = Pick<PaymentService, 'unit' | 'start' | 'stop' | 'readResponse' | 'quote' | 'pay'>;
+/** What the tools need of a payment server: the full one, this one, or one that pays on two networks and so over `both`. */
+export type ToolService = Pick<PaymentService, 'start' | 'stop' | 'readResponse' | 'quote' | 'pay'> & { readonly unit: { label: string; decimals: number; protocol: 'x402' | 'mpp' | 'both' } };
 
 export interface StandbyOptions {
   /** Why the ledger could not be opened for writing when the server started. */
@@ -59,7 +60,7 @@ export class StandbyService implements ToolService {
     this.log = options.log ?? ((line) => console.error(line));
   }
 
-  get unit(): { label: string; decimals: number; protocol: 'x402' | 'mpp' } {
+  get unit(): ToolService['unit'] {
     return (this.live ?? this.view()).unit;
   }
 
@@ -97,7 +98,11 @@ export class StandbyService implements ToolService {
         return live;
       } catch (error) {
         if (error instanceof LedgerLocked) this.held = error;
-        else this.problem = (error as Error).message;
+        else if (error instanceof PairedLedger) {
+          // How a person puts it right is for the person's log, and not for the agent that reads the answer.
+          this.log(`ledger: ${error.message}`);
+          this.problem = error.forAgent;
+        } else this.problem = (error as Error).message;
         return undefined;
       } finally {
         this.opening = undefined;

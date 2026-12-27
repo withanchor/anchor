@@ -4,7 +4,9 @@
  * unless told otherwise). `main.ts` is the entry point and calls this.
  *
  * Sellers are paid over x402, or over MPP when the network named is a Tempo
- * one. One server pays on one network, and so over one of the two.
+ * one. What is here is a server on one network, which pays over one of the
+ * two. Settings that name a second network are served by serve-both.ts, on
+ * test networks only, and nothing below runs for them.
  *
  * See config.ts for the settings. Standard output carries the protocol and
  * nothing else; everything a person might read goes to standard error.
@@ -32,17 +34,22 @@
  * A ledger has one writer. If another payment server holds this one's ledger
  * when it starts, as a second session of an agent tool on the same settings
  * does, it starts all the same: it quotes and reads, and takes the ledger
- * over at the first `pay` after the other has stopped. See standby.ts.
+ * over at the first `pay` after the other has stopped. See standby.ts. A
+ * ledger that was held together with another network's by a server for two
+ * is not opened: see pair.ts.
  */
-import { approvalSeconds, COUNTS_AS_SPENT, decimalFromUnits, hardCapFor, Ledger, LedgerLocked, LedgerNetworkMismatch, PolicyNotUsable, readPublicKey, readSignedPolicy, type Policy } from '@withanchor/core';
+import { COUNTS_AS_SPENT, decimalFromUnits, hardCapFor, Ledger, LedgerLocked, LedgerNetworkMismatch, PolicyNotUsable, readPublicKey, readSignedPolicy } from '@withanchor/core';
 import { webhookAlerts } from './alerts.ts';
 import { approvalsDir, readApprovals } from './approvals.ts';
 import { tempoChainReaderFor, WrongChain as WrongTempoChain, type MppNetwork } from '@withanchor/mpp';
 import { BlockNotReadable, chainReaderFor, WrongChain, type X402Network } from '@withanchor/x402';
 import { ConfigError, loadConfig, protocolOf, servedOverMpp } from './config.ts';
 import { sharedTotal } from './ledgers.ts';
+import { openAlone, PairedLedger } from './pair.ts';
 import { assertLedgersAsRecorded, guardedByRegistry, LedgerNotAsRecorded, recordLedgerSize, registerAtStart } from './registry.ts';
 import { loadRule, RuleInForce } from './rule.ts';
+import { sayRule } from './rule-log.ts';
+import { runBoth } from './serve-both.ts';
 import { PaymentService } from './service.ts';
 import { PAYMENTS_PAUSED, type PersonCommands } from './needs-person.ts';
 import { reasonOf, signerLink, tempoSignerLink } from './signer.ts';
@@ -83,6 +90,7 @@ export async function serve({ env, home, personCommands }: ServeOptions): Promis
       error instanceof PolicyNotUsable ||
       error instanceof LedgerNetworkMismatch ||
       error instanceof LedgerNotAsRecorded ||
+      error instanceof PairedLedger ||
       error instanceof WrongChain ||
       error instanceof WrongTempoChain ||
       error instanceof BlockNotReadable;
@@ -94,6 +102,7 @@ export async function serve({ env, home, personCommands }: ServeOptions): Promis
 async function run(env: ServeOptions['env'], home: string, personCommands?: PersonCommands): Promise<void> {
   // Every setting is checked before anything is opened, so a refusal leaves no file behind.
   const config = loadConfig(env, home);
+  if (config.second) return runBoth(config, log, personCommands);
 
   const { network } = config;
   const { token } = network;
@@ -126,7 +135,7 @@ async function run(env: ServeOptions['env'], home: string, personCommands?: Pers
   let ledger: Ledger | undefined;
   let held: LedgerLocked | undefined;
   try {
-    ledger = new Ledger(config.ledgerPath, network);
+    ledger = openAlone(config.ledgerPath, network);
   } catch (error) {
     if (!(error instanceof LedgerLocked)) throw error;
     held = error;
@@ -157,7 +166,7 @@ async function run(env: ServeOptions['env'], home: string, personCommands?: Pers
     },
     onChange: ({ policy: next }) => {
       log('rule: another rule is in force from here on. This server was not restarted, and checked it as at a start');
-      sayRule(next);
+      sayRule(next, { token, policyFile: config.policyFile }, log);
     },
   });
 
@@ -212,7 +221,7 @@ async function run(env: ServeOptions['env'], home: string, personCommands?: Pers
         view: () => serviceOn(asReader()),
         // At each `pay`: become the ledger's writer if it is free, exactly as at a start.
         open: async () => {
-          const opened = new Ledger(config.ledgerPath, network);
+          const opened = openAlone(config.ledgerPath, network);
           try {
             for (const other of listed ? registerAtStart(listed, home) : []) log(`registered the ledger of ${other.name}: from now on, if it goes missing or gets shorter, nothing is paid on any network with real funds`);
             // The rule is held to what this ledger has seen of it, as at any start.
@@ -234,23 +243,6 @@ async function run(env: ServeOptions['env'], home: string, personCommands?: Pers
   function amount(units: string): string {
     return `${decimalFromUnits(units, token.decimals)} ${token.label}`;
   }
-  /** What a rule allows, at a start and whenever it changes. */
-  function sayRule(said: Policy): void {
-    log(
-      `rule ${said.id}, version ${said.version}: up to ${amount(said.maxPerPayment)} per payment, ${amount(said.maxTotal)} in total, ` +
-        `to ${said.anySeller === true ? 'any seller' : said.allowedDestinations.join(', ')}, until ${said.expiresAt}`,
-    );
-    // Said so that nobody reads this rule as one that names who is paid.
-    if (said.anySeller === true) {
-      log('rule: it may pay any seller. Whatever address a paid URL names is paid, within those amounts and until that date: what is left of the total is the limit');
-    }
-    if (said.approveAbove !== undefined) {
-      log(
-        `rule: a payment above ${amount(said.approveAbove)} needs a person's approval, given at a terminal with "npx @withanchor/cli approve <payment id>" and good for ${approvalSeconds(said)} seconds. ` +
-          `Approvals are looked for in ${approvalsDir(config.policyFile)}`,
-      );
-    }
-  }
   log(`on ${network.name} (${network.id})${network.realFunds ? ', REAL FUNDS' : ''}, ledger ${config.ledgerPath}`);
   if (tempo) log('sellers are paid over MPP (a Tempo charge), not over x402. A test network: nothing paid here is real');
   if (held) {
@@ -265,7 +257,7 @@ async function run(env: ServeOptions['env'], home: string, personCommands?: Pers
     const paused = typeof why !== 'string' && why.person === PAYMENTS_PAUSED;
     log(`signer: ${reasonOf(why)}. A price can still be asked${paused ? '' : '; nothing can be paid until a signer answers'}`);
   });
-  sayRule(policy);
+  sayRule(policy, { token, policyFile: config.policyFile }, log);
   log(alerts ? `alerts: sent to the webhook at ${alerts.destination}` : 'alerts: none. Name a webhook in ANCHOR_ALERT_WEBHOOK to be told of refusals, failures and spending');
   if (network.realFunds) {
     // Said at start so nobody reads the rule's limits as the last word. That there is a cap is one of the rule's checks.

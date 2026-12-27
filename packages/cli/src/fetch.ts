@@ -27,7 +27,7 @@
  */
 import { resolve } from 'node:path';
 import { findSettings, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
-import { ConfigError, LedgerLocked, openAnchor, PaymentError, PolicyNotUsable, type Anchor, type AnchorOptions, type PaidResponse } from '@withanchor/fetch';
+import { ConfigError, LedgerLocked, openAnchor, PairedLedger, PaymentError, PolicyNotUsable, type Anchor, type AnchorOptions, type PaidResponse } from '@withanchor/fetch';
 import { BODY_FILE_IS, CALL_OPTIONS, CALL_USAGE, callFrom, CallRefused } from './call.ts';
 import { isWord, personCommandsFor } from './new-rule.ts';
 import type { Io } from './policy.ts';
@@ -142,7 +142,7 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
     anchor = await openAnchor({ env: settings, personCommands, ...io.reach });
   } catch (error) {
     // A ledger that a payment server or another script has open is not opened by a second writer. Nothing was asked of the seller.
-    if (!(error instanceof ConfigError) && !(error instanceof PolicyNotUsable) && !(error instanceof LedgerLocked)) throw error;
+    if (!(error instanceof ConfigError) && !(error instanceof PolicyNotUsable) && !(error instanceof LedgerLocked) && !(error instanceof PairedLedger)) throw error;
     io.err(`fetch: ${error.message}`);
     if (error instanceof PolicyNotUsable && error.message === RULE_HAS_ENDED) {
       // The signature was checked before the end was, so this is the rule the developer signed.

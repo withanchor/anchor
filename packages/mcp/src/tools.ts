@@ -55,6 +55,11 @@ export function toolDefinitions(service: ToolService): ToolDefinition[] {
           ? `Ask what a paid URL costs. Returns the price in ${label}, who would be paid and the network. The URL is one that charges over MPP on Tempo. It pays nothing and signs nothing. ` +
             'When the seller does not pay the network fee, the wallet does: the price then includes "fee_ceiling", the most that fee can cost, ' +
             'and the price is what a payment is counted at and the most that can leave the wallet for it. '
+          : protocol === 'both'
+            ? `Ask what a paid URL costs. The URL is one that charges over x402, over MPP on Tempo, or over either. Returns the price in ${label}, who would be paid and the network: ` +
+              'the one that would be paid on now, and, where the seller takes both, the price on the other network in "other". It pays nothing and signs nothing. ' +
+              'On Tempo, when the seller does not pay the network fee, the wallet does: the price then includes "fee_ceiling", the most that fee can cost, ' +
+              'and the price is what a payment is counted at and the most that can leave the wallet for it. '
           : `Ask what a paid URL costs. Returns the price in ${label}, who would be paid, the network, the x402 protocol version ` +
             'and whether the seller declares the payment-identifier extension. It pays nothing and signs nothing. ') +
         'The URL is called with GET, or with POST and the body given: quote with the same method and body that pay will be called with, ' +
@@ -67,6 +72,10 @@ export function toolDefinitions(service: ToolService): ToolDefinition[] {
       description:
         `Pay for a URL and return its content. The URL is called with GET, or with POST and the body given in "body". The price is read from the seller. The payment is made only if the price is at most ` +
         `max_amount and the spending rule signed by the developer allows that recipient and amount; this tool cannot change the rule. ` +
+        (protocol === 'both'
+          ? 'There are two wallets, one on Base and one on Tempo, each with a rule of its own. One purchase is paid from one of them, never from both: this server chooses, and "network" in the answer says which. ' +
+            'A purchase that failed on one is not tried on the other. '
+          : '') +
         `A refusal says why, and nothing is signed. A refusal with "approval_needed": true means the rule asks for a person's approval above a set amount: ` +
         `only a person at a terminal can give it, with the command in "approve_with", and until then calling again changes nothing. ` +
         `For a POST the approval is for that one body, and the command needs a file that holds it exactly: write the body to a file for the person if you can. ` +
