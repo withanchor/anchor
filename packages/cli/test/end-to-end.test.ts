@@ -207,6 +207,9 @@ before(async () => {
   // The buyer's connection to the seller, and what it loses.
   buyer.io.reach = {
     ...buyer.io.reach,
+    // No seller hangs here. With the short limits of the other tests a busy machine leaves a payment open that the chain shows, which is right and is not what is tested.
+    httpTimeoutMs: 10_000,
+    submitTimeoutMs: 30_000,
     fetch: async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       const header = new Headers(init?.headers).get('payment-signature');
