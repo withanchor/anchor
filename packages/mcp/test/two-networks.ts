@@ -265,9 +265,9 @@ const until = async (done: () => boolean, what: () => string, limit = 60_000): P
   for (const end = Date.now() + limit; !done(); await new Promise((resolve) => setTimeout(resolve, 20))) assert.ok(Date.now() < end, what());
 };
 
-/** The real payment server, started by the official MCP client. */
-export async function startServer(settings: Record<string, string>, cwd: string): Promise<Running> {
-  const transport = new StdioClientTransport({ command: process.execPath, args: [MAIN], cwd, env: settings, stderr: 'pipe' });
+/** The real payment server, started by the official MCP client: by itself, or as `args` start it. */
+export async function startServer(settings: Record<string, string>, cwd: string, args: string[] = [MAIN]): Promise<Running> {
+  const transport = new StdioClientTransport({ command: process.execPath, args, cwd, env: settings, stderr: 'pipe' });
   onEnd(() => transport.close());
   let log = '';
   transport.stderr!.on('data', (chunk) => (log += chunk));

@@ -22,6 +22,11 @@
  * So `rule` and `allow` both say what is spent and what is left, by both
  * counts, before anything is signed (`countsOf`, `countLine`).
  *
+ * With settings for two networks there is a rule for each, with an id, a
+ * total and a ledger of its own (`rulesNamed`). A command is then about both,
+ * or about the one named with `--network`, and what it signs for both it has
+ * shown for both, with the sum (`togetherLine`), before the one passphrase.
+ *
  * The signing itself is `policy create`, as a person would run it: at a
  * terminal, with the rule passphrase typed there, and the rule it replaces
  * kept under a dated name. Nothing here sees that passphrase.
@@ -32,7 +37,8 @@ import { COUNTS_AS_SPENT, decimalFromUnits, Ledger, readPublicKey, readSignedPol
 import { ConfigError, loadConfig, RULE_HAS_ENDED, type ServerConfig } from '@withanchor/mcp';
 import { fingerprintOf, firstRule, JOURNAL_FILE, KEYSTORE_FILE, nextSetupRuleId, readSealed, RULE_KEY_FILE, ruleLines, stateDir } from '@withanchor/signer';
 import { settingsOptions } from './new-rule.ts';
-import { runPolicy, type PolicyIo } from './policy.ts';
+import { networksMeant, WhichNetwork } from './networks.ts';
+import { runCreate, type PolicyIo } from './policy.ts';
 import { findSettings, namesRealFunds, SettingsNotFound, SettingsRefused, type FoundSettings, type SettingsIo } from './settings.ts';
 
 /** The rule that Enter takes, in whole tokens. */
@@ -287,16 +293,16 @@ export function ruleFrom(terms: Terms, place: RulePlace, number: number, now: Da
   }
 }
 
-/** Ask the five things a rule says, one at a time. Enter keeps what is there. */
-async function changeTerms(terms: Terms, place: RulePlace, io: ChoosingIo): Promise<Terms> {
-  const { label } = place.network.token;
+/** Ask the five things a rule says, one at a time. Enter keeps what is there. For two networks each thing is asked once, and is for both. */
+async function changeTerms(terms: Terms, places: readonly RulePlace[], io: ChoosingIo): Promise<Terms> {
+  const label = places.map(({ network }) => network.token.label).join(' and in ');
   const next: Terms = { ...terms, destinations: [...terms.destinations] };
   const ask = async (question: string, was: string, take: (answer: string) => void) => {
     const answer = (await io.line!(`${question} [${was}]: `)).trim();
     if (answer !== '') take(answer);
   };
   await ask(`The most for one payment, in ${label}`, next.perPayment, (answer) => (next.perPayment = answer));
-  await ask(`The most in all, in ${label}`, next.total, (answer) => (next.total = answer));
+  await ask(`The most in all${places.length > 1 ? ' from each wallet' : ''}, in ${label}`, next.total, (answer) => (next.total = answer));
   await ask('For how long, such as 12h or 7d', next.lasts, (answer) => (next.lasts = answer));
   await ask(`Ask you before each payment above, in ${label}, or never`, next.approveAbove ?? 'never', (answer) => (next.approveAbove = answer.toLowerCase() === 'never' ? undefined : answer));
   await ask('Who may be paid: any, or addresses with a space between', next.anySeller ? 'any' : next.destinations.join(' '), (answer) => {
@@ -306,29 +312,69 @@ async function changeTerms(terms: Terms, place: RulePlace, io: ChoosingIo): Prom
   return next;
 }
 
+/** What rules on several networks allow together, before anything is spent. */
+export function togetherLine(rules: ReadonlyArray<{ place: RulePlace; policy: Policy }>): string {
+  const sum = inAll(rules.map(({ place, policy }) => ({ place, units: BigInt(policy.maxTotal) })));
+  return `Two wallets, two rules. Together they allow up to ${sum}.`;
+}
+
+/** Amounts on several networks as one sum, a dollar of one token counted as a dollar of the other, and what it is made of. */
+export function inAll(parts: ReadonlyArray<{ place: RulePlace; units: bigint }>): string {
+  const finest = Math.max(...parts.map(({ place }) => place.network.token.decimals));
+  const sum = parts.reduce((all, { place, units }) => all + units * 10n ** BigInt(finest - place.network.token.decimals), 0n);
+  const each = parts.map(({ place: { network }, units }) => `${money(units, network.token.decimals)} ${network.token.label} on ${titleOf(network.name)}`);
+  return `${money(sum, finest)}: ${each.join(' and ')}`;
+}
+
+/** One rule to be chosen: where it goes, its number, and what it keeps of the one before it. */
+export interface Choosing {
+  place: RulePlace;
+  number: number;
+  kept?: Kept;
+}
+
 /** Show the rule and have it taken or changed. What comes back is the rule to be signed, and its terms. */
 export async function chooseRule(options: { terms: Terms; acceptRule: boolean; kept?: Kept }, place: RulePlace, number: number, newKeys: boolean, io: ChoosingIo): Promise<{ policy: Policy; terms: Terms }> {
+  const { terms, acceptRule, kept } = options;
+  const { policies, terms: chosen } = await chooseRules({ terms, acceptRule }, [{ place, number, ...(kept === undefined ? {} : { kept }) }], newKeys, io);
+  return { policy: policies[0]!, terms: chosen };
+}
+
+/** The same for one set of terms on each of these networks: every rule is shown whole, and with more than one their sum. */
+export async function chooseRules(options: { terms: Terms; acceptRule: boolean }, each: readonly Choosing[], newKeys: boolean, io: ChoosingIo): Promise<{ policies: Policy[]; terms: Terms }> {
   const now = () => io.now?.() ?? new Date();
+  const [it, them, those] = each.length === 1 ? ['this rule', 'it', 'The rule is as it was'] : ['these rules', 'them', 'The rules are as they were'];
+  const made = (from: Terms) => {
+    // Both begin and end at the same moment.
+    const at = now();
+    return each.map(({ place, number, kept }) => ruleFrom(from, place, number, at, kept));
+  };
   let terms = options.terms;
   // Wrong options are said before anything is asked.
-  let policy = ruleFrom(terms, place, number, now(), options.kept);
+  let policies = made(terms);
   // The signer's first run shows the whole rule itself, above its passphrase.
-  if (options.acceptRule && newKeys) return { policy, terms };
+  if (options.acceptRule && newKeys) return { policies, terms };
   for (;;) {
-    for (const line of ruleLines(policy, place.network.name)) io.out(line);
-    if (policy.approvalLastsSeconds !== undefined) io.out(`An approval is good for ${policy.approvalLastsSeconds / 60} minutes, as before.`);
-    if (options.acceptRule) return { policy, terms };
-    const answer = (await io.line!('Press Enter to take this rule, or type c to change it: ')).trim().toLowerCase();
-    if (answer === '') return { policy, terms };
+    for (const [at, policy] of policies.entries()) {
+      for (const line of ruleLines(policy, each[at]!.place.network.name)) io.out(line);
+      if (policy.approvalLastsSeconds !== undefined) io.out(`An approval is good for ${policy.approvalLastsSeconds / 60} minutes, as before.`);
+    }
+    if (each.length > 1) {
+      io.out(togetherLine(policies.map((policy, at) => ({ policy, place: each[at]!.place }))));
+      io.out('');
+    }
+    if (options.acceptRule) return { policies, terms };
+    const answer = (await io.line!(`Press Enter to take ${it}, or type c to change ${them}: `)).trim().toLowerCase();
+    if (answer === '') return { policies, terms };
     if (answer !== 'c') continue;
-    const changed = await changeTerms(terms, place, io);
+    const changed = await changeTerms(terms, each.map(({ place }) => place), io);
     io.out('');
     try {
-      policy = ruleFrom(changed, place, number, now(), options.kept);
+      policies = made(changed);
       terms = changed;
     } catch (error) {
       if (!(error instanceof Usage)) throw error;
-      io.out(`That is not a rule: ${error.message}. The rule is as it was.`);
+      io.out(`That is not a rule: ${error.message}. ${those}.`);
       io.out('');
     }
   }
@@ -468,6 +514,13 @@ const written = (policy: Policy): string => {
   ]);
 };
 
+/** A rule that was shown, and where it goes. `settings` names the settings, and the network where there are two, to `policy create`. */
+export interface Shown {
+  policy: Policy;
+  settings: string[];
+  place: RulePlace;
+}
+
 /**
  * Have exactly this rule signed by `policy create`, over the one that is
  * there. `settings` names the settings whose files it goes to. Returns that
@@ -475,35 +528,61 @@ const written = (policy: Policy): string => {
  * and whether the public key beside the rule is another than before.
  */
 export async function signAsShown(policy: Policy, settings: string[], place: RulePlace, ruleKey: string, io: PolicyIo): Promise<{ code: number; keyChanged: boolean }> {
-  const keyFile = () => (existsSync(place.publicKeyPath) ? readFileSync(place.publicKeyPath, 'utf8') : undefined);
+  return signAllAsShown([{ policy, settings, place }], ruleKey, io);
+}
+
+/** The same for every rule here, after one passphrase. They are written one after the other, and each is whole by itself: `unsigned` has those that were not, when it stopped between two. */
+export async function signAllAsShown(rules: readonly [Shown, ...Shown[]], ruleKey: string, io: PolicyIo): Promise<{ code: number; keyChanged: boolean; unsigned?: Shown[] }> {
+  const { publicKeyPath } = rules[0].place;
+  const keyFile = () => (existsSync(publicKeyPath) ? readFileSync(publicKeyPath, 'utf8') : undefined);
   const before = keyFile();
-  const lasts = policy.approvalLastsSeconds;
-  if (lasts !== undefined && (policy.approveAbove === undefined || lasts % 60 !== 0)) throw new Stop('how long an approval is good for under this rule is not a whole number of minutes, and is not one this command can sign again. Nothing was signed. Sign the rule with: npx @withanchor/cli policy create');
-  const code = await runPolicy(
-    [
-      'create', ...settings, '--id', policy.id, '--version', String(policy.version), '--agent', policy.agentId, '--asset', policy.asset,
-      '--max-per-payment', policy.maxPerPayment, '--max-total', policy.maxTotal,
-      '--not-before', policy.notBefore, '--expires-at', policy.expiresAt,
-      ...(policy.anySeller ? ['--any-seller'] : []), ...policy.allowedDestinations.flatMap((address) => ['--destination', address]),
-      ...(policy.approveAbove === undefined ? [] : ['--approve-above', policy.approveAbove]),
-      ...(lasts === undefined ? [] : ['--approval-lasts', `${lasts / 60}m`]),
-      // The person has just seen it, and what it replaces is kept beside it.
-      '--replace',
-    ],
-    io,
-  );
-  if (code !== 0) return { code, keyChanged: false };
-  const now = ruleOf(place, ruleKey, io.now?.() ?? new Date());
-  if (now.is !== 'in force' || written(now.policy) !== written(policy)) {
-    throw new Stop(`the rule in ${place.rulePath} is not the one that was shown. Nothing goes on with it. Look at it with: npx @withanchor/cli policy show`);
+  const [first, ...more] = rules;
+  const code = await runCreate([createOptions(first), ...more.map(createOptions)], io);
+  const there = ({ policy, place }: Shown): boolean => {
+    const now = ruleOf(place, ruleKey, io.now?.() ?? new Date());
+    return now.is === 'in force' && written(now.policy) === written(policy);
+  };
+  if (code !== 0) {
+    if (more.length === 0) return { code, keyChanged: false };
+    const unsigned = rules.filter((rule) => {
+      try {
+        return !there(rule);
+      } catch {
+        return true;
+      }
+    });
+    return { code, keyChanged: false, ...(unsigned.length === rules.length ? {} : { unsigned }) };
+  }
+  for (const rule of rules) {
+    if (!there(rule)) {
+      const { place, settings } = rule;
+      const network = settings.includes('--network') ? ` --network ${place.network.name}` : '';
+      throw new Stop(`the rule in ${place.rulePath} is not the one that was shown. Nothing goes on with it. Look at it with: npx @withanchor/cli policy show${network}`);
+    }
   }
   return { code, keyChanged: before !== undefined && before !== keyFile() };
+}
+
+/** The options that have `policy create` sign exactly this rule. */
+function createOptions({ policy, settings }: Shown): string[] {
+  const lasts = policy.approvalLastsSeconds;
+  if (lasts !== undefined && (policy.approveAbove === undefined || lasts % 60 !== 0)) throw new Stop('how long an approval is good for under this rule is not a whole number of minutes, and is not one this command can sign again. Nothing was signed. Sign the rule with: npx @withanchor/cli policy create');
+  return [
+    ...settings, '--id', policy.id, '--version', String(policy.version), '--agent', policy.agentId, '--asset', policy.asset,
+    '--max-per-payment', policy.maxPerPayment, '--max-total', policy.maxTotal,
+    '--not-before', policy.notBefore, '--expires-at', policy.expiresAt,
+    ...(policy.anySeller ? ['--any-seller'] : []), ...policy.allowedDestinations.flatMap((address) => ['--destination', address]),
+    ...(policy.approveAbove === undefined ? [] : ['--approve-above', policy.approveAbove]),
+    ...(lasts === undefined ? [] : ['--approval-lasts', `${lasts / 60}m`]),
+    // The person has just seen it, and what it replaces is kept beside it.
+    '--replace',
+  ];
 }
 
 /** Where the settings a command was given say the rule is, and the options that name those settings to `policy create`. */
 export interface NamedRule {
   place: RulePlace;
-  /** Names the settings file to `policy create`, so that it writes where this read. */
+  /** Names the settings file to `policy create`, and the network where the file names two, so that it writes where this read. */
   settings: string[];
   /** The options as a person would add them to another command. Empty: none are needed, or none can be written. */
   options: string;
@@ -513,14 +592,18 @@ export interface NamedRule {
   rule: Rule;
   /** What is spent under it, when there is one. */
   counts?: Counts;
+  /** Every network the settings name, this one among them. */
+  networks: string[];
 }
 
 /**
  * Find the rule a command is about, on a test network, and check that the
  * rule key that would sign the next one is the key its rules are checked
- * with. Reads only. Throws `Stop` with the reason.
+ * with. With settings for two networks it is both rules, in the order of the
+ * settings, or the one of `network`. Reads only. Throws `Stop` with the
+ * reason, or `WhichNetwork` for a network the settings do not name.
  */
-export function ruleNamed(named: { env?: string; profile?: string }, io: SettingsIo & { now?: () => Date }): NamedRule {
+export function rulesNamed(named: { env?: string; profile?: string }, network: string | undefined, io: SettingsIo & { now?: () => Date }): [NamedRule, ...NamedRule[]] {
   const nothing = 'Nothing was signed';
   let found: FoundSettings;
   let config: ServerConfig;
@@ -536,33 +619,44 @@ export function ruleNamed(named: { env?: string; profile?: string }, io: Setting
     throw error;
   }
   const at = (path: string) => (isAbsolute(path) ? path : resolve(found.folder, path));
-  for (const [name, used] of [['POLICY_FILE', config.policyFile], ['POLICY_PUBLIC_KEY_FILE', config.publicKeyFile]] as const) {
+  const each = networksMeant(config, network);
+  const second = config.second;
+  for (const [name, used] of [['POLICY_FILE', config.policyFile], ['POLICY_PUBLIC_KEY_FILE', config.publicKeyFile], ...(second ? [['ANCHOR_SECOND_POLICY_FILE', second.policyFile] as const] : [])] as const) {
     const file = found.file[name];
     if (file === undefined || at(file) !== at(used)) throw new Stop(`${name} is ${file === undefined ? `not in ${found.path}` : `set in this terminal's environment, and is not what ${found.path} says`}. ${nothing}`);
   }
-  const place: RulePlace = { network: config.network, rulePath: at(config.policyFile), publicKeyPath: at(config.publicKeyFile), ledgerPath: at(config.ledgerPath), dir: stateDir(io.env) };
+  const dir = stateDir(io.env);
+  const publicKeyPath = at(config.publicKeyFile);
+  const places = each.map((one): RulePlace => ({ network: one.network, rulePath: at(one.policyFile), publicKeyPath, ledgerPath: at(one.ledgerPath), dir }));
 
-  let ruleKey = keystoreIn(place.dir)?.ruleKey;
+  let ruleKey = keystoreIn(dir)?.ruleKey;
   if (ruleKey === undefined) {
     // The signer's files may be in a folder of the person's choosing. The public key then says whose rules count.
     try {
-      ruleKey = fingerprintOf(readPublicKey(place.publicKeyPath));
+      ruleKey = fingerprintOf(readPublicKey(publicKeyPath));
     } catch {
-      throw new Stop(`there is no wallet in ${place.dir} and no public key at ${place.publicKeyPath}. ${nothing}. Set one up with: npx @withanchor/cli setup`);
+      throw new Stop(`there is no wallet in ${dir} and no public key at ${publicKeyPath}. ${nothing}. Set one up with: npx @withanchor/cli setup`);
     }
   }
-  const rule = ruleOf(place, ruleKey, io.now?.() ?? new Date());
-  checkRuleKey(place, ruleKey, 'The rule is left as it is');
-  const policy = rule.is === 'in force' || rule.is === 'ended' ? rule.policy : undefined;
+  const obeyed = ruleKey;
+  const rules = places.map((place) => ruleOf(place, obeyed, io.now?.() ?? new Date()));
+  checkRuleKey(places[0]!, obeyed, 'The rule is left as it is');
   const words = settingsOptions(found, named) ?? [];
-  return {
-    place,
-    settings: found.profile === undefined ? ['--env', found.path] : ['--profile', found.profile],
-    options: words.map((word) => ` ${word}`).join(''),
-    ruleKey,
-    rule,
-    ...(policy === undefined ? {} : { counts: countsOf(place, policy.id) }),
-  };
+  const [first, ...more] = places.map((place, i): NamedRule => {
+    const rule = rules[i]!;
+    const policy = rule.is === 'in force' || rule.is === 'ended' ? rule.policy : undefined;
+    const which = second === undefined ? [] : ['--network', place.network.name];
+    return {
+      place,
+      settings: [...(found.profile === undefined ? ['--env', found.path] : ['--profile', found.profile]), ...which],
+      options: [...words, ...which].map((word) => ` ${word}`).join(''),
+      ruleKey: obeyed,
+      rule,
+      ...(policy === undefined ? {} : { counts: countsOf(place, policy.id) }),
+      networks: [config.network.name, ...(second === undefined ? [] : [second.network.name])],
+    };
+  });
+  return [first!, ...more];
 }
 
 /** What a command is run with: `--env` and `--profile`, its own options, and what is neither. Throws `Usage`. */
@@ -606,6 +700,10 @@ export async function ending(command: string, usage: string, err: (line: string)
     if (error instanceof Stop) {
       err(`${command}: ${error.message}`);
       return 1;
+    }
+    if (error instanceof WhichNetwork) {
+      err(`${command}: ${error.message}. Nothing was signed`);
+      return error.code;
     }
     throw error;
   }

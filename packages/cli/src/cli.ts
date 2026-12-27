@@ -66,6 +66,8 @@ export const CLI_USAGE = `usage: withanchor <command> ...
   init                 make a test wallet, a rule key, settings and ignore lines
   rule                 sign the next spending rule, with the one you have as the default. A new total
   allow <url>          let one more seller be paid under the rule you have. Adds no money
+                       With settings for two networks, both are for both rules, and
+                       --network <name> is for one
   policy create ...    sign a spending rule (run "withanchor policy" for the options)
   policy show ...      read a signed rule
   signer               start the signer. It goes on when this terminal is closed; --here keeps it here.

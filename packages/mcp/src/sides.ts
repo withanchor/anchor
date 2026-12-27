@@ -233,12 +233,12 @@ export function openSides(config: ServerConfig, options: SidesOptions): Sides {
     };
   }
 
-  /** The line that signs a new rule is made from the settings' first network, so it is given for that one only. For the other a person is sent to `status`. */
+  /** With two networks a line that signs a rule names the one it is for. Whoever cannot write such a line sends a person to `status`. */
   function personCommandsOf({ network }: SideSettings): { personCommands?: PersonCommands } {
     const { personCommands } = options;
     if (personCommands === undefined) return {};
-    if (network === config.network) return { personCommands };
-    return { personCommands: personCommands.settings === undefined ? {} : { settings: personCommands.settings } };
+    const { settings, newRuleOn } = personCommands;
+    return { personCommands: { ...(settings === undefined ? {} : { settings }), ...(newRuleOn === undefined ? {} : { newRule: newRuleOn(network.name) }) } };
   }
 
   function asked(rule: RuleInForce) {

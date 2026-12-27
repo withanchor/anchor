@@ -21,6 +21,7 @@
 import { existsSync } from 'node:fs';
 import { Ledger, type Payment } from '@withanchor/core';
 import type { ServerConfig } from '@withanchor/mcp';
+import { NETWORK_WHEN_UNNAMED } from './settings.ts';
 
 /** The network that is meant cannot be told, or is not one the settings name. The message is safe to print. */
 export class WhichNetwork extends Error {
@@ -31,9 +32,6 @@ export class WhichNetwork extends Error {
     this.code = code;
   }
 }
-
-/** The option that names the network, as a command's usage tells of it. */
-export const NETWORK_USAGE = '--network <name>';
 
 /** Text from a file or a command line, as it may be shown at a terminal. */
 const plain = (text: string, longest: number): string => text.slice(0, longest).replace(/[^\x20-\x7e]/g, '?') + (text.length > longest ? '...' : '');
@@ -53,8 +51,18 @@ export function networksMeant(config: ServerConfig, named: string | undefined): 
   if (named === undefined) return each;
   const meant = each.find(({ network }) => network.name === named);
   if (meant !== undefined) return [meant];
-  const names = each.map(({ network }) => network.name);
-  throw new WhichNetwork(`these settings name ${names.length === 1 ? `${names[0]} only` : names.join(' and ')}, and not ${plain(named, 40)}`);
+  throw notOne(each.map(({ network }) => network.name), named);
+}
+
+const notOne = (names: string[], named: string) => new WhichNetwork(`these settings name ${names.length === 1 ? `${names[0]} only` : names.map((name) => plain(name, 40)).join(' and ')}, and not ${plain(named, 40)}`);
+
+/** Which of the networks a settings file names this is, for a command that reads names and paths only. Refused as `networksMeant` refuses. */
+export function networksIn(file: Record<string, string | undefined>, named: string): 'first' | 'second' {
+  const first = file.ANCHOR_NETWORK || NETWORK_WHEN_UNNAMED;
+  if (named === first) return 'first';
+  const second = file.ANCHOR_SECOND_NETWORK || undefined;
+  if (named === second) return 'second';
+  throw notOne(second === undefined ? [first] : [first, second], named);
 }
 
 /**

@@ -41,7 +41,7 @@ export const PROFILE_SETTINGS = 'settings.env';
 /** The folder of profiles, in the person's own state folder beside `signer` and `funds`. */
 export const PAYMENTS_FOLDER = 'payments';
 /** The network the payment server pays on when its settings name none. */
-const NETWORK_WHEN_UNNAMED = 'base-sepolia';
+export const NETWORK_WHEN_UNNAMED = 'base-sepolia';
 
 /** Variables that hold a wallet key. A settings file with one is never used. */
 const WALLET_KEY_NAMES = ['EVM_PRIVATE_KEY', 'EVM_PRIVATE_KEY_MAINNET'] as const;

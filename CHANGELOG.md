@@ -75,8 +75,17 @@ Not published yet: what 0.2.0 will hold.
   `wallet --wait` ends when either has money. `approve` and `receipt` find a
   payment in whichever ledger holds it: an approval goes beside the rule of
   that network, and a refund is recorded in that ledger while both are held.
-  Each takes `--network <name>` for one of the two, and one that cannot tell
-  which is meant asks for it.
+  `rule` takes one set of terms for both networks, shows both rules whole
+  with their sum, and signs both after one passphrase; `allow <url>` asks the
+  seller once and adds it to the rule of each network it is paid on. A stop
+  between the two files leaves two rules that both work, and the command says
+  how to go on. Two rules that differ are not made the same unless you say
+  the terms. `policy create` and `policy show` are for the first network, or
+  the one named. Each of these takes `--network <name>` for one of the two,
+  and one that cannot tell which is meant asks for it. Where a person is told
+  to sign a rule, the line names the network. For who builds on the packages:
+  `PersonCommands` has a new optional `newRuleOn`, which writes that line for
+  one of two networks; without it none is given.
 
 - **A ledger that belongs with another one is not opened by itself.** Two
   ledgers that a server has held together get a small file beside each,

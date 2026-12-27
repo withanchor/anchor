@@ -148,7 +148,10 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
       // The signature was checked before the end was, so this is the rule the developer signed.
       const { policy } = readSignedPolicy(resolve(io.cwd, loadConfig(settings).policyFile));
       for (const line of saidOnLines(withSettings(ruleEnded(policy, personCommands.newRule?.(policy, 'again') ?? PERSON_COMMANDS.policyCreate), personCommands.settings))) io.err(`       ${line}`);
-    } else if (error instanceof PolicyNotUsable) io.err('       Sign a rule with "npx @withanchor/cli policy create" (run "npx @withanchor/cli policy" for its options).');
+    } else if (error instanceof PolicyNotUsable) {
+      // With two networks the message says whose rule it is about, and each is signed by its name.
+      io.err(`       Sign a rule with "npx @withanchor/cli policy create${settings.ANCHOR_SECOND_NETWORK ? ' --network <name>' : ''}" (run "npx @withanchor/cli policy" for its options).`);
+    }
     return 2;
   }
 

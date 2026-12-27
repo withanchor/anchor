@@ -95,6 +95,12 @@ export interface PersonCommands {
   settings?: string;
   /** The line that signs a new rule. Left out, or when it writes none, a sentence names `status`, which shows it. */
   newRule?: RuleCommand;
+  /**
+   * The same for one of two networks, by its name, where the settings name
+   * two: the line then says which rule it signs. Left out, no line is
+   * written for either, and never the one for the settings' first network.
+   */
+  newRuleOn?: (network: string) => RuleCommand;
 }
 
 /** The commands here that read the settings file and are named bare. The signer's own does not read it, and a rule's line names it already. */

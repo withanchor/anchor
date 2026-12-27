@@ -124,6 +124,8 @@ interface Place {
   config: ServerConfig;
   /** The setting that says at what level the wallet is refilled here. */
   refillSetting: string;
+  /** Whether these settings name another network too. */
+  two: boolean;
   /** The wallet, when a signer that pays on this network said which it is. */
   wallet?: `0x${string}`;
   /** Why the wallet is not known, as the rest of a sentence. */
@@ -217,7 +219,7 @@ export async function runWallet(args: string[], io: WalletIo): Promise<number> {
       const found = findSettings(one, io);
       const settings = loadConfig(found.settings);
       for (const config of networksMeant(settings, network)) {
-        places.push({ found, config, refillSetting: config.network === settings.network ? REFILL_SETTING : SECOND_REFILL_SETTING, level: { none: '' } });
+        places.push({ found, config, refillSetting: config.network === settings.network ? REFILL_SETTING : SECOND_REFILL_SETTING, two: settings.second !== undefined, level: { none: '' } });
       }
     }
   } catch (error) {
@@ -292,8 +294,7 @@ export async function runWallet(args: string[], io: WalletIo): Promise<number> {
           place.level = { units: refillLevel(signed.policy)!, from: 'rule', perPayment: signed.policy.maxPerPayment };
         }
       } catch {
-        // `policy create` signs for the settings' first network.
-        place.level = { none: `no signed rule could be read, and your settings set none. ${place.refillSetting === REFILL_SETTING ? 'Sign a rule: npx @withanchor/cli policy create' : `Set one: ${place.refillSetting} in ${place.found.path}`}` };
+        place.level = { none: `no signed rule could be read, and your settings set none. Sign a rule: npx @withanchor/cli policy create${place.two ? ` --network ${place.config.network.name}` : ''}` };
       }
     }
 

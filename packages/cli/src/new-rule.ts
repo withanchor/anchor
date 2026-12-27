@@ -10,6 +10,9 @@
  * signs, and the payment server's sentences have no line; `status` then
  * shows the whole `policy create` line for a new total.
  *
+ * Where the settings name two networks each has a rule of its own, and the
+ * line says which one it signs, with `--network`.
+ *
  * Two things count what is spent under a rule. A ledger counts money that
  * may have moved: a payment the chain shows to have failed stops counting.
  * The signer counts every signature it gave, for good, because it cannot
@@ -59,9 +62,9 @@ export function settingsOptions(found: FoundSettings, named: { env?: string; pro
 }
 
 /** This command with the settings named again, or undefined when they cannot be named in a line. */
-function withThese(command: string, found: FoundSettings, named: { env?: string; profile?: string }): string | undefined {
+function withThese(command: string, found: FoundSettings, named: { env?: string; profile?: string }, network?: string): string | undefined {
   const settings = settingsOptions(found, named);
-  return settings === undefined ? undefined : [command, ...settings].join(' ');
+  return settings === undefined ? undefined : [command, ...settings, ...(network === undefined ? [] : ['--network', network])].join(' ');
 }
 
 /**
@@ -70,9 +73,11 @@ function withThese(command: string, found: FoundSettings, named: { env?: string;
  * `withanchor rule`. Where funds are real it is a whole `policy create` line
  * with the limits and the end of the rule in force, and there is none when
  * that rule has expired or holds something `policy create` does not write.
+ * `network` is given where the settings name two, which is never where funds
+ * are real.
  */
-export function newRuleCommand(policy: Policy, found: FoundSettings, named: { env?: string; profile?: string }, now: Date): string | undefined {
-  if (namesRealFunds(found.settings) === undefined) return withThese(PERSON_COMMANDS.rule, found, named);
+export function newRuleCommand(policy: Policy, found: FoundSettings, named: { env?: string; profile?: string }, now: Date, network?: string): string | undefined {
+  if (namesRealFunds(found.settings) === undefined) return withThese(PERSON_COMMANDS.rule, found, named, network);
   const end = sameEnd(policy, now);
   return end === undefined ? undefined : createCommand({ ...policy, id: nextRuleId(policy.id) }, end, found, named);
 }
@@ -87,19 +92,19 @@ function sameEnd(policy: Policy, now: Date): string[] | undefined {
  * The line for each need the payment server has a sentence for. None is
  * written where funds are real: `rule` and `allow` do not sign there, and
  * docs/mainnet.md has the whole command. A seller's URL is not put into the
- * line: the person fills it in.
+ * line: the person fills it in. `network`: as above.
  */
-export function ruleCommandFor(found: FoundSettings, named: { env?: string; profile?: string }): RuleCommand {
+export function ruleCommandFor(found: FoundSettings, named: { env?: string; profile?: string }, network?: string): RuleCommand {
   return (_policy, need) => {
     if (namesRealFunds(found.settings) !== undefined) return undefined;
-    return withThese(typeof need === 'string' ? PERSON_COMMANDS.rule : PERSON_COMMANDS.allow, found, named);
+    return withThese(typeof need === 'string' ? PERSON_COMMANDS.rule : PERSON_COMMANDS.allow, found, named, network);
   };
 }
 
 /** How the commands a person is told of name these settings again, and the rule's own line. */
 export function personCommandsFor(found: FoundSettings, named: { env?: string; profile?: string }): PersonCommands {
   const settings = settingsOptions(found, named);
-  return { ...(settings === undefined ? {} : { settings: settings.join(' ') }), newRule: ruleCommandFor(found, named) };
+  return { ...(settings === undefined ? {} : { settings: settings.join(' ') }), newRule: ruleCommandFor(found, named), newRuleOn: (network) => ruleCommandFor(found, named, network) };
 }
 
 /** The line that signs this rule until this end, under these settings, or undefined when it cannot be written safely. */
@@ -137,8 +142,8 @@ function createCommand(policy: Policy, end: string[], found: FoundSettings, name
  * room: the command when it can be written, and what a person does without
  * it when it cannot.
  */
-export function newRuleLines(policy: Policy, found: FoundSettings, named: { env?: string; profile?: string }, now: Date): string[] {
-  const command = newRuleCommand(policy, found, named, now);
+export function newRuleLines(policy: Policy, found: FoundSettings, named: { env?: string; profile?: string }, now: Date, network?: string): string[] {
+  const command = newRuleCommand(policy, found, named, now, network);
   return command === undefined
     ? [
         'A rule under a new id starts a count of its own, and is a new total on top of what was signed for before.',

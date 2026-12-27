@@ -35,6 +35,17 @@
  * `.anchor/` in the folder the command is run in, as it did before there
  * were profiles.
  *
+ * Where those settings name two networks there is a rule for each, and
+ * `--network` says which one is meant: without it, the first network's.
+ *
+ * Signing is in two parts: a rule is prepared from the options, with
+ * everything checked, and then the prepared rules are signed after one
+ * passphrase (`runCreate`). `policy create` prepares one. `rule` and `allow`
+ * prepare one for each of two networks when both are meant, and have shown
+ * both by then. The files are written one after the other, each rule whole
+ * and with the one it replaces kept, so a stop between two leaves a new rule
+ * and an old one that both work.
+ *
  * Who the rule may pay is said on the command line and is never assumed:
  * the addresses, each with `--destination`, or any seller, with
  * `--any-seller`. Under a rule that may pay any seller no address is asked
@@ -58,6 +69,7 @@ import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, writeFile
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { approvalSeconds, canonical, decimalFromUnits, PolicyNotUsable, readPublicKey, readSignedPolicy, signPolicy, type Policy } from '@withanchor/core';
 import { fingerprintOf, MIN_PASSPHRASE_LENGTH, openRuleKey, readSealed, RULE_KEY_FILE, SealError, sealRuleKey, spaced, stateDir, writeSealed } from '@withanchor/signer';
+import { networksIn, WhichNetwork } from './networks.ts';
 import { findSettings, namesRealFunds, networkOf, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
 
 export interface Io {
@@ -87,10 +99,10 @@ const USAGE = `usage:
                 [--approve-above <units>] [--approval-lasts <15m|1h>]
                 [--agent <id>] [--id <policy id>] [--version <n>] [--not-before <ISO time>]
                 [--signing-key <sealed file>] [--public-key <file>] [--out <file>] [--replace]
-                [--env <settings file> | --profile <name>]
+                [--env <settings file> | --profile <name>] [--network <name>]
   policy seal-key --from <signing key in PEM form> [--out <sealed file>]
   policy show   [--policy <file>] [--public-key <file>] [--decimals <n>]
-                [--env <settings file> | --profile <name>]
+                [--env <settings file> | --profile <name>] [--network <name>]
 
 Amounts are whole numbers of the asset's smallest unit (USDC has six decimal
 places, so 0.01 USDC is 10000).
@@ -102,6 +114,8 @@ server's settings, then your default profile, "test". A folder that already
 has .anchor/, or no settings anywhere: .anchor/policy.json and
 .anchor/public-key.pem. --out and --public-key name the files outright.
 policy show with no --policy shows the rule those settings name.
+Settings that name two networks have a rule for each: --network says which
+one. Without it, it is the first network's.
 A rule already at --out is not replaced unless --replace is given, or it has
 expired and you type "replace" when asked. The rule it replaces, and the
 public key if the signing key changes, are kept beside the new ones under a
@@ -190,10 +204,11 @@ const typed = (value: string) => JSON.stringify((value.length > 80 ? `${value.sl
 /**
  * Why a rule is not signed for this destination, or undefined. `settings`
  * is the settings file the command found, when it found one: the network
- * the payment server pays on with it says what an address is.
+ * the payment server pays on with it says what an address is. `named` is the
+ * one of its networks that `--network` names.
  */
-function destinationProblem(value: string, settings: FoundSettings | undefined): string | undefined {
-  const network = settings === undefined ? undefined : networkOf(settings.settings);
+function destinationProblem(value: string, settings: FoundSettings | undefined, named: string | undefined): string | undefined {
+  const network = settings === undefined ? undefined : networkOf(named === undefined ? settings.settings : { ANCHOR_NETWORK: named });
   if (network !== undefined) {
     if (ADDRESS.test(value)) return undefined;
     return `is not an address on ${network.name}, the network of the settings used (${settings!.path}): an address is 0x and 40 hexadecimal digits`;
@@ -272,19 +287,40 @@ async function sealKey(args: string[], io: PolicyIo): Promise<number> {
 const IN_FOLDER = { policy: '.anchor/policy.json', publicKey: '.anchor/public-key.pem' } as const;
 
 /**
+ * The rule file these settings name for this network. The file decides it,
+ * as it does without `--network`: a name that this terminal's environment
+ * changed is not one to sign for.
+ */
+function ruleFileFor(network: string, settings: FoundSettings): string | undefined {
+  for (const name of ['ANCHOR_NETWORK', 'ANCHOR_SECOND_NETWORK']) {
+    if (settings.settings[name] !== settings.file[name]) throw new Stop(`${name} is set in this terminal's environment, and is not what ${settings.path} says. Nothing was written`);
+  }
+  return settings.file[networksIn(settings.file, network) === 'first' ? 'POLICY_FILE' : 'ANCHOR_SECOND_POLICY_FILE'];
+}
+
+/**
  * Where the rule and its public key go when the command line does not name
  * them: see the top of this file. `settings` is the settings file that
  * decided it, when one did. Reads names and paths only.
  */
-function rulePlace(named: { env?: string; profile?: string }, io: PolicyIo, bothNamed: boolean): { policy: string; publicKey: string; settings?: FoundSettings } {
+function rulePlace(named: { env?: string; profile?: string }, io: PolicyIo, bothNamed: boolean, network: string | undefined): { policy: string; publicKey: string; settings?: FoundSettings } {
+  const place = placeOf(named, io, bothNamed, network);
+  if (network !== undefined && place.settings === undefined) {
+    throw new Stop('--network names one of the networks of your settings, and none were read here: the rule would go to .anchor/ in this folder. Name the settings with --env or --profile. Nothing was written');
+  }
+  return place;
+}
+
+function placeOf(named: { env?: string; profile?: string }, io: PolicyIo, bothNamed: boolean, network: string | undefined): { policy: string; publicKey: string; settings?: FoundSettings } {
   const cwd = resolve(io.cwd ?? process.cwd());
   const wasNamed = named.env !== undefined || named.profile !== undefined;
   // Both files are named on the command line, and no settings were: there is nothing to look for.
   if (bothNamed && !wasNamed) return IN_FOLDER;
 
   const from = (settings: FoundSettings) => {
-    const { POLICY_FILE: policy, POLICY_PUBLIC_KEY_FILE: publicKey } = settings.file;
-    if (!policy || !publicKey) throw new Stop(`${settings.path} does not say where the rule goes: it has no ${policy ? 'POLICY_PUBLIC_KEY_FILE' : 'POLICY_FILE'}. Name the files with --out and --public-key`);
+    const { POLICY_PUBLIC_KEY_FILE: publicKey } = settings.file;
+    const policy = network === undefined ? settings.file.POLICY_FILE : ruleFileFor(network, settings);
+    if (!policy || !publicKey) throw new Stop(`${settings.path} does not say where the rule goes: it has no ${policy ? 'POLICY_PUBLIC_KEY_FILE' : network === undefined || network === settings.file.ANCHOR_NETWORK ? 'POLICY_FILE' : 'ANCHOR_SECOND_POLICY_FILE'}. Name the files with --out and --public-key`);
     // The server reads a path that is not whole from the folder its settings are in. So does this.
     const whole = (path: string) => (isAbsolute(path) ? path : resolve(settings.folder, path));
     // The folder's own .anchor/, named as it always was.
@@ -311,7 +347,22 @@ function rulePlace(named: { env?: string; profile?: string }, io: PolicyIo, both
   return from(found);
 }
 
-async function create(args: string[], io: PolicyIo): Promise<number> {
+/** A rule that is ready to be signed: everything about it was checked, and nothing is written. */
+interface Prepared {
+  policy: Policy;
+  signingKeyPath: string;
+  publicKeyPath: string;
+  outPath: string;
+  /** The rule that is in that file now. */
+  existing: Policy | undefined;
+  /** What is there may be replaced without a question: the person was told of it. */
+  replace: boolean;
+  settings?: FoundSettings;
+  /** Whether the settings found name these two files, so that nothing is left to set. */
+  settingsNameThem: boolean;
+}
+
+function prepare(args: string[], io: PolicyIo, now: Date): Prepared {
   const options = parse(args, {
     '--signing-key': 'one',
     '--public-key': 'one',
@@ -332,9 +383,9 @@ async function create(args: string[], io: PolicyIo): Promise<number> {
     '--replace': 'flag',
     '--env': 'one',
     '--profile': 'one',
+    '--network': 'one',
   });
   const one = (name: string, fallback: string) => options.get(name)?.[0] ?? fallback;
-  const now = io.now?.() ?? new Date();
 
   // ---- Everything is checked before anything is written.
   const missing = ['--asset', '--max-per-payment', '--max-total'].filter((name) => !options.has(name));
@@ -346,13 +397,15 @@ async function create(args: string[], io: PolicyIo): Promise<number> {
   if (options.has('--expires-in') && options.has('--expires-at')) throw new Usage('give --expires-in or --expires-at, not both');
 
   const signingKeyPath = one('--signing-key', defaultSealedKey(io));
-  const place = rulePlace({ env: options.get('--env')?.[0], profile: options.get('--profile')?.[0] }, io, options.has('--out') && options.has('--public-key'));
+  const network = options.get('--network')?.[0];
+  if (network !== undefined && (options.has('--out') || options.has('--public-key'))) throw new Usage('name the files with --out and --public-key, or with --network the network whose rule it is, not both');
+  const place = rulePlace({ env: options.get('--env')?.[0], profile: options.get('--profile')?.[0] }, io, options.has('--out') && options.has('--public-key'), network);
   const publicKeyPath = one('--public-key', place.publicKey);
   const outPath = one('--out', place.policy);
   if (new Set([signingKeyPath, publicKeyPath, outPath]).size < 3) throw new Usage('the signing key, the public key and the rule must be three different files');
   const destinations = options.get('--destination') ?? [];
   for (const destination of destinations) {
-    const problem = destinationProblem(destination, place.settings);
+    const problem = destinationProblem(destination, place.settings, network);
     if (problem !== undefined) throw new Usage(`--destination ${typed(destination)} ${problem}. Nothing was signed`);
   }
 
@@ -400,6 +453,20 @@ async function create(args: string[], io: PolicyIo): Promise<number> {
     notBefore: notBefore.toISOString(),
     expiresAt: expiresAt.toISOString(),
   };
+  return {
+    policy, signingKeyPath, publicKeyPath, outPath, existing,
+    replace: options.has('--replace'),
+    ...(place.settings === undefined ? {} : { settings: place.settings }),
+    settingsNameThem: place.settings !== undefined && !options.has('--out') && !options.has('--public-key'),
+  };
+}
+
+/** Sign these rules after one passphrase, and write each where it goes. They are signed with one key and name one public key file. */
+async function sign(rules: readonly [Prepared, ...Prepared[]], io: PolicyIo, now: Date): Promise<number> {
+  const { signingKeyPath, publicKeyPath } = rules[0];
+  if (rules.some((rule) => rule.signingKeyPath !== signingKeyPath || rule.publicKeyPath !== publicKeyPath) || new Set(rules.map((rule) => rule.outPath)).size < rules.length) {
+    throw new Stop('rules signed together have one signing key, one public key and a file each, and these do not. Nothing was signed');
+  }
 
   // ---- The signing key: open it with its passphrase, or make it once and seal it.
   // Signing takes a person. Nothing is asked, and nothing below is written, without one.
@@ -419,12 +486,12 @@ async function create(args: string[], io: PolicyIo): Promise<number> {
   const oldKey = existsSync(publicKeyPath) ? publicKeyFingerprint(publicKeyPath) : undefined;
   const signingWith = sealedKey === undefined ? undefined : String(sealedKey.about.fingerprint ?? '');
   const keyChanges = oldKey !== undefined && oldKey !== signingWith;
-  if ((existing !== undefined || keyChanges) && !options.has('--replace')) {
-    await mayReplace({ io, now, outPath, existing, publicKeyPath, oldKey, keyChanges });
+  for (const { outPath, existing, replace } of rules) {
+    if ((existing !== undefined || keyChanges) && !replace) await mayReplace({ io, now, outPath, existing, publicKeyPath, oldKey, keyChanges });
   }
 
   // ---- What an open rule is, in one sentence, before the passphrase that signs it is asked for.
-  if (anySeller) io.out(anySellerSentence(policy, place.settings));
+  for (const { policy, settings } of rules) if (policy.anySeller === true) io.out(anySellerSentence(policy, settings));
 
   let signingKey: KeyObject;
   if (sealedKey === undefined) {
@@ -440,24 +507,46 @@ async function create(args: string[], io: PolicyIo): Promise<number> {
   if (oldKey !== undefined && oldKey !== newKey && !keyChanges) throw new Stop(`${signingKeyPath} does not hold the key it names. Nothing was changed`);
 
   // ---- What is replaced is kept under a dated name before anything is written over it.
-  const keptRule = existing === undefined ? undefined : keep(outPath, now);
-  const keptKey = oldKey !== undefined && oldKey !== newKey ? keep(publicKeyPath, now) : undefined;
-  write(publicKeyPath, publicKey.export({ type: 'spki', format: 'pem' }) as string);
-  write(outPath, JSON.stringify(signPolicy(policy, signingKey), null, 2) + '\n');
+  const signed = rules.map(({ policy }) => JSON.stringify(signPolicy(policy, signingKey), null, 2) + '\n');
+  let keptKey: string | undefined;
+  const written: Array<{ rule: Prepared; kept?: string }> = [];
+  for (const [at, rule] of rules.entries()) {
+    let kept: string | undefined;
+    try {
+      if (rule.existing !== undefined) kept = keep(rule.outPath, now);
+      if (at === 0) {
+        if (oldKey !== undefined && oldKey !== newKey) keptKey = keep(publicKeyPath, now);
+        write(publicKeyPath, publicKey.export({ type: 'spki', format: 'pem' }) as string);
+      }
+      write(rule.outPath, signed[at]!);
+      written.push({ rule, ...(kept === undefined ? {} : { kept }) });
+    } catch (error) {
+      if (at === 0) throw error;
+      // What is signed by now is whole. This one is as it was, unless the writing of it began.
+      const asItWas = kept === undefined ? !existsSync(rule.outPath) || rule.existing !== undefined : readFileSync(rule.outPath).equals(readFileSync(kept));
+      const before = written.map((one) => `${one.rule.outPath} holds its new rule, ${one.rule.policy.id}, version ${one.rule.policy.version}`).join(', and ');
+      throw new Stop(`${rule.outPath} could not be written (${(error as NodeJS.ErrnoException).code ?? 'no reason given'}). ${before}. ${asItWas ? `${rule.outPath} is as it was` : `${rule.outPath} may hold half a rule, under which nothing is paid${kept === undefined ? '' : `. The rule it held is at ${kept}`}`}`);
+    }
+  }
 
-  io.out(`signed rule    ${outPath}  (${id}, version ${version})`);
-  if (keptRule) io.out(`               the rule it replaces is kept at ${keptRule}`);
+  for (const { rule, kept } of written) {
+    io.out(`signed rule    ${rule.outPath}  (${rule.policy.id}, version ${rule.policy.version})`);
+    if (kept) io.out(`               the rule it replaces is kept at ${kept}`);
+  }
   if (keptKey) io.out(`               the public key it replaces is kept at ${keptKey}`);
   io.out(`public key     ${publicKeyPath}`);
   io.out(`signing key    ${signingKeyPath}  (${madeKey ? 'created now, sealed under the passphrase you typed' : 'already there, sealed, reused'})`);
   io.out(`rule key       ${spaced(fingerprintOf(publicKey))}`);
   io.out('               The signer shows the key it obeys when it starts. It signs under this rule only if the two are the same.');
+  for (const { policy } of rules) {
+    io.out('');
+    describe(policy, io, now);
+  }
   io.out('');
-  describe(policy, io, now);
-  io.out('');
-  if (place.settings !== undefined && !options.has('--out') && !options.has('--public-key')) {
-    io.out(`The payment server's settings, ${place.settings.path}, name these two files already.`);
-    io.out(`  They were used because ${place.settings.why}.`);
+  const { settings, settingsNameThem, outPath } = rules[0];
+  if (settings !== undefined && settingsNameThem) {
+    io.out(`The payment server's settings, ${settings.path}, name these ${rules.length === 1 ? 'two files' : 'files'} already.`);
+    io.out(`  They were used because ${settings.why}.`);
   } else {
     io.out('Settings for the payment server. It needs these two files and nothing else:');
     io.out(`  POLICY_FILE=${outPath}`);
@@ -586,10 +675,12 @@ function describe(policy: Policy, io: Io, now: Date, decimals?: number): { live:
 
 function show(args: string[], io: PolicyIo): number {
   // There is deliberately no option here that takes the signing key.
-  const options = parse(args, { '--policy': 'one', '--public-key': 'one', '--decimals': 'one', '--env': 'one', '--profile': 'one' });
+  const options = parse(args, { '--policy': 'one', '--public-key': 'one', '--decimals': 'one', '--env': 'one', '--profile': 'one', '--network': 'one' });
+  const network = options.get('--network')?.[0];
   const named = { env: options.get('--env')?.[0], profile: options.get('--profile')?.[0] };
   if (options.has('--policy')) {
     if (named.env !== undefined || named.profile !== undefined) throw new Usage('name the rule with --policy, or the settings that name it, not both');
+    if (network !== undefined) throw new Usage('name the rule with --policy, or with --network the network whose rule it is, not both');
   } else {
     // No file named: the rule the payment server's settings name, and its public key beside it.
     let found: FoundSettings;
@@ -601,8 +692,9 @@ function show(args: string[], io: PolicyIo): number {
       throw error;
     }
     const whole = (path: string) => (isAbsolute(path) ? path : resolve(found.folder, path));
-    if (!found.file.POLICY_FILE) throw new Usage(`${found.path} names no rule: it has no POLICY_FILE`);
-    options.set('--policy', [whole(found.file.POLICY_FILE)]);
+    const file = network === undefined ? found.file.POLICY_FILE : ruleFileFor(network, found);
+    if (!file) throw new Usage(`${found.path} names no rule: it has no POLICY_FILE`);
+    options.set('--policy', [whole(file)]);
     if (!options.has('--public-key') && found.file.POLICY_PUBLIC_KEY_FILE) options.set('--public-key', [whole(found.file.POLICY_PUBLIC_KEY_FILE)]);
     io.out(`rule             ${options.get('--policy')![0]}`);
     io.out(`                 named by ${found.path}`);
@@ -633,24 +725,44 @@ function show(args: string[], io: PolicyIo): number {
 }
 
 /**
+ * `policy create` for each of these, signed together after one passphrase:
+ * nothing is asked or written unless every one can be signed. Whoever calls
+ * this with more than one has shown them all. Returns the exit code, as
+ * `runPolicy` does.
+ */
+export async function runCreate(each: readonly [string[], ...string[][]], io: PolicyIo): Promise<number> {
+  return ending(io, () => {
+    const now = io.now?.() ?? new Date();
+    const [first, ...more] = each;
+    return sign([prepare(first, io, now), ...more.map((args) => prepare(args, io, now))], io, now);
+  });
+}
+
+/**
  * Run `policy <create|seal-key|show> ...`. Returns the exit code: 0 done (for
  * `show`: the rule is usable now), 1 the rule, a key or a file is not usable,
  * 2 bad input, or nobody at a terminal to ask.
  */
 export async function runPolicy(args: string[], io: PolicyIo): Promise<number> {
-  try {
-    const [command, ...rest] = args;
-    if (command === 'create') return await create(rest, io);
+  const [command, ...rest] = args;
+  if (command === 'create') return runCreate([rest], io);
+  return ending(io, async () => {
     if (command === 'seal-key') return await sealKey(rest, io);
     if (command === 'show') return show(rest, io);
     throw new Usage(command ? `unknown command ${command}` : 'missing command');
+  });
+}
+
+async function ending(io: PolicyIo, body: () => Promise<number>): Promise<number> {
+  try {
+    return await body();
   } catch (error) {
     if (error instanceof Usage) {
       io.err(`policy: ${error.message}`);
       io.err(USAGE);
       return 2;
     }
-    if (error instanceof NoTerminal) {
+    if (error instanceof NoTerminal || error instanceof WhichNetwork) {
       io.err(`policy: ${error.message}`);
       return 2;
     }

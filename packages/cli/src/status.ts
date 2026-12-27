@@ -148,8 +148,7 @@ async function soon<T>(promise: Promise<T>, ms: number): Promise<T | undefined> 
 export async function runStatus(args: string[], io: StatusIo): Promise<number> {
   let found: FoundSettings;
   let each: ReturnType<typeof networksMeant>;
-  /** The network that the commands which sign a rule work on. */
-  let signs: ServerConfig['network'];
+  let two: boolean;
   const named: { env?: string; profile?: string } = {};
   try {
     let network: string | undefined;
@@ -168,7 +167,7 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
     found = findSettings(named, io);
     const settings = loadConfig(found.settings);
     each = networksMeant(settings, network);
-    signs = settings.network;
+    two = settings.second !== undefined;
   } catch (error) {
     if (error instanceof Usage || error instanceof SettingsNotFound) {
       io.err(`status: ${error.message}`);
@@ -201,12 +200,12 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
     const { network } = config;
     const { token } = network;
     const amount = amountOf(network);
-    // `rule`, `allow` and `policy create` sign for the settings' first network. For the other one what is needed is said, and no line is given.
-    const first = network === signs;
-    const ruleLine = ruleCommandFor(found, named);
-    const tellRule = (one: ForPerson | undefined) => tell(one === undefined || first ? one : { sentence: one.sentence });
+    // Of two rules, a line that signs one says which.
+    const which = two ? network.name : undefined;
+    const byHand = `${PERSON_COMMANDS.policyCreate}${which === undefined ? '' : ` --network ${which}`}`;
+    const ruleLine = ruleCommandFor(found, named, which);
     /** The line that signs the rule. Where none can be written it is the bare command: `status` does not send anyone to `status`. */
-    const lineFor = (policy: Policy, need: RuleNeed): string => ruleLine(policy, need) ?? PERSON_COMMANDS.policyCreate;
+    const lineFor = (policy: Policy, need: RuleNeed): string => ruleLine(policy, need) ?? byHand;
     io.out(`network    ${network.name} (${network.id})${network.realFunds ? ', where FUNDS ARE REAL' : ', a test network'}`);
     if (network.realFunds) {
       const cap = hardCapFor(network, token.label);
@@ -231,13 +230,13 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
       const expires = Date.parse(policy.expiresAt);
       if (expires > now.getTime()) more(`until ${plain(policy.expiresAt, 40)}, ${lasting(expires - now.getTime())} from now`);
       // A line is written from a rule only when the developer's key signed it: what an edited file holds is not offered to be signed.
-      if (usable.allowed && endsWithinADay(policy, now.getTime())) tellRule(ruleEndsSoon(policy, lineFor(policy, 'again')));
-      if (expires <= now.getTime()) tellRule(ruleEnded(policy, usable.allowed || usable.reason === RULE_HAS_ENDED ? lineFor(policy, 'again') : PERSON_COMMANDS.policyCreate));
+      if (usable.allowed && endsWithinADay(policy, now.getTime())) tell(ruleEndsSoon(policy, lineFor(policy, 'again')));
+      if (expires <= now.getTime()) tell(ruleEnded(policy, usable.allowed || usable.reason === RULE_HAS_ENDED ? lineFor(policy, 'again') : PERSON_COMMANDS.policyCreate));
       if (!usable.allowed) signed = usable.reason.includes('expired') || usable.reason.includes('not valid yet') ? signed : undefined;
     } catch (error) {
       signed = undefined;
       io.out(`rule       none that can be read (${plain((error as Error).message)})`);
-      if (first) more('Sign one with: npx @withanchor/cli policy create   (run "npx @withanchor/cli policy" for its options)');
+      more(`Sign one with: ${byHand}   (run "npx @withanchor/cli policy" for its options)`);
     }
 
     // ---- The ledger, read without opening it for writing.
@@ -300,14 +299,14 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
         // The way out, where the signer has said it has no room or the ledger shows it cannot have any. An expired rule is signed again anyway.
         const inForce = Date.parse(policy.expiresAt) > now.getTime();
         if (inForce && (refused !== undefined || (signedFor.length > 0 && counting === 0n && left > 0n))) {
-          const command = newRuleCommand(policy, found, named, now);
+          const command = newRuleCommand(policy, found, named, now, which);
           if (refused !== undefined && command !== undefined) {
-            tellRule(signerTotalUsedUp(command));
+            tell(signerTotalUsedUp(command));
             more(NEW_ID_IS_NEW_TOTAL);
             more(NEW_VERSION_NO_ROOM);
           } else {
-            if (refused !== undefined) tellRule(signerTotalUsedUp(PERSON_COMMANDS.policyCreate));
-            if (first) for (const line of newRuleLines(policy, found, named, now)) more(line);
+            if (refused !== undefined) tell(signerTotalUsedUp(byHand));
+            for (const line of newRuleLines(policy, found, named, now, which)) more(line);
           }
           more("The signer's terminal shows each refusal, and its count when it starts.");
         }
@@ -317,14 +316,14 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
         const why = last !== undefined && lately(last) && Date.parse(last.history.at(-1)!.at) >= Date.parse(policy.notBefore) ? last.history.at(-1)!.note : undefined;
         if (inForce && refused === undefined) {
           const price = BigInt(last?.request.amount ?? '0');
-          if (left === 0n) tellRule(ruleTotalUsedUp(undefined, lineFor(policy, 'new-total')));
-          else if (why === RULE_TOTAL_REFUSAL && price > left) tellRule(ruleTotalUsedUp({ left: amount(left), price: amount(price) }, lineFor(policy, 'new-total')));
+          if (left === 0n) tell(ruleTotalUsedUp(undefined, lineFor(policy, 'new-total')));
+          else if (why === RULE_TOTAL_REFUSAL && price > left) tell(ruleTotalUsedUp({ left: amount(left), price: amount(price) }, lineFor(policy, 'new-total')));
         }
         if (inForce && last !== undefined && policy.anySeller !== true) {
           const { destination } = last.request;
           // `allow` reads an address from a seller's URL. A transfer has none, and its address is typed at `rule`.
           const need: RuleNeed = isTransferResource(last.request.resource) ? 'again' : { addSeller: destination };
-          if (why === sellerRefusal(destination) && !policy.allowedDestinations.includes(destination)) tellRule(sellerNotNamed(destination, lineFor(policy, need)));
+          if (why === sellerRefusal(destination) && !policy.allowedDestinations.includes(destination)) tell(sellerNotNamed(destination, lineFor(policy, need)));
         }
       }
 

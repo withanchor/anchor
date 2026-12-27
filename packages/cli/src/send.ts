@@ -632,7 +632,7 @@ export async function runSend(args: string[], io: SendIo): Promise<number> {
             line,
             `${SIGNER_COUNTS} The ledger does not count those, so it showed room the signer does not have.`,
             "No money moved. Running this again will be refused the same way: the signer's count does not go down.",
-            ...newRuleLines(policy, found, named, io.now?.() ?? new Date()),
+            ...newRuleLines(policy, found, named, io.now?.() ?? new Date(), config.second === undefined ? undefined : network.name),
             `What the ledger counts under this rule: npx @withanchor/cli status${rerun}`,
           ],
           { ...answer(reason), sent_now: false },
