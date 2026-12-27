@@ -178,6 +178,13 @@ lock and since when, and a person checks that nothing else is writing the
 ledger and removes the file. `pay` tells the agent only that a person is
 needed.
 
+With settings for two test networks a server holds both ledgers or neither.
+If another program holds one of them, `pay` pays nothing on either network
+and says which ledger it is. A small file beside each, `<ledger>.pair`, names
+the other, so that no program with settings for one network pays from either.
+An older version of Anchor does not look for that file: never start one on
+these ledgers. Move or copy both ledgers with their `.pair` files.
+
 ## What is tested
 
 `packages/mcp/test/generic-client.test.ts` starts the server from the JSON

@@ -168,8 +168,8 @@ key's passphrase once and seals the new wallet under the same.
 
 With `--second-network <name>` and `--second-rule <file>` it makes a rule for
 each of two test networks, with the same terms: the amounts are given once, so
-two tokens with other smallest units are refused. (`withanchor setup` does not
-use this yet.) Both rules are shown whole, then what they allow together, and
+two tokens with other smallest units are refused. `withanchor setup` gives
+these options when it sets up both. Both rules are shown whole, then what they allow together, and
 the same two typings sign both. The second is written after the first, before
 the public key. Each has an id of its own, `pol_tempo-moderato-1` beside
 `pol_base-sepolia-1`, and so a count of its own.
@@ -187,6 +187,10 @@ run that would not look at all three places, one for a single network for
 example, moves nothing and says how to go on: something would be left behind
 with no note beside it. The order of the two networks does not matter. A
 version from before this one cannot read that note, says so and moves nothing.
+`withanchor setup --network <one>` looks for that note first. It then opens no
+window and says what to do: run `setup` with no `--network`, type `start
+again`, and go on with that setup, or leave it at the passphrase and run the
+other.
 
 ## 4. Sealing
 

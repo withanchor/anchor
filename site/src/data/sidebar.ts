@@ -44,6 +44,10 @@ export const sidebar = [
         link: "/docs/init/"
       },
       {
+        label: "Two test networks",
+        link: "/docs/two-networks/"
+      },
+      {
         label: "Where it stands",
         link: "/docs/status/"
       }

@@ -35,15 +35,21 @@ somewhere else.
 ## Everything in one run
 
 `withanchor setup` does what `init` does and the rest of the way to a first
-test payment: the rule, the signer, your agent tool, test money, and one
-payment of 0.01 at most. You type one new passphrase, twice, into the
+test payment: the rules, the signer, your agent tool, test money, and one
+payment of 0.01 at most. It is for test networks only. You type one new passphrase, twice, into the
 signer; `--two-passphrases` keeps one for each key.
 
 ```bash
 withanchor setup
 ```
 
-It shows the rule first. Enter takes it, `c` changes it. Every other
+It sets up two test networks, Base Sepolia and Tempo Moderato. The wallet's
+address, the signer, the settings file and the entry in your agent tool are
+one. The rule, the ledger and the money are each network's own. One purchase
+is paid from one of the two wallets, never from both.
+
+It shows both rules first, and what they allow together. Enter takes them,
+`c` changes the terms, once for both. Every other
 question has an option as well: `withanchor setup` with a wrong one lists
 them. Run it again whenever it stopped. What is there is kept, and the first
 payment is made once. For another rule later, or one seller more, there are
@@ -51,6 +57,11 @@ payment is made once. For another rule later, or one seller more, there are
 
 Anchor has no test seller online yet. Give the payment something to buy with
 `--pay-url <url>`, or leave it out: the rest is set up, and nothing is paid.
+Money on either network is enough. The command asks Tempo's faucet itself;
+for Base Sepolia it names the page.
+
+For one network only, or to add the second one later, see
+[two test networks](/docs/two-networks/).
 
 ## Topping up the wallet
 
@@ -81,8 +92,9 @@ page, which the command names. `--json` prints one line for a program.
 
 The address is the same on Base and on Tempo. The money is not: what is sent
 on one network cannot pay a seller on another. Where funds are real, send
-only the token the command names, on the network it names. With settings for
-more than one network, give `--env` or `--profile` once for each.
+only the token the command names, on the network it names. With two test
+networks set up, the command shows both wallets, and `--network <name>` one of
+them. `--wait` ends when either has money.
 
 ## Where every command looks for the settings
 

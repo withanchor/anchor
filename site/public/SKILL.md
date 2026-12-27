@@ -30,7 +30,8 @@ Follow these steps in order. Tell the person what you are doing at each step.
 4. **Never open or print** anything in the person's Anchor state folder
    (the settings file `settings.env`, the signed rule, the keystore, the
    sealed files), a settings file in a project (`.env`, or any `.env.*`),
-   anything under `.anchor/`, or any ledger (`*.ledger.jsonl`). The
+   anything under `.anchor/`, or any ledger (`*.ledger.jsonl`) or the
+   `.pair` file beside one. The
    commands below tell you what you need to know about them.
 5. **Use a test network** unless the person asks for real funds. Then
    follow "If the person asks for real funds" in Step 3: the wallet, the

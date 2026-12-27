@@ -37,11 +37,11 @@ paying wallet are on the ledger before anything is signed.
 
 ## Setting it up
 
-`withanchor init` sets up Base Sepolia. For Tempo, a settings file of its
-own needs:
+`withanchor setup` sets up Tempo beside Base Sepolia: see
+[two test networks](/docs/two-networks/). By hand, a settings file for Tempo
+alone needs:
 
-- `ANCHOR_NETWORK=tempo-moderato`. One payment server pays on one network
-  with one protocol: this one pays over MPP and nothing else.
+- `ANCHOR_NETWORK=tempo-moderato`. It pays over MPP only.
 - A ledger of its own (`LEDGER_PATH`). A ledger belongs to one network.
 - A rule signed for the token: `withanchor policy create --asset OUSD`. A
   rule names one asset, so the rule for USDC does not cover it.

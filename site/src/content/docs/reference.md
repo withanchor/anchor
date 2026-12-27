@@ -5,8 +5,8 @@ description: "The repository scripts, the withanchor command, and the packages."
 
 From a clone of the repository
 (`git clone https://github.com/withanchor/anchor.git`). Needs Node 22.18 or
-newer. The `npm run` scripts on this page are the repository's, and are
-not there once the command is installed from npm.
+newer. The `npm run` scripts on this page are the repository's, not the
+installed command's.
 
 ```bash
 npm install
@@ -34,6 +34,9 @@ the one command of `@withanchor/cli`, so
 `npx @withanchor/cli <command>` runs it. `npm run withanchor --` is the same
 thing, and so are the older
 `npm run policy --`, `npm run signer --` and `npm run ledger --`.
+
+[Two test networks](/docs/two-networks/#commands) says which commands take
+`--network`.
 
 `withanchor status` shows how things stand, on one screen: the rule in force
 and when it ends, what is spent and left under it by the ledger's count

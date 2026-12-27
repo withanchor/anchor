@@ -9,8 +9,12 @@ change behaviour.
 Not published yet: what 0.2.0 will hold.
 
 - **`withanchor setup`: from nothing to a first test payment, with one
-  command.** It shows you a rule (0.01 a payment, 0.50 in all, 7 days, any
-  seller) and takes it on Enter, or asks five questions if you type `c`. It
+  command.** It sets up both test networks, Base Sepolia and Tempo Moderato:
+  one wallet address, one signer, one settings file and one entry in your
+  agent tool, and for each network a rule, a ledger and money of its own. It
+  shows you the rule for each (0.01 a payment, 0.50 in all, 7 days, any
+  seller) and what the two allow together, and takes them on Enter, or asks
+  five questions, once for both, if you type `c`. It
   starts the signer, into which you type one new passphrase, twice; writes
   the settings as `init` does; adds Anchor to an agent tool if you choose
   one; waits for test money; makes one test payment of 0.01 at most; and
@@ -19,10 +23,28 @@ Not published yet: what 0.2.0 will hold.
   move or replace something of yours. Run it again and it goes on from where
   it stopped: a wallet, a rule in force and a settings file that are there
   are kept, an earlier version's keystore with two passphrases included, and
-  the first payment is never made twice. Test networks only. Anchor has no
+  the first payment is never made twice, whichever of the two ledgers has
+  it. Money on either network is enough for it: the command asks Tempo's
+  faucet itself, and names the page for Base Sepolia. Test networks only. Anchor has no
   test seller online yet, so for now the payment needs `--pay-url`; without
   it, setup is done all the same and says that nothing was paid.
   `withanchor init` and the other commands are as they were.
+
+- **`withanchor setup --network <name>`: one network, or the second one.** On
+  a new machine it sets up that network only. On a setup for one network, the
+  name of the other adds it: you sign one rule, and then three lines are
+  added to the settings file, below what is there. Nothing else in that file
+  changes, and until the lines are in it the setup for one works as before.
+  Restart your agent tool afterwards. If an earlier version of Anchor wrote
+  its entry, run `withanchor mcp install <tool>` first: that entry starts the
+  earlier version, which must not run on these ledgers. In a git project the ignore line for
+  the new files is added too. If you had made a profile for that network with
+  `init --profile <its name>`, or with an earlier build of `setup`, its rule
+  and its ledger become the second network's, so that nothing it has open or
+  paid is forgotten. It must have the same wallet and the same rule key;
+  otherwise nothing is changed and the command says why. Remove an agent
+  tool entry that starts a server on that profile: the two cannot run at one
+  moment.
 
 - **`withanchor rule`: another rule, in one command.** It asks what `setup`
   asks about a rule, with the terms of the rule in force as the answers that
@@ -66,8 +88,8 @@ Not published yet: what 0.2.0 will hold.
   wrapper and `withanchor fetch` pay on both; `send` pays on Base as before
   and refuses a name that is used in the other ledger. A second session on
   the same settings stands by over both ledgers and takes over both or
-  neither. Nothing changes for settings that name one network. `setup` does
-  not write such settings yet. Test networks only.
+  neither. Nothing changes for settings that name one network. `setup`
+  writes these settings. Test networks only.
 
 - **The commands know both networks too.** With settings for two networks,
   `status` shows both rules, both totals and both ledgers beside the one
@@ -98,9 +120,20 @@ Not published yet: what 0.2.0 will hold.
   between the two leaves nothing that is used, and the next one moves all of
   it aside or, if it would not look everywhere, nothing, and says why. An
   older copy of Anchor cannot read the note of such a run, and moves nothing.
-  With one network nothing changes. `setup` does not use this yet. For who
-  builds on the packages: `@withanchor/signer` exports `togetherLine` and
-  `inAll`, the words for what two rules allow together. Test networks only.
+  With one network nothing changes. `withanchor setup` uses this when it sets
+  up both. For who builds on the packages: `@withanchor/signer` exports
+  `togetherLine` and `inAll`, the words for what two rules allow together,
+  and `halfMadeForTwo`. Test networks only.
+
+- **With two networks, a sentence about a rule says whose it is.** A rule
+  that ended, ends within a day, is used up, does not name the seller or
+  cannot be used is named with its network, to an agent and to a person. A
+  server that stands by says which network's ledger is held, and the tool
+  `pay` says that `max_amount` is in dollars, USDC or OUSD, whichever wallet
+  pays. With one network every word is as it was. For who builds on the
+  packages: the sentences in `@withanchor/mcp` take the network's name as a
+  last, optional argument, and `RULE_FILE_NOT_USABLE` is now the function
+  `ruleFileNotUsable`.
 
 - **A ledger that belongs with another one is not opened by itself.** Two
   ledgers that a server has held together get a small file beside each,

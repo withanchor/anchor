@@ -70,7 +70,7 @@ Settings, from the environment (`.env.example` lists them):
 | Variable | Meaning |
 |---|---|
 | `ANCHOR_NETWORK` | The network, by name: `base-sepolia` (the default), or one with real funds from the list under [Networks](/docs/mainnet/#networks). Anything else is refused at start |
-| `ANCHOR_SIGNER_URL` | Where the signer listens. Default `http://127.0.0.1:4025`. Only `http://127.0.0.1:<port>` is accepted: the signer is on this machine |
+| `ANCHOR_SIGNER_URL` | Where the signer listens. Default `http://127.0.0.1:4025`. Only `http://127.0.0.1:<port>` is accepted |
 | `POLICY_FILE` | The signed rule |
 | `POLICY_PUBLIC_KEY_FILE` | The developer's public key |
 | `LEDGER_PATH` | The ledger file on the test network. Default `mcp.ledger.jsonl`. Refused where funds are real: there the ledger is not a setting |
@@ -79,10 +79,11 @@ Settings, from the environment (`.env.example` lists them):
 | `MAX_CONTENT_BYTES` | The largest paid response handed back inline. Default 16384. A larger one is kept in a file and described |
 | `MAX_RESPONSE_BYTES` | The most of a paid response read and kept. Default 10485760. Reading stops there |
 | `ANCHOR_ALERT_WEBHOOK` | Optional. A webhook that is told what a person would want to know. See [Alerts](#alerts) |
+| `ANCHOR_SECOND_...` | Optional. [A second test network](/docs/two-networks/#by-hand) |
 | `ANCHOR_REFILL_BELOW` | Optional. See [topping up](/docs/init/#topping-up-the-wallet) |
 
 `EVM_PRIVATE_KEY` and `EVM_PRIVATE_KEY_MAINNET` are not settings of the
-server. With either set it does not start, on any network.
+server. With either set it does not start.
 
 ## Alerts
 

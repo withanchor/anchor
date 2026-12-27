@@ -25,6 +25,14 @@ rule with that one address added. **It adds no money: what is spent stays
 counted.** The address is the seller's own word for who is to be paid, so
 allow only a URL you know.
 
+With [both test networks](/docs/two-networks/) set up there are
+two rules. `rule` asks for one set of terms, shows both new rules and what can
+be spent in all, and signs both after one passphrase. `allow` asks the seller
+once and adds it to the rule of each network the seller is paid on. With
+`--network <name>` either command signs that network's rule only. If it stops
+between the two, each rule file is whole, both work, and the command says
+which one to sign again.
+
 A payment server that is running reads the rule's file before each payment,
 and uses a new rule with no restart. It makes the checks it makes when it
 starts. A file that fails one, or is missing or half-written, stops payments
