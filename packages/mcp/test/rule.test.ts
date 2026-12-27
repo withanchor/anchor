@@ -87,8 +87,11 @@ function files(signed = rule()) {
   return { dir, policyFile, publicKeyFile, ledgerPath, put };
 }
 
-/** A service that reads its rule as serve.ts has it read. */
-async function world(first?: SignedPolicy, through?: typeof fetch) {
+/** Time limits that a machine many times slower than this one still meets, for a test in which none of them is to be reached. */
+const PATIENT = { httpTimeoutMs: 60_000, submitTimeoutMs: 60_000 };
+
+/** A service that reads its rule as serve.ts has it read. The limits are short, for the tests that wait for one. */
+async function world(first?: SignedPolicy, through?: typeof fetch, limits = { httpTimeoutMs: 2000, submitTimeoutMs: 1000 }) {
   const f = files(first);
   const ledger = new Ledger(f.ledgerPath, sepolia);
   const signer = await startSigner();
@@ -98,7 +101,7 @@ async function world(first?: SignedPolicy, through?: typeof fetch) {
   const link = signerLink({ url: signer.url, network: sepolia, signedPolicy: inForce, publicKey: developer.publicKey });
   const service = new PaymentService({
     signer: link.signer, signerReady: link.ready, chain, ledger, developerPublicKey: developer.publicKey, signedPolicy: inForce,
-    network: NETWORK, asset: USDC, assetLabel: 'USDC', decimals: 6, httpTimeoutMs: 2000, submitTimeoutMs: 1000, recoverEveryMs: 0,
+    network: NETWORK, asset: USDC, assetLabel: 'USDC', decimals: 6, ...limits, recoverEveryMs: 0,
     ...(through ? { fetch: through } : {}),
     responsesDir: join(f.dir, 'responses'), log: () => {},
   });
@@ -309,12 +312,13 @@ test('and if a newer version of the same id was used meanwhile, it is refused an
 });
 
 test('many payments at once across a change: every one is paid under one whole rule, and none twice', async () => {
-  const w = await world();
+  const w = await world(undefined, undefined, PATIENT);
   const before = Array.from({ length: 4 }, (_, n) => w.pay('/report', `a${n}`));
   w.put(rule({ version: 2, allowedDestinations: [seller, other] }));
   const answers = await Promise.all([...before, ...Array.from({ length: 4 }, (_, n) => w.pay('/other', `b${n}`))]);
-  assert.deepEqual(answers.map((answer) => answer.delivered), Array(8).fill(true));
-  assert.equal(chain.transfers, 8);
+  // The money first: whatever else a slow machine makes of this, it still says whether anything was paid twice.
+  assert.deepEqual([chain.transfers, w.ledger.all().map((payment) => payment.submissions)], [8, Array(8).fill(1)], JSON.stringify(answers));
+  assert.deepEqual(answers.map((answer) => answer.delivered), Array(8).fill(true), JSON.stringify(answers));
   // The signer's count and the ledger agree on the version of each.
   assert.deepEqual(w.journal.entries.map((entry) => entry.policyVersion).sort(), w.ledger.all().map((payment) => payment.policyVersion).sort());
   w.ledger.close();
