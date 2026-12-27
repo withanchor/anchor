@@ -21,9 +21,10 @@
  * `policy create`, which signs. Test networks only: a rule for real funds is
  * signed as docs/mainnet.md says.
  */
+import { inAll } from '@withanchor/signer';
 import type { PolicyIo } from './policy.ts';
 import {
-  chooseRules, countLine, day, DEFAULT_RULE, ending, inAll, leftUnder, nextNumber, onTopLines, plain, readOptions, rulesNamed, signAllAsShown, stillObeyed, Stop, TERM_OPTIONS, TERM_USAGE, termsOf,
+  chooseRules, countLine, day, DEFAULT_RULE, ending, leftUnder, nextNumber, onTopLines, plain, readOptions, rulesNamed, signAllAsShown, stillObeyed, Stop, TERM_OPTIONS, TERM_USAGE, termsOf,
   titleOf, Usage, withGiven, type GivenTerms, type NamedRule, type Shown, type Terms,
 } from './rule-terms.ts';
 
@@ -133,7 +134,7 @@ export async function runRule(args: string[], io: RuleIo): Promise<number> {
       io.out('');
     }
     if (each.length > 1 && next.some(({ obeyed }) => obeyed.length > 0)) {
-      const sum = inAll(next.map(({ place, policy, obeyed }) => ({ place, units: obeyed.reduce((left, one) => left + leftUnder(one.policy, one.counts), BigInt(policy.maxTotal)) })));
+      const sum = inAll(next.map(({ place, policy, obeyed }) => ({ network: place.network, units: obeyed.reduce((left, one) => left + leftUnder(one.policy, one.counts), BigInt(policy.maxTotal)) })));
       io.out(`With both new rules, up to ${sum.replace(':', ' can be spent in all:')}.`);
       io.out('');
     }

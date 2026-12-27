@@ -23,9 +23,10 @@
  */
 import { decimalFromUnits, type Policy } from '@withanchor/core';
 import { askedNetworks, requestFor, setupCommandFor } from '@withanchor/mcp';
+import { togetherLine } from '@withanchor/signer';
 import { CALL_OPTIONS, CALL_USAGE, callFrom, CallRefused } from './call.ts';
 import type { PolicyIo } from './policy.ts';
-import { countLine, ending, leftUnder, money, plain, readOptions, rulesNamed, same, signAllAsShown, Stop, titleOf, togetherLine, Usage, type NamedRule, type Shown } from './rule-terms.ts';
+import { countLine, ending, leftUnder, money, plain, readOptions, rulesNamed, same, signAllAsShown, Stop, titleOf, Usage, type NamedRule, type Shown } from './rule-terms.ts';
 import { usedFromNow } from './rule.ts';
 import { pricesOn } from './seller-prices.ts';
 
@@ -206,7 +207,7 @@ export async function runAllow(args: string[], io: AllowIo): Promise<number> {
       io.out('');
     }
     if (more.length > 0) {
-      io.out(`${togetherLine(adding)} That is what they allowed before.`);
+      io.out(`${togetherLine(adding.map(({ place, policy }) => ({ network: place.network, policy })))} That is what they allowed before.`);
       io.out('');
     }
 

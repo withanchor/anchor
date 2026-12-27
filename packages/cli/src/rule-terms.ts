@@ -25,7 +25,8 @@
  * With settings for two networks there is a rule for each, with an id, a
  * total and a ledger of its own (`rulesNamed`). A command is then about both,
  * or about the one named with `--network`, and what it signs for both it has
- * shown for both, with the sum (`togetherLine`), before the one passphrase.
+ * shown for both, with the sum, before the one passphrase. The sum's words
+ * are the signer's own (`togetherLine`), which says them at a first run.
  *
  * The signing itself is `policy create`, as a person would run it: at a
  * terminal, with the rule passphrase typed there, and the rule it replaces
@@ -35,7 +36,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { COUNTS_AS_SPENT, decimalFromUnits, Ledger, readPublicKey, readSignedPolicy, unitsFromDecimal, verifyPolicy, type Policy } from '@withanchor/core';
 import { ConfigError, loadConfig, RULE_HAS_ENDED, type ServerConfig } from '@withanchor/mcp';
-import { fingerprintOf, firstRule, JOURNAL_FILE, KEYSTORE_FILE, nextSetupRuleId, readSealed, RULE_KEY_FILE, ruleLines, stateDir } from '@withanchor/signer';
+import { fingerprintOf, firstRule, JOURNAL_FILE, KEYSTORE_FILE, nextSetupRuleId, readSealed, RULE_KEY_FILE, ruleLines, stateDir, togetherLine } from '@withanchor/signer';
 import { settingsOptions } from './new-rule.ts';
 import { networksMeant, WhichNetwork } from './networks.ts';
 import { runCreate, type PolicyIo } from './policy.ts';
@@ -312,20 +313,6 @@ async function changeTerms(terms: Terms, places: readonly RulePlace[], io: Choos
   return next;
 }
 
-/** What rules on several networks allow together, before anything is spent. */
-export function togetherLine(rules: ReadonlyArray<{ place: RulePlace; policy: Policy }>): string {
-  const sum = inAll(rules.map(({ place, policy }) => ({ place, units: BigInt(policy.maxTotal) })));
-  return `Two wallets, two rules. Together they allow up to ${sum}.`;
-}
-
-/** Amounts on several networks as one sum, a dollar of one token counted as a dollar of the other, and what it is made of. */
-export function inAll(parts: ReadonlyArray<{ place: RulePlace; units: bigint }>): string {
-  const finest = Math.max(...parts.map(({ place }) => place.network.token.decimals));
-  const sum = parts.reduce((all, { place, units }) => all + units * 10n ** BigInt(finest - place.network.token.decimals), 0n);
-  const each = parts.map(({ place: { network }, units }) => `${money(units, network.token.decimals)} ${network.token.label} on ${titleOf(network.name)}`);
-  return `${money(sum, finest)}: ${each.join(' and ')}`;
-}
-
 /** One rule to be chosen: where it goes, its number, and what it keeps of the one before it. */
 export interface Choosing {
   place: RulePlace;
@@ -360,7 +347,7 @@ export async function chooseRules(options: { terms: Terms; acceptRule: boolean }
       if (policy.approvalLastsSeconds !== undefined) io.out(`An approval is good for ${policy.approvalLastsSeconds / 60} minutes, as before.`);
     }
     if (each.length > 1) {
-      io.out(togetherLine(policies.map((policy, at) => ({ policy, place: each[at]!.place }))));
+      io.out(togetherLine(policies.map((policy, at) => ({ policy, network: each[at]!.place.network }))));
       io.out('');
     }
     if (options.acceptRule) return { policies, terms };
