@@ -18,7 +18,7 @@
  */
 import type { KeyObject } from 'node:crypto';
 import { decimalFromUnits, type SignedPolicy } from '@withanchor/core';
-import { MPP_NETWORKS, type TempoTransfer } from '@withanchor/mpp';
+import { MPP_NETWORKS, realFundsRefusal, type TempoTransfer } from '@withanchor/mpp';
 import { AUTHORIZATION_TYPES, NETWORKS, type TypedDataSigner } from '@withanchor/x402';
 import { decide, decideTempo, parseRequest, parseTempoRequest } from './decide.ts';
 import { JournalError, type Journal } from './journal.ts';
@@ -113,7 +113,7 @@ export class Signer {
   info(): SignerInfo {
     return {
       address: this.parts.address,
-      networks: [...Object.values(NETWORKS), ...(this.parts.signTempoTransfer ? Object.values(MPP_NETWORKS) : [])]
+      networks: [...Object.values(NETWORKS), ...(this.parts.signTempoTransfer ? Object.values(MPP_NETWORKS).filter((network) => realFundsRefusal(network) === undefined) : [])]
         .filter((network) => network.realFunds === this.parts.realFunds && (network.support !== 'untested' || this.parts.allowUntested === true))
         .map((network) => network.id),
       ruleKey: this.ruleKey,

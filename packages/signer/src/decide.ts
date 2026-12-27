@@ -26,7 +26,7 @@
 import type { KeyObject } from 'node:crypto';
 import { getAddress } from 'viem';
 import { checkHardCaps, evaluate, verifyPolicy, type Payment, type PaymentRequest, type SignedApproval, type SignedPolicy } from '@withanchor/core';
-import { isMemo, MAX_NONCE, mppNetworkWithId, selfPaidFeeCeiling, type MppNetwork, type TempoForm, type TempoTransfer } from '@withanchor/mpp';
+import { isMemo, MAX_NONCE, mppNetworkWithId, realFundsRefusal, selfPaidFeeCeiling, type MppNetwork, type TempoForm, type TempoTransfer } from '@withanchor/mpp';
 import { networkWithId, untestedRefusal, type X402Network } from '@withanchor/x402';
 import type { JournalEntry, NewEntry } from './journal.ts';
 
@@ -368,6 +368,8 @@ export function decideTempo(request: TempoSignRequest, context: DecideContext): 
   // The network: one on the fixed list of networks paid on over MPP, and of this keystore's kind.
   const network = mppNetworkWithId(request.network);
   if (!network) return no(`network ${request.network.slice(0, 40).replace(/[^\x21-\x7e]/g, '?')} is not one this signer signs a Tempo transaction on`);
+  const notForReal = realFundsRefusal(network);
+  if (notForReal !== undefined) return no(notForReal);
   if (network.realFunds && !context.realFunds) return no(`${network.name} has real funds, and this keystore is for test networks`);
   if (!network.realFunds && context.realFunds) return no(`${network.name} is a test network, and this keystore is for real funds`);
   if (network.support === 'untested' && !context.allowUntested) {

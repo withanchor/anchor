@@ -149,3 +149,16 @@ export function selfPaidFeeCeiling(network: MppNetwork): bigint {
   const perUnit = 10n ** BigInt(18 - network.token.decimals);
   return (attodollars + perUnit - 1n) / perUnit;
 }
+
+/**
+ * Why nothing is signed or paid on this network, when its money is real, or
+ * undefined on a test network. No network with real funds is on the list
+ * above. This is what refuses one that comes to be on it, in the adapter and
+ * in the signer, whatever a rule or a limit elsewhere says. Paying real funds
+ * over MPP is a decision of its own, and is made here and not by adding to
+ * the list.
+ */
+export function realFundsRefusal(network: MppNetwork): string | undefined {
+  if (!network.realFunds) return undefined;
+  return `${network.name} has real funds, and this version of Anchor pays over MPP on test networks only. Nothing is signed or paid on it`;
+}

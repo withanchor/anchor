@@ -52,7 +52,7 @@ import { bodyDigest, credentialFor, parseChallenges, readChargeRequest, readRece
 import { fetchOnNewConnection } from './connection.ts';
 import { CLOCK_SKEW_SECONDS, DEFAULT_VALIDITY_SECONDS, MAX_VALIDITY_SECONDS, tempoNonceFor, windowFor } from './derive.ts';
 import { attributionMemo } from './memo.ts';
-import { mppNetworkWithId, selfPaidFeeCeiling, UnknownMppNetwork, type MppNetwork } from './networks.ts';
+import { mppNetworkWithId, realFundsRefusal, selfPaidFeeCeiling, UnknownMppNetwork, type MppNetwork } from './networks.ts';
 import type { TempoSigner } from './signer.ts';
 import { readSignedTransfer, signedTransaction, type TempoForm, type TempoTransfer } from './transaction.ts';
 
@@ -441,8 +441,10 @@ export class MppAdapter implements ProviderAdapter {
 
   constructor(options: MppOptions) {
     // An adapter exists only for a network on the list, paying in that
-    // network's own token. Whether its money is real is the list's to say.
+    // network's own token, and only where no money is real.
     const network = networkFor(options.network);
+    const refused = realFundsRefusal(network);
+    if (refused !== undefined) throw new Error(refused);
     if (typeof options.asset !== 'string' || !same(options.asset, network.token.address)) {
       throw new Error(`${quoted(options.asset, 60)} is not the ${network.token.label} contract on ${network.name}, which is ${network.token.address}`);
     }
