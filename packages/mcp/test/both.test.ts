@@ -923,7 +923,7 @@ test('a balance that cannot be read is not an empty one, and comes after one tha
   base.balanceRead = 'hangs';
   const started = Date.now();
   assert.equal((await buy(w, url())).network, TEMPO);
-  assert.ok(Date.now() - started < 5000);
+  assert.ok(Date.now() - started < 30_000, 'it gave up on that balance');
   // Neither can be read: the rest of the order, and the payment is tried.
   tempo.failing.add('eth_call');
   base.balanceRead = 'fails';

@@ -87,11 +87,11 @@ function files(signed = rule()) {
   return { dir, policyFile, publicKeyFile, ledgerPath, put };
 }
 
-/** Time limits that a machine many times slower than this one still meets, for a test in which none of them is to be reached. */
+/** Time limits that a machine many times slower than this one still meets, for the tests in which none of them is to be reached. */
 const PATIENT = { httpTimeoutMs: 60_000, submitTimeoutMs: 60_000 };
 
-/** A service that reads its rule as serve.ts has it read. The limits are short, for the tests that wait for one. */
-async function world(first?: SignedPolicy, through?: typeof fetch, limits = { httpTimeoutMs: 2000, submitTimeoutMs: 1000 }) {
+/** A service that reads its rule as serve.ts has it read. The limits are PATIENT, but for the one test that waits for one. */
+async function world(first?: SignedPolicy, through?: typeof fetch, limits = PATIENT) {
   const f = files(first);
   const ledger = new Ledger(f.ledgerPath, sepolia);
   const signer = await startSigner();
@@ -209,7 +209,7 @@ test('an older rule put back is refused even if nothing was ever paid under the 
 });
 
 test('a payment open across a change of rule is recovered as before, from the chain, and is not sent twice', async () => {
-  const w = await world();
+  const w = await world(undefined, undefined, { httpTimeoutMs: 60_000, submitTimeoutMs: 4000 });
   facilitator.mode = 'hang_after_execute'; // settled, and the answer lost
   let reachable = false;
   const read = chain.authorizationUsed.bind(chain);
@@ -312,7 +312,7 @@ test('and if a newer version of the same id was used meanwhile, it is refused an
 });
 
 test('many payments at once across a change: every one is paid under one whole rule, and none twice', async () => {
-  const w = await world(undefined, undefined, PATIENT);
+  const w = await world();
   const before = Array.from({ length: 4 }, (_, n) => w.pay('/report', `a${n}`));
   w.put(rule({ version: 2, allowedDestinations: [seller, other] }));
   const answers = await Promise.all([...before, ...Array.from({ length: 4 }, (_, n) => w.pay('/other', `b${n}`))]);
