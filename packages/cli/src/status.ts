@@ -347,6 +347,7 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
     tell(SIGNER_NOT_RUNNING);
   } else {
     io.out(`signer     at ${config.signerUrl}, signs as ${info.address}${info.realFunds ? ' (a wallet for REAL FUNDS)' : ' (a test wallet)'}`);
+    more(`It is running. Stop it with: npx @withanchor/cli signer stop${settingsNamed ? ` ${settingsNamed}` : ''}`);
     if (info.paused) {
       more(`PAUSED since ${plain(info.paused.at, 40) || 'a time it did not state'}: it signs nothing.`);
       tell(PAYMENTS_PAUSED);

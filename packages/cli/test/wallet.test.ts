@@ -92,7 +92,7 @@ test('with no signer it does not guess: one sentence says to start it, and no ba
   assert.equal(err, '');
   assert.match(
     out.split('\n')[0]!,
-    /^refill {5}NOT KNOWN on base-sepolia: no signer answers at http:\/\/127\.0\.0\.1:\d+, so the wallet is not known\. A person starts it in a terminal of its own: npx @withanchor\/cli signer$/,
+    /^refill {5}NOT KNOWN on base-sepolia: no signer answers at http:\/\/127\.0\.0\.1:\d+, so the wallet is not known\. A person starts it at a terminal: npx @withanchor\/cli signer$/,
   );
   assert.doesNotMatch(out, /holds/);
   assert.doesNotMatch(out, /\n\s+at /, 'a stack trace');

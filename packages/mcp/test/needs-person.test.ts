@@ -271,7 +271,7 @@ test('no signer is running: start it', async () => {
   assert.equal(
     note,
     `No payment was made: there is no signer to sign it. Nothing was signed, sent or recorded. ${PASS_ON} ` +
-      'The signer is not running, so a person has to start it, in a terminal of its own: npx @withanchor/cli signer',
+      'The signer is not running, so a person has to start it at a terminal: npx @withanchor/cli signer',
   );
   // Everything else is as it was.
   const { reason, ...others } = rest;
@@ -687,7 +687,7 @@ test('a server that was told how its settings are named names them in every comm
   assert.match(await noteOf('/report'), /at a terminal: npx @withanchor\/cli resume --profile work$/);
   // The signer's own command takes none: it has its own folder, not the payment server's settings.
   running.close();
-  assert.match(await noteOf('/report'), /in a terminal of its own: npx @withanchor\/cli signer$/);
+  assert.match(await noteOf('/report'), /start it at a terminal: npx @withanchor\/cli signer$/);
   nothingSigned();
 });
 

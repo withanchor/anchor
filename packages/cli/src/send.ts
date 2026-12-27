@@ -515,7 +515,7 @@ export async function runSend(args: string[], io: SendIo): Promise<number> {
               `nothing was sent: ${reason}`,
               person !== undefined
                 ? `Nothing was signed or recorded. ${said(withSettings(person, rerun.trim()))}`
-                : 'Nothing was signed or recorded. A person starts the signer, in a terminal of its own, with: npx @withanchor/cli signer',
+                : 'Nothing was signed or recorded. A person starts the signer, at a terminal, with: npx @withanchor/cli signer',
             ],
             { state: 'not_sent', sent_now: false, ...(intent === undefined ? {} : { intent_id: intent }), ...about(), ask_again: 'safe', reason },
           );

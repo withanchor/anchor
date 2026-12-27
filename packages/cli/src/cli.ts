@@ -3,7 +3,8 @@
  *
  *   withanchor init                           a test wallet, a rule key, settings and ignore lines
  *   withanchor policy create|seal-key|show ...
- *   withanchor signer [init|start] ...        the separate signer, in a terminal of its own
+ *   withanchor signer [init|start] ...        the separate signer, which goes on when its terminal is closed
+ *   withanchor signer stop                    end it
  *   withanchor quote <url> [--network <name>] what a paid URL costs, and who would be paid; pays nothing
  *   withanchor fetch <url> --max <amount>     get a URL, paying for it under the rule if it asks
  *   withanchor send <address> <amount>        send tokens to an address on the rule's list
@@ -36,6 +37,7 @@ import { runPolicy } from './policy.ts';
 import { runQuote } from './quote.ts';
 import { runReceipt } from './receipt.ts';
 import { runSend, type SendIo } from './send.ts';
+import { runSignerStop } from './signer-stop.ts';
 import { runStatus } from './status.ts';
 import { runWallet } from './wallet.ts';
 import { cliVersion } from './version.ts';
@@ -56,7 +58,8 @@ export const CLI_USAGE = `usage: withanchor <command> ...
   init                 make a test wallet, a rule key, settings and ignore lines
   policy create ...    sign a spending rule (run "withanchor policy" for the options)
   policy show ...      read a signed rule
-  signer               start the signer; "withanchor signer init" makes a keystore by itself
+  signer               start the signer. It goes on when this terminal is closed; --here keeps it here.
+                       "withanchor signer stop" ends it; "withanchor signer init" makes a keystore by itself
   quote <url> [--network <name>]
                        what a paid URL costs, and who would be paid. Pays nothing
   fetch <url> --max <amount>
@@ -100,7 +103,8 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
   }
   if (command === 'init') return runInit(rest, io);
   if (command === 'policy') return runPolicy(rest, io);
-  if (command === 'signer') return io.signer(rest);
+  // Ending a signer is asked of the signer that runs, and needs no process of its own.
+  if (command === 'signer') return rest[0] === 'stop' ? runSignerStop(rest.slice(1), io) : io.signer(rest);
   if (command === 'quote') return runQuote(rest, io);
   if (command === 'fetch') return runFetch(rest, io);
   if (command === 'send') return runSend(rest, io);

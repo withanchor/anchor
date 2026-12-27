@@ -64,7 +64,7 @@ test('a project with no rule and no signer: each part says what is missing, and 
   assert.match(out, /Sign one with: npx @withanchor\/cli policy create/);
   assert.match(line(out, 'payments'), /^payments {3}none yet in /);
   assert.match(line(out, 'signer'), /^signer {5}does not answer at http:\/\/127\.0\.0\.1:\d+$/);
-  assert.match(out, /^ {11}The signer is not running, so a person has to start it, in a terminal of its own:\n {13}npx @withanchor\/cli signer$/m);
+  assert.match(out, /^ {11}The signer is not running, so a person has to start it at a terminal:\n {13}npx @withanchor\/cli signer$/m);
   assert.match(line(out, 'wallet'), /^wallet {5}not known/);
   assert.match(line(out, 'alerts'), /^alerts {5}none\./);
   assert.ok(!out.includes('spent'), 'with no rule there is no total to be spent of');
