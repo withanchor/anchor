@@ -50,14 +50,16 @@ description: "What the signer and the rule do not protect against."
   without the line. And what `withanchor approve` shows, which it reads from
   the ledger: a ledger that was edited shows what the editor wrote, and
   that is what gets signed. Read the URL, the amount and the recipient
-  before typing.
+  before typing. For a POST, read the body too: it comes from the file you
+  name, and an agent may have written that file. What is shown is what the
+  approval pays for, to the byte.
 - **The signer takes an approval's word for what is bought.** It is asked
-  for a transfer and sees no URL, so it holds an approval to its rule,
-  network, recipient, amount, time and single use, and the engine alone
-  holds it to the URL. Anything on this machine that reads an unused
-  approval can ask the signer directly for the transfer it approves, once:
-  the money goes to the approved recipient in the approved amount, and no
-  ledger records what for.
+  for a transfer and sees no URL, method or body, so it holds an approval to
+  its rule, network, recipient, amount, time and single use, and the engine
+  alone holds it to the URL, the method and the body. Anything on this
+  machine that reads an unused approval can ask the signer directly for the
+  transfer it approves, once: the money goes to the approved recipient in
+  the approved amount, and no ledger records what for.
 - **An approval can be spent on a payment that then fails.** It is used
   from the moment the engine authorises a payment with it. If the signer is
   down, the approval runs out between the two checks, or the seller

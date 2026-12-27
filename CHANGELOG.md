@@ -8,6 +8,19 @@ change behaviour.
 
 Not published yet: what 0.2.0 will hold.
 
+- **A person can approve a POST.** A POST above the amount a rule sets for a
+  person's approval was refused with no way forward. Now an approval can say
+  `method: "POST"` and `bodySha256`, the SHA-256 of the exact body, and it
+  pays for that body once and for nothing else: no other body, and no GET.
+  `withanchor approve <id> --data-file <file>` shows the person the body
+  before the passphrase. A file that is not the body that was refused, to
+  the byte, is not shown and nothing is signed. The body is written to no
+  approval, ledger or log. The payment server's `pay`, `withanchor fetch`,
+  `withanchor status` and the `fetch` wrapper give the command for a POST as
+  they do for a GET. An approval for a GET is signed over the same bytes as
+  before. Version 0.1.0 and the 0.2.0 betas refuse an approval for a POST
+  and pay nothing on it.
+
 - **One plain sentence when something needs you.** When a payment cannot be
   made for a reason only a person can fix, the `note` of the payment
   server's `pay` ends with one sentence in Anchor's own words and the one

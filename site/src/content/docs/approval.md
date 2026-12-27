@@ -22,6 +22,18 @@ nothing. Like signing a rule, it takes a person at a terminal: no option,
 variable or file supplies the passphrase, and run from a script, through a
 pipe or by an agent's tool it stops before it has read or written anything.
 
+For a POST, the approval is also for the body, so the person has to see it.
+The ledger holds the hash of a body and never the body. The command in the
+refusal therefore ends in `--data-file` and the name of a file that holds
+the body: the file `withanchor fetch` was given, or `FILE`, which stands for
+one you make. `approve` hashes that file first. If it is not the body that
+was refused, to the byte, nothing in it is shown and nothing is signed. A
+line end that an editor adds makes it another body. If it is, the size and
+the text are shown before the passphrase is asked for: up to 2,000
+characters, with anything a terminal would act on spelled out. A longer body
+says how much is not shown, and one that is not text shows its size only, so
+read the file itself before you approve. A POST with no body needs no file.
+
 The next time the same URL is asked for at the same price, it is paid. That
 is a new payment with a new id; the refused one stays refused, because
 `rejected` is final. There is no state in which a payment waits: a payment
@@ -32,8 +44,10 @@ purchase back.
 What an approval is, and is not:
 
 - **For one payment.** It names the rule and its version, the network, the
-  URL, the recipient, the amount and the asset. Any of them different, and
-  it is of no use. If the seller's price has moved since the refusal, the
+  URL, the recipient, the amount and the asset, and for a POST the method
+  and the SHA-256 of the body. Any of them different, and it is of no use:
+  an approval for a GET pays for no POST, and one for a POST pays for no GET
+  and no other body. If the seller's price has moved since the refusal, the
   approval pays nothing and a person is asked again.
 - **Good once.** The payment it authorises records the approval's id in the
   ledger, on the event that authorises it, and the approval is then used,
@@ -47,6 +61,11 @@ What an approval is, and is not:
   limit, the total, the rule's expiry and the hard caps are checked first
   and hold with an approval in hand. A payment refused by one of those is
   never sent to a person: `approve` says an approval would not get it paid.
+- **Without the body in it.** The approval holds the body's hash. The body
+  is written to no file and no log, and is shown at the terminal only.
+- **Not for an older version.** Version 0.1.0 and the 0.2.0 betas refuse an
+  approval for a POST: they pay nothing on it. An approval for a GET is what
+  it always was, and every version takes it.
 - **Checked twice.** The engine checks it, and the signer checks it again
   for itself, with the pinned key and its own count of approvals it has
   signed under. A deleted ledger does not make a used approval new.
