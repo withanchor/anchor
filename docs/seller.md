@@ -176,6 +176,20 @@ an MPP transaction is sent, so a method the API refuses costs the buyer
 nothing. A file that is there is started and never replaced. `sell init` is as
 it was.
 
+**On a server, from 0.2.0.** `sell setup --deploy <domain>`
+(`packages/cli/src/sell-deploy.ts`) writes a folder to copy to a Linux server
+with Docker, and starts nothing. It holds this file as it is, the examples it
+names, and what runs the proxy with Caddy in front of it. Both containers use
+the server's own network, so the proxy keeps listening on `127.0.0.1` and the
+default `limits.forwardedFrom` is right; a file with another `listen.host`, or
+without `127.0.0.1` in `forwardedFrom`, is refused. The proxy also uses the
+server's process ids: a sales ledger's lock names its writer by one, and in a
+container's own numbering the proxy has the same id at each start, so that a
+lock left by a power cut would look like a running writer for ever. The
+ledgers and the MPP secret are made on the server, in the folder `data`, and
+are never copied there. It is for test networks only, and nobody has run it on
+a server yet: https://withanchor.dev/docs/sell-deploy/.
+
 **Where it lives.** By `DECISIONS-4.md` line 7, settings live in the
 per-user folder. A seller gets its own folder beside `payments/`:
 

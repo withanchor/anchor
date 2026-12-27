@@ -63,6 +63,17 @@ Not published yet: what 0.2.0 will hold.
   It never asks for a key. Test networks only. `sell init`, `sell start` and
   `sell check` are as they were.
 
+- **`withanchor sell setup --deploy <domain>`: the files that run your seller
+  on a server of your own, with HTTPS.** It writes a folder to copy to a Linux
+  server with Docker: a compose file, a Caddy file, what builds the proxy's
+  image from npm, and `data`, with the seller's file and its examples. One
+  command there starts the proxy and the HTTPS front, and both start again by
+  themselves. It works from a seller that is there, or asks the questions
+  first; it starts nothing and contacts nobody. Your sales, the kept answers,
+  the MPP secret and the value of a credential are never copied. A folder with
+  other content is refused. Test networks only, and nobody has run it on a
+  server yet. `--deploy-to <folder>` names another place.
+
 - **`withanchor rule`: another rule, in one command.** It asks what `setup`
   asks about a rule, with the terms of the rule in force as the answers that
   Enter takes, and signs a rule under the next id. Every question has an

@@ -78,7 +78,9 @@ is sent to a facilitator to be verified. If the check does not pass, the
 command says so and claims nothing; your file stays.
 
 The proxy listens on `127.0.0.1`, which only this machine can reach. For
-buyers anywhere else, put your own HTTPS server in front of it.
+buyers anywhere else it needs HTTPS in front of it. `--deploy <domain>`
+writes the files that run it with that
+[on a server of your own](/docs/sell-deploy/), and sells nothing here.
 
 ## Running it again
 

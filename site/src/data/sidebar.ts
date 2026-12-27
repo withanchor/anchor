@@ -134,6 +134,10 @@ export const sidebar = [
         link: "/docs/sell-setup/"
       },
       {
+        label: "On a server of your own",
+        link: "/docs/sell-deploy/"
+      },
+      {
         label: "Prices and the order of work",
         link: "/docs/sell-pricing/"
       },
