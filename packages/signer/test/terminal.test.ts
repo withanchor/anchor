@@ -162,6 +162,42 @@ for (const [how, command] of [
   });
 }
 
+test('started by a script: a later Ctrl-C there does not reach it, and at its end it leaves that terminal as it is', { skip }, async () => {
+  // A shell at a prompt keeps Ctrl-C from what it started before. A script does not: all it starts is in one group, and only a session of its own keeps the signer out.
+  const port = await freePort();
+  ports.push(port);
+  const at = terminal([
+    'sh',
+    '-c',
+    `trap : INT; '${process.execPath}' packages/cli/src/main.ts signer --port ${port}; stty -echo -icanon; echo ready-$((1+2)); sleep 60; echo woke-$((2+2)); read line; stty -a | tr "\\n" " "; echo done-$((4+4))`,
+  ]);
+  try {
+    await at.until(/Wallet passphrase, for .*nothing is shown\): /);
+    await sleep(300);
+    at.type(`${PASSPHRASE}\r`);
+    await at.until(/ready-3/);
+    const pid = processOf();
+    await sleep(300);
+    at.type('\u0003');
+    await at.until(/woke-4/, 20_000);
+    await sleep(500);
+    await infoAt(port);
+    assert.ok(alive(pid), 'Ctrl-C in the script ended the signer');
+
+    // The script has the terminal in a mode of its own, and the signer that was started in it ends.
+    await signerControl({ url: `http://127.0.0.1:${port}` }).stop();
+    assert.ok(await gone(pid));
+    await sleep(300);
+    at.type('\r');
+    await at.until(/done-8/);
+    const now = at.seen().slice(at.seen().indexOf('woke-4'));
+    assert.match(now, /[ ;]-echo[ ;]/, 'the signer put the terminal back as it had found it');
+    assert.match(now, /[ ;]-icanon[ ;]/);
+  } finally {
+    await at.close();
+  }
+});
+
 test('Ctrl-C at the prompt, a wrong passphrase and a terminal closed at the prompt each leave nothing running', { skip }, async () => {
   const count = readFileSync(join(dir, JOURNAL_FILE), 'utf8');
   const port = await freePort();

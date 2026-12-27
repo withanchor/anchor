@@ -50,6 +50,7 @@ const COMMANDS: Record<string, string> = {
   signer: 'packages/signer/src/commands.ts',
   'signer init': 'packages/signer/src/commands.ts',
   'signer start': 'packages/signer/src/commands.ts',
+  'signer stop': 'packages/cli/src/signer-stop.ts',
   quote: 'packages/cli/src/quote.ts',
   fetch: 'packages/cli/src/fetch.ts',
   approve: 'packages/cli/src/approve.ts',

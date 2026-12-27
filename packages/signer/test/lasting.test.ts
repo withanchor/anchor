@@ -288,7 +288,7 @@ test('stop: a request that is never finished does not keep the signer up', async
   const socket = connect(Number(new URL(ran.url).port), '127.0.0.1');
   await new Promise((resolve) => socket.once('connect', resolve));
   socket.on('error', () => {});
-  socket.write('POST /v1/sign HTTP/1.1\r\nhost: x\r\ncontent-type: application/json\r\ncontent-length: 100\r\n\r\n{');
+  socket.write(`POST /v1/sign HTTP/1.1\r\nhost: ${new URL(ran.url).host}\r\ncontent-type: application/json\r\ncontent-length: 100\r\n\r\n{`);
   await signerControl({ url: ran.url }).info();
   await signerControl({ url: ran.url }).stop();
   assert.equal(await ran.code, 0);

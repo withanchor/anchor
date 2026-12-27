@@ -156,7 +156,7 @@ person follows the guide themselves.
    with `withanchor signer stop`: both listen on port 4025.
 
    ```
-   withanchor signer start --dir ~/anchor-real-funds
+   withanchor signer start --here --dir ~/anchor-real-funds
    ```
 
 5. The person saves the payment server's settings as `.env.base-mainnet`,
