@@ -462,7 +462,7 @@ function prepare(args: string[], io: PolicyIo, now: Date): Prepared {
 }
 
 /** Sign these rules after one passphrase, and write each where it goes. They are signed with one key and name one public key file. */
-async function sign(rules: readonly [Prepared, ...Prepared[]], io: PolicyIo, now: Date): Promise<number> {
+async function sign(rules: readonly [Prepared, ...Prepared[]], io: PolicyIo, now: Date, settingsFollow: boolean): Promise<number> {
   const { signingKeyPath, publicKeyPath } = rules[0];
   if (rules.some((rule) => rule.signingKeyPath !== signingKeyPath || rule.publicKeyPath !== publicKeyPath) || new Set(rules.map((rule) => rule.outPath)).size < rules.length) {
     throw new Stop('rules signed together have one signing key, one public key and a file each, and these do not. Nothing was signed');
@@ -516,7 +516,8 @@ async function sign(rules: readonly [Prepared, ...Prepared[]], io: PolicyIo, now
       if (rule.existing !== undefined) kept = keep(rule.outPath, now);
       if (at === 0) {
         if (oldKey !== undefined && oldKey !== newKey) keptKey = keep(publicKeyPath, now);
-        write(publicKeyPath, publicKey.export({ type: 'spki', format: 'pem' }) as string);
+        // The same key is not written again: a stop in the middle of that would take the key from rules that are in force.
+        if (oldKey !== newKey) write(publicKeyPath, publicKey.export({ type: 'spki', format: 'pem' }) as string);
       }
       write(rule.outPath, signed[at]!);
       written.push({ rule, ...(kept === undefined ? {} : { kept }) });
@@ -542,9 +543,11 @@ async function sign(rules: readonly [Prepared, ...Prepared[]], io: PolicyIo, now
     io.out('');
     describe(policy, io, now);
   }
-  io.out('');
+  if (!settingsFollow) io.out('');
   const { settings, settingsNameThem, outPath } = rules[0];
-  if (settings !== undefined && settingsNameThem) {
+  if (settingsFollow) {
+    // Whoever called this writes them next, and says so.
+  } else if (settings !== undefined && settingsNameThem) {
     io.out(`The payment server's settings, ${settings.path}, name these ${rules.length === 1 ? 'two files' : 'files'} already.`);
     io.out(`  They were used because ${settings.why}.`);
   } else {
@@ -728,13 +731,14 @@ function show(args: string[], io: PolicyIo): number {
  * `policy create` for each of these, signed together after one passphrase:
  * nothing is asked or written unless every one can be signed. Whoever calls
  * this with more than one has shown them all. Returns the exit code, as
- * `runPolicy` does.
+ * `runPolicy` does. `settingsFollow`: the caller writes the settings that
+ * name these files once they are signed, so nobody is told to.
  */
-export async function runCreate(each: readonly [string[], ...string[][]], io: PolicyIo): Promise<number> {
+export async function runCreate(each: readonly [string[], ...string[][]], io: PolicyIo, { settingsFollow = false }: { settingsFollow?: boolean } = {}): Promise<number> {
   return ending(io, () => {
     const now = io.now?.() ?? new Date();
     const [first, ...more] = each;
-    return sign([prepare(first, io, now), ...more.map((args) => prepare(args, io, now))], io, now);
+    return sign([prepare(first, io, now), ...more.map((args) => prepare(args, io, now))], io, now, settingsFollow);
   });
 }
 

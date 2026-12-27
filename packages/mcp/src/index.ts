@@ -5,7 +5,7 @@ export * from './config.ts';
 export * from './ledgers.ts';
 export * from './low-balance.ts';
 export * from './needs-person.ts';
-export { openAlone, PairedLedger, PAIR_SUFFIX } from './pair.ts';
+export { assertPair, openAlone, PairedLedger, PAIR_SUFFIX } from './pair.ts';
 export * from './registry.ts';
 export * from './request.ts';
 export * from './responses.ts';

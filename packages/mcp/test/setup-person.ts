@@ -19,10 +19,13 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { runCli, type CliIo } from '@withanchor/cli';
+import { FIRST_PAYMENT, runCli, type CliIo } from '@withanchor/cli';
+import { intentStatus, Ledger, type SignedPolicy } from '@withanchor/core';
+import { tempoChainReaderFor } from '@withanchor/mpp';
 import { Interrupted, KEYSTORE_FILE, portTaken, readSealed, runSigner, signerControl, stateDir } from '@withanchor/signer';
-import { fetchOnNewConnection } from '@withanchor/x402';
-import { MODERATO, type Networks } from './two-networks.ts';
+import { chainReaderFor, fetchOnNewConnection } from '@withanchor/x402';
+import type { Way } from './both-kit.ts';
+import { MODERATO, type Networks, SEPOLIA } from './two-networks.ts';
 
 /** Made up for these tests. The keys it seals open nothing else. */
 const PASSPHRASE = 'plover hinge marrow quill, made up';
@@ -131,6 +134,8 @@ export async function computer(n: Networks) {
       },
       ...rest,
       reach: {
+        chain: chainReaderFor(SEPOLIA, n.base.rpc.url),
+        tempoChain: tempoChainReaderFor(MODERATO, n.tempo.url),
         httpTimeoutMs: 5000,
         submitTimeoutMs: 5000,
         fetch: async (input, init) => {
@@ -163,3 +168,15 @@ export async function computer(n: Networks) {
   };
 }
 export type Computer = Awaited<ReturnType<typeof computer>>;
+
+/** The files of a setup for two, and what is in them. */
+export function filesOf(c: Computer) {
+  const at = join(c.payments, 'test');
+  const rules: Record<Way, string> = { x402: join(at, 'policy.json'), mpp: join(at, 'policy.tempo-moderato.json') };
+  const ledgers: Record<Way, string> = { x402: join(at, 'anchor.ledger.jsonl'), mpp: join(at, 'tempo-moderato.ledger.jsonl') };
+  return {
+    settings: join(at, 'settings.env'), rules, ledgers,
+    rule: (way: Way) => (JSON.parse(readFileSync(rules[way], 'utf8')) as SignedPolicy).policy,
+    first: (way: Way) => intentStatus(Ledger.read(ledgers[way], way === 'x402' ? SEPOLIA : MODERATO), FIRST_PAYMENT),
+  };
+}

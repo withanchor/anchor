@@ -42,7 +42,7 @@
 import { isAbsolute, resolve } from 'node:path';
 import { decimalFromUnits, readPublicKey, readSignedPolicy, verifyPolicy } from '@withanchor/core';
 import { ConfigError, loadConfig, protocolOf, REFILL_SETTING, refillLevel, SECOND_REFILL_SETTING, type ServerConfig } from '@withanchor/mcp';
-import { tempoChainReaderFor, type MppNetwork } from '@withanchor/mpp';
+import { tempoChainReaderFor, type MppNetwork, type TempoChainReader } from '@withanchor/mpp';
 import { signerControl, type SignerInfo } from '@withanchor/signer';
 import { chainReaderFor, type ChainReader, type X402Network } from '@withanchor/x402';
 import { FAUCET_URL } from './init.ts';
@@ -68,7 +68,7 @@ export interface WalletIo extends Io {
    * For tests: how the chain is read, how long a read may take, and how
    * Tempo's faucet is reached. Left out, the network. The same field `fetch` reads.
    */
-  reach?: { chain?: ChainReader; fetch?: typeof fetch; readTimeoutMs?: number };
+  reach?: { chain?: ChainReader; tempoChain?: TempoChainReader; fetch?: typeof fetch; readTimeoutMs?: number };
   /** For tests: how a wait passes the time. Left out, a timer. */
   pause?: (ms: number) => Promise<void>;
 }
@@ -145,7 +145,7 @@ export function balanceReader(config: Pick<ServerConfig, 'network' | 'rpcUrl'>, 
   let chain: Pick<ChainReader, 'balanceOf'> | undefined;
   return async (wallet) => {
     try {
-      chain ??= protocolOf(network) === 'mpp' ? tempoChainReaderFor(network as MppNetwork, rpcUrl) : (reach?.chain ?? chainReaderFor(network as X402Network, rpcUrl));
+      chain ??= protocolOf(network) === 'mpp' ? (reach?.tempoChain ?? tempoChainReaderFor(network as MppNetwork, rpcUrl)) : (reach?.chain ?? chainReaderFor(network as X402Network, rpcUrl));
       if (!chain.balanceOf) return undefined;
       const held = await soon(chain.balanceOf(network.token.address, wallet), reach?.readTimeoutMs ?? 5000);
       return typeof held === 'bigint' ? held : undefined;

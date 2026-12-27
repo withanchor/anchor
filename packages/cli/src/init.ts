@@ -180,6 +180,24 @@ function settingsText(folder: string, profile?: string, network: string = INIT_N
 /** The settings of a profile, as `init` writes them. For `setup`, which names the test network and the port. Throws where the folder's name cannot stand in an env file. */
 export const profileSettings = (folder: string, profile: string, network: string, port: number): string => settingsText(folder, profile, network, port);
 
+/**
+ * The lines for a second test network, below settings that name a first one.
+ * For `setup`, which adds them to its own settings or to those it wrote
+ * earlier. The two files are named by whole paths. Throws where a path cannot
+ * stand in an env file.
+ */
+export const secondSettings = (network: string, rulePath: string, ledgerPath: string): string =>
+  [
+    '',
+    '# A second test network. Its rule and its ledger are its own; the signer, the public key and all',
+    '# else above are for both. The payment server pays on whichever of the two a seller takes. It holds',
+    '# both ledgers, and neither is to be used without the other from then on.',
+    `ANCHOR_SECOND_NETWORK=${network}`,
+    `ANCHOR_SECOND_POLICY_FILE=${settingPath(rulePath, false)}`,
+    `ANCHOR_SECOND_LEDGER_PATH=${settingPath(ledgerPath, false)}`,
+    '',
+  ].join('\n');
+
 /** What an env file that is already there is, as far as its variable names say. Never a value. */
 function describeEnv(path: string): 'settings' | 'holds a wallet key' | 'something else' {
   let text: string;
@@ -194,7 +212,7 @@ function describeEnv(path: string): 'settings' | 'holds a wallet key' | 'somethi
 }
 
 /** Add the ignore lines that are missing. Returns how many were added, and whether the file was made. */
-function ignore(path: string): { added: number; made: boolean } {
+export function ignore(path: string): { added: number; made: boolean } {
   const made = !existsSync(path);
   const before = made ? '' : readFileSync(path, 'utf8');
   const have = new Set(before.split(/\r?\n/).map((line) => line.trim()));

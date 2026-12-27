@@ -23,29 +23,46 @@
  * is, a rule in force stays. A half-made setup is the signer's to explain,
  * and is moved aside when a person types so.
  *
- * The first payment has one name for good, `FIRST_PAYMENT`. The ledger, and
- * not this file, is what keeps it from being made twice: one that is open is
- * asked about and never sent again, and one that completed is only reported.
+ * Two test networks. A setup is for both, Base Sepolia first and Tempo
+ * Moderato second, unless `--network` names one. It is one wallet address,
+ * one signer, one settings file and one entry in the agent tool; the rule,
+ * the ledger and the money are each network's own. One set of terms is asked
+ * for, both rules are shown with their sum, and one passphrase signs both.
+ *
+ * Adding the second network to a setup for one (`--network <the other>`). Its
+ * rule is signed first, into a file no settings name yet. The settings are
+ * the last thing written, whole and at once (`addSettings`). So a stop at any
+ * point leaves the setup for one as it was, and the next run goes on. Where
+ * the person has a profile for that network from before, its rule and its
+ * ledger are the ones named, for a new ledger would not know what is open or
+ * paid there (`joinable`).
+ *
+ * The first payment has one name for good, `FIRST_PAYMENT`. The ledgers, and
+ * not this file, are what keep it from being made twice: one that is open in
+ * either is asked about and never sent again, on either network, and one that
+ * completed is only reported.
  *
  * Test networks only. Nothing here leads to a wallet or a rule for real funds.
  */
-import { existsSync, mkdirSync, renameSync, rmdirSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { decimalFromUnits, intentStatus, Ledger, unitsFromDecimal, type Payment, type Policy } from '@withanchor/core';
-import { loadConfig, protocolOf, SECOND_SETTINGS, type ServerConfig } from '@withanchor/mcp';
+import { isDeepStrictEqual, parseEnv } from 'node:util';
+import { decimalFromUnits, intentStatus, Ledger, NEEDS_RECOVERY, readPublicKey, unitsFromDecimal, type Payment, type Policy } from '@withanchor/core';
+import { assertPair, loadConfig, PairedLedger, protocolOf, SECOND_SETTINGS, type ServerConfig } from '@withanchor/mcp';
 import { MPP_NETWORKS, type MppNetwork } from '@withanchor/mpp';
 import {
-  DEFAULT_SIGNER_PORT, halfMadeSetup, Interrupted, JOURNAL_FILE, KEYSTORE_FILE, LOG_FILE, portRefusal, portTaken, RULE_KEY_FILE, SETUP_NOTE_FILE, SIGNER_HOST, signerIn,
-  stateDir, stopCommand, type SignerInfo,
+  DEFAULT_SIGNER_PORT, fingerprintOf, halfMadeForTwo, halfMadeSetup, inAll, Interrupted, JOURNAL_FILE, KEYSTORE_FILE, LOG_FILE, portRefusal, portTaken, RULE_KEY_FILE, SETUP_NOTE_FILE, SIGNER_HOST, signerIn,
+  START_AGAIN, stateDir, stopCommand, type SignerInfo,
 } from '@withanchor/signer';
 import { NETWORKS } from '@withanchor/x402';
 import { runFetch, type FetchIo } from './fetch.ts';
-import { FAUCET_URL, INIT_LEDGER, INIT_NETWORK, profileSettings, type InitIo } from './init.ts';
-import { AGENT_TOOLS, planEntry, runMcp, serverCommand, type McpIo } from './mcp.ts';
+import { FAUCET_URL, ignore, INIT_LEDGER, INIT_NETWORK, profileSettings, secondSettings, type InitIo } from './init.ts';
+import { AGENT_TOOLS, planEntry, runMcp, type McpIo } from './mcp.ts';
+import { networksOf } from './networks.ts';
 import { DEFAULT_PROFILE, findSettings, PROFILE_SETTINGS, profileDir, type FoundSettings } from './settings.ts';
 import {
-  checkRuleKey, chooseRule, day, DEFAULT_RULE, keystoreIn, money, nextNumber, onTopLines, plain, ruleOf, same, signAsShown, stillObeyed, Stop, TERM_OPTIONS, TERM_USAGE, titleOf, Usage, withGiven, type GivenTerms, type Keystore,
-  type Rule, type RulePlace, type Terms,
+  checkRuleKey, chooseRules, day, DEFAULT_RULE, keystoreIn, money, nextNumber, plain, ruleOf, same, sayOnTop, signAllAsShown, Stop, TERM_OPTIONS, TERM_USAGE, titleOf, Usage, withGiven, type GivenTerms, type Keystore,
+  type Rule, type RulePlace, type Shown, type Terms,
 } from './rule-terms.ts';
 import { askedAt, runSignerProcess, untilServing, WINDOW_TITLE, type SignerProcessIo } from './signer-process.ts';
 import { cliVersion } from './version.ts';
@@ -61,6 +78,8 @@ export const TEST_SELLER_URL = '';
 export const FIRST_PAYMENT = 'setup-first-payment';
 /** The most the first payment may cost, in whole tokens. */
 const MOST_FOR_FIRST_PAYMENT = '0.01';
+/** The network that a new setup has beside the first. */
+const SECOND_NETWORK = 'tempo-moderato';
 const WAIT_MINUTES = 15;
 const LOOK_EVERY_MS = 5000;
 
@@ -73,6 +92,8 @@ export interface SetupIo extends InitIo, FetchIo, McpIo {
   progress?: (line?: string) => void;
   /** For tests: how the wait for money passes the time. Left out, a timer. */
   pause?: (ms: number) => Promise<void>;
+  /** For tests: called after each thing that adding a network writes. A test stops there. */
+  wrote?: (what: string) => void;
 }
 
 const testNetworks = () => [...Object.values(NETWORKS), ...Object.values(MPP_NETWORKS)].filter((network) => !network.realFunds);
@@ -87,12 +108,18 @@ payment with test money. Your passphrase is typed twice, and is the only
 thing with no option. Run it again to go on from where it stopped: what is
 there already is kept.
 
+It sets up two test networks, ${testNetworks().map((network) => titleOf(network.name)).join(' and ')}: one wallet address,
+and for each network a rule, a ledger and money of its own. The rule you are
+asked about is for both, and you are shown what the two allow together. To
+add the second network to a setup for one, name it with --network.
+
 The rule. Enter takes ${DEFAULT_RULE.perPayment} a payment, ${DEFAULT_RULE.total} in all, for 7 days, to any seller:
 ${TERM_USAGE}
   --new-rule                     sign a new rule though one is in force
 
 The rest:
-  --network <name>               ${testNetworks().map((network) => network.name).join(' or ')}. Default: ${INIT_NETWORK}
+  --network <name>               ${testNetworks().map((network) => network.name).join(' or ')}, to set up that one only, or to
+                                 add it to the one you have. With both set up: whose rule to sign
   --tool <name>                  the agent tool to add Anchor to, or ${OWN_CODE}, or ${SKIP}
                                  (${AGENT_TOOLS.slice(0, 5).map((tool) => tool.id).join(', ')},
                                  ${AGENT_TOOLS.slice(5).map((tool) => tool.id).join(', ')})
@@ -192,6 +219,18 @@ interface Place extends RulePlace {
   settingsText?: string;
   port: number;
   url: string;
+  /** The second network's rule and ledger, where this is a setup for two. The signer, the public key and the settings are one. */
+  second?: RulePlace;
+  /** What is added to settings that name one network, so that they name the second too. Written last. */
+  adds?: string;
+  /** An earlier setup of the second network, whose rule and ledger go on being used. */
+  joins?: Earlier;
+}
+
+/** A profile of its own for one network, as `setup --network` made for a second one before one setup could have two. */
+interface Earlier {
+  settingsPath: string;
+  config: ServerConfig;
 }
 
 function settingsIn(profile: string, io: SetupIo): { found: FoundSettings; config: ServerConfig } | undefined {
@@ -200,59 +239,166 @@ function settingsIn(profile: string, io: SetupIo): { found: FoundSettings; confi
   return { found, config: loadConfig(found.settings) };
 }
 
-/** Find what is there. A second test network has a profile named for it, since the default profile is the first one's. */
+/** The profile named for this network, if it is a setup for that network with a rule or a ledger to go on using. */
+function earlierFor(network: string, io: SetupIo): Earlier | undefined {
+  const one = settingsIn(network, io);
+  if (one === undefined || one.config.network.name !== network || !(existsSync(one.config.policyFile) || existsSync(one.config.ledgerPath))) return undefined;
+  return { settingsPath: one.found.path, config: one.config };
+}
+
+/** Find what is there, and what this run is for: one network, two, or a second beside the one there is. */
 function locate(options: Options, io: SetupIo): Place {
   const set = IN_THE_WAY.filter((name) => io.env[name]);
   if (set.length > 0) {
     throw new Stop(`${set.join(' and ')} ${set.length === 1 ? 'is' : 'are'} set in this terminal's environment, and would win over the settings made here. Nothing was made. Run this in a terminal where ${set.length === 1 ? 'it is' : 'they are'} not set`);
   }
-  let standard: ReturnType<typeof settingsIn>;
-  let named: ReturnType<typeof settingsIn>;
+  let have: ReturnType<typeof settingsIn>;
   let profile = DEFAULT_PROFILE;
-  let network = options.network ?? INIT_NETWORK;
+  let joins: Earlier | undefined;
+  /** The one network, or the first of the two. */
+  let network: string;
+  let second: string | undefined;
   try {
-    standard = settingsIn(DEFAULT_PROFILE, io);
-    network = options.network ?? standard?.config.network.name ?? INIT_NETWORK;
-    if (standard?.config.network.name !== network) {
-      named = settingsIn(network, io);
-      if (standard !== undefined || named !== undefined) profile = network;
+    have = settingsIn(DEFAULT_PROFILE, io);
+    if (have === undefined) {
+      // With no settings of the usual name, a profile named for the network is the setup there is.
+      const named = options.network ?? INIT_NETWORK;
+      have = settingsIn(named, io);
+      if (have !== undefined) profile = named;
+      if (have !== undefined && have.config.network.name !== named) throw new Stop(`${have.found.path} names the network ${have.config.network.name}, and not ${named}. It is left as it is, and nothing was made`);
     }
+    network = have?.config.network.name ?? options.network ?? INIT_NETWORK;
+    if (have === undefined) second = options.network === undefined ? SECOND_NETWORK : undefined;
+    else second = have.config.second?.network.name ?? (options.network === network ? undefined : options.network);
+    if (second !== undefined && have?.config.second === undefined) joins = earlierFor(second, io);
   } catch (error) {
-    throw new Stop(`${(error as Error).message}. Nothing was made`);
+    throw error instanceof Stop ? error : new Stop(`${(error as Error).message}. Nothing was made`);
   }
-  const have = profile === DEFAULT_PROFILE ? standard : named;
   const folder = profileDir(profile, io.env);
   const settingsPath = join(folder, PROFILE_SETTINGS);
-  if (have !== undefined && have.config.network.name !== network) {
-    throw new Stop(`${settingsPath} names the network ${have.config.network.name}, and not ${network}. It is left as it is, and nothing was made`);
-  }
-  const portOf = (config: ServerConfig | undefined) => (config === undefined ? undefined : Number(new URL(config.signerUrl).port || 80));
-  // One signer serves both test networks, so a second profile names the port the first one does.
-  const port = portOf(have?.config) ?? options.port ?? portOf(standard?.config) ?? DEFAULT_SIGNER_PORT;
+  const port = (have === undefined ? options.port : Number(new URL(have.config.signerUrl).port || 80)) ?? DEFAULT_SIGNER_PORT;
   if (options.port !== undefined && options.port !== port) {
     throw new Stop(`your settings, ${settingsPath}, say that the signer is at port ${port}, and that file is left as it is. Nothing was made. To use another port, change its line ANCHOR_SIGNER_URL yourself to http://${SIGNER_HOST}:${options.port}, and run this again`);
   }
   const at = (path: string) => (isAbsolute(path) ? path : resolve(folder, path));
+  const listed = (name: string) => testNetworks().find((one) => one.name === name)!;
+  const dir = stateDir(io.env);
+  const publicKeyPath = have ? at(have.config.publicKeyFile) : join(folder, 'public-key.pem');
+  /** The second network's own files: where the settings say, where an earlier setup has them, or beside the first's. The same two networks have the same files on every run. */
+  const own = have?.config.second ?? joins?.config;
+  const secondPlace: RulePlace | undefined = second === undefined ? undefined : {
+    network: listed(second),
+    rulePath: own ? at(own.policyFile) : join(folder, `policy.${second}.json`),
+    publicKeyPath,
+    ledgerPath: own ? at(own.ledgerPath) : join(folder, `${second}.ledger.jsonl`),
+    dir,
+  };
   let settingsText: string | undefined;
-  if (have === undefined) {
-    try {
-      settingsText = profileSettings(folder, profile, network, port);
-    } catch (error) {
-      throw new Stop(`${(error as Error).message}. Nothing was made`);
-    }
+  let adds: string | undefined;
+  try {
+    const more = secondPlace === undefined || have?.config.second !== undefined ? '' : secondSettings(secondPlace.network.name, secondPlace.rulePath, secondPlace.ledgerPath);
+    if (have === undefined) settingsText = profileSettings(folder, profile, network, port) + more;
+    else if (more !== '') adds = more;
+  } catch (error) {
+    throw new Stop(`${(error as Error).message}. Nothing was made`);
   }
   return {
-    network: testNetworks().find((one) => one.name === network)!,
+    network: listed(network),
     profile,
     settingsPath,
     ...(settingsText === undefined ? {} : { settingsText }),
     rulePath: have ? at(have.config.policyFile) : join(folder, 'policy.json'),
-    publicKeyPath: have ? at(have.config.publicKeyFile) : join(folder, 'public-key.pem'),
+    publicKeyPath,
     ledgerPath: have ? at(have.config.ledgerPath) : join(folder, INIT_LEDGER),
     port,
     url: `http://${SIGNER_HOST}:${port}`,
-    dir: stateDir(io.env),
+    dir,
+    ...(secondPlace === undefined ? {} : { second: secondPlace }),
+    ...(adds === undefined ? {} : { adds }),
+    ...(joins === undefined ? {} : { joins }),
   };
+}
+
+/** One network's place, or both, in the order of the settings. */
+const placesOf = (place: Place): [RulePlace, ...RulePlace[]] => [place, ...(place.second === undefined ? [] : [place.second])];
+
+/**
+ * Make sure that an earlier setup of the second network can go on as a part
+ * of this one: the same wallet, and rules signed with the same key. Its
+ * ledger is not passed over for a new one, which would not know what is open
+ * there or was paid. Reads only. Returns how many payments in it are open.
+ */
+async function joinable({ settingsPath, config }: Earlier, place: Place, keystore: Keystore | undefined): Promise<number> {
+  const network = config.network.name;
+  const no = (why: string) =>
+    new Stop(
+      `you have an earlier setup for ${titleOf(network)}, ${settingsPath}, and it cannot become a part of this one: ${why}. Its ledger may hold payments that are open or were made already, so it is not passed over either. Nothing was changed. ` +
+        `If you do not want it any more, move its folder, ${dirname(settingsPath)}, away yourself, and run this again`,
+    );
+  if (config.second !== undefined) throw no('its settings name two networks');
+  if (keystore === undefined) throw no('there is no wallet here, so it is another wallet\'s');
+  let ruleKey: string | undefined;
+  try {
+    ruleKey = fingerprintOf(readPublicKey(config.publicKeyFile));
+  } catch {
+    /* said below */
+  }
+  if (ruleKey !== keystore.ruleKey) throw no(ruleKey === undefined ? `its public key, ${config.publicKeyFile}, cannot be read` : 'its rules are signed with another key than the one your signer obeys');
+  if (config.signerUrl !== place.url) {
+    const info = await askedAt(config.signerUrl);
+    if (!info || !same(info.address, keystore.address)) throw no(`it names another signer, ${config.signerUrl}, ${info ? `which signs for another wallet, ${plain(info.address, 60)}` : 'which does not answer, so whether that is the same wallet is not known'}`);
+  }
+  let payments: Payment[];
+  try {
+    payments = Ledger.read(config.ledgerPath, config.network);
+  } catch (error) {
+    throw no(`its ledger, ${config.ledgerPath}, cannot be read (${plain((error as Error).message)})`);
+  }
+  const other = payments.map(({ providerContext }) => providerContext?.payer).find((payer) => typeof payer === 'string' && !same(payer, keystore.address));
+  if (other !== undefined) throw no(`payments in it were made from another wallet, ${plain(String(other), 60)}`);
+  return payments.filter(({ state }) => NEEDS_RECOVERY.has(state)).length;
+}
+
+/**
+ * Add the second network to settings that name one: every byte that is there
+ * stays, and the new lines come after them. The whole is written under
+ * another name, read back, and then takes the old file's name, so that at any
+ * moment the settings are the old ones or the new ones.
+ */
+function addSettings(place: Place, second: RulePlace, adds: string, io: SetupIo): void {
+  const asItWas = `${place.settingsPath} is as it was, for one network`;
+  let unfinished: string | undefined;
+  try {
+    const path = realpathSync(place.settingsPath);
+    const before = readFileSync(path);
+    const lines = before.includes('\r\n') ? adds.replaceAll('\n', '\r\n') : adds;
+    const text = Buffer.concat([before, Buffer.from(before.length === 0 || before.at(-1) === 0x0a ? lines : `${lines.includes('\r\n') ? '\r\n' : '\n'}${lines}`)]);
+    // This is the person's file, so what it will say is read before it takes the place of what it says.
+    const wanted = { ...parseEnv(before.toString('utf8')), ...parseEnv(adds) };
+    if (!isDeepStrictEqual({ ...parseEnv(text.toString('utf8')) }, wanted)) throw new Stop(`the lines for ${titleOf(second.network.name)} cannot be added to ${place.settingsPath}: with them it would not be read as it is now. ${asItWas}. Add these yourself, and run this again:\n${adds.trim()}`);
+    unfinished = `${path}.unfinished`;
+    // One that an earlier run was stopped with.
+    rmSync(unfinished, { force: true });
+    writeFileSync(unfinished, text, { flag: 'wx', mode: statSync(path).mode });
+    const file = openSync(unfinished, 'r+');
+    try {
+      fsyncSync(file);
+    } finally {
+      closeSync(file);
+    }
+    io.wrote?.('settings unfinished');
+    renameSync(unfinished, path);
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (error instanceof Stop || code === undefined) throw error;
+    try {
+      if (unfinished !== undefined) rmSync(unfinished, { force: true });
+    } catch {
+      /* What is left is under another name, and the next run takes it away. */
+    }
+    throw new Stop(`the settings could not be written (${code}). ${asItWas}. Put that right and run this again: it goes on from here`);
+  }
+  io.wrote?.('settings');
 }
 
 /** A name of its own for a file that is moved out of the way, as `policy create` names what it replaces. */
@@ -263,11 +409,18 @@ function asideName(path: string, now: Date): string {
   return target;
 }
 
+/** A rule that was shown and taken, where it goes, and the number in its id. */
+interface Chosen {
+  place: RulePlace;
+  number: number;
+  policy: Policy;
+}
+
 /**
- * The signer's first run: it makes both keys, signs this rule and goes on as
- * the signer. What was typed there is not known here.
+ * The signer's first run: it makes both keys, signs this rule, or these two,
+ * and goes on as the signer. What was typed there is not known here.
  */
-async function firstRun(policy: Policy, lasts: string, number: number, options: Options, place: Place, io: SetupIo): Promise<{ info: SignerInfo; keystore: Keystore }> {
+async function firstRun([{ policy, number }, second]: readonly [Chosen, ...Chosen[]], lasts: string, options: Options, place: Place, io: SetupIo): Promise<{ info: SignerInfo; keystore: Keystore }> {
   const process = io.signerProcess!;
   const windows = process.platform === 'win32';
   const args = [
@@ -275,6 +428,7 @@ async function firstRun(policy: Policy, lasts: string, number: number, options: 
     ...(policy.anySeller ? ['--any-seller'] : []), ...policy.allowedDestinations.flatMap((address) => ['--destination', address]),
     ...(policy.approveAbove === undefined ? [] : ['--approve-above', policy.approveAbove]),
     '--rule', place.rulePath, '--public-key', place.publicKeyPath, '--rule-number', String(number),
+    ...(second === undefined ? [] : ['--second-network', second.place.network.name, '--second-rule', second.place.rulePath, '--second-rule-number', String(second.number)]),
     ...(options.twoPassphrases ? ['--two-passphrases'] : []),
     '--dir', place.dir, '--port', String(place.port), '--lasting',
   ];
@@ -284,7 +438,7 @@ async function firstRun(policy: Policy, lasts: string, number: number, options: 
   // A rule with no keystore is one that no signer obeys. A first run replaces nothing, so it goes to another name; beside a setup that stopped it is a part of that setup, and the signer's to move.
   const moved: Array<[string, string]> = [];
   if (!existsSync(join(place.dir, SETUP_NOTE_FILE))) {
-    for (const path of [place.rulePath, place.publicKeyPath]) {
+    for (const path of [...placesOf(place).map(({ rulePath }) => rulePath), place.publicKeyPath]) {
       if (!existsSync(path)) continue;
       const aside = asideName(path, io.now?.() ?? new Date());
       renameSync(path, aside);
@@ -308,7 +462,7 @@ async function firstRun(policy: Policy, lasts: string, number: number, options: 
     nothingMade();
     throw new Stop('a window cannot be opened for the signer: a path it needs holds a character that a command line cannot carry safely. Nothing was made. Set up by hand instead, beginning with: npx @withanchor/cli init');
   }
-  if (windows) io.out(`A window named "${WINDOW_TITLE}" is open. It shows this rule again. Type your new passphrase there, and not here.`);
+  if (windows) io.out(`A window named "${WINDOW_TITLE}" is open. It shows ${second === undefined ? 'this rule' : 'these rules'} again. Type your new passphrase there, and not here.`);
   const whole = (info: SignerInfo): boolean => {
     try {
       return !existsSync(join(place.dir, SETUP_NOTE_FILE)) && same(keystoreIn(place.dir)?.address ?? '', info.address);
@@ -325,16 +479,17 @@ async function firstRun(policy: Policy, lasts: string, number: number, options: 
   return { info: answer, keystore: keystoreIn(place.dir)! };
 }
 
-/** Whether what answers is this keystore's signer, for this network. Anything else is said, and nothing goes on. */
+/** Whether what answers is this keystore's signer, for every network here. Anything else is said, and nothing goes on. */
 function checkSigner(info: SignerInfo, keystore: Keystore, place: Place): void {
+  const missing = placesOf(place).find(({ network }) => !info.networks.includes(network.id));
   const wrong = !same(info.address, keystore.address)
     ? 'signs for another wallet than your keystore\'s'
     : info.realFunds
       ? 'says that it holds real funds'
       : info.ruleKey !== keystore.ruleKey
         ? 'obeys another rule key than your keystore names'
-        : !info.networks.includes(place.network.id)
-          ? `does not sign on ${titleOf(place.network.name)}`
+        : missing !== undefined
+          ? `does not sign on ${titleOf(missing.network.name)}`
           : undefined;
   if (wrong !== undefined) throw new Stop(`the signer at ${place.url} ${wrong}. Nothing goes on with it. End it with: ${stopCommand(place.port)}`);
 }
@@ -404,28 +559,64 @@ async function agentTool(options: Options, place: Place, io: SetupIo): Promise<{
   return code === 0 ? added : refused('The reason is above.');
 }
 
-/** Wait until the wallet holds enough for the test payment. Returns what it holds, as last read. */
-async function waitForMoney(address: `0x${string}`, enough: bigint, config: ServerConfig, options: Options, io: SetupIo): Promise<{ held: bigint | undefined; arrived: boolean }> {
-  const look = balanceReader(config, io.reach);
-  const { network } = config;
-  let held = await look(address);
-  if (held !== undefined && held >= enough) return { held, arrived: true };
+/** One network as the money and the payment see it: its settings by themselves, and the most the first payment may cost there. */
+interface Side {
+  config: ServerConfig;
+  most: bigint;
+  /** Whether there is a rule here to pay under. */
+  canPay: boolean;
+}
 
+/** What the wallet holds on each network, as last read. A balance that was never read is not there. */
+type Held = Map<ServerConfig, bigint>;
+
+const readHeld = async (address: `0x${string}`, sides: readonly Side[], io: SetupIo): Promise<Held> => {
+  const each = await Promise.all(sides.map(async ({ config }) => [config, await balanceReader(config, io.reach)(address)] as const));
+  return new Map(each.filter((one): one is [ServerConfig, bigint] => one[1] !== undefined));
+};
+
+/** Say where test money comes from on these networks, and ask for it where a command can. */
+async function sayWhereMoneyIs(address: `0x${string}`, sides: readonly Side[], options: Options, io: SetupIo): Promise<void> {
   io.out('');
   io.out('Your wallet needs test money. It is free, and worth nothing.');
-  io.out('');
-  if (protocolOf(network) === 'mpp') {
-    const why = options.waitMinutes === 0 ? 'nothing waits for it' : await askTempoFaucet(network as MppNetwork, address, io.reach);
+  if (sides.length > 1) {
+    io.out('It is one address on both networks, and the money on each is its own.');
+    io.out('');
     io.out(`  your wallet  ${address}`);
-    io.out(why === undefined ? `  Tempo's faucet was asked to send it test ${network.token.label}.` : `  Tempo's faucet was not asked: ${why}. Its page: ${TEMPO_FAUCET_PAGE}`);
-  } else {
-    io.out(`  1  open    ${FAUCET_URL}`);
-    io.out(`  2  choose  ${titleOf(network.name)}, and ${network.token.label}`);
-    io.out(`  3  paste   ${address}`);
   }
+  for (const { config: { network } } of sides) {
+    io.out('');
+    if (sides.length > 1) io.out(`${titleOf(network.name)}:`);
+    if (protocolOf(network) === 'mpp') {
+      const why = options.waitMinutes === 0 ? 'nothing waits for it' : await askTempoFaucet(network as MppNetwork, address, io.reach);
+      if (sides.length === 1) io.out(`  your wallet  ${address}`);
+      io.out(why === undefined ? `  Tempo's faucet was asked to send it test ${network.token.label}.` : `  Tempo's faucet was not asked: ${why}. Its page: ${TEMPO_FAUCET_PAGE}`);
+    } else {
+      io.out(`  1  open    ${FAUCET_URL}`);
+      io.out(`  2  choose  ${titleOf(network.name)}, and ${network.token.label}`);
+      io.out(`  3  paste   ${address}`);
+    }
+  }
+}
+
+/** Wait until the wallet holds enough for the test payment, on any network it could be made on. Returns what it holds, as last read. */
+async function waitForMoney(address: `0x${string}`, sides: readonly Side[], options: Options, io: SetupIo): Promise<{ held: Held; arrived: boolean }> {
+  const readers = sides.map(({ config }) => balanceReader(config, io.reach));
+  const held: Held = new Map();
+  const enough = () => sides.some(({ config, most, canPay }) => canPay && (held.get(config) ?? -1n) >= most);
+  /** Look once on every network. A look that could not be read is no news: not money, and not an empty wallet. */
+  const look = async (): Promise<Array<bigint | undefined>> => {
+    const seen = await Promise.all(readers.map((read) => read(address)));
+    seen.forEach((units, i) => units !== undefined && held.set(sides[i]!.config, units));
+    return seen;
+  };
+  await look();
+  if (enough()) return { held, arrived: true };
+
+  await sayWhereMoneyIs(address, sides, options, io);
   if (options.waitMinutes === 0) return { held, arrived: false };
   io.out('');
-  io.out(`Waiting for it, for up to ${options.waitMinutes} minute${options.waitMinutes === 1 ? '' : 's'}. Ctrl-C ends the wait and nothing else.`);
+  io.out(`Waiting for it, for up to ${options.waitMinutes} minute${options.waitMinutes === 1 ? '' : 's'}${sides.length > 1 ? '. Money on either network is enough' : ''}. Ctrl-C ends the wait and nothing else.`);
 
   let interrupt!: () => void;
   const interrupted = new Promise<'interrupted'>((done) => (interrupt = () => done('interrupted')));
@@ -440,11 +631,14 @@ async function waitForMoney(address: `0x${string}`, enough: bigint, config: Serv
       const ended = await Promise.race([passed, interrupted]);
       clearTimeout(timer);
       if (ended === 'interrupted') break;
-      // A look that could not be read is no news: not money, and not an empty wallet.
-      const seen = await look(address);
-      if (seen !== undefined) held = seen;
-      if (held !== undefined && held >= enough) return { held, arrived: true };
-      io.progress?.(`  ${new Date().toLocaleTimeString('en-GB')}  ${seen === undefined ? 'the chain could not be read just now' : `the wallet holds ${money(seen, network.token.decimals)} ${network.token.label}`}`);
+      const seen = await look();
+      if (enough()) return { held, arrived: true };
+      const said = seen.map((units, i) => {
+        const { network } = sides[i]!.config;
+        const on = sides.length > 1 ? ` on ${titleOf(network.name)}` : '';
+        return units === undefined ? `the chain could not be read just now${on}` : `the wallet holds ${money(units, network.token.decimals)} ${network.token.label}${on}`;
+      });
+      io.progress?.(`  ${new Date().toLocaleTimeString('en-GB')}  ${said.join(', ')}`);
     }
     return { held, arrived: false };
   } finally {
@@ -453,23 +647,61 @@ async function waitForMoney(address: `0x${string}`, enough: bigint, config: Serv
   }
 }
 
-/** How the first payment stands, as the ledger has it. */
+/** A payment, and the settings of the network whose ledger has it. */
+interface Recorded {
+  payment: Payment;
+  config: ServerConfig;
+}
+
+/** How the first payment stands, as the ledgers have it. */
 type First =
-  | { is: 'paid'; payment: Payment; now: boolean; answer?: string }
-  | { is: 'open'; payment: Payment }
+  | ({ is: 'paid'; now: boolean; answer?: string } & Recorded)
+  | ({ is: 'open' } & Recorded)
   /** `why` is a sentence. `next`: what would make it, or that nothing here should. */
   | { is: 'not made'; why: string; next: 'run this again' | 'fetch by hand' | 'nothing' };
 
 const sameUrl = (a: string, b: string): boolean => (URL.parse(a)?.href ?? a) === (URL.parse(b)?.href ?? b);
 
-const firstPaymentIn = (config: ServerConfig) => intentStatus(Ledger.read(config.ledgerPath, config.network), FIRST_PAYMENT);
+class Unreadable extends Error {
+  readonly ledger: string;
+  constructor(ledger: string, message: string) {
+    super(message);
+    this.ledger = ledger;
+  }
+}
+
+/**
+ * The first payment, read from every ledger there is. One that is open in
+ * either comes before anything else: its money may have moved. Throws
+ * `Unreadable` if one of them cannot be read, for then nobody knows.
+ */
+function firstPaymentIn(sides: readonly Side[]): { open?: Recorded; completed?: Recorded; last?: Payment; attemptsUsed: boolean } {
+  const each = sides.map(({ config }) => {
+    try {
+      return { config, ...intentStatus(Ledger.read(config.ledgerPath, config.network), FIRST_PAYMENT) };
+    } catch (error) {
+      throw new Unreadable(config.ledgerPath, (error as Error).message);
+    }
+  });
+  const open = each.find((one) => one.open !== undefined);
+  const completed = each.find((one) => one.completed !== undefined);
+  const lasts = each.flatMap(({ payments }) => payments.slice(-1)).sort((a, b) => Date.parse(a.history[0]!.at) - Date.parse(b.history[0]!.at));
+  return {
+    ...(open ? { open: { payment: open.open!, config: open.config } } : {}),
+    ...(completed ? { completed: { payment: completed.completed!, config: completed.config } } : {}),
+    ...(lasts.length > 0 ? { last: lasts.at(-1)! } : {}),
+    attemptsUsed: each.some(({ next }) => next === 'attempts-used'),
+  };
+}
 
 /**
  * Make the first payment, once. What is on record decides: a payment that
  * completed is not asked about again, and one that is open goes back to
  * `fetch` under its own name and URL, which asks the chain and sends nothing.
+ * With two networks `fetch` holds both ledgers, and pays from the wallet
+ * that can.
  */
-async function payOnce(url: string, most: string, place: Place, config: ServerConfig, io: SetupIo): Promise<First> {
+async function payOnce(url: string, most: string, place: Place, sides: readonly Side[], io: SetupIo): Promise<First> {
   let content = '';
   const said: string[] = [];
   let thrown: unknown;
@@ -481,15 +713,16 @@ async function payOnce(url: string, most: string, place: Place, config: ServerCo
   }
   let after;
   try {
-    after = firstPaymentIn(config);
-  } catch {
-    return { is: 'not made', why: `The ledger ${config.ledgerPath} cannot be read, so whether something was paid is not known. Do not pay again. Check it with: npx @withanchor/cli ledger check ${config.ledgerPath}`, next: 'nothing' };
+    after = firstPaymentIn(sides);
+  } catch (error) {
+    const { ledger } = error as Unreadable;
+    return { is: 'not made', why: `The ledger ${ledger} cannot be read, so whether something was paid is not known. Do not pay again. Check it with: npx @withanchor/cli ledger check ${ledger}`, next: 'nothing' };
   }
-  if (after.completed) return { is: 'paid', payment: after.completed, now: true, ...(content.trim() === '' ? {} : { answer: plain(content.trim().split(/\r?\n/)[0]!, 160) }) };
-  if (after.open) return { is: 'open', payment: after.open };
+  if (after.open) return { is: 'open', ...after.open };
+  if (after.completed) return { is: 'paid', ...after.completed, now: true, ...(content.trim() === '' ? {} : { answer: plain(content.trim().split(/\r?\n/)[0]!, 160) }) };
   const reason = thrown === undefined ? (said[0] ?? 'nothing was said').replace(/^fetch: (?:not paid \([a-z_]+\): )?/, '') : `it could not go on (${plain((thrown as Error).message)})`;
   for (const line of said.slice(1)) io.err(plain(line, 400));
-  return { is: 'not made', why: `${plain(reason, 300)}${/[.!?]$/.test(reason) ? '' : '.'}`, next: after.next === 'attempts-used' ? 'fetch by hand' : 'run this again' };
+  return { is: 'not made', why: `${plain(reason, 300)}${/[.!?]$/.test(reason) ? '' : '.'}`, next: after.attemptsUsed ? 'fetch by hand' : 'run this again' };
 }
 
 /** Run `withanchor setup ...`. Returns the exit code. */
@@ -506,16 +739,36 @@ export async function runSetup(args: string[], io: SetupIo): Promise<number> {
     if (!io.signerProcess) throw new Stop('the signer cannot be started from here');
     const now = () => io.now?.() ?? new Date();
     const place = locate(options, io);
-    const { network } = place;
-    const { token } = network;
+    const { second, adds, joins } = place;
+    const places = placesOf(place);
+    if (second === undefined && halfMadeForTwo(place.dir)) {
+      // The signer would refuse this, in its own window. A person is told here, before one opens.
+      throw new Stop(
+        `an earlier setup for two test networks stopped part-way, and this one is for ${titleOf(place.network.name)} only. It is left as it is, and nothing was made. ` +
+          `First run "npx @withanchor/cli setup" with no --network, and type "${START_AGAIN}" when it asks: what was half made is moved aside. Go on with that setup, or leave it when it asks for the passphrase, and then run this one again`,
+      );
+    }
     const noKeystore = `${join(place.dir, KEYSTORE_FILE)} is not there`;
     let keystore = halfMadeSetup(place.dir) ? undefined : keystoreIn(place.dir);
     if (keystore === undefined && existsSync(join(place.dir, JOURNAL_FILE)) && !existsSync(join(place.dir, SETUP_NOTE_FILE))) {
       throw new Stop(`${noKeystore}, and ${join(place.dir, JOURNAL_FILE)} is: the count of a keystore that is gone. Put that keystore back, or move the count away yourself. Nothing was made`);
     }
-    const rule: Rule = keystore === undefined ? { is: 'none' } : ruleOf(place, keystore.ruleKey, now());
-    const signRule = keystore === undefined || rule.is !== 'in force' || options.newRule;
-    if (keystore !== undefined && signRule) {
+    if (keystore === undefined && adds !== undefined) {
+      throw new Stop(`the setup for ${titleOf(place.network.name)} is not whole: ${noKeystore}. Run "npx @withanchor/cli setup" first, and then this again. Nothing was made`);
+    }
+    const openThere = joins === undefined ? 0 : await joinable(joins, place, keystore);
+    if (second !== undefined && adds !== undefined) {
+      try {
+        assertPair([{ path: place.ledgerPath, network: place.network }, { path: second.ledgerPath, network: second.network }]);
+      } catch (error) {
+        throw new Stop(`${(error as Error).message}${error instanceof PairedLedger ? '' : '.'} The settings are as they were, for one network`);
+      }
+    }
+    const rules = places.map((at) => ({ place: at, rule: (keystore === undefined ? { is: 'none' } : ruleOf(at, keystore.ruleKey, now())) as Rule }));
+    /** The rules this run is about. With both networks set up, `--network` says whose. A first run makes both, whatever it says. */
+    const meant = rules.filter((one) => keystore === undefined || options.network === undefined || one.place.network.name === options.network);
+    const toSign = meant.filter(({ rule }) => rule.is !== 'in force' || options.newRule);
+    if (keystore !== undefined && toSign.length > 0) {
       checkRuleKey(place, keystore.ruleKey, `Your wallet ${keystore.address} is left as it is`);
     }
 
@@ -533,45 +786,54 @@ export async function runSetup(args: string[], io: SetupIo): Promise<number> {
       }
     } else checkSigner(info, keystore!, place);
 
-    // ---- 2 and 3. The rule, the keys and the signer.
+    // ---- 2 and 3. The rule, or one for each network, the keys and the signer.
     const newKeys = keystore === undefined;
-    let chosen: { policy: Policy; terms: Terms } | undefined;
-    let number = 1;
     if (keystore !== undefined) {
       io.out(`Your wallet ${keystore.address} is there already, and is kept.`);
-      if (rule.is === 'ended') io.out(`Its rule ${plain(rule.policy.id, 60)} ended on ${day(rule.policy.expiresAt)}, so nothing more is paid under it.`);
-      if (rule.is === 'of no use') io.out(`The rule in ${place.rulePath} cannot be used: ${rule.why}. It is kept under another name when a new one is signed.`);
-      if (rule.is === 'in force' && options.termsGiven && !signRule) io.out(`Its rule ${plain(rule.policy.id, 60)} is in force, so what you gave for a rule is not used. To sign another, add --new-rule.`);
+      if (joins !== undefined) {
+        io.out(`Your earlier setup for ${titleOf(second!.network.name)}, ${joins.settingsPath}, becomes a part of this one: its rule and its ledger go on being used.`);
+        if (openThere > 0) io.out(`${openThere === 1 ? 'One payment in its ledger is' : `${openThere} payments in its ledger are`} open. The payment server asks the chain what became of ${openThere === 1 ? 'it' : 'them'}, and never pays for ${openThere === 1 ? 'it' : 'them'} again.`);
+      }
+      for (const { place: at, rule } of meant) {
+        if (rule.is === 'ended') io.out(`Its rule ${plain(rule.policy.id, 60)} ended on ${day(rule.policy.expiresAt)}, so nothing more is paid under it.`);
+        if (rule.is === 'of no use') io.out(`The rule in ${at.rulePath} cannot be used: ${rule.why}. It is kept under another name when a new one is signed.`);
+        if (rule.is === 'in force' && options.termsGiven && !options.newRule) io.out(`Its rule ${plain(rule.policy.id, 60)} is in force, so what you gave for a rule is not used. To sign another, add --new-rule.`);
+      }
       io.out('');
     }
-    if (signRule) {
-      number = nextNumber(place);
-      chosen = await chooseRule(options, place, number, newKeys, io);
-      if (rule.is === 'in force') {
-        for (const line of onTopLines(chosen.policy, rule.policy, stillObeyed(place, keystore!.ruleKey, now()), place)) io.out(line);
-        io.out('');
-      }
+    let chosen: [Chosen, ...Chosen[]] | undefined;
+    let lasts = '';
+    if (toSign.length > 0) {
+      const each = toSign.map(({ place: at }) => ({ place: at, number: nextNumber(at) }));
+      const { policies, terms } = await chooseRules(options, each, newKeys, io);
+      const [one, ...more] = each.map((choosing, i): Chosen => ({ ...choosing, policy: policies[i]! }));
+      chosen = [one!, ...more];
+      lasts = terms.lasts;
+      if (!newKeys) sayOnTop(rules.map(({ place: at, rule }) => ({ place: at, rule, policy: chosen!.find((next) => next.place === at)?.policy })), keystore!.ruleKey, now(), io);
     }
     if (newKeys) {
-      const made = await firstRun(chosen!.policy, chosen!.terms.lasts, number, options, place, io);
+      const made = await firstRun(chosen!, lasts, options, place, io);
       ({ info, keystore } = made);
       did.push('keys', 'rule', 'signer');
     }
     const wallet = keystore!;
 
-    // ---- 4. Settings. Before a later rule, which is signed to where they say.
+    // ---- 4. Settings. Before a later rule, which is signed to where they say. The lines for a network that is added come after its rule.
     if (place.settingsText !== undefined) {
       mkdirSync(dirname(place.settingsPath), { recursive: true, mode: 0o700 });
       writeFileSync(place.settingsPath, place.settingsText, { flag: 'wx' });
       did.push('settings');
     }
-    const config = loadConfig(findSettings({ profile: place.profile }, io).settings);
 
     if (!newKeys && chosen !== undefined) {
-      const { code } = await signAsShown(chosen.policy, ['--profile', place.profile], place, wallet.ruleKey, io);
+      const named = (at: RulePlace) => (adds !== undefined ? ['--out', at.rulePath, '--public-key', at.publicKeyPath] : ['--profile', place.profile, ...(second === undefined ? [] : ['--network', at.network.name])]);
+      const [one, ...more] = chosen.map(({ place: at, policy }): Shown => ({ place: at, policy, settings: named(at) }));
+      const { code, unsigned } = await signAllAsShown([one!, ...more], wallet.ruleKey, io, { settingsFollow: adds !== undefined });
+      if (unsigned !== undefined) io.err(`setup: the rule for ${titleOf(unsigned[0]!.place.network.name)} was not signed. Run this again to sign it`);
       if (code !== 0) return code;
       io.out('');
       did.push('rule');
+      io.wrote?.('rule');
     }
     if (!info) {
       const code = await runSignerProcess(['start', '--port', String(place.port)], { ...io, ...io.signerProcess });
@@ -583,51 +845,80 @@ export async function runSetup(args: string[], io: SetupIo): Promise<number> {
     checkSigner(info, wallet, place);
 
     // What is on disk is what was asked for, under the key the signer obeys.
-    const inForce = ruleOf(place, wallet.ruleKey, now());
-    if (inForce.is !== 'in force') throw new Stop(`the rule in ${place.rulePath} cannot be used${inForce.is === 'of no use' ? `: ${inForce.why}` : ''}. Run this again to sign another`);
-    const { policy } = inForce;
-    if (chosen !== undefined) {
+    const standing = places.map((at) => ({ place: at, rule: ruleOf(at, wallet.ruleKey, now()) }));
+    for (const { place: at, rule } of standing) {
+      if (!meant.some((one) => one.place === at)) continue;
+      if (rule.is !== 'in force') throw new Stop(`the rule in ${at.rulePath} cannot be used${rule.is === 'of no use' ? `: ${rule.why}` : ''}. Run this again to sign another`);
+      const shown = chosen?.find((one) => one.place === at)?.policy;
       const terms = ({ id, asset, maxPerPayment, maxTotal, approveAbove, anySeller, allowedDestinations }: Policy) => JSON.stringify([id, asset, maxPerPayment, maxTotal, approveAbove ?? null, anySeller === true, allowedDestinations]);
-      if (terms(policy) !== terms(chosen.policy)) throw new Stop(`the rule in ${place.rulePath} is not the one that was shown. Nothing goes on with it. Look at it with: npx @withanchor/cli policy show`);
+      if (shown !== undefined && terms(rule.policy) !== terms(shown)) throw new Stop(`the rule in ${at.rulePath} is not the one that was shown. Nothing goes on with it. Look at it with: npx @withanchor/cli policy show${second === undefined || adds !== undefined ? '' : ` --network ${at.network.name}`}`);
     }
+
+    // The second network's lines, last of all that adding it writes.
+    if (second !== undefined && adds !== undefined) {
+      const ignorePath = join(resolve(io.cwd), '.gitignore');
+      if (existsSync(join(resolve(io.cwd), '.git'))) {
+        const { added } = ignore(ignorePath);
+        if (added > 0) io.out(`ignored    ${ignorePath}: ${added} line${added === 1 ? '' : 's'} added, for files that Anchor makes`);
+        io.wrote?.('ignore lines');
+      }
+      addSettings(place, second, adds, io);
+      did.push('settings');
+      io.out(`settings   ${place.settingsPath} names ${titleOf(second.network.name)} too. What was in it is as it was.`);
+      io.out('');
+      io.out('RESTART YOUR AGENT TOOL. A payment server that is running goes on with one network until then.');
+      if (joins !== undefined) io.out(`If an agent tool has an entry of its own for ${titleOf(second.network.name)}, with ${joins.settingsPath}, remove that entry. The two cannot run at one moment: they pay from one ledger.`);
+    }
+    const config = loadConfig(findSettings({ profile: place.profile }, io).settings);
 
     // ---- 5. The agent tool. Before the wait, so that the file is in place when the money comes. A run that made nothing asks nothing.
-    const second = place.profile !== DEFAULT_PROFILE;
-    let agent: { said: string; file?: string } = { said: `add one with: npx @withanchor/cli mcp install <tool> --profile ${place.profile}` };
-    if (options.tool !== undefined || (!second && (newKeys || did.includes('settings')))) {
+    let agent: { said: string; file?: string } = {
+      said: adds === undefined ? `add one with: npx @withanchor/cli mcp install <tool> --profile ${place.profile}` : `restart it, if it has Anchor already. If not, add it with: npx @withanchor/cli mcp install <tool> --profile ${place.profile}`,
+    };
+    if (options.tool !== undefined || newKeys || place.settingsText !== undefined) {
       agent = await agentTool(options, place, io);
       if (agent.file !== undefined) did.push('agent');
-    } else if (second) {
-      const { command, args: argv } = serverCommand(place.settingsPath, false);
-      agent = { said: `for a second entry, under another name than "anchor", the command is: ${[command, ...argv].map((part) => (/\s/.test(part) ? `"${part}"` : part)).join(' ')}` };
     }
 
-    // ---- 6 and 7. Money, then one payment: what the ledger has of it decides what is left to do.
+    // ---- 6 and 7. Money, then one payment: what the ledgers have of it decides what is left to do.
     const address = wallet.address as `0x${string}`;
-    const cap = BigInt(unitsFromDecimal(MOST_FOR_FIRST_PAYMENT, token.decimals));
-    const most = cap < BigInt(policy.maxPerPayment) ? cap : BigInt(policy.maxPerPayment);
+    const sides = networksOf(config).map((one, i): Side => {
+      const { rule } = standing[i]!;
+      const cap = BigInt(unitsFromDecimal(MOST_FOR_FIRST_PAYMENT, one.network.token.decimals));
+      const allowed = rule.is === 'in force' ? BigInt(rule.policy.maxPerPayment) : cap;
+      return { config: one, most: cap < allowed ? cap : allowed, canPay: rule.is === 'in force' };
+    });
+    // Each side's own rule holds it to less. This is the most for whichever pays, as an amount of either token.
+    const most = sides.map((side) => ({ units: side.most, said: decimalFromUnits(side.most.toString(), side.config.network.token.decimals) })).reduce((a, b) => (Number(a.said) >= Number(b.said) ? a : b)).said;
     let first: First;
-    let held: bigint | undefined;
+    let held: Held = new Map();
     let before: ReturnType<typeof firstPaymentIn> | undefined;
     try {
-      before = firstPaymentIn(config);
+      before = firstPaymentIn(sides);
     } catch (error) {
-      first = { is: 'not made', why: `The ledger ${config.ledgerPath} cannot be read (${plain((error as Error).message)}).`, next: 'nothing' };
+      first = { is: 'not made', why: `The ledger ${(error as Unreadable).ledger} cannot be read (${plain((error as Error).message)}).`, next: 'nothing' };
     }
-    const earlier = before?.payments.at(-1)?.request.resource;
+    const earlier = before?.last?.request.resource;
     const sellerUrl = options.payUrl ?? earlier ?? (TEST_SELLER_URL || undefined);
-    if (before?.completed) {
-      first = { is: 'paid', payment: before.completed, now: false };
-      held = await balanceReader(config, io.reach)(address);
-    } else if (before?.open) {
+    if (before?.open) {
       // Its money may have moved. Nothing new is sent: its own name and URL are asked about again.
-      first = await payOnce(before.open.request.resource ?? '', decimalFromUnits(most.toString(), token.decimals), place, config, io);
-      held = await balanceReader(config, io.reach)(address);
+      first = await payOnce(before.open.payment.request.resource ?? '', most, place, sides, io);
+      held = await readHeld(address, sides, io);
+    } else if (before?.completed) {
+      first = { is: 'paid', ...before.completed, now: false };
+      held = await readHeld(address, sides, io);
+      // Nothing is left to pay, so nothing is waited for. A wallet on a network that is new here is empty all the same.
+      const fresh = adds === undefined ? undefined : sides[1]!;
+      const has = fresh && held.get(fresh.config);
+      if (fresh !== undefined && has !== undefined && has < fresh.most) {
+        await sayWhereMoneyIs(address, [fresh], options, io);
+        held = await readHeld(address, sides, io);
+      }
     } else {
-      const money = await waitForMoney(address, most, config, options, io);
+      const money = await waitForMoney(address, sides, options, io);
       if (before === undefined) first ??= { is: 'not made', why: 'The ledger cannot be read.', next: 'nothing' };
       else if (info.paused) first = { is: 'not made', why: 'The signer is paused and signs nothing. Lift that with: npx @withanchor/cli resume', next: 'run this again' };
-      else if (!money.arrived) first = { is: 'not made', why: money.held === undefined ? 'What the wallet holds could not be read from the chain.' : 'There is no test money in the wallet yet.', next: 'run this again' };
+      else if (!money.arrived) first = { is: 'not made', why: money.held.size === 0 ? 'What the wallet holds could not be read from the chain.' : 'There is no test money in the wallet yet.', next: 'run this again' };
       else if (sellerUrl === undefined) first = { is: 'not made', why: 'There is no test seller to pay yet.', next: 'run this again' };
       else if (earlier !== undefined && !sameUrl(earlier, sellerUrl)) {
         // One name is one purchase. Under another name this could one day be a second payment, so there is no other name.
@@ -635,14 +926,14 @@ export async function runSetup(args: string[], io: SetupIo): Promise<number> {
       } else {
         io.out('');
         io.out(`Paying for ${plain(sellerUrl)}, once, with test money...`);
-        first = await payOnce(sellerUrl, decimalFromUnits(most.toString(), token.decimals), place, config, io);
+        first = await payOnce(sellerUrl, most, place, sides, io);
         if (first.is === 'paid') did.push('payment');
       }
-      held = first!.is === 'not made' ? money.held : await balanceReader(config, io.reach)(address);
+      held = first!.is === 'not made' ? money.held : await readHeld(address, sides, io);
     }
 
     // ---- 8. What there is now.
-    showEnd({ io, place, options, policy, address, held, first: first!, agent, did, paused: info.paused !== undefined, sellerUrl });
+    showEnd({ io, place, options, standing: standing.map((one, i) => ({ ...one, held: held.get(sides[i]!.config) })), address, first: first!, agent, did, paused: info.paused !== undefined, sellerUrl });
     return first!.is === 'open' ? 3 : 0;
   } catch (error) {
     if (error instanceof Usage) {
@@ -667,9 +958,9 @@ interface End {
   io: SetupIo;
   place: Place;
   options: Options;
-  policy: Policy;
+  /** Each network: its rule as it stands, and what the wallet holds there. */
+  standing: Array<{ place: RulePlace; rule: Rule; held: bigint | undefined }>;
   address: string;
-  held: bigint | undefined;
   first: First;
   agent: { said: string; file?: string };
   did: string[];
@@ -678,35 +969,60 @@ interface End {
 }
 
 /** The last screen: how things stand, the files, and the command for each step by hand. */
-function showEnd({ io, place, options, policy, address, held, first, agent, did, paused, sellerUrl }: End): void {
-  const { token } = place.network;
-  const amount = (units: string | bigint) => `${money(units, token.decimals)} ${token.label}`;
+function showEnd({ io, place, options, standing, address, first, agent, did, paused, sellerUrl }: End): void {
+  const { second } = place;
   const line = (name: string, text: string) => io.out(`  ${name.padEnd(9)}${text}`);
   // The name of the settings, for a command that would not find them by itself: a second network's, or one run where a project has its own.
   const naming = place.profile !== DEFAULT_PROFILE || existsSync(resolve(io.cwd, '.env')) ? ` --profile ${place.profile}` : '';
-  const listed = policy.allowedDestinations;
-  const who = policy.anySeller ? 'any seller' : listed.length === 1 ? `only ${listed[0]}` : `only ${listed.length} addresses`;
+  /** A rule in one line: what it allows, whom, and until when. */
+  const allows = (at: RulePlace, rule: Rule): string => {
+    const { decimals } = at.network.token;
+    if (rule.is !== 'in force') return `none in force${rule.is === 'ended' ? `: ${plain(rule.policy.id, 60)} ended on ${day(rule.policy.expiresAt)}` : ''}. Sign one with: npx @withanchor/cli rule${naming} --network ${at.network.name}`;
+    const { policy } = rule;
+    const listed = policy.allowedDestinations;
+    const who = policy.anySeller ? 'any seller' : listed.length === 1 ? `only ${listed[0]}` : `only ${listed.length} addresses`;
+    return `${money(policy.maxPerPayment, decimals)} a payment, ${money(policy.maxTotal, decimals)} in all, ${who}, until ${day(policy.expiresAt)}${policy.approveAbove === undefined ? '' : `; asks you above ${money(policy.approveAbove, decimals)}`}`;
+  };
+  const holds = (at: RulePlace, held: bigint | undefined) => (held === undefined ? 'What it holds could not be read' : `Holds ${money(held, at.network.token.decimals)} ${at.network.token.label}`);
 
   io.out('');
   io.out(did.length === 0 ? 'Everything is set up already. Nothing was changed.' : 'Done.');
-  line('wallet', `${address}  ${titleOf(place.network.name)}, test money. ${held === undefined ? 'What it holds could not be read' : `Holds ${amount(held)}`}`);
-  line('rule', `${money(policy.maxPerPayment, token.decimals)} a payment, ${money(policy.maxTotal, token.decimals)} in all, ${who}, until ${day(policy.expiresAt)}${policy.approveAbove === undefined ? '' : `; asks you above ${money(policy.approveAbove, token.decimals)}`}`);
+  if (second === undefined) {
+    const { rule, held } = standing[0]!;
+    line('wallet', `${address}  ${titleOf(place.network.name)}, test money. ${holds(place, held)}`);
+    line('rule', allows(place, rule));
+  } else {
+    const names = standing.map(({ place: at }) => titleOf(at.network.name));
+    const wide = Math.max(...names.map((name) => name.length)) + 2;
+    line('wallet', `${address}  one address on both networks, test money`);
+    for (const [i, { place: at, held }] of standing.entries()) {
+      const fill = protocolOf(at.network) === 'mpp' ? `npx @withanchor/cli wallet --faucet --network ${at.network.name}${naming}` : `${FAUCET_URL}, choosing ${names[i]} and ${at.network.token.label}`;
+      line('', `${names[i]!.padEnd(wide)}${held === 0n ? `EMPTY. Fill it ${protocolOf(at.network) === 'mpp' ? 'with' : 'at'}: ${fill}` : holds(at, held)}`);
+    }
+    for (const [i, { place: at, rule }] of standing.entries()) line(i === 0 ? 'rules' : '', `${names[i]!.padEnd(wide)}${allows(at, rule)}`);
+    const inForce = standing.flatMap(({ place: at, rule }) => (rule.is === 'in force' ? [{ network: at.network, units: BigInt(rule.policy.maxTotal) }] : []));
+    if (inForce.length > 1) line('', `Together they allow up to ${inAll(inForce)}`);
+  }
   line('signer', paused ? 'PAUSED: it signs nothing. Lift that with: npx @withanchor/cli resume' : `running until you restart this computer. Stop: ${stopCommand(place.port)}`);
+  const amount = ({ config: { network }, payment }: Recorded) => `${money(payment.request.amount, network.token.decimals)} ${network.token.label}`;
   if (first.is === 'paid') {
     const { request, history, delivered } = first.payment;
     const url = request.resource ?? '';
     const to = TEST_SELLER_URL !== '' && url === TEST_SELLER_URL ? "Anchor's test seller" : plain(URL.parse(url)?.host ?? request.destination, 80);
     const answered = first.now ? (first.answer === undefined ? (delivered ? 'It answered' : 'Its answer did not arrive') : `It answered: "${first.answer}"`) : `That was on ${day(history.at(-1)!.at)}, and it is made once`;
-    line('paid', `${amount(request.amount)} to ${to}. ${answered}`);
+    line('paid', `${amount(first)} to ${to}${second === undefined ? '' : `, from your ${titleOf(first.config.network.name)} wallet`}. ${answered}`);
   } else if (first.is === 'open') {
-    line('payment', `sent, and not confirmed yet: ${amount(first.payment.request.amount)}. Do not pay again. Run this command again later: it sends nothing, and says what the chain shows`);
+    line('payment', `sent${second === undefined ? '' : ` from your ${titleOf(first.config.network.name)} wallet`}, and not confirmed yet: ${amount(first)}. Do not pay again. Run this command again later: it sends nothing, and says what the chain shows`);
   } else {
     line('payment', `NOT MADE. ${first.why}`);
     if (first.next === 'fetch by hand') line('', `Pay for something by itself with: npx @withanchor/cli fetch ${sellerUrl === undefined ? '<url>' : `"${plain(sellerUrl, 2000)}"`} --max ${MOST_FOR_FIRST_PAYMENT}${naming}`);
     if (first.next === 'run this again') {
       const network = place.profile === DEFAULT_PROFILE ? '' : ` --network ${place.network.name}`;
       line('', `Make it later with: npx @withanchor/cli setup${network}${options.payUrl !== undefined ? ` --pay-url "${plain(options.payUrl, 2000)}"` : sellerUrl === undefined ? ' --pay-url <url>' : ''}`);
-      if (sellerUrl === undefined) line('', `<url> is anything sold over ${protocolOf(place.network) === 'mpp' ? 'MPP' : 'x402'} on ${titleOf(place.network.name)} for ${MOST_FOR_FIRST_PAYMENT} ${token.label} or less`);
+      if (sellerUrl === undefined) {
+        const sold = standing.map(({ place: at }) => `over ${protocolOf(at.network) === 'mpp' ? 'MPP' : 'x402'} on ${titleOf(at.network.name)}`).join(' or ');
+        line('', `<url> is anything sold ${sold} for ${MOST_FOR_FIRST_PAYMENT} ${standing.map(({ place: at }) => at.network.token.label).join(' or ')} or less`);
+      }
     }
   }
   line('agent', agent.said);
@@ -714,28 +1030,39 @@ function showEnd({ io, place, options, policy, address, held, first, agent, did,
   const port = place.port === DEFAULT_SIGNER_PORT ? '' : ` --port ${place.port}`;
   io.out(`After a restart:  npx @withanchor/cli signer${port}   (asks for your passphrase${options.twoPassphrases ? ' for the wallet' : ''})`);
   io.out(`Keep two things:  your passphrase${options.twoPassphrases ? 's' : ''}, and a copy of ${join(place.dir, KEYSTORE_FILE)}`);
+  // A setup for one network, run again with nothing said of a network: how to have the other too.
+  const other = testNetworks().find(({ name }) => name !== place.network.name);
+  if (second === undefined && options.network === undefined && place.profile === DEFAULT_PROFILE && other !== undefined) {
+    io.out(`${titleOf(other.name)} too:  npx @withanchor/cli setup --network ${other.name}   (adds that network: a rule and a ledger of its own, the same wallet address)`);
+  }
 
   io.out('');
   io.out('The files:');
   const file = (path: string, what: string) => {
     if (existsSync(path)) io.out(`  ${path}\n      ${what}`);
   };
+  const on = (at: RulePlace) => (second === undefined ? '' : ` on ${titleOf(at.network.name)}`);
   file(join(place.dir, KEYSTORE_FILE), 'your wallet, sealed under your passphrase');
   file(join(place.dir, RULE_KEY_FILE), 'the key that signs rules, sealed too');
   file(join(place.dir, JOURNAL_FILE), 'the signer\'s count of what it signed');
   file(join(place.dir, LOG_FILE), 'what the signer did');
   file(place.settingsPath, 'the settings. No key is in them');
-  file(place.rulePath, 'the signed rule');
-  file(place.publicKeyPath, 'the public key it is checked with');
-  file(place.ledgerPath, 'every payment');
+  for (const { place: at } of standing) file(at.rulePath, `the signed rule${on(at)}`);
+  file(place.publicKeyPath, `the public key ${second === undefined ? 'it is' : 'both are'} checked with`);
+  for (const { place: at } of standing) file(at.ledgerPath, `every payment${on(at)}`);
+  if (second !== undefined) io.out('      The two ledgers belong together, each with the .pair file beside it. Move or copy them together');
   if (agent.file !== undefined) file(agent.file, 'your agent tool\'s, with an entry for Anchor');
 
   io.out('');
   io.out('Each step by hand:');
   const network = place.network.name === INIT_NETWORK ? '' : '   (writes Base Sepolia; change ANCHOR_NETWORK)';
+  const byHand = ({ place: at, rule }: End['standing'][number]) => {
+    const { maxPerPayment, maxTotal, anySeller } = rule.is === 'in force' || rule.is === 'ended' ? rule.policy : { maxPerPayment: '<units>', maxTotal: '<units>', anySeller: true };
+    return `policy create${naming}${second === undefined ? '' : ` --network ${at.network.name}`} --asset ${at.network.token.label} --max-per-payment ${maxPerPayment} --max-total ${maxTotal} ${anySeller ? '--any-seller' : '--destination <address>'} --expires-in 7d --id pol_${at.network.name}-<next number>`;
+  };
   for (const [what, command] of [
-    ['keys and settings', `init${place.profile === DEFAULT_PROFILE ? '' : ` --profile ${place.profile}`}${network}`],
-    ['a rule', `policy create${naming} --asset ${token.label} --max-per-payment ${policy.maxPerPayment} --max-total ${policy.maxTotal} ${policy.anySeller ? '--any-seller' : '--destination <address>'} --expires-in 7d --id pol_${place.network.name}-<next number>`],
+    ['keys and settings', `init${place.profile === DEFAULT_PROFILE ? '' : ` --profile ${place.profile}`}${second === undefined ? network : `   (writes ${titleOf(INIT_NETWORK)}; the other network is the ANCHOR_SECOND_ lines)`}`],
+    ...standing.map((one, i) => [i === 0 ? (second === undefined ? 'a rule' : 'a rule for each') : '', byHand(one)] as const),
     ['the signer', `signer${port}`],
     ['an agent tool', `mcp install <tool>${naming}`],
     ['test money', `wallet --wait${naming}`],

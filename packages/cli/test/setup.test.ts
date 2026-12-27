@@ -25,6 +25,8 @@ import { FIRST_PAYMENT, IGNORE_LINES, runCli, TEST_SELLER_URL, type CliIo } from
 import type { Started } from '../src/signer-process.ts';
 import { makeWorld, type World } from './world.ts';
 
+/** One network. A setup for both, which a bare `setup` makes, is tested where both networks' chains are: packages/mcp/test/setup-both.test.ts and setup-add.test.ts. */
+const BASE = ['--network', 'base-sepolia'];
 const SLOW = { timeout: 90_000 };
 const MAIN = join(import.meta.dirname, '..', 'src', 'main.ts');
 const ONE = 'heron lantern otter gravel, made up';
@@ -145,7 +147,7 @@ async function computer() {
     }
     return said;
   };
-  const setup = (args: string[] = [], ...more: [string[]?, Parameters<typeof run>[2]?]) => run(['setup', '--port', String(port), ...args], ...more);
+  const setup = (args: string[] = [], ...more: [string[]?, Parameters<typeof run>[2]?]) => run(['setup', '--port', String(port), ...(args.includes('--network') ? [] : BASE), ...args], ...more);
   const hello = `${w.shop.origin}/hello`;
   return {
     root, own, home, project, env, dir, payments, port, run, setup, hello,
@@ -265,7 +267,7 @@ test('no terminal, a wrong option, or settings in the way: exit code, one reason
     ['--passphrase', 'x'], ['--passphrase-file', 'x'], ['now'], ['--port', '0'], ['--port'], ['--network', 'base-mainnet'], ['--tool', 'notepad'], ['--wait', '-1'], ['--pay-url', 'file:///x'], ['--accept-rule=yes'],
     ['--max-per-payment', '1e3'], ['--max-per-payment', '0.0000001'], ['--max-per-payment', '1'], ['--expires-in', 'never'], ['--expires-in', '1m'], ['--approve-above', '0.01'], ['--destination', 'alice'],
   ]) {
-    const wrong = await c.run(['setup', '--port', String(c.port), ...args]);
+    const wrong = await c.run(['setup', '--port', String(c.port), ...BASE, ...args]);
     assert.equal(wrong.code, 2, args.join(' '));
     assert.match(wrong.err, /^setup: .+\nusage: withanchor setup/s, args.join(' '));
   }
@@ -279,7 +281,7 @@ test('no terminal, a wrong option, or settings in the way: exit code, one reason
   assert.deepEqual(readdirSync(c.own), [], 'not a folder either');
 
   // As the real program, with a pipe for a terminal.
-  const real = spawnSync(process.execPath, [MAIN, 'setup', '--port', String(c.port), ...c.ALL], { cwd: c.project, env: { ...process.env, ...c.env } as Record<string, string>, input: `\n${ONE}\n${ONE}\n`, encoding: 'utf8' });
+  const real = spawnSync(process.execPath, [MAIN, 'setup', '--port', String(c.port), ...BASE, ...c.ALL], { cwd: c.project, env: { ...process.env, ...c.env } as Record<string, string>, input: `\n${ONE}\n${ONE}\n`, encoding: 'utf8' });
   assert.equal(real.status, 2, real.stderr);
   assert.match(real.stderr, /this needs a person at a terminal/);
   assert.deepEqual(readdirSync(c.own), []);
@@ -459,7 +461,7 @@ test('another signer on the port: which one is said, --port is asked for, it goe
   const [theirs, mine] = [await computer(), await computer()];
   assert.equal((await theirs.setup([...theirs.ALL, '--wait', '0'])).code, 0);
   const { address } = await signerControl({ url: `http://127.0.0.1:${theirs.port}` }).info();
-  const ran = await mine.run(['setup', '--port', String(theirs.port), ...mine.ALL]);
+  const ran = await mine.run(['setup', '--port', String(theirs.port), ...BASE, ...mine.ALL]);
   assert.equal(ran.code, 1);
   assert.match(ran.err, new RegExp(`another signer is at http://127\\.0\\.0\\.1:${theirs.port}: it signs as ${address} \\(a test wallet\\)\\. It is left running, and nothing was made\\. Give this one another port with --port <n>`));
   assert.deepEqual(readdirSync(mine.own), []);
@@ -471,7 +473,7 @@ test('another signer on the port: which one is said, --port is asked for, it goe
   ] as const) {
     const server = createServer((_req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end(body)).listen(0, '127.0.0.1');
     await new Promise((resolve) => server.once('listening', resolve));
-    const taken = await mine.run(['setup', '--port', String((server.address() as AddressInfo).port), ...mine.ALL]);
+    const taken = await mine.run(['setup', '--port', String((server.address() as AddressInfo).port), ...BASE, ...mine.ALL]);
     server.closeAllConnections();
     server.close();
     assert.equal(taken.code, 1);
@@ -629,21 +631,4 @@ test('Windows: the person is sent to the window, and a window that closes leaves
   assert.match(closed.out, /A window named "Anchor signer" is open\. It shows this rule again\. Type your new passphrase there, and not here\./);
   assert.match(closed.err, /window was closed, or said why it could not go on\. Nothing was made/);
   assert.deepEqual(filesIn(c.own), {});
-});
-
-test('a second test network: a profile named for it, a rule of its own under the same wallet and signer, and the first untouched', SLOW, async () => {
-  const c = await computer();
-  assert.equal((await c.setup([...c.ALL, '--wait', '0'])).code, 0);
-  const first = filesIn(c.payments);
-  const asked: string[] = [];
-  const ran = await c.run(['setup', '--network', 'tempo-moderato', '--accept-rule', '--wait', '0'], [], { env: { ...c.env, RPC_URL: 'http://127.0.0.1:9' }, reach: { ...w.io.reach, fetch: async (url) => { asked.push(String(url)); throw new Error('no network'); } } });
-  assert.equal(ran.code, 0, ran.err);
-  assert.deepEqual(asked, [], 'something was asked of a network');
-  assert.deepEqual([ran.typings.map((typing) => typing.into), ran.started], [['command'], []]);
-  assert.deepEqual(filesIn(c.payments), first);
-  const second = join(c.payments, '..', 'tempo-moderato');
-  const { policy } = JSON.parse(readFileSync(join(second, 'policy.json'), 'utf8')) as SignedPolicy;
-  assert.deepEqual([policy.id, policy.asset], ['pol_tempo-moderato-1', 'OUSD']);
-  assert.match(readFileSync(join(second, 'settings.env'), 'utf8'), new RegExp(`ANCHOR_NETWORK=tempo-moderato[^]*ANCHOR_SIGNER_URL=http://127\\.0\\.0\\.1:${c.port}\n`));
-  assert.match(ran.out, /for a second entry, under another name than "anchor", the command is: npx -y @withanchor\/cli@\S+ mcp --env /);
 });

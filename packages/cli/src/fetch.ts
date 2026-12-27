@@ -40,7 +40,7 @@ export interface FetchIo extends Io {
   /** The folder the command was run in. */
   cwd: string;
   /** For tests: how the seller and the chain are reached, and how long to wait. Left out, the network. */
-  reach?: Pick<AnchorOptions, 'fetch' | 'chain' | 'httpTimeoutMs' | 'submitTimeoutMs'>;
+  reach?: Pick<AnchorOptions, 'fetch' | 'chain' | 'tempoChain' | 'httpTimeoutMs' | 'submitTimeoutMs'>;
 }
 
 const USAGE = `usage: withanchor fetch <url> --max <amount> [--intent <name>] [--method POST] [--data <text> | --data-file <path>] [--content-type <type>] [--env <settings file> | --profile <name>]

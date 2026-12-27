@@ -21,10 +21,9 @@
  * `policy create`, which signs. Test networks only: a rule for real funds is
  * signed as docs/mainnet.md says.
  */
-import { inAll } from '@withanchor/signer';
 import type { PolicyIo } from './policy.ts';
 import {
-  chooseRules, countLine, day, DEFAULT_RULE, ending, leftUnder, nextNumber, onTopLines, plain, readOptions, rulesNamed, signAllAsShown, stillObeyed, Stop, TERM_OPTIONS, TERM_USAGE, termsOf,
+  chooseRules, countLine, day, DEFAULT_RULE, ending, nextNumber, plain, readOptions, rulesNamed, sayOnTop, signAllAsShown, Stop, TERM_OPTIONS, TERM_USAGE, termsOf,
   titleOf, Usage, withGiven, type GivenTerms, type NamedRule, type Shown, type Terms,
 } from './rule-terms.ts';
 
@@ -126,18 +125,8 @@ export async function runRule(args: string[], io: RuleIo): Promise<number> {
       }),
       false, io,
     );
-    const next = each.map(({ place, settings, rule }, i) => ({ place, settings, rule, policy: policies[i]!, obeyed: each.length > 1 || rule.is === 'in force' ? stillObeyed(place, ruleKey, now) : [] }));
-    for (const { place, rule, policy, obeyed } of next) {
-      if (rule.is !== 'in force') continue;
-      if (each.length > 1) io.out(`${titleOf(place.network.name)}:`);
-      for (const line of onTopLines(policy, rule.policy, obeyed, place)) io.out(line);
-      io.out('');
-    }
-    if (each.length > 1 && next.some(({ obeyed }) => obeyed.length > 0)) {
-      const sum = inAll(next.map(({ place, policy, obeyed }) => ({ network: place.network, units: obeyed.reduce((left, one) => left + leftUnder(one.policy, one.counts), BigInt(policy.maxTotal)) })));
-      io.out(`With both new rules, up to ${sum.replace(':', ' can be spent in all:')}.`);
-      io.out('');
-    }
+    const next = each.map(({ place, settings, rule }, i) => ({ place, settings, rule, policy: policies[i]! }));
+    sayOnTop(next, ruleKey, now, io);
 
     const [first, ...more] = next satisfies Shown[];
     const signed = await signAllAsShown([first!, ...more], ruleKey, io);

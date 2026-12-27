@@ -36,7 +36,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { COUNTS_AS_SPENT, decimalFromUnits, Ledger, readPublicKey, readSignedPolicy, unitsFromDecimal, verifyPolicy, type Policy } from '@withanchor/core';
 import { ConfigError, loadConfig, RULE_HAS_ENDED, type ServerConfig } from '@withanchor/mcp';
-import { fingerprintOf, firstRule, JOURNAL_FILE, KEYSTORE_FILE, nextSetupRuleId, readSealed, RULE_KEY_FILE, ruleLines, stateDir, togetherLine } from '@withanchor/signer';
+import { fingerprintOf, firstRule, inAll, JOURNAL_FILE, KEYSTORE_FILE, nextSetupRuleId, readSealed, RULE_KEY_FILE, ruleLines, stateDir, togetherLine } from '@withanchor/signer';
 import { settingsOptions } from './new-rule.ts';
 import { networksMeant, WhichNetwork } from './networks.ts';
 import { runCreate, type PolicyIo } from './policy.ts';
@@ -320,14 +320,7 @@ export interface Choosing {
   kept?: Kept;
 }
 
-/** Show the rule and have it taken or changed. What comes back is the rule to be signed, and its terms. */
-export async function chooseRule(options: { terms: Terms; acceptRule: boolean; kept?: Kept }, place: RulePlace, number: number, newKeys: boolean, io: ChoosingIo): Promise<{ policy: Policy; terms: Terms }> {
-  const { terms, acceptRule, kept } = options;
-  const { policies, terms: chosen } = await chooseRules({ terms, acceptRule }, [{ place, number, ...(kept === undefined ? {} : { kept }) }], newKeys, io);
-  return { policy: policies[0]!, terms: chosen };
-}
-
-/** The same for one set of terms on each of these networks: every rule is shown whole, and with more than one their sum. */
+/** Show one set of terms as a rule on each of these networks, whole, and with more than one their sum, and have them taken or changed. What comes back is the rules to be signed, and their terms. */
 export async function chooseRules(options: { terms: Terms; acceptRule: boolean }, each: readonly Choosing[], newKeys: boolean, io: ChoosingIo): Promise<{ policies: Policy[]; terms: Terms }> {
   const now = () => io.now?.() ?? new Date();
   const [it, them, those] = each.length === 1 ? ['this rule', 'it', 'The rule is as it was'] : ['these rules', 'them', 'The rules are as they were'];
@@ -492,6 +485,30 @@ export function onTopLines(next: Policy, old: Policy, obeyed: StillObeyed[], pla
   ];
 }
 
+/** One network's rule, and the one that is about to be signed for it, where there is one. */
+export interface Next {
+  place: RulePlace;
+  rule: Rule;
+  policy?: Policy;
+}
+
+/** Say what the new rules here do beside those in force, and of two networks what they come to in all. Before anything is signed. */
+export function sayOnTop(each: readonly Next[], ruleKey: string, now: Date, io: Pick<ChoosingIo, 'out'>): void {
+  const two = each.length > 1;
+  const all = each.map((one) => ({ ...one, obeyed: two || one.rule.is === 'in force' ? stillObeyed(one.place, ruleKey, now) : [] }));
+  for (const { place, rule, policy, obeyed } of all) {
+    if (policy === undefined || rule.is !== 'in force') continue;
+    if (two) io.out(`${titleOf(place.network.name)}:`);
+    for (const line of onTopLines(policy, rule.policy, obeyed, place)) io.out(line);
+    io.out('');
+  }
+  if (two && all.some(({ obeyed }) => obeyed.length > 0)) {
+    const sum = inAll(all.map(({ place, policy, obeyed }) => ({ network: place.network, units: obeyed.reduce((left, one) => left + leftUnder(one.policy, one.counts), BigInt(policy?.maxTotal ?? 0)) })));
+    io.out(`With ${all.every(({ policy }) => policy !== undefined) ? 'both new rules' : 'the new rule'}, up to ${sum.replace(':', ' can be spent in all:')}.`);
+    io.out('');
+  }
+}
+
 /** The same rule, whichever way its times are written. */
 const written = (policy: Policy): string => {
   const at = (time: string) => new Date(time).toISOString();
@@ -509,22 +526,19 @@ export interface Shown {
 }
 
 /**
- * Have exactly this rule signed by `policy create`, over the one that is
- * there. `settings` names the settings whose files it goes to. Returns that
- * command's exit code, 0 only once what is on disk is the rule that was shown,
- * and whether the public key beside the rule is another than before.
+ * Have exactly these rules signed by `policy create`, after one passphrase,
+ * each over the one that is there. Returns that command's exit code, 0 only
+ * once what is on disk is what was shown, and whether the public key beside
+ * them is another than before. They are written one after the other, and each
+ * is whole by itself: `unsigned` has those that were not, when it stopped
+ * between two. `how` is `runCreate`'s own.
  */
-export async function signAsShown(policy: Policy, settings: string[], place: RulePlace, ruleKey: string, io: PolicyIo): Promise<{ code: number; keyChanged: boolean }> {
-  return signAllAsShown([{ policy, settings, place }], ruleKey, io);
-}
-
-/** The same for every rule here, after one passphrase. They are written one after the other, and each is whole by itself: `unsigned` has those that were not, when it stopped between two. */
-export async function signAllAsShown(rules: readonly [Shown, ...Shown[]], ruleKey: string, io: PolicyIo): Promise<{ code: number; keyChanged: boolean; unsigned?: Shown[] }> {
+export async function signAllAsShown(rules: readonly [Shown, ...Shown[]], ruleKey: string, io: PolicyIo, how?: Parameters<typeof runCreate>[2]): Promise<{ code: number; keyChanged: boolean; unsigned?: Shown[] }> {
   const { publicKeyPath } = rules[0].place;
   const keyFile = () => (existsSync(publicKeyPath) ? readFileSync(publicKeyPath, 'utf8') : undefined);
   const before = keyFile();
   const [first, ...more] = rules;
-  const code = await runCreate([createOptions(first), ...more.map(createOptions)], io);
+  const code = await runCreate([createOptions(first), ...more.map(createOptions)], io, how);
   const there = ({ policy, place }: Shown): boolean => {
     const now = ruleOf(place, ruleKey, io.now?.() ?? new Date());
     return now.is === 'in force' && written(now.policy) === written(policy);
