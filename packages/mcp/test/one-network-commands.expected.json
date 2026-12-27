@@ -1,0 +1,2090 @@
+{
+  "x402": {
+    "ran": [
+      {
+        "asked": "status",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "settings   <folder>/.env.server",
+          "network    base-sepolia (eip155:84532), a test network",
+          "rule       pol_base-sepolia-<folder id>, version 1",
+          "           up to 0.02 USDC a payment, 1 USDC in total, to <seller>",
+          "           until <time>, <while> from now",
+          "spent      0 USDC of 1 USDC under this rule; 1 USDC left",
+          "           A payment whose money may have moved counts as spent until the chain says it did not.",
+          "           That is this ledger's count. The signer keeps its own, and its count decides: it may allow less than is shown here.",
+          "           The signer counts everything it has signed for under this rule, for good, payments that failed afterwards included.",
+          "payments   none yet in <folder>/anchor.ledger.jsonl",
+          "signer     at http://127.0.0.1:<port>, signs as <wallet> (a test wallet)",
+          "           It is running. Stop it with: npx @withanchor/cli signer stop --env .env.server",
+          "wallet     <wallet> holds 1000 USDC on base-sepolia",
+          "alerts     none. To be told of refusals, failures and spending: npx @withanchor/cli alerts"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "wallet",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "refill     NO on base-sepolia: the wallet holds 1000 USDC, and a refill is due below 0.1 USDC",
+          "",
+          "address    <wallet>  (a test wallet)",
+          "           It is the same address on Base and on Tempo. The money is not: what is sent on one network is held on that network, and cannot pay a seller on another.",
+          "",
+          "base-sepolia, a test network: nothing held here is real money",
+          "  settings   <folder>/.env.server",
+          "  token      USDC, the contract 0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+          "  holds      1000 USDC",
+          "  refill     below 0.1 USDC: five payments at the most this rule allows for one, 0.02 USDC",
+          "  top up     test USDC is handed out free at https://faucet.circle.com: choose Base Sepolia, choose USDC, and paste the address above. No ETH is needed",
+          "",
+          "Only read: nothing was sent, signed or changed. Anchor puts no money into a wallet: you send it."
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "wallet --json",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "{\"wallets\":[{\"settings\":\"<folder>/.env.server\",\"network\":\"base-sepolia\",\"network_id\":\"eip155:84532\",\"real_funds\":false,\"asset\":\"USDC\",\"token\":\"0x036CbD53842c5426634e7929541eC2318f3dCF7e\",\"address\":\"<wallet>\",\"holds\":\"1000\",\"holds_units\":\"1000000000\",\"refill_below\":\"0.1\",\"refill_below_units\":\"100000\",\"refill_level_from\":\"rule\",\"needs_refill\":false,\"faucet\":\"https://faucet.circle.com\"}]}"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "receipt none",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "receipt: no receipt: the ledger <folder>/anchor.ledger.jsonl holds no payment none. A receipt is made only from a payment the ledger holds"
+        ]
+      },
+      {
+        "asked": "approve none",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "approve: the rule pol_base-sepolia-<folder id> asks for no approval at any amount. There is nothing to approve"
+        ]
+      },
+      {
+        "asked": "policy show",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "rule             <folder>/policy.json",
+          "                 named by <folder>/.env.server",
+          "id               pol_base-sepolia-<folder id>",
+          "version          1",
+          "agent            agent",
+          "asset            USDC",
+          "max per payment  20000",
+          "max in total     1000000",
+          "may pay          <seller>",
+          "not before       <time>",
+          "expires          <time> (in <while>)",
+          "signature        valid for this public key"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "policy show --decimals 6",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "rule             <folder>/policy.json",
+          "                 named by <folder>/.env.server",
+          "id               pol_base-sepolia-<folder id>",
+          "version          1",
+          "agent            agent",
+          "asset            USDC",
+          "max per payment  20000 (0.02 USDC)",
+          "max in total     1000000 (1 USDC)",
+          "may pay          <seller>",
+          "not before       <time>",
+          "expires          <time> (in <while>)",
+          "signature        valid for this public key"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "status --no-such-option",
+        "code": 2,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "status: unknown option --no-such-option",
+          "<usage>"
+        ]
+      },
+      {
+        "asked": "wallet --no-such-option",
+        "code": 2,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "wallet: unknown option --no-such-option",
+          "<usage>"
+        ]
+      },
+      {
+        "asked": "receipt --no-such-option",
+        "code": 2,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "receipt: unknown option --no-such-option",
+          "<usage>"
+        ]
+      },
+      {
+        "asked": "approve --no-such-option",
+        "code": 2,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "approve: unknown option --no-such-option",
+          "<usage>"
+        ]
+      },
+      {
+        "asked": "rule --no-such-option",
+        "code": 2,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "rule: unknown option --no-such-option",
+          "<usage>"
+        ]
+      },
+      {
+        "asked": "allow --no-such-option",
+        "code": 2,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "allow: unknown option --no-such-option",
+          "<usage>"
+        ]
+      },
+      {
+        "asked": "quote --no-such-option",
+        "code": 2,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "quote: unknown option --no-such-option",
+          "<usage>"
+        ]
+      },
+      {
+        "asked": "wallet --wait 1",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "refill     YES on base-sepolia: the wallet holds 0 USDC, less than the 0.1 USDC it is to be refilled at",
+          "",
+          "address    <wallet>  (a test wallet)",
+          "           It is the same address on Base and on Tempo. The money is not: what is sent on one network is held on that network, and cannot pay a seller on another.",
+          "",
+          "base-sepolia, a test network: nothing held here is real money",
+          "  settings   <folder>/.env.server",
+          "  token      USDC, the contract 0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+          "  holds      0 USDC",
+          "  refill     below 0.1 USDC: five payments at the most this rule allows for one, 0.02 USDC",
+          "  top up     test USDC is handed out free at https://faucet.circle.com: choose Base Sepolia, choose USDC, and paste the address above. No ETH is needed",
+          "",
+          "Only read: nothing was sent, signed or changed. Anchor puts no money into a wallet: you send it.",
+          "",
+          "waiting    for money to arrive, for up to 1 minute. Ctrl-C stops the wait and changes nothing",
+          "arrived    0.02 USDC on base-sepolia: the wallet now holds 0.02 USDC",
+          "refill     YES on base-sepolia: the wallet holds 0.02 USDC, less than the 0.1 USDC it is to be refilled at"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "wallet --wait 1 --json",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          "{\"wallets\":[{\"settings\":\"<folder>/.env.server\",\"network\":\"base-sepolia\",\"network_id\":\"eip155:84532\",\"real_funds\":false,\"asset\":\"USDC\",\"token\":\"0x036CbD53842c5426634e7929541eC2318f3dCF7e\",\"address\":\"<wallet>\",\"holds\":\"0.02\",\"holds_units\":\"20000\",\"refill_below\":\"0.1\",\"refill_below_units\":\"100000\",\"refill_level_from\":\"rule\",\"needs_refill\":true,\"faucet\":\"https://faucet.circle.com\"}],\"waited\":{\"outcome\":\"gave_up\",\"minutes\":1}}"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "status",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "settings   <folder>/.env.server",
+          "network    base-sepolia (eip155:84532), a test network",
+          "rule       pol_base-sepolia-<folder id>, version 1",
+          "           up to 0.02 USDC a payment, 1 USDC in total, to <seller>",
+          "           until <time>, <while> from now",
+          "spent      0.01 USDC of 1 USDC under this rule; 0.99 USDC left",
+          "           A payment whose money may have moved counts as spent until the chain says it did not.",
+          "           That is this ledger's count. The signer keeps its own, and its count decides: it may allow less than is shown here.",
+          "           The signer counts everything it has signed for under this rule, for good, payments that failed afterwards included.",
+          "payments   1 in <folder>/anchor.ledger.jsonl: 1 paid",
+          "signer     at http://127.0.0.1:<port>, signs as <wallet> (a test wallet)",
+          "           It is running. Stop it with: npx @withanchor/cli signer stop --env .env.server",
+          "wallet     <wallet> holds 1000 USDC on base-sepolia",
+          "alerts     none. To be told of refusals, failures and spending: npx @withanchor/cli alerts"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "receipt <id>",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "seller      127.0.0.1:<port>, paid at <seller>",
+          "buyer       <wallet>",
+          "bought      http://127.0.0.1:<port>/report",
+          "amount      0.01 USDC on base-sepolia (eip155:84532)",
+          "time        <time>; confirmed <time>",
+          "transaction <hash>",
+          "delivered   yes, 29 bytes, sha256 <hash>",
+          "payment     <id>"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "receipt <hash>",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "seller      127.0.0.1:<port>, paid at <seller>",
+          "buyer       <wallet>",
+          "bought      http://127.0.0.1:<port>/report",
+          "amount      0.01 USDC on base-sepolia (eip155:84532)",
+          "time        <time>; confirmed <time>",
+          "transaction <hash>",
+          "delivered   yes, 29 bytes, sha256 <hash>",
+          "payment     <id>"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "receipt <id> --ask-seller",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          "seller      127.0.0.1:<port>, paid at <seller>",
+          "buyer       <wallet>",
+          "bought      http://127.0.0.1:<port>/report",
+          "amount      0.01 USDC on base-sepolia (eip155:84532)",
+          "time        <time>; confirmed <time>",
+          "transaction <hash>",
+          "delivered   yes, 29 bytes, sha256 <hash>",
+          "payment     <id>"
+        ],
+        "err": [
+          "receipt: the seller was not asked: the seller does not declare the payment-identifier extension, so it is not sent an identifier. Nothing was recorded",
+          "         If money came back for it, name the transaction with --refund <transaction>."
+        ]
+      },
+      {
+        "asked": "approve <id>",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "approve: the rule pol_base-sepolia-<folder id> asks for no approval at any amount. There is nothing to approve"
+        ]
+      },
+      {
+        "asked": "status",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "settings   <folder>/.env.server",
+          "network    base-sepolia (eip155:84532), a test network",
+          "rule       pol_base-sepolia-<folder id>, version 2",
+          "           up to 0.02 USDC a payment, 1 USDC in total, to <seller>",
+          "           above 0.005 USDC it asks for your approval, which is good for 15 min",
+          "           until <time>, <while> from now",
+          "spent      0.01 USDC of 1 USDC under this rule; 0.99 USDC left",
+          "           A payment whose money may have moved counts as spent until the chain says it did not.",
+          "           That is this ledger's count. The signer keeps its own, and its count decides: it may allow less than is shown here.",
+          "           The signer counts everything it has signed for under this rule, for good, payments that failed afterwards included.",
+          "payments   2 in <folder>/anchor.ledger.jsonl: 1 paid, 1 refused",
+          "           WAITING FOR YOU: 0.01 USDC to <seller> for http://127.0.0.1:<port>/other",
+          "             approve it at a terminal with: npx @withanchor/cli approve <id>",
+          "signer     at http://127.0.0.1:<port>, signs as <wallet> (a test wallet)",
+          "           It is running. Stop it with: npx @withanchor/cli signer stop --env .env.server",
+          "wallet     <wallet> holds 1000 USDC on base-sepolia",
+          "alerts     none. To be told of refusals, failures and spending: npx @withanchor/cli alerts"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "receipt <id>",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "receipt: no receipt: payment <id> is rejected. No money was paid for it"
+        ]
+      },
+      {
+        "asked": "approve <id>",
+        "code": 2,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "approve: this needs a person at a terminal. The rule passphrase is typed there, and is taken from nowhere else. Nothing was approved"
+        ]
+      },
+      {
+        "asked": "approve <id>",
+        "code": 0,
+        "typed": 1,
+        "out": [
+          "Approve one payment",
+          "  for          http://127.0.0.1:<port>/other",
+          "  pay          0.01 USDC (10000 units)",
+          "  to           <seller>",
+          "  on           base-sepolia, a test network",
+          "  under rule   pol_base-sepolia-<folder id>, version 2, which asks for a person above 0.005 USDC",
+          "  refused as   payment <id>, at <time>",
+          "  good for     15 min, until <time>, and for one payment",
+          "The price is the seller's, read when the payment was refused. If it has changed when the payment is asked for again, this approval pays nothing.",
+          "",
+          "approved       <folder>/approvals/apr_<id>.json",
+          "               Ask for it again within 15 min. That is a new payment: it is paid, once, and the approval is then used up."
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "status",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "settings   <folder>/.env.server",
+          "network    base-sepolia (eip155:84532), a test network",
+          "rule       pol_base-sepolia-<folder id>, version 2",
+          "           up to 0.02 USDC a payment, 1 USDC in total, to <seller>",
+          "           above 0.005 USDC it asks for your approval, which is good for 15 min",
+          "           until <time>, <while> from now",
+          "spent      0.02 USDC of 1 USDC under this rule; 0.98 USDC left",
+          "           A payment whose money may have moved counts as spent until the chain says it did not.",
+          "           That is this ledger's count. The signer keeps its own, and its count decides: it may allow less than is shown here.",
+          "           The signer counts everything it has signed for under this rule, for good, payments that failed afterwards included.",
+          "payments   3 in <folder>/anchor.ledger.jsonl: 2 paid, 1 refused",
+          "signer     at http://127.0.0.1:<port>, signs as <wallet> (a test wallet)",
+          "           It is running. Stop it with: npx @withanchor/cli signer stop --env .env.server",
+          "wallet     <wallet> holds 1000 USDC on base-sepolia",
+          "alerts     none. To be told of refusals, failures and spending: npx @withanchor/cli alerts"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "approve none",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "approve: the ledger <folder>/anchor.ledger.jsonl has no payment none"
+        ]
+      },
+      {
+        "asked": "allow http://127.0.0.1:<port>/report",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "Nothing is needed: the rule pol_base-sepolia-<folder id> names <seller> already, the address 127.0.0.1:<port> is paid at. Nothing was signed."
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "allow http://127.0.0.1:<port>/ousd-only",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "allow: 127.0.0.1:<port> is paid on tempo-moderato, and this rule is for base-sepolia. Nothing was signed. Set that network up with: npx @withanchor/cli setup --network tempo-moderato"
+        ]
+      },
+      {
+        "asked": "allow http://127.0.0.1:<port>/nothing",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "allow: 127.0.0.1:<port> asked for no payment there, so there is no address to add. Nothing was signed"
+        ]
+      },
+      {
+        "asked": "allow http://127.0.0.1:<port>/stranger",
+        "code": 2,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "allow: this needs a person at a terminal. The rule passphrase is typed there, and is taken from nowhere else. Nothing was signed"
+        ]
+      },
+      {
+        "asked": "allow http://127.0.0.1:<port>/stranger",
+        "code": 0,
+        "typed": 1,
+        "out": [
+          "127.0.0.1:<port> asks 0.01 USDC on Base Sepolia, to be paid to",
+          "    <stranger>",
+          "The seller chose that address, and Anchor cannot tell whose it is. Nothing was paid.",
+          "",
+          "                   the rule now                  the rule to sign",
+          "  its name         pol_base-sepolia-<folder id>     pol_base-sepolia-<folder id>",
+          "  its version      2                             3",
+          "  one payment      up to 0.02 USDC               up to 0.02 USDC",
+          "  in all           up to 1.00 USDC               up to 1.00 USDC",
+          "  until            <day> <day> ",
+          "  your approval    above 0.005 USDC              above 0.005 USDC",
+          "  who may be paid  1 address                     2 addresses",
+          "    <seller>   in both",
+          "    <stranger>   ADDED",
+          "",
+          "pol_base-sepolia-<folder id> has 0.98 USDC left of 1.00 USDC: 0.02 USDC is spent by your ledger and by the signer's count.",
+          "That goes on counting: this is the next version of the same rule, and adds no money to it.",
+          "",
+          "signed rule    <folder>/policy.json  (pol_base-sepolia-<folder id>, version 3)",
+          "               the rule it replaces is kept at <folder>/policy.json.replaced-<time>",
+          "public key     <folder>/public-key.pem",
+          "signing key    <own>/rule-key.sealed.json  (already there, sealed, reused)",
+          "rule key       <key>",
+          "               The signer shows the key it obeys when it starts. It signs under this rule only if the two are the same.",
+          "",
+          "id               pol_base-sepolia-<folder id>",
+          "version          3",
+          "agent            agent",
+          "asset            USDC",
+          "max per payment  20000",
+          "max in total     1000000",
+          "approve above    5000: a person approves each payment above this, and an approval is good for 15 min",
+          "may pay          <seller>",
+          "                 <stranger>",
+          "not before       <time>",
+          "expires          <time> (in <while>)",
+          "",
+          "The payment server's settings, <folder>/.env.server, name these two files already.",
+          "  They were used because it was named with --env.",
+          "",
+          "A payment server that is running uses it from the next payment on. It needs no restart."
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "rule",
+        "code": 0,
+        "typed": 1,
+        "out": [
+          "The rule in force is pol_base-sepolia-<folder id>, until <day> .",
+          "pol_base-sepolia-<folder id> has 0.98 USDC left of 1.00 USDC: 0.02 USDC is spent by your ledger and by the signer's count.",
+          "",
+          "The rule your agent will pay under. Base Sepolia, test money.",
+          "",
+          "  one payment      up to 0.02 USDC",
+          "  in all           up to 1.00 USDC",
+          "  until            <day> (7 days)",
+          "  your approval    asked for each payment above 0.005 USDC",
+          "  who may be paid  <seller>",
+          "                   <stranger>",
+          "  its name         pol_base-sepolia-1, version 1, for \"agent\"",
+          "",
+          "This is a new rule, with a total of its own: 1.00 USDC, on top of what pol_base-sepolia-<folder id> has left.",
+          "The signer obeys both until <day> , when pol_base-sepolia-<folder id> ends.",
+          "pol_base-sepolia-<folder id> has 0.98 USDC left of 1.00 USDC: 0.02 USDC is spent by your ledger and by the signer's count.",
+          "With the new rule, up to 1.98 USDC can be spent in all.",
+          "",
+          "signed rule    <folder>/policy.json  (pol_base-sepolia-1, version 1)",
+          "               the rule it replaces is kept at <folder>/policy.json.replaced-<time>",
+          "public key     <folder>/public-key.pem",
+          "signing key    <own>/rule-key.sealed.json  (already there, sealed, reused)",
+          "rule key       <key>",
+          "               The signer shows the key it obeys when it starts. It signs under this rule only if the two are the same.",
+          "",
+          "id               pol_base-sepolia-1",
+          "version          1",
+          "agent            agent",
+          "asset            USDC",
+          "max per payment  20000",
+          "max in total     1000000",
+          "approve above    5000: a person approves each payment above this, and an approval is good for 15 min",
+          "may pay          <seller>",
+          "                 <stranger>",
+          "not before       <time>",
+          "expires          <time> (in <while>)",
+          "",
+          "The payment server's settings, <folder>/.env.server, name these two files already.",
+          "  They were used because it was named with --env.",
+          "",
+          "A payment server that is running uses it from the next payment on. It needs no restart."
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "rule --accept-rule --any-seller --max-per-payment 0.02 --approve-above never",
+        "code": 0,
+        "typed": 1,
+        "out": [
+          "The rule in force is pol_base-sepolia-1, until <day> .",
+          "pol_base-sepolia-1 has 1.00 USDC left of 1.00 USDC: 0.00 USDC is spent by your ledger and by the signer's count.",
+          "",
+          "The rule your agent will pay under. Base Sepolia, test money.",
+          "",
+          "  one payment      up to 0.02 USDC",
+          "  in all           up to 1.00 USDC",
+          "  until            <day> (7 days)",
+          "  your approval    never asked",
+          "  who may be paid  any seller",
+          "  its name         pol_base-sepolia-2, version 1, for \"agent\"",
+          "",
+          "Any seller means any address a paid URL names. The total, 1.00 USDC,",
+          "is the most an agent can be talked into paying under this rule.",
+          "",
+          "This is a new rule, with a total of its own: 1.00 USDC, on top of what pol_base-sepolia-1 has left.",
+          "The signer obeys both until <day> , when pol_base-sepolia-1 ends.",
+          "pol_base-sepolia-1 has 1.00 USDC left of 1.00 USDC: 0.00 USDC is spent by your ledger and by the signer's count.",
+          "pol_base-sepolia-<folder id> has 0.98 USDC left of 1.00 USDC: 0.02 USDC is spent by your ledger and by the signer's count.",
+          "pol_base-sepolia-<folder id>, which was replaced before, is obeyed until <day> .",
+          "With the new rule, up to 2.98 USDC can be spent in all.",
+          "",
+          "Any seller may be paid under this rule: an agent can pay whatever address a paid URL names, up to 20000 a payment and 1000000 in total (smallest units of USDC), until <time>.",
+          "signed rule    <folder>/policy.json  (pol_base-sepolia-2, version 1)",
+          "               the rule it replaces is kept at <folder>/policy.json.replaced-<time>",
+          "public key     <folder>/public-key.pem",
+          "signing key    <own>/rule-key.sealed.json  (already there, sealed, reused)",
+          "rule key       <key>",
+          "               The signer shows the key it obeys when it starts. It signs under this rule only if the two are the same.",
+          "",
+          "id               pol_base-sepolia-2",
+          "version          1",
+          "agent            agent",
+          "asset            USDC",
+          "max per payment  20000",
+          "max in total     1000000",
+          "may pay          any seller: whatever address a paid URL names, within the limits above",
+          "send may go to   nobody: this rule lists no address, and \"withanchor send\" goes only to a listed one",
+          "not before       <time>",
+          "expires          <time> (in <while>)",
+          "",
+          "The payment server's settings, <folder>/.env.server, name these two files already.",
+          "  They were used because it was named with --env.",
+          "",
+          "A payment server that is running uses it from the next payment on. It needs no restart."
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "allow http://127.0.0.1:<port>/report",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "Nothing is needed: the rule pol_base-sepolia-2 lets any seller be paid, this one too. The seller was not asked, and nothing was signed."
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "policy create --asset USDC --max-per-payment 10000 --max-total 20000 --destination <seller> --expires-in 7d --id pol_base-sepolia-by-hand",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "policy: <folder>/policy.json already holds a rule (pol_base-sepolia-2, version 1) that is in force until <time>. Nothing was changed. To replace it, run this again with --replace; the old rule is kept beside the new one under a dated name"
+        ]
+      },
+      {
+        "asked": "policy create --asset USDC --max-per-payment 10000 --max-total 20000 --destination <seller> --expires-in 7d --id pol_base-sepolia-by-hand --replace",
+        "code": 0,
+        "typed": 1,
+        "out": [
+          "signed rule    <folder>/policy.json  (pol_base-sepolia-by-hand, version 1)",
+          "               the rule it replaces is kept at <folder>/policy.json.replaced-<time>",
+          "public key     <folder>/public-key.pem",
+          "signing key    <own>/rule-key.sealed.json  (already there, sealed, reused)",
+          "rule key       <key>",
+          "               The signer shows the key it obeys when it starts. It signs under this rule only if the two are the same.",
+          "",
+          "id               pol_base-sepolia-by-hand",
+          "version          1",
+          "agent            agent",
+          "asset            USDC",
+          "max per payment  10000",
+          "max in total     20000",
+          "may pay          <seller>",
+          "not before       <time>",
+          "expires          <time> (in <while>)",
+          "",
+          "The payment server's settings, <folder>/.env.server, name these two files already.",
+          "  They were used because it was named with --env."
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "policy show",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "rule             <folder>/policy.json",
+          "                 named by <folder>/.env.server",
+          "id               pol_base-sepolia-by-hand",
+          "version          1",
+          "agent            agent",
+          "asset            USDC",
+          "max per payment  10000",
+          "max in total     20000",
+          "may pay          <seller>",
+          "not before       <time>",
+          "expires          <time> (in <while>)",
+          "signature        valid for this public key"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "quote",
+        "code": 0,
+        "out": [
+          "price      0.01 USDC (10000 in the smallest unit)",
+          "pay to     <seller>",
+          "network    base-sepolia (eip155:84532)  test network",
+          "token      0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+          "Nothing was paid."
+        ],
+        "err": ""
+      },
+      {
+        "asked": "status",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "settings   <folder>/.env.server",
+          "network    base-sepolia (eip155:84532), a test network",
+          "rule       pol_base-sepolia-by-hand, version 1",
+          "           up to 0.01 USDC a payment, 0.02 USDC in total, to <seller>",
+          "           until <time>, <while> from now",
+          "spent      0 USDC of 0.02 USDC under this rule; 0.02 USDC left",
+          "           A payment whose money may have moved counts as spent until the chain says it did not.",
+          "           That is this ledger's count. The signer keeps its own, and its count decides: it may allow less than is shown here.",
+          "           The signer counts everything it has signed for under this rule, for good, payments that failed afterwards included.",
+          "           The rule does not name <stranger>, the address this seller is paid at, so it is paid only if a person adds it to the rule at a terminal, with the URL that was to be paid in place of <url>:",
+          "             npx @withanchor/cli allow <url> --env .env.server",
+          "payments   4 in <folder>/anchor.ledger.jsonl: 2 paid, 2 refused",
+          "signer     at http://127.0.0.1:<port>, signs as <wallet> (a test wallet)",
+          "           It is running. Stop it with: npx @withanchor/cli signer stop --env .env.server",
+          "wallet     <wallet> holds 1000 USDC on base-sepolia",
+          "alerts     none. To be told of refusals, failures and spending: npx @withanchor/cli alerts"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "status",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "settings   <folder>/.env.server",
+          "network    base-sepolia (eip155:84532), a test network",
+          "rule       pol_base-sepolia-spent, version 1",
+          "           up to 0.01 USDC a payment, 0.01 USDC in total, to <seller>",
+          "           until <time>, <while> from now",
+          "spent      0.01 USDC of 0.01 USDC under this rule; 0 USDC left. Nothing more is paid under it",
+          "           A payment whose money may have moved counts as spent until the chain says it did not.",
+          "           That is this ledger's count. The signer keeps its own, and its count decides: it may allow less than is shown here.",
+          "           The signer counts everything it has signed for under this rule, for good, payments that failed afterwards included.",
+          "           The rule's total is used up, so a person has to sign a rule with a new total at a terminal:",
+          "             npx @withanchor/cli rule --env .env.server",
+          "           The rule does not name <stranger>, the address this seller is paid at, so it is paid only if a person adds it to the rule at a terminal, with the URL that was to be paid in place of <url>:",
+          "             npx @withanchor/cli allow <url> --env .env.server",
+          "payments   5 in <folder>/anchor.ledger.jsonl: 3 paid, 2 refused",
+          "signer     at http://127.0.0.1:<port>, signs as <wallet> (a test wallet)",
+          "           It is running. Stop it with: npx @withanchor/cli signer stop --env .env.server",
+          "wallet     <wallet> holds 1000 USDC on base-sepolia",
+          "alerts     none. To be told of refusals, failures and spending: npx @withanchor/cli alerts"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "status",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "settings   <folder>/.env.server",
+          "network    base-sepolia (eip155:84532), a test network",
+          "rule       pol_base-sepolia-<folder id>, version 9",
+          "           up to 0.02 USDC a payment, 1 USDC in total, to <seller>",
+          "           until <time>, <while> from now",
+          "           The rule ends at <time>, within a day, and nothing is paid after that until a person signs a new one at a terminal:",
+          "             npx @withanchor/cli rule --env .env.server",
+          "spent      0.02 USDC of 1 USDC under this rule; 0.98 USDC left",
+          "           A payment whose money may have moved counts as spent until the chain says it did not.",
+          "           That is this ledger's count. The signer keeps its own, and its count decides: it may allow less than is shown here.",
+          "           The signer counts everything it has signed for under this rule, for good, payments that failed afterwards included.",
+          "           The rule does not name <stranger>, the address this seller is paid at, so it is paid only if a person adds it to the rule at a terminal, with the URL that was to be paid in place of <url>:",
+          "             npx @withanchor/cli allow <url> --env .env.server",
+          "payments   5 in <folder>/anchor.ledger.jsonl: 3 paid, 2 refused",
+          "signer     at http://127.0.0.1:<port>, signs as <wallet> (a test wallet)",
+          "           It is running. Stop it with: npx @withanchor/cli signer stop --env .env.server",
+          "wallet     <wallet> holds 1000 USDC on base-sepolia",
+          "alerts     none. To be told of refusals, failures and spending: npx @withanchor/cli alerts"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "status",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "settings   <folder>/.env.server",
+          "network    base-sepolia (eip155:84532), a test network",
+          "rule       pol_base-sepolia-<folder id>, version 9. IT CANNOT BE USED: policy has expired",
+          "           up to 0.02 USDC a payment, 1 USDC in total, to <seller>",
+          "           The rule ended at <time>, so a person has to sign a new one at a terminal:",
+          "             npx @withanchor/cli rule --env .env.server",
+          "spent      0.02 USDC of 1 USDC under this rule; 0.98 USDC left",
+          "           A payment whose money may have moved counts as spent until the chain says it did not.",
+          "           That is this ledger's count. The signer keeps its own, and its count decides: it may allow less than is shown here.",
+          "           The signer counts everything it has signed for under this rule, for good, payments that failed afterwards included.",
+          "payments   5 in <folder>/anchor.ledger.jsonl: 3 paid, 2 refused",
+          "signer     at http://127.0.0.1:<port>, signs as <wallet> (a test wallet)",
+          "           It is running. Stop it with: npx @withanchor/cli signer stop --env .env.server",
+          "wallet     <wallet> holds 1000 USDC on base-sepolia",
+          "alerts     none. To be told of refusals, failures and spending: npx @withanchor/cli alerts"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "wallet",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "refill     NO on base-sepolia: the wallet holds 1000 USDC, and a refill is due below 0.1 USDC",
+          "",
+          "address    <wallet>  (a test wallet)",
+          "           It is the same address on Base and on Tempo. The money is not: what is sent on one network is held on that network, and cannot pay a seller on another.",
+          "",
+          "base-sepolia, a test network: nothing held here is real money",
+          "  settings   <folder>/.env.server",
+          "  token      USDC, the contract 0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+          "  holds      1000 USDC",
+          "  refill     below 0.1 USDC: five payments at the most this rule allows for one, 0.02 USDC",
+          "  top up     test USDC is handed out free at https://faucet.circle.com: choose Base Sepolia, choose USDC, and paste the address above. No ETH is needed",
+          "",
+          "Only read: nothing was sent, signed or changed. Anchor puts no money into a wallet: you send it."
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "policy show",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          "rule             <folder>/policy.json",
+          "                 named by <folder>/.env.server",
+          "id               pol_base-sepolia-<folder id>",
+          "version          9",
+          "agent            agent",
+          "asset            USDC",
+          "max per payment  20000",
+          "max in total     1000000",
+          "may pay          <seller>",
+          "not before       <time>",
+          "expires          <time> (EXPIRED)",
+          "signature        valid for this public key"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "allow http://127.0.0.1:<port>/stranger",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "allow: the rule pol_base-sepolia-<folder id> has ended, so a seller added to it would not be paid. Nothing was signed. Sign a new one with: npx @withanchor/cli rule --env .env.server"
+        ]
+      },
+      {
+        "asked": "approve <id>",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "approve: the rule in <folder>/policy.json cannot be used (policy has expired), so an approval under it would pay nothing"
+        ]
+      },
+      {
+        "asked": "rule",
+        "code": 0,
+        "typed": 1,
+        "out": [
+          "The rule pol_base-sepolia-<folder id> ended on <day> , so nothing more is paid under it. This is a new one, with a total of its own.",
+          "",
+          "The rule your agent will pay under. Base Sepolia, test money.",
+          "",
+          "  one payment      up to 0.02 USDC",
+          "  in all           up to 1.00 USDC",
+          "  until            <day> (156 hours)",
+          "  your approval    never asked",
+          "  who may be paid  <seller>",
+          "  its name         pol_base-sepolia-3, version 1, for \"agent\"",
+          "",
+          "",
+          "The rule your agent will pay under. Base Sepolia, test money.",
+          "",
+          "  one payment      up to 0.01 USDC",
+          "  in all           up to 0.03 USDC",
+          "  until            <day> (2 hours)",
+          "  your approval    never asked",
+          "  who may be paid  <stranger>",
+          "  its name         pol_base-sepolia-3, version 1, for \"agent\"",
+          "",
+          "signed rule    <folder>/policy.json  (pol_base-sepolia-3, version 1)",
+          "               the rule it replaces is kept at <folder>/policy.json.replaced-<time>",
+          "public key     <folder>/public-key.pem",
+          "signing key    <own>/rule-key.sealed.json  (already there, sealed, reused)",
+          "rule key       <key>",
+          "               The signer shows the key it obeys when it starts. It signs under this rule only if the two are the same.",
+          "",
+          "id               pol_base-sepolia-3",
+          "version          1",
+          "agent            agent",
+          "asset            USDC",
+          "max per payment  10000",
+          "max in total     30000",
+          "may pay          <stranger>",
+          "not before       <time>",
+          "expires          <time> (in 1 h 59 min)",
+          "",
+          "The payment server's settings, <folder>/.env.server, name these two files already.",
+          "  They were used because it was named with --env.",
+          "",
+          "A payment server that is running uses it from the next payment on. It needs no restart."
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "status",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "settings   <folder>/.env.server",
+          "network    base-sepolia (eip155:84532), a test network",
+          "rule       none that can be read (the policy file <folder>/policy.json is not valid JSON)",
+          "           Sign one with: npx @withanchor/cli policy create   (run \"npx @withanchor/cli policy\" for its options)",
+          "payments   5 in <folder>/anchor.ledger.jsonl: 3 paid, 2 refused",
+          "signer     at http://127.0.0.1:<port>, signs as <wallet> (a test wallet)",
+          "           It is running. Stop it with: npx @withanchor/cli signer stop --env .env.server",
+          "wallet     <wallet> holds 1000 USDC on base-sepolia",
+          "alerts     none. To be told of refusals, failures and spending: npx @withanchor/cli alerts"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "wallet",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          "refill     NOT KNOWN on base-sepolia: the wallet holds 1000 USDC, and there is no level to hold that against: no signed rule could be read, and your settings set none. Sign a rule: npx @withanchor/cli policy create",
+          "",
+          "address    <wallet>  (a test wallet)",
+          "           It is the same address on Base and on Tempo. The money is not: what is sent on one network is held on that network, and cannot pay a seller on another.",
+          "",
+          "base-sepolia, a test network: nothing held here is real money",
+          "  settings   <folder>/.env.server",
+          "  token      USDC, the contract 0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+          "  holds      1000 USDC",
+          "  refill     no level: no signed rule could be read, and your settings set none. Sign a rule: npx @withanchor/cli policy create",
+          "  top up     test USDC is handed out free at https://faucet.circle.com: choose Base Sepolia, choose USDC, and paste the address above. No ETH is needed",
+          "",
+          "Only read: nothing was sent, signed or changed. Anchor puts no money into a wallet: you send it."
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "rule",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "rule: <folder>/policy.json cannot be read as a signed rule. It is left as it is. Move it away yourself, and run this again to sign a new one"
+        ]
+      },
+      {
+        "asked": "allow http://127.0.0.1:<port>/stranger",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "allow: <folder>/policy.json cannot be read as a signed rule. It is left as it is. Move it away yourself, and run this again to sign a new one"
+        ]
+      }
+    ],
+    "files": [
+      ".anchor",
+      ".anchor/responses",
+      ".anchor/responses/<id>.json",
+      ".anchor/responses/<id>.json",
+      ".anchor/responses/<id>.json",
+      ".env.server",
+      "anchor.ledger.jsonl",
+      "approvals",
+      "approvals/apr_<id>.json",
+      "policy.json",
+      "policy.json.replaced-<time>",
+      "policy.json.replaced-<time>",
+      "policy.json.replaced-<time>",
+      "policy.json.replaced-<time>",
+      "policy.json.replaced-<time>",
+      "public-key.pem",
+      "tempo-policy.json"
+    ]
+  },
+  "mpp": {
+    "ran": [
+      {
+        "asked": "status",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "settings   <folder>/.env.server",
+          "network    tempo-moderato (tempo:42431), a test network",
+          "rule       pol_tempo-moderato-<folder id>, version 1",
+          "           up to 0.02 OUSD a payment, 1 OUSD in total, to <seller>",
+          "           until <time>, <while> from now",
+          "spent      0 OUSD of 1 OUSD under this rule; 1 OUSD left",
+          "           A payment whose money may have moved counts as spent until the chain says it did not.",
+          "           That is this ledger's count. The signer keeps its own, and its count decides: it may allow less than is shown here.",
+          "           The signer counts everything it has signed for under this rule, for good, payments that failed afterwards included.",
+          "payments   none yet in <folder>/tempo-moderato.ledger.jsonl",
+          "signer     at http://127.0.0.1:<port>, signs as <wallet> (a test wallet)",
+          "           It is running. Stop it with: npx @withanchor/cli signer stop --env .env.server",
+          "wallet     <wallet> holds 1000 OUSD on tempo-moderato",
+          "alerts     none. To be told of refusals, failures and spending: npx @withanchor/cli alerts"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "wallet",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "refill     NO on tempo-moderato: the wallet holds 1000 OUSD, and a refill is due below 0.1 OUSD",
+          "",
+          "address    <wallet>  (a test wallet)",
+          "           It is the same address on Base and on Tempo. The money is not: what is sent on one network is held on that network, and cannot pay a seller on another.",
+          "",
+          "tempo-moderato, a test network: nothing held here is real money",
+          "  settings   <folder>/.env.server",
+          "  token      OUSD, the contract 0x20c0000000000000000000006a37da5c996874be",
+          "  holds      1000 OUSD",
+          "  refill     below 0.1 OUSD: five payments at the most this rule allows for one, 0.02 OUSD",
+          "  top up     test OUSD comes from Tempo's faucet (https://tempo.com/docs/quickstart/faucet). This command asks it for you when it is run with --faucet",
+          "",
+          "Only read: nothing was sent, signed or changed. Anchor puts no money into a wallet: you send it."
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "wallet --json",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "{\"wallets\":[{\"settings\":\"<folder>/.env.server\",\"network\":\"tempo-moderato\",\"network_id\":\"tempo:42431\",\"real_funds\":false,\"asset\":\"OUSD\",\"token\":\"0x20c0000000000000000000006a37da5c996874be\",\"address\":\"<wallet>\",\"holds\":\"1000\",\"holds_units\":\"1000000000\",\"refill_below\":\"0.1\",\"refill_below_units\":\"100000\",\"refill_level_from\":\"rule\",\"needs_refill\":false,\"faucet\":\"https://tempo.com/docs/quickstart/faucet\"}]}"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "receipt none",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "receipt: no receipt: the ledger <folder>/tempo-moderato.ledger.jsonl holds no payment none. A receipt is made only from a payment the ledger holds"
+        ]
+      },
+      {
+        "asked": "approve none",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "approve: the rule pol_tempo-moderato-<folder id> asks for no approval at any amount. There is nothing to approve"
+        ]
+      },
+      {
+        "asked": "policy show",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "rule             <folder>/tempo-policy.json",
+          "                 named by <folder>/.env.server",
+          "id               pol_tempo-moderato-<folder id>",
+          "version          1",
+          "agent            agent",
+          "asset            OUSD",
+          "max per payment  20000",
+          "max in total     1000000",
+          "may pay          <seller>",
+          "not before       <time>",
+          "expires          <time> (in <while>)",
+          "signature        valid for this public key"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "policy show --decimals 6",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "rule             <folder>/tempo-policy.json",
+          "                 named by <folder>/.env.server",
+          "id               pol_tempo-moderato-<folder id>",
+          "version          1",
+          "agent            agent",
+          "asset            OUSD",
+          "max per payment  20000 (0.02 OUSD)",
+          "max in total     1000000 (1 OUSD)",
+          "may pay          <seller>",
+          "not before       <time>",
+          "expires          <time> (in <while>)",
+          "signature        valid for this public key"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "status --no-such-option",
+        "code": 2,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "status: unknown option --no-such-option",
+          "<usage>"
+        ]
+      },
+      {
+        "asked": "wallet --no-such-option",
+        "code": 2,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "wallet: unknown option --no-such-option",
+          "<usage>"
+        ]
+      },
+      {
+        "asked": "receipt --no-such-option",
+        "code": 2,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "receipt: unknown option --no-such-option",
+          "<usage>"
+        ]
+      },
+      {
+        "asked": "approve --no-such-option",
+        "code": 2,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "approve: unknown option --no-such-option",
+          "<usage>"
+        ]
+      },
+      {
+        "asked": "rule --no-such-option",
+        "code": 2,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "rule: unknown option --no-such-option",
+          "<usage>"
+        ]
+      },
+      {
+        "asked": "allow --no-such-option",
+        "code": 2,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "allow: unknown option --no-such-option",
+          "<usage>"
+        ]
+      },
+      {
+        "asked": "quote --no-such-option",
+        "code": 2,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "quote: unknown option --no-such-option",
+          "<usage>"
+        ]
+      },
+      {
+        "asked": "wallet --wait 1",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "refill     YES on tempo-moderato: the wallet holds 0 OUSD, less than the 0.1 OUSD it is to be refilled at",
+          "",
+          "address    <wallet>  (a test wallet)",
+          "           It is the same address on Base and on Tempo. The money is not: what is sent on one network is held on that network, and cannot pay a seller on another.",
+          "",
+          "tempo-moderato, a test network: nothing held here is real money",
+          "  settings   <folder>/.env.server",
+          "  token      OUSD, the contract 0x20c0000000000000000000006a37da5c996874be",
+          "  holds      0 OUSD",
+          "  refill     below 0.1 OUSD: five payments at the most this rule allows for one, 0.02 OUSD",
+          "  top up     test OUSD comes from Tempo's faucet (https://tempo.com/docs/quickstart/faucet). This command asks it for you when it is run with --faucet",
+          "",
+          "Only read: nothing was sent, signed or changed. Anchor puts no money into a wallet: you send it.",
+          "",
+          "waiting    for money to arrive, for up to 1 minute. Ctrl-C stops the wait and changes nothing",
+          "arrived    0.02 OUSD on tempo-moderato: the wallet now holds 0.02 OUSD",
+          "refill     YES on tempo-moderato: the wallet holds 0.02 OUSD, less than the 0.1 OUSD it is to be refilled at"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "wallet --wait 1 --json",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          "{\"wallets\":[{\"settings\":\"<folder>/.env.server\",\"network\":\"tempo-moderato\",\"network_id\":\"tempo:42431\",\"real_funds\":false,\"asset\":\"OUSD\",\"token\":\"0x20c0000000000000000000006a37da5c996874be\",\"address\":\"<wallet>\",\"holds\":\"0.02\",\"holds_units\":\"20000\",\"refill_below\":\"0.1\",\"refill_below_units\":\"100000\",\"refill_level_from\":\"rule\",\"needs_refill\":true,\"faucet\":\"https://tempo.com/docs/quickstart/faucet\"}],\"waited\":{\"outcome\":\"gave_up\",\"minutes\":1}}"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "status",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "settings   <folder>/.env.server",
+          "network    tempo-moderato (tempo:42431), a test network",
+          "rule       pol_tempo-moderato-<folder id>, version 1",
+          "           up to 0.02 OUSD a payment, 1 OUSD in total, to <seller>",
+          "           until <time>, <while> from now",
+          "spent      0.01 OUSD of 1 OUSD under this rule; 0.99 OUSD left",
+          "           A payment whose money may have moved counts as spent until the chain says it did not.",
+          "           That is this ledger's count. The signer keeps its own, and its count decides: it may allow less than is shown here.",
+          "           The signer counts everything it has signed for under this rule, for good, payments that failed afterwards included.",
+          "payments   1 in <folder>/tempo-moderato.ledger.jsonl: 1 paid",
+          "signer     at http://127.0.0.1:<port>, signs as <wallet> (a test wallet)",
+          "           It is running. Stop it with: npx @withanchor/cli signer stop --env .env.server",
+          "wallet     <wallet> holds 999.99 OUSD on tempo-moderato",
+          "alerts     none. To be told of refusals, failures and spending: npx @withanchor/cli alerts"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "receipt <id>",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "seller      127.0.0.1:<port>, paid at <seller>",
+          "buyer       <wallet>",
+          "bought      http://127.0.0.1:<port>/report",
+          "amount      0.01 OUSD on tempo-moderato (tempo:42431)",
+          "time        <time>; confirmed <time>",
+          "transaction <hash>",
+          "delivered   yes, 29 bytes, sha256 <hash>",
+          "payment     <id>"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "receipt <hash>",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "seller      127.0.0.1:<port>, paid at <seller>",
+          "buyer       <wallet>",
+          "bought      http://127.0.0.1:<port>/report",
+          "amount      0.01 OUSD on tempo-moderato (tempo:42431)",
+          "time        <time>; confirmed <time>",
+          "transaction <hash>",
+          "delivered   yes, 29 bytes, sha256 <hash>",
+          "payment     <id>"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "receipt <id> --ask-seller",
+        "code": 2,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "receipt: tempo-moderato is paid on over MPP, and --ask-seller and --refund are built for payments made over x402. The receipt itself is: npx @withanchor/cli receipt <id>"
+        ]
+      },
+      {
+        "asked": "receipt <id> --refund <hash>",
+        "code": 2,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "receipt: tempo-moderato is paid on over MPP, and --ask-seller and --refund are built for payments made over x402. The receipt itself is: npx @withanchor/cli receipt <id>"
+        ]
+      },
+      {
+        "asked": "approve <id>",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "approve: the rule pol_tempo-moderato-<folder id> asks for no approval at any amount. There is nothing to approve"
+        ]
+      },
+      {
+        "asked": "status",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "settings   <folder>/.env.server",
+          "network    tempo-moderato (tempo:42431), a test network",
+          "rule       pol_tempo-moderato-<folder id>, version 2",
+          "           up to 0.02 OUSD a payment, 1 OUSD in total, to <seller>",
+          "           above 0.005 OUSD it asks for your approval, which is good for 15 min",
+          "           until <time>, <while> from now",
+          "spent      0.01 OUSD of 1 OUSD under this rule; 0.99 OUSD left",
+          "           A payment whose money may have moved counts as spent until the chain says it did not.",
+          "           That is this ledger's count. The signer keeps its own, and its count decides: it may allow less than is shown here.",
+          "           The signer counts everything it has signed for under this rule, for good, payments that failed afterwards included.",
+          "payments   2 in <folder>/tempo-moderato.ledger.jsonl: 1 paid, 1 refused",
+          "           WAITING FOR YOU: 0.01 OUSD to <seller> for http://127.0.0.1:<port>/other",
+          "             approve it at a terminal with: npx @withanchor/cli approve <id>",
+          "signer     at http://127.0.0.1:<port>, signs as <wallet> (a test wallet)",
+          "           It is running. Stop it with: npx @withanchor/cli signer stop --env .env.server",
+          "wallet     <wallet> holds 999.99 OUSD on tempo-moderato",
+          "alerts     none. To be told of refusals, failures and spending: npx @withanchor/cli alerts"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "receipt <id>",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "receipt: no receipt: payment <id> is rejected. No money was paid for it"
+        ]
+      },
+      {
+        "asked": "approve <id>",
+        "code": 2,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "approve: this needs a person at a terminal. The rule passphrase is typed there, and is taken from nowhere else. Nothing was approved"
+        ]
+      },
+      {
+        "asked": "approve <id>",
+        "code": 0,
+        "typed": 1,
+        "out": [
+          "Approve one payment",
+          "  for          http://127.0.0.1:<port>/other",
+          "  pay          0.01 OUSD (10000 units)",
+          "  to           <seller>",
+          "  on           tempo-moderato, a test network",
+          "  under rule   pol_tempo-moderato-<folder id>, version 2, which asks for a person above 0.005 OUSD",
+          "  refused as   payment <id>, at <time>",
+          "  good for     15 min, until <time>, and for one payment",
+          "The price is the seller's, read when the payment was refused. If it has changed when the payment is asked for again, this approval pays nothing.",
+          "",
+          "approved       <folder>/approvals/apr_<id>.json",
+          "               Ask for it again within 15 min. That is a new payment: it is paid, once, and the approval is then used up."
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "status",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "settings   <folder>/.env.server",
+          "network    tempo-moderato (tempo:42431), a test network",
+          "rule       pol_tempo-moderato-<folder id>, version 2",
+          "           up to 0.02 OUSD a payment, 1 OUSD in total, to <seller>",
+          "           above 0.005 OUSD it asks for your approval, which is good for 15 min",
+          "           until <time>, <while> from now",
+          "spent      0.02 OUSD of 1 OUSD under this rule; 0.98 OUSD left",
+          "           A payment whose money may have moved counts as spent until the chain says it did not.",
+          "           That is this ledger's count. The signer keeps its own, and its count decides: it may allow less than is shown here.",
+          "           The signer counts everything it has signed for under this rule, for good, payments that failed afterwards included.",
+          "payments   3 in <folder>/tempo-moderato.ledger.jsonl: 2 paid, 1 refused",
+          "signer     at http://127.0.0.1:<port>, signs as <wallet> (a test wallet)",
+          "           It is running. Stop it with: npx @withanchor/cli signer stop --env .env.server",
+          "wallet     <wallet> holds 999.98 OUSD on tempo-moderato",
+          "alerts     none. To be told of refusals, failures and spending: npx @withanchor/cli alerts"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "approve none",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "approve: the ledger <folder>/tempo-moderato.ledger.jsonl has no payment none"
+        ]
+      },
+      {
+        "asked": "allow http://127.0.0.1:<port>/report",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "Nothing is needed: the rule pol_tempo-moderato-<folder id> names <seller> already, the address 127.0.0.1:<port> is paid at. Nothing was signed."
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "allow http://127.0.0.1:<port>/usdc-only",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "allow: 127.0.0.1:<port> is paid on base-sepolia, and this rule is for tempo-moderato. Nothing was signed. Set that network up with: npx @withanchor/cli setup --network base-sepolia"
+        ]
+      },
+      {
+        "asked": "allow http://127.0.0.1:<port>/nothing",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "allow: 127.0.0.1:<port> asked for no payment there, so there is no address to add. Nothing was signed"
+        ]
+      },
+      {
+        "asked": "allow http://127.0.0.1:<port>/stranger",
+        "code": 2,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "allow: this needs a person at a terminal. The rule passphrase is typed there, and is taken from nowhere else. Nothing was signed"
+        ]
+      },
+      {
+        "asked": "allow http://127.0.0.1:<port>/stranger",
+        "code": 0,
+        "typed": 1,
+        "out": [
+          "127.0.0.1:<port> asks 0.01 OUSD on Tempo Moderato, to be paid to",
+          "    <stranger>",
+          "The seller chose that address, and Anchor cannot tell whose it is. Nothing was paid.",
+          "",
+          "                   the rule now                  the rule to sign",
+          "  its name         pol_tempo-moderato-<folder id>   pol_tempo-moderato-<folder id>",
+          "  its version      2                             3",
+          "  one payment      up to 0.02 OUSD               up to 0.02 OUSD",
+          "  in all           up to 1.00 OUSD               up to 1.00 OUSD",
+          "  until            <day> <day> ",
+          "  your approval    above 0.005 OUSD              above 0.005 OUSD",
+          "  who may be paid  1 address                     2 addresses",
+          "    <seller>   in both",
+          "    <stranger>   ADDED",
+          "",
+          "pol_tempo-moderato-<folder id> has 0.98 OUSD left of 1.00 OUSD: 0.02 OUSD is spent by your ledger and by the signer's count.",
+          "That goes on counting: this is the next version of the same rule, and adds no money to it.",
+          "",
+          "signed rule    <folder>/tempo-policy.json  (pol_tempo-moderato-<folder id>, version 3)",
+          "               the rule it replaces is kept at <folder>/tempo-policy.json.replaced-<time>",
+          "public key     <folder>/public-key.pem",
+          "signing key    <own>/rule-key.sealed.json  (already there, sealed, reused)",
+          "rule key       <key>",
+          "               The signer shows the key it obeys when it starts. It signs under this rule only if the two are the same.",
+          "",
+          "id               pol_tempo-moderato-<folder id>",
+          "version          3",
+          "agent            agent",
+          "asset            OUSD",
+          "max per payment  20000",
+          "max in total     1000000",
+          "approve above    5000: a person approves each payment above this, and an approval is good for 15 min",
+          "may pay          <seller>",
+          "                 <stranger>",
+          "not before       <time>",
+          "expires          <time> (in <while>)",
+          "",
+          "The payment server's settings, <folder>/.env.server, name these two files already.",
+          "  They were used because it was named with --env.",
+          "",
+          "A payment server that is running uses it from the next payment on. It needs no restart."
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "rule",
+        "code": 0,
+        "typed": 1,
+        "out": [
+          "The rule in force is pol_tempo-moderato-<folder id>, until <day> .",
+          "pol_tempo-moderato-<folder id> has 0.98 OUSD left of 1.00 OUSD: 0.02 OUSD is spent by your ledger and by the signer's count.",
+          "",
+          "The rule your agent will pay under. Tempo Moderato, test money.",
+          "",
+          "  one payment      up to 0.02 OUSD",
+          "  in all           up to 1.00 OUSD",
+          "  until            <day> (7 days)",
+          "  your approval    asked for each payment above 0.005 OUSD",
+          "  who may be paid  <seller>",
+          "                   <stranger>",
+          "  its name         pol_tempo-moderato-1, version 1, for \"agent\"",
+          "",
+          "This is a new rule, with a total of its own: 1.00 OUSD, on top of what pol_tempo-moderato-<folder id> has left.",
+          "The signer obeys both until <day> , when pol_tempo-moderato-<folder id> ends.",
+          "pol_tempo-moderato-<folder id> has 0.98 OUSD left of 1.00 OUSD: 0.02 OUSD is spent by your ledger and by the signer's count.",
+          "With the new rule, up to 1.98 OUSD can be spent in all.",
+          "",
+          "signed rule    <folder>/tempo-policy.json  (pol_tempo-moderato-1, version 1)",
+          "               the rule it replaces is kept at <folder>/tempo-policy.json.replaced-<time>",
+          "public key     <folder>/public-key.pem",
+          "signing key    <own>/rule-key.sealed.json  (already there, sealed, reused)",
+          "rule key       <key>",
+          "               The signer shows the key it obeys when it starts. It signs under this rule only if the two are the same.",
+          "",
+          "id               pol_tempo-moderato-1",
+          "version          1",
+          "agent            agent",
+          "asset            OUSD",
+          "max per payment  20000",
+          "max in total     1000000",
+          "approve above    5000: a person approves each payment above this, and an approval is good for 15 min",
+          "may pay          <seller>",
+          "                 <stranger>",
+          "not before       <time>",
+          "expires          <time> (in <while>)",
+          "",
+          "The payment server's settings, <folder>/.env.server, name these two files already.",
+          "  They were used because it was named with --env.",
+          "",
+          "A payment server that is running uses it from the next payment on. It needs no restart."
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "rule --accept-rule --any-seller --max-per-payment 0.02 --approve-above never",
+        "code": 0,
+        "typed": 1,
+        "out": [
+          "The rule in force is pol_tempo-moderato-1, until <day> .",
+          "pol_tempo-moderato-1 has 1.00 OUSD left of 1.00 OUSD: 0.00 OUSD is spent by your ledger and by the signer's count.",
+          "",
+          "The rule your agent will pay under. Tempo Moderato, test money.",
+          "",
+          "  one payment      up to 0.02 OUSD",
+          "  in all           up to 1.00 OUSD",
+          "  until            <day> (7 days)",
+          "  your approval    never asked",
+          "  who may be paid  any seller",
+          "  its name         pol_tempo-moderato-2, version 1, for \"agent\"",
+          "",
+          "Any seller means any address a paid URL names. The total, 1.00 OUSD,",
+          "is the most an agent can be talked into paying under this rule.",
+          "",
+          "This is a new rule, with a total of its own: 1.00 OUSD, on top of what pol_tempo-moderato-1 has left.",
+          "The signer obeys both until <day> , when pol_tempo-moderato-1 ends.",
+          "pol_tempo-moderato-1 has 1.00 OUSD left of 1.00 OUSD: 0.00 OUSD is spent by your ledger and by the signer's count.",
+          "pol_tempo-moderato-<folder id> has 0.98 OUSD left of 1.00 OUSD: 0.02 OUSD is spent by your ledger and by the signer's count.",
+          "pol_tempo-moderato-<folder id>, which was replaced before, is obeyed until <day> .",
+          "With the new rule, up to 2.98 OUSD can be spent in all.",
+          "",
+          "Any seller may be paid under this rule: an agent can pay whatever address a paid URL names, up to 20000 a payment and 1000000 in total (smallest units of OUSD), until <time>.",
+          "signed rule    <folder>/tempo-policy.json  (pol_tempo-moderato-2, version 1)",
+          "               the rule it replaces is kept at <folder>/tempo-policy.json.replaced-<time>",
+          "public key     <folder>/public-key.pem",
+          "signing key    <own>/rule-key.sealed.json  (already there, sealed, reused)",
+          "rule key       <key>",
+          "               The signer shows the key it obeys when it starts. It signs under this rule only if the two are the same.",
+          "",
+          "id               pol_tempo-moderato-2",
+          "version          1",
+          "agent            agent",
+          "asset            OUSD",
+          "max per payment  20000",
+          "max in total     1000000",
+          "may pay          any seller: whatever address a paid URL names, within the limits above",
+          "send may go to   nobody: this rule lists no address, and \"withanchor send\" goes only to a listed one",
+          "not before       <time>",
+          "expires          <time> (in <while>)",
+          "",
+          "The payment server's settings, <folder>/.env.server, name these two files already.",
+          "  They were used because it was named with --env.",
+          "",
+          "A payment server that is running uses it from the next payment on. It needs no restart."
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "allow http://127.0.0.1:<port>/report",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "Nothing is needed: the rule pol_tempo-moderato-2 lets any seller be paid, this one too. The seller was not asked, and nothing was signed."
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "policy create --asset OUSD --max-per-payment 10000 --max-total 20000 --destination <seller> --expires-in 7d --id pol_tempo-moderato-by-hand",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "policy: <folder>/tempo-policy.json already holds a rule (pol_tempo-moderato-2, version 1) that is in force until <time>. Nothing was changed. To replace it, run this again with --replace; the old rule is kept beside the new one under a dated name"
+        ]
+      },
+      {
+        "asked": "policy create --asset OUSD --max-per-payment 10000 --max-total 20000 --destination <seller> --expires-in 7d --id pol_tempo-moderato-by-hand --replace",
+        "code": 0,
+        "typed": 1,
+        "out": [
+          "signed rule    <folder>/tempo-policy.json  (pol_tempo-moderato-by-hand, version 1)",
+          "               the rule it replaces is kept at <folder>/tempo-policy.json.replaced-<time>",
+          "public key     <folder>/public-key.pem",
+          "signing key    <own>/rule-key.sealed.json  (already there, sealed, reused)",
+          "rule key       <key>",
+          "               The signer shows the key it obeys when it starts. It signs under this rule only if the two are the same.",
+          "",
+          "id               pol_tempo-moderato-by-hand",
+          "version          1",
+          "agent            agent",
+          "asset            OUSD",
+          "max per payment  10000",
+          "max in total     20000",
+          "may pay          <seller>",
+          "not before       <time>",
+          "expires          <time> (in <while>)",
+          "",
+          "The payment server's settings, <folder>/.env.server, name these two files already.",
+          "  They were used because it was named with --env."
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "policy show",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "rule             <folder>/tempo-policy.json",
+          "                 named by <folder>/.env.server",
+          "id               pol_tempo-moderato-by-hand",
+          "version          1",
+          "agent            agent",
+          "asset            OUSD",
+          "max per payment  10000",
+          "max in total     20000",
+          "may pay          <seller>",
+          "not before       <time>",
+          "expires          <time> (in <while>)",
+          "signature        valid for this public key"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "quote",
+        "code": 0,
+        "out": [
+          "price      0.01 OUSD (10000 in the smallest unit)",
+          "pay to     <seller>",
+          "network    tempo-moderato (tempo:42431)  test network",
+          "token      0x20c0000000000000000000006a37da5c996874be",
+          "protocol   MPP (a Tempo charge)",
+          "Nothing was paid."
+        ],
+        "err": ""
+      },
+      {
+        "asked": "status",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "settings   <folder>/.env.server",
+          "network    tempo-moderato (tempo:42431), a test network",
+          "rule       pol_tempo-moderato-by-hand, version 1",
+          "           up to 0.01 OUSD a payment, 0.02 OUSD in total, to <seller>",
+          "           until <time>, <while> from now",
+          "spent      0 OUSD of 0.02 OUSD under this rule; 0.02 OUSD left",
+          "           A payment whose money may have moved counts as spent until the chain says it did not.",
+          "           That is this ledger's count. The signer keeps its own, and its count decides: it may allow less than is shown here.",
+          "           The signer counts everything it has signed for under this rule, for good, payments that failed afterwards included.",
+          "           The rule does not name <stranger>, the address this seller is paid at, so it is paid only if a person adds it to the rule at a terminal, with the URL that was to be paid in place of <url>:",
+          "             npx @withanchor/cli allow <url> --env .env.server",
+          "payments   4 in <folder>/tempo-moderato.ledger.jsonl: 2 paid, 2 refused",
+          "signer     at http://127.0.0.1:<port>, signs as <wallet> (a test wallet)",
+          "           It is running. Stop it with: npx @withanchor/cli signer stop --env .env.server",
+          "wallet     <wallet> holds 999.98 OUSD on tempo-moderato",
+          "alerts     none. To be told of refusals, failures and spending: npx @withanchor/cli alerts"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "status",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "settings   <folder>/.env.server",
+          "network    tempo-moderato (tempo:42431), a test network",
+          "rule       pol_tempo-moderato-spent, version 1",
+          "           up to 0.01 OUSD a payment, 0.01 OUSD in total, to <seller>",
+          "           until <time>, <while> from now",
+          "spent      0.01 OUSD of 0.01 OUSD under this rule; 0 OUSD left. Nothing more is paid under it",
+          "           A payment whose money may have moved counts as spent until the chain says it did not.",
+          "           That is this ledger's count. The signer keeps its own, and its count decides: it may allow less than is shown here.",
+          "           The signer counts everything it has signed for under this rule, for good, payments that failed afterwards included.",
+          "           The rule's total is used up, so a person has to sign a rule with a new total at a terminal:",
+          "             npx @withanchor/cli rule --env .env.server",
+          "           The rule does not name <stranger>, the address this seller is paid at, so it is paid only if a person adds it to the rule at a terminal, with the URL that was to be paid in place of <url>:",
+          "             npx @withanchor/cli allow <url> --env .env.server",
+          "payments   5 in <folder>/tempo-moderato.ledger.jsonl: 3 paid, 2 refused",
+          "signer     at http://127.0.0.1:<port>, signs as <wallet> (a test wallet)",
+          "           It is running. Stop it with: npx @withanchor/cli signer stop --env .env.server",
+          "wallet     <wallet> holds 999.97 OUSD on tempo-moderato",
+          "alerts     none. To be told of refusals, failures and spending: npx @withanchor/cli alerts"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "status",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "settings   <folder>/.env.server",
+          "network    tempo-moderato (tempo:42431), a test network",
+          "rule       pol_tempo-moderato-<folder id>, version 9",
+          "           up to 0.02 OUSD a payment, 1 OUSD in total, to <seller>",
+          "           until <time>, <while> from now",
+          "           The rule ends at <time>, within a day, and nothing is paid after that until a person signs a new one at a terminal:",
+          "             npx @withanchor/cli rule --env .env.server",
+          "spent      0.02 OUSD of 1 OUSD under this rule; 0.98 OUSD left",
+          "           A payment whose money may have moved counts as spent until the chain says it did not.",
+          "           That is this ledger's count. The signer keeps its own, and its count decides: it may allow less than is shown here.",
+          "           The signer counts everything it has signed for under this rule, for good, payments that failed afterwards included.",
+          "           The rule does not name <stranger>, the address this seller is paid at, so it is paid only if a person adds it to the rule at a terminal, with the URL that was to be paid in place of <url>:",
+          "             npx @withanchor/cli allow <url> --env .env.server",
+          "payments   5 in <folder>/tempo-moderato.ledger.jsonl: 3 paid, 2 refused",
+          "signer     at http://127.0.0.1:<port>, signs as <wallet> (a test wallet)",
+          "           It is running. Stop it with: npx @withanchor/cli signer stop --env .env.server",
+          "wallet     <wallet> holds 999.97 OUSD on tempo-moderato",
+          "alerts     none. To be told of refusals, failures and spending: npx @withanchor/cli alerts"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "status",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "settings   <folder>/.env.server",
+          "network    tempo-moderato (tempo:42431), a test network",
+          "rule       pol_tempo-moderato-<folder id>, version 9. IT CANNOT BE USED: policy has expired",
+          "           up to 0.02 OUSD a payment, 1 OUSD in total, to <seller>",
+          "           The rule ended at <time>, so a person has to sign a new one at a terminal:",
+          "             npx @withanchor/cli rule --env .env.server",
+          "spent      0.02 OUSD of 1 OUSD under this rule; 0.98 OUSD left",
+          "           A payment whose money may have moved counts as spent until the chain says it did not.",
+          "           That is this ledger's count. The signer keeps its own, and its count decides: it may allow less than is shown here.",
+          "           The signer counts everything it has signed for under this rule, for good, payments that failed afterwards included.",
+          "payments   5 in <folder>/tempo-moderato.ledger.jsonl: 3 paid, 2 refused",
+          "signer     at http://127.0.0.1:<port>, signs as <wallet> (a test wallet)",
+          "           It is running. Stop it with: npx @withanchor/cli signer stop --env .env.server",
+          "wallet     <wallet> holds 999.97 OUSD on tempo-moderato",
+          "alerts     none. To be told of refusals, failures and spending: npx @withanchor/cli alerts"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "wallet",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "refill     NO on tempo-moderato: the wallet holds 999.97 OUSD, and a refill is due below 0.1 OUSD",
+          "",
+          "address    <wallet>  (a test wallet)",
+          "           It is the same address on Base and on Tempo. The money is not: what is sent on one network is held on that network, and cannot pay a seller on another.",
+          "",
+          "tempo-moderato, a test network: nothing held here is real money",
+          "  settings   <folder>/.env.server",
+          "  token      OUSD, the contract 0x20c0000000000000000000006a37da5c996874be",
+          "  holds      999.97 OUSD",
+          "  refill     below 0.1 OUSD: five payments at the most this rule allows for one, 0.02 OUSD",
+          "  top up     test OUSD comes from Tempo's faucet (https://tempo.com/docs/quickstart/faucet). This command asks it for you when it is run with --faucet",
+          "",
+          "Only read: nothing was sent, signed or changed. Anchor puts no money into a wallet: you send it."
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "policy show",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          "rule             <folder>/tempo-policy.json",
+          "                 named by <folder>/.env.server",
+          "id               pol_tempo-moderato-<folder id>",
+          "version          9",
+          "agent            agent",
+          "asset            OUSD",
+          "max per payment  20000",
+          "max in total     1000000",
+          "may pay          <seller>",
+          "not before       <time>",
+          "expires          <time> (EXPIRED)",
+          "signature        valid for this public key"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "allow http://127.0.0.1:<port>/stranger",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "allow: the rule pol_tempo-moderato-<folder id> has ended, so a seller added to it would not be paid. Nothing was signed. Sign a new one with: npx @withanchor/cli rule --env .env.server"
+        ]
+      },
+      {
+        "asked": "approve <id>",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "approve: the rule in <folder>/tempo-policy.json cannot be used (policy has expired), so an approval under it would pay nothing"
+        ]
+      },
+      {
+        "asked": "rule",
+        "code": 0,
+        "typed": 1,
+        "out": [
+          "The rule pol_tempo-moderato-<folder id> ended on <day> , so nothing more is paid under it. This is a new one, with a total of its own.",
+          "",
+          "The rule your agent will pay under. Tempo Moderato, test money.",
+          "",
+          "  one payment      up to 0.02 OUSD",
+          "  in all           up to 1.00 OUSD",
+          "  until            <day> (156 hours)",
+          "  your approval    never asked",
+          "  who may be paid  <seller>",
+          "  its name         pol_tempo-moderato-3, version 1, for \"agent\"",
+          "",
+          "",
+          "The rule your agent will pay under. Tempo Moderato, test money.",
+          "",
+          "  one payment      up to 0.01 OUSD",
+          "  in all           up to 0.03 OUSD",
+          "  until            <day> (2 hours)",
+          "  your approval    never asked",
+          "  who may be paid  <stranger>",
+          "  its name         pol_tempo-moderato-3, version 1, for \"agent\"",
+          "",
+          "signed rule    <folder>/tempo-policy.json  (pol_tempo-moderato-3, version 1)",
+          "               the rule it replaces is kept at <folder>/tempo-policy.json.replaced-<time>",
+          "public key     <folder>/public-key.pem",
+          "signing key    <own>/rule-key.sealed.json  (already there, sealed, reused)",
+          "rule key       <key>",
+          "               The signer shows the key it obeys when it starts. It signs under this rule only if the two are the same.",
+          "",
+          "id               pol_tempo-moderato-3",
+          "version          1",
+          "agent            agent",
+          "asset            OUSD",
+          "max per payment  10000",
+          "max in total     30000",
+          "may pay          <stranger>",
+          "not before       <time>",
+          "expires          <time> (in 1 h 59 min)",
+          "",
+          "The payment server's settings, <folder>/.env.server, name these two files already.",
+          "  They were used because it was named with --env.",
+          "",
+          "A payment server that is running uses it from the next payment on. It needs no restart."
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "status",
+        "code": 0,
+        "typed": 0,
+        "out": [
+          "settings   <folder>/.env.server",
+          "network    tempo-moderato (tempo:42431), a test network",
+          "rule       none that can be read (the policy file <folder>/tempo-policy.json is not valid JSON)",
+          "           Sign one with: npx @withanchor/cli policy create   (run \"npx @withanchor/cli policy\" for its options)",
+          "payments   5 in <folder>/tempo-moderato.ledger.jsonl: 3 paid, 2 refused",
+          "signer     at http://127.0.0.1:<port>, signs as <wallet> (a test wallet)",
+          "           It is running. Stop it with: npx @withanchor/cli signer stop --env .env.server",
+          "wallet     <wallet> holds 999.97 OUSD on tempo-moderato",
+          "alerts     none. To be told of refusals, failures and spending: npx @withanchor/cli alerts"
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "wallet",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          "refill     NOT KNOWN on tempo-moderato: the wallet holds 999.97 OUSD, and there is no level to hold that against: no signed rule could be read, and your settings set none. Sign a rule: npx @withanchor/cli policy create",
+          "",
+          "address    <wallet>  (a test wallet)",
+          "           It is the same address on Base and on Tempo. The money is not: what is sent on one network is held on that network, and cannot pay a seller on another.",
+          "",
+          "tempo-moderato, a test network: nothing held here is real money",
+          "  settings   <folder>/.env.server",
+          "  token      OUSD, the contract 0x20c0000000000000000000006a37da5c996874be",
+          "  holds      999.97 OUSD",
+          "  refill     no level: no signed rule could be read, and your settings set none. Sign a rule: npx @withanchor/cli policy create",
+          "  top up     test OUSD comes from Tempo's faucet (https://tempo.com/docs/quickstart/faucet). This command asks it for you when it is run with --faucet",
+          "",
+          "Only read: nothing was sent, signed or changed. Anchor puts no money into a wallet: you send it."
+        ],
+        "err": [
+          ""
+        ]
+      },
+      {
+        "asked": "rule",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "rule: <folder>/tempo-policy.json cannot be read as a signed rule. It is left as it is. Move it away yourself, and run this again to sign a new one"
+        ]
+      },
+      {
+        "asked": "allow http://127.0.0.1:<port>/stranger",
+        "code": 1,
+        "typed": 0,
+        "out": [
+          ""
+        ],
+        "err": [
+          "allow: <folder>/tempo-policy.json cannot be read as a signed rule. It is left as it is. Move it away yourself, and run this again to sign a new one"
+        ]
+      }
+    ],
+    "files": [
+      ".anchor",
+      ".anchor/responses",
+      ".anchor/responses/<id>.json",
+      ".anchor/responses/<id>.json",
+      ".anchor/responses/<id>.json",
+      ".env.server",
+      "approvals",
+      "approvals/apr_<id>.json",
+      "policy.json",
+      "public-key.pem",
+      "tempo-moderato.ledger.jsonl",
+      "tempo-policy.json",
+      "tempo-policy.json.replaced-<time>",
+      "tempo-policy.json.replaced-<time>",
+      "tempo-policy.json.replaced-<time>",
+      "tempo-policy.json.replaced-<time>",
+      "tempo-policy.json.replaced-<time>"
+    ]
+  }
+}

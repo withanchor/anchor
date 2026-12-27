@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -21,7 +21,8 @@ import { mppNetworkNamed, signingHash, type TempoTransfer } from '@withanchor/mp
 import { FakeTempo, startMppSeller, type MppSeller } from '@withanchor/mpp/testing';
 import { networkNamed } from '@withanchor/x402';
 import { FakeChain, FakeFacilitator, FakeRpc, startSeller, type Auth, type Seller } from '@withanchor/x402/testing';
-import { Journal, listen, Signer, type Listening } from '@withanchor/signer';
+import { runCli, type CliIo } from '@withanchor/cli';
+import { Journal, JOURNAL_FILE, listen, RULE_KEY_FILE, sealRuleKey, Signer, stateDir, writeSealed, type Listening } from '@withanchor/signer';
 import type { PayAnswer } from '../src/index.ts';
 import { startTwoWayShop, type TwoWayShop, type Way } from './both-kit.ts';
 import { onEnd, own } from './processes.ts';
@@ -36,7 +37,11 @@ const PLENTY = 10n ** 9n;
 
 const buyer = privateKeyToAccount(generatePrivateKey());
 export const seller = privateKeyToAccount(generatePrivateKey()).address;
+/** Paid at `/stranger`, and named by no rule here unless a test signs one that does. */
+export const stranger = privateKeyToAccount(generatePrivateKey()).address;
 const developer = generateKeyPairSync('ed25519');
+/** Made up for these tests. The rule key it seals signs nothing else. */
+const RULE_PASSPHRASE = 'made up for two networks in these tests';
 
 /** The fake Base chain with an RPC endpoint in front of it: what is executed on it is there to be read. */
 class BaseBehindRpc extends FakeChain {
@@ -57,6 +62,8 @@ export interface Networks {
   x402Shop: Seller;
   mppShop: MppSeller;
   facilitator: FakeFacilitator;
+  /** Stands for the person's own state folder: it holds the signer's count, and the rule key once a person is there. */
+  own: string;
   /** Everything back to its start: both wallets full, both chains answering, nothing moved. */
   reset(): void;
   /** This wallet is full and the other one empty. */
@@ -81,13 +88,18 @@ export async function startNetworks(): Promise<Networks> {
   const x402Shop = await startSeller(facilitator, [
     { path: '/report', price: '$0.01', payTo: seller, body },
     { path: '/other', price: '$0.01', payTo: seller, body },
+    { path: '/stranger', price: '$0.01', payTo: stranger, body },
+    { path: '/usdc-only', price: '$0.01', payTo: stranger, body },
   ]);
   const mppShop = await startMppSeller(tempo, [
     { path: '/report', amount: '10000', recipient: seller, body },
     { path: '/other', amount: '10000', recipient: seller, body },
+    { path: '/stranger', amount: '10000', recipient: stranger, body },
+    { path: '/ousd-only', amount: '10000', recipient: stranger, body },
   ]);
   const shop = await startTwoWayShop({ x402: x402Shop.origin, mpp: mppShop.origin });
-  const journal = Journal.create(join(mkdtempSync(join(tmpdir(), 'two-networks-signer-')), 'signatures.journal.jsonl'), { key: randomBytes(32), keystoreId: randomUUID() });
+  const own = mkdtempSync(join(tmpdir(), 'two-networks-own-'));
+  const journal = Journal.create(join(stateDir({ LOCALAPPDATA: own, XDG_STATE_HOME: own }), JOURNAL_FILE), { key: randomBytes(32), keystoreId: randomUUID() });
   const listening = await listen(
     new Signer({
       address: buyer.address,
@@ -104,7 +116,7 @@ export async function startNetworks(): Promise<Networks> {
     tempo.balances.set(buyer.address.toLowerCase(), mpp);
   };
   return {
-    shop, base, tempo, x402Shop, mppShop, facilitator,
+    shop, base, tempo, x402Shop, mppShop, facilitator, own,
     signer: Object.assign(listening, { journal }),
     reset() {
       shop.reset();
@@ -292,4 +304,64 @@ export function runProgram(script: string, args: string[], settings: Record<stri
   child.stdout!.on('data', (chunk) => (out += chunk));
   child.stderr!.on('data', (chunk) => (err += chunk));
   return { child, ended: new Promise((resolve) => child.once('close', (code) => resolve({ code, out, err }))) };
+}
+
+/** What a command run by a person did. */
+export interface Asked extends Ran {
+  /** How many times a passphrase was asked for. */
+  typed: number;
+  /** What had been said, to either stream, when the first passphrase was asked for. */
+  before: string;
+}
+
+export interface Person {
+  /**
+   * `withanchor <args>` in this process, run in the folder by a person at a terminal, with these settings in a file
+   * that `--env` names. `answers` are what they type where a question is asked aloud; one left over, or one question
+   * too many, fails the test.
+   */
+  run(args: string[], settings?: Record<string, string>, over?: Partial<CliIo> & { answers?: string[] }): Promise<Asked>;
+}
+
+/** The settings file a person's commands name. */
+export const SETTINGS_FILE = '.env.server';
+
+export function personIn(networks: Networks, folder: Folder): Person {
+  const state = { LOCALAPPDATA: networks.own, XDG_STATE_HOME: networks.own };
+  const sealed = join(stateDir(state), RULE_KEY_FILE);
+  if (!existsSync(sealed)) {
+    mkdirSync(stateDir(state), { recursive: true });
+    writeSealed(sealed, sealRuleKey(developer.privateKey, RULE_PASSPHRASE));
+  }
+  return {
+    async run(args, settings, { answers = [], ...over } = {}) {
+      if (settings) writeFileSync(join(folder.dir, SETTINGS_FILE), Object.entries(settings).map(([name, value]) => `${name}='${value}'\n`).join(''));
+      const [out, err]: [string[], string[]] = [[], []];
+      const all: string[] = [];
+      const left = [...answers];
+      let typed = 0;
+      let before = '';
+      const code = await runCli(settings ? [...args, '--env', SETTINGS_FILE] : args, {
+        out: (line) => void (out.push(line), all.push(line)),
+        err: (line) => void (err.push(line), all.push(line)),
+        terminal: true,
+        env: state,
+        cwd: folder.dir,
+        secret: async () => {
+          if (typed === 0) before = all.join('\n');
+          typed += 1;
+          return RULE_PASSPHRASE;
+        },
+        line: async (question) => {
+          all.push(question);
+          return left.shift() ?? assert.fail(`nobody expected to be asked: ${question}`);
+        },
+        signer: async () => assert.fail('no command here starts a signer'),
+        ...over,
+      });
+      assert.deepEqual(left, [], 'an answer was never asked for');
+      assert.ok(!all.join('\n').includes(RULE_PASSPHRASE), 'a passphrase was shown');
+      return { code, out: out.join('\n'), err: err.join('\n'), typed, before };
+    },
+  };
 }
