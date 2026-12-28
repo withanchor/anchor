@@ -21,6 +21,10 @@ import { toolDefinitions } from '../../packages/mcp/src/tools.ts';
 import { DEFAULT_LIMITS, DEFAULT_UPSTREAM_LIMITS, FACILITATORS, parseSellerConfig, SellerConfigError, WALLET_VARIABLES } from '../../packages/seller/src/config.ts';
 import { defaultFacilitatorFor } from '../../packages/x402/src/transfer.ts';
 import { MPP_NETWORKS } from '../../packages/mpp/src/networks.ts';
+import { networkNamed } from '../../packages/x402/src/networks.ts';
+
+/** The token amounts on the pages are in. */
+const USDC = networkNamed('base-sepolia').token;
 
 const html = page('/');
 const json = (path: string) => JSON.parse(readFileSync(join(REPO, path), 'utf8'));
@@ -99,7 +103,7 @@ test("every command in the hero's terminal tab runs as written: a command the CL
   for (const option of rule.match(/--[a-z-]+/g)!) assert.ok(policyUsage.includes(`'${option}'`), `policy create takes no ${option}`);
   assert.match(rule, new RegExp(`--destination ${payTo}( |$)`));
   const perPayment = rule.match(/--max-per-payment (\d+)/)![1]!;
-  assert.equal(decimalFromUnits(perPayment, HARD_CAPS.USDC!.decimals), price, 'the rule allows the seller\'s price, and no more');
+  assert.equal(decimalFromUnits(perPayment, USDC.decimals), price, 'the rule allows the seller\'s price, and no more');
 
   // quote and fetch ask for the seller's URL; fetch allows its price.
   assert.equal(line('withanchor quote '), `withanchor quote ${url}`);
@@ -158,7 +162,7 @@ test('the policy.json example is a rule as policy create writes it, and its note
   assert.ok(BigInt(policy.approveAbove!) < BigInt(policy.maxPerPayment) && BigInt(policy.maxPerPayment) <= BigInt(policy.maxTotal));
 
   // The notes beside the amounts are right.
-  const decimals = HARD_CAPS.USDC!.decimals;
+  const { decimals } = USDC;
   for (const line of policyExample.lines.filter((l) => l.note)) {
     const amount = decimalFromUnits(String(line.value), decimals);
     assert.ok(line.note!.includes(amount.replace(/0+$/, '').replace(/\.$/, '')) || line.note!.includes(Number(amount).toFixed(2)), `${line.key}: "${line.note}" is not ${amount}`);
@@ -306,7 +310,7 @@ test("the worked example's sales are those docs/evidence records: to its address
   for (const sale of done) {
     assert.equal(sale.to, social.seller.payTo);
     assert.equal(sale.amount, example.price);
-    assert.equal(decimalFromUnits(sale.amountUnits, HARD_CAPS.USDC!.decimals), example.price);
+    assert.equal(decimalFromUnits(sale.amountUnits, USDC.decimals), example.price);
     assert.match(sale.transaction, /^0x[0-9a-f]{64}$/);
     assert.ok(['base-mainnet', 'base-sepolia'].includes(sale.network.name), sale.network.name);
     assert.equal(sale.network.realFunds, sale.network.name === 'base-mainnet');

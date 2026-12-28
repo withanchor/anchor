@@ -171,7 +171,7 @@ test('the facts in SKILL.md are those of the code: Node, the faucet, the network
   const { url, payTo, price } = claims.testSeller;
   const rule = commands.find((command) => command.startsWith('withanchor policy create '))!;
   assert.match(rule, new RegExp(`--destination ${payTo}( |$)`));
-  assert.equal(decimalFromUnits(rule.match(/--max-per-payment (\d+)/)![1]!, HARD_CAPS.USDC!.decimals), price);
+  assert.equal(decimalFromUnits(rule.match(/--max-per-payment (\d+)/)![1]!, networkNamed('base-sepolia').token.decimals), price);
   assert.ok(skill.includes(`which charges ${price}\ntest USDC on Base Sepolia`) || skill.includes(`which charges ${price} test USDC`));
   assert.ok(skill.includes(`\`url\` \`${url}\` and \`max_amount\` \`"${price}"\``));
   // The amounts it explains are the ones in the command.
