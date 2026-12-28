@@ -50,6 +50,8 @@ jobs:
         run: npm run bench -- --seed 1 --out "${{ runner.temp }}/bench"
       - name: Install the tarballs outside the repository and run the quickstart
         run: npm run install-check
+      - name: Upgrade from the versions on npm, with what they left on a computer
+        run: npm run upgrade-check
 
   site:
     name: site, static tests

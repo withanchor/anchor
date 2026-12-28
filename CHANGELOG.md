@@ -438,6 +438,18 @@ Not published yet: what 0.2.0 will hold.
   macOS as well as on Linux and Windows, each on Node 22.18.0 and on the
   newest Node with long-term support. Until now Anchor was not tested on
   macOS.
+- **Upgrading from 0.1.0 and from 0.2.0-beta.1 is checked.** Nothing is
+  converted: the wallet with its two passphrases, the rule, the settings, the
+  ledger, the signer's count and a seller's file and sales are used as they
+  are. What was bought is not paid again, a payment left open is looked up
+  and never sent again, and what was spent still counts. `npm run
+  upgrade-check` installs both versions from npm, has them make all of that,
+  and goes on with this one; every push runs it. **What you do:** stop the
+  signer that is running, start it again with this version, and run
+  `withanchor mcp install <tool>` once more, because an agent tool's entry
+  names the version it starts. For a wallet with real funds, read the first
+  entry above before you do. Settings for two networks and purchases over MPP
+  are not part of that check.
 
 ## 0.2.0-beta.1 (2026-12-25), beta
 

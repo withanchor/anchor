@@ -20,12 +20,12 @@ function job(name: string): string {
   return found[0];
 }
 
-test('every push and pull request runs the suite, the typecheck, the build, the dist tests, the benchmark and the install check', () => {
+test('every push and pull request runs the suite, the typecheck, the build, the dist tests, the benchmark, the install check and the upgrade check', () => {
   assert.match(WORKFLOW, /^on:\n  push:\n  pull_request:\n/m);
-  for (const step of ['npm ci', 'npm run typecheck', 'npm test', 'npm run build', 'npm run test:dist', 'npm run bench -- --seed 1', 'npm run install-check']) {
+  for (const step of ['npm ci', 'npm run typecheck', 'npm test', 'npm run build', 'npm run test:dist', 'npm run bench -- --seed 1', 'npm run install-check', 'npm run upgrade-check']) {
     assert.ok(WORKFLOW.includes(`run: ${step}`), `the workflow does not run ${step}`);
   }
-  for (const script of ['typecheck', 'build', 'test:dist', 'bench', 'install-check']) assert.ok(SCRIPTS.scripts[script], `npm run ${script} does not exist`);
+  for (const script of ['typecheck', 'build', 'test:dist', 'bench', 'install-check', 'upgrade-check']) assert.ok(SCRIPTS.scripts[script], `npm run ${script} does not exist`);
 });
 
 test('on Linux, Windows and macOS, on the oldest supported Node and the newest with long-term support', () => {
