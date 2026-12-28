@@ -52,6 +52,11 @@ let signatures = 0;
 /** Every request the seller received, of any kind. */
 let sellerRequests = 0;
 
+/** Time enough for a slow machine, where a test is not about how long a payment waits. It holds nothing up: nothing waits for it. */
+const PLENTY = 20_000;
+/** How long a payment waits in a test where the facilitator never answers: long enough for a slow machine to have signed and asked by then. */
+const NO_ANSWER_AFTER = 3000;
+
 /** Every signer a test started, to be stopped at the end. */
 const listeners: Listening[] = [];
 
@@ -196,8 +201,8 @@ async function world(over: { rule?: Partial<Policy>; ledgerPath?: string; servic
     asset: USDC,
     assetLabel: 'USDC',
     decimals: 6,
-    httpTimeoutMs: 500,
-    submitTimeoutMs: 1000,
+    httpTimeoutMs: PLENTY,
+    submitTimeoutMs: PLENTY,
     recoverEveryMs: 0, // no timer unless a test asks for one
     responsesDir: newResponsesDir(),
     log: () => {},
@@ -915,7 +920,7 @@ test('two pay calls at once cannot exceed the budget together', async () => {
 });
 
 test('an outcome that is not known is reported as such, and counts against the budget', async () => {
-  const { service } = await world({ rule: { maxTotal: '10000' } });
+  const { service } = await world({ rule: { maxTotal: '10000' }, service: { submitTimeoutMs: NO_ANSWER_AFTER } });
   const client = await connect(service);
   facilitator.mode = 'hang_before_execute';
   const answer = await call(client, 'pay', { url: report, max_amount: '0.01' });
@@ -955,7 +960,7 @@ for (const [method, path, how] of CALLED) {
     const silent = Object.create(chain) as FakeChain;
     silent.authorizationUsed = () => Promise.reject(new Error('rpc: no answer'));
     for (const mode of ['hang_before_execute', 'hang_after_execute'] as const) {
-      const { service, ledger, signer } = await world({ service: { chain: silent } });
+      const { service, ledger, signer } = await world({ service: { chain: silent, submitTimeoutMs: NO_ANSWER_AFTER } });
       const client = await connect(service);
       const [as, ...others] = spellings(path);
       const [signed, moved] = [signatures, chain.transfers];
@@ -2363,8 +2368,8 @@ function secondServerOn(first: Awaited<ReturnType<typeof world>>) {
       asset: USDC,
       assetLabel: 'USDC',
       decimals: 6,
-      httpTimeoutMs: 500,
-      submitTimeoutMs: 1000,
+      httpTimeoutMs: PLENTY,
+      submitTimeoutMs: PLENTY,
       recoverEveryMs: 0,
       responsesDir,
       log: () => {},

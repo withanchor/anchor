@@ -37,6 +37,11 @@ import { Journal, listen, Signer, type Listening } from '@withanchor/signer';
 import { askedNetworks } from '../src/asked-networks.ts';
 import { PaymentService, runServer, sellerNotNamed, shortWallet, SIGNER_IS_OLD, signerIsOld, signerLink, tempoSignerLink, type PaymentServiceOptions, type RuleNeed, type ToolService } from '../src/index.ts';
 
+/** Time enough for a slow machine, where a test is not about how long a payment waits. It holds nothing up: nothing waits for it. */
+const PLENTY = 20_000;
+/** How long a payment waits in a test where the facilitator never answers: long enough for a slow machine to have signed and asked by then. */
+const NO_ANSWER_AFTER = 3000;
+
 const buyer = privateKeyToAccount(generatePrivateKey());
 const seller = privateKeyToAccount(generatePrivateKey()).address;
 const stranger = privateKeyToAccount(generatePrivateKey()).address;
@@ -124,8 +129,8 @@ async function world(over: { rule?: Partial<Policy>; signer?: Parameters<typeof 
     asset: USDC,
     assetLabel: 'USDC',
     decimals: 6,
-    httpTimeoutMs: 500,
-    submitTimeoutMs: 1000,
+    httpTimeoutMs: PLENTY,
+    submitTimeoutMs: PLENTY,
     recoverEveryMs: 0,
     responsesDir: join(scratch('kept'), 'responses'),
     log: () => {},
@@ -150,8 +155,8 @@ async function tempoWorld(over: { rule?: Partial<Policy> } = {}) {
     asset: OUSD,
     assetLabel: 'OUSD',
     decimals: 6,
-    httpTimeoutMs: 500,
-    submitTimeoutMs: 1000,
+    httpTimeoutMs: PLENTY,
+    submitTimeoutMs: PLENTY,
     recoverEveryMs: 0,
     responsesDir: join(scratch('tempo-kept'), 'responses'),
     log: () => {},
@@ -746,7 +751,7 @@ test('a server that was told how its settings are named names them in every comm
 
 test('a payment whose outcome is not known says nothing of paying, whatever the rule and the seller say', async () => {
   // Under a rule about to end, so that the warning has every chance to be said here too.
-  const { client } = await world({ rule: { expiresAt: new Date(Date.now() + 3_600_000).toISOString() } });
+  const { client } = await world({ rule: { expiresAt: new Date(Date.now() + 3_600_000).toISOString() }, service: { submitTimeoutMs: NO_ANSWER_AFTER } });
   facilitator.mode = 'hang_after_execute';
   const { note, rest } = await pay(client, { url: `${shop.origin}/report`, max_amount: '0.01' });
   assert.equal(rest.state, 'unknown');
