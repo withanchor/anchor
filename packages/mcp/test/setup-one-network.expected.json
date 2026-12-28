@@ -17,6 +17,7 @@
     "code": 1,
     "questions": 0,
     "typed": [
+     "signer",
      "signer"
     ],
     "started": [
@@ -40,7 +41,9 @@
      "It protects both your wallet and the key that signs your rules. Several random words are a good choice.",
      "",
      "New passphrase (at least 14 characters, nothing is shown): ",
-     "signer: a passphrase must be at least 14 characters. Nothing was made",
+     "That is too short: a passphrase must be at least 14 characters. Try again.",
+     "New passphrase (at least 14 characters, nothing is shown): ",
+     "signer: stopped. Nothing was made",
      "setup: the signer did not start; it said why above. Nothing was made",
      ""
     ]
@@ -723,6 +726,7 @@
     "code": 1,
     "questions": 0,
     "typed": [
+     "signer",
      "signer"
     ],
     "started": [
@@ -746,7 +750,9 @@
      "It protects both your wallet and the key that signs your rules. Several random words are a good choice.",
      "",
      "New passphrase (at least 14 characters, nothing is shown): ",
-     "signer: a passphrase must be at least 14 characters. Nothing was made",
+     "That is too short: a passphrase must be at least 14 characters. Try again.",
+     "New passphrase (at least 14 characters, nothing is shown): ",
+     "signer: stopped. Nothing was made",
      "setup: the signer did not start; it said why above. Nothing was made",
      ""
     ]

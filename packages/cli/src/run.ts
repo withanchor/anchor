@@ -5,7 +5,7 @@
  * Loading this file runs the command. `main.ts` is the entry point and loads
  * it once it has seen that this Node is new enough; nothing else should.
  */
-import { Interrupted, isTerminal, readLine, readSecret } from '@withanchor/signer';
+import { answered, Interrupted, isTerminal, readLine, readSecret } from '@withanchor/signer';
 import { runCli } from './cli.ts';
 import { realSignerProcess, runSignerProcess, type SignerProcessIo } from './signer-process.ts';
 
@@ -22,7 +22,7 @@ const signerIo: SignerProcessIo = { ...io, ...realSignerProcess };
 try {
   process.exitCode = await runCli(process.argv.slice(2), {
     ...io,
-    secret: readSecret,
+    secret: (question) => answered(readSecret, (why) => console.error(why), question),
     line: readLine,
     signer: (args) => runSignerProcess(args, signerIo),
     signerProcess: realSignerProcess,

@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import { after, afterEach, before, test } from 'node:test';
 import type { Way } from './both-kit.ts';
 import { computer, type Computer, type Did, endSigner, endSigners, filesIn, type Over } from './setup-person.ts';
+import { Interrupted } from '@withanchor/signer';
 import { NAMES, type Networks, startNetworks, WAYS } from './two-networks.ts';
 
 const expected = JSON.parse(readFileSync(join(import.meta.dirname, 'setup-one-network.expected.json'), 'utf8')) as Record<Way, unknown>;
@@ -57,7 +58,8 @@ async function runs(way: Way): Promise<unknown> {
 
   await setup(['--no-such-option']);
   // Left at the passphrase; then the whole of it, with money that comes at the second look.
-  await setup(['--accept-rule', '--tool', 'skip'], [], { secret: async () => 'short' });
+  const typed = ['short'];
+  await setup(['--accept-rule', '--tool', 'skip'], [], { secret: async () => typed.shift() ?? Promise.reject(new Interrupted('interrupted')) });
   let looks = 0;
   await setup(['--pay-url', url], ['', '4', ''], { faucetGives: false, pause: async () => { if (++looks === 2) money(20_000_000n); } });
   await setup([]);

@@ -14,7 +14,7 @@ import { after, test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { canonical, type Policy, type SignedPolicy } from '@withanchor/core';
 import { firstRule, ruleLines, type FirstRunTerms } from '../src/first-run.ts';
-import { fingerprintOf, JOURNAL_FILE, KEYSTORE_FILE, LOG_FILE, nextSetupRuleId, openKeystore, openRuleKey, readSealed, RULE_KEY_FILE, SealError, SETUP_NOTE_FILE, setupRuleId, signerControl, startOptions } from '../src/index.ts';
+import { fingerprintOf, Interrupted, JOURNAL_FILE, KEYSTORE_FILE, LOG_FILE, nextSetupRuleId, NOT_ONE_LINE, NOTHING_TYPED, openKeystore, openRuleKey, readSealed, RULE_KEY_FILE, SealError, SETUP_NOTE_FILE, setupRuleId, signerControl, startOptions } from '../src/index.ts';
 import { filesIn, firstArgs, madeUp, place, type Place, refused, run, runProcess, stopAll } from './first-run-help.ts';
 
 const SLOW = { timeout: 90_000 };
@@ -87,10 +87,11 @@ test('two passphrases, when asked for: each file opens with its own and not with
   ran.stop();
   assert.equal(await ran.code, 0);
 
+  // One passphrase for both is not taken, however often it is typed.
   const same = place();
-  const separate = await run(firstArgs(same, ['--any-seller', '--two-passphrases']), [rule, rule, rule, rule]);
+  const separate = await run(firstArgs(same, ['--any-seller', '--two-passphrases']), [rule, rule, rule, rule, rule, rule]);
   await refused(separate, 1);
-  assert.match(separate.seen.at(-1)!, /the two typed are the same\. Nothing was made/);
+  assert.equal(separate.seen.at(-1), 'signer: stopped. Nothing was made');
   assert.deepEqual(filesIn(same.root), {});
 });
 
@@ -160,19 +161,74 @@ test('rule ids count up, for each network by itself', () => {
   assert.equal(nextSetupRuleId('base-sepolia', ['pol_base-sepolia-1', 'pol_base-sepolia-10', 'pol_base-sepolia-9', 'pol_agent', 'pol_tempo-moderato-44', 'pol_base-sepolia-x', 'pol_base-sepolia-011']), 'pol_base-sepolia-11');
 });
 
-test('a passphrase too short, two that differ, Ctrl-C at either prompt: nothing was made', SLOW, async () => {
-  for (const [answers, why] of [
-    [['short', 'short'], /at least 14 characters\. Nothing was made/],
-    [[madeUp(), madeUp()], /are not the same\. Nothing was made/],
-    [[], /stopped\. Nothing was made/],
-    [[madeUp()], /stopped\. Nothing was made/],
-  ] as Array<[string[], RegExp]>) {
+const SHORT = 'That is too short: a passphrase must be at least 14 characters. Try again.';
+const DIFFER = 'The two passphrases are not the same. Type both again.';
+const NEW = 'ASKED New passphrase (at least 14 characters, nothing is shown): ';
+const AGAIN = 'ASKED The passphrase again: ';
+
+test('a passphrase too short, two that differ, or nothing typed: it says so and asks again, and says nothing of what was typed', SLOW, async () => {
+  const [right, other] = [madeUp(), madeUp()];
+  for (const [answers, asked] of [
+    [['short', right, right], [NEW, SHORT, NEW, AGAIN]],
+    [[right, other, right, right], [NEW, AGAIN, DIFFER, NEW, AGAIN]],
+    // Nothing typed is not called too short, and at the second question only that one is asked again.
+    [['', right, '', right], [NEW, NOTHING_TYPED, NEW, AGAIN, NOTHING_TYPED, AGAIN]],
+    [['thirteen char', 'thirteen char', right, 'short', other, right, right, right], [NEW, SHORT, NEW, SHORT, NEW, AGAIN, DIFFER, NEW, AGAIN, DIFFER, NEW, AGAIN]],
+  ] as Array<[string[], string[]]>) {
+    const at = place();
+    const ran = await run(firstArgs(at), answers);
+    assert.notEqual(ran.url, '', ran.seen.join('\n'));
+    ran.stop();
+    assert.equal(await ran.code, 0);
+    const first = ran.seen.indexOf(NEW);
+    assert.deepEqual(ran.seen.slice(first, first + asked.length), asked);
+    assert.equal(ran.asked.length, answers.length);
+    for (const typed of [right, other, 'thirteen char']) assert.ok(!ran.seen.join('\n').includes(typed));
+    openKeystore(readSealed(join(at.dir, KEYSTORE_FILE)), right);
+  }
+  assert.doesNotMatch(NOTHING_TYPED, /short|\d/);
+});
+
+test('two passphrases: each is asked again by itself, and the wallet\'s again when it is the rule\'s', SLOW, async () => {
+  const at = place();
+  const [rule, wallet] = [madeUp(), madeUp()];
+  const ran = await run([...firstArgs(at), '--two-passphrases'], [rule, rule, 'short', rule, rule, wallet, wallet]);
+  assert.notEqual(ran.url, '', ran.seen.join('\n'));
+  ran.stop();
+  await ran.code;
+  assert.deepEqual(ran.asked.map((question) => /^New (rule|wallet)/.exec(question)?.[1] ?? 'again'), ['rule', 'again', 'wallet', 'wallet', 'again', 'wallet', 'again']);
+  assert.ok(ran.seen.includes('That is the rule passphrase, and the wallet has one of its own here. Try again.'));
+  openKeystore(readSealed(join(at.dir, KEYSTORE_FILE)), wallet);
+});
+
+test('Ctrl-C at either prompt, at once or after several that were refused: nothing was made', SLOW, async () => {
+  for (const answers of [[], [madeUp()], ['short', '', madeUp(), madeUp(), 'short'], ['short', madeUp()]]) {
     const at = place();
     const ran = await run(firstArgs(at), answers);
     await refused(ran, 1);
-    assert.match(ran.seen.at(-1)!, why);
-    assert.equal(existsSync(at.dir) || existsSync(dirname(at.rule)), false, 'something was written');
+    assert.equal(ran.asked.length, answers.length + 1);
+    assert.equal(ran.seen.at(-1), 'signer: stopped. Nothing was made');
+    assert.deepEqual(filesIn(at.root), {});
+    assert.equal(existsSync(at.dir) || existsSync(dirname(at.rule)), false, 'a folder was made');
   }
+});
+
+test('as a process, with keys: refused twice, a paste of two lines, then the right one twice', SLOW, async () => {
+  const at = place();
+  const passphrase = madeUp();
+  const ran = await runProcess(firstArgs(at), ['short', '', `${madeUp()}\n${madeUp()}`, passphrase, passphrase]);
+  assert.notEqual(ran.url, '', ran.shown);
+  assert.equal(ran.typings, 5);
+  for (const said of [SHORT, NOTHING_TYPED, NOT_ONE_LINE]) assert.equal(ran.shown.split(said).length - 1, 1, said);
+  await ran.end();
+  openKeystore(readSealed(join(at.dir, KEYSTORE_FILE)), passphrase);
+
+  // Several refused, then the terminal goes away.
+  const other = place();
+  const left = await runProcess(firstArgs(other), ['short', '', 'short']);
+  assert.equal(left.url, '');
+  assert.equal(left.code, 1);
+  assert.deepEqual(filesIn(other.root), {});
 });
 
 test('behind the same checks as start: a terminal, no debugger, and the option that shuts one out', SLOW, async () => {
@@ -359,7 +415,7 @@ test('the port is taken before the rule is shown, and one that cannot be had is 
   const held = await run(args, [], {
     secret: async () => {
       during = (await fetch(`http://127.0.0.1:${port}/v1/info`)).status;
-      return 'short';
+      throw new Interrupted('interrupted');
     },
   });
   await refused(held, 1);

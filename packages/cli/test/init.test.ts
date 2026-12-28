@@ -16,7 +16,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { test } from 'node:test';
 import { parseEnv } from 'node:util';
 import { loadConfig } from '@withanchor/mcp';
-import { JOURNAL_FILE, KEYSTORE_FILE, openKeystore, openRuleKey, readSealed, RULE_KEY_FILE, stateDir, unseal } from '@withanchor/signer';
+import { Interrupted, JOURNAL_FILE, KEYSTORE_FILE, openKeystore, openRuleKey, readSealed, RULE_KEY_FILE, stateDir, unseal } from '@withanchor/signer';
 import { FAUCET_URL, findSettings, IGNORE_LINES, profileDir, runCli } from '../src/index.ts';
 import { signerCommand, signerMainBeside } from '../src/signer-process.ts';
 
@@ -122,10 +122,10 @@ test('the settings it writes start a payment server on Base Sepolia, and hold no
   assert.doesNotMatch(text, /[0-9a-fA-F]{64}/);
 });
 
-test('a passphrase refused at init is refused in init\'s name, on standard error, and nothing is made', async () => {
+test('a passphrase refused at init is asked for again, and leaving then is said in init\'s name, on standard error, with nothing made', async () => {
   for (const [typed, said] of [
-    [['too short'], /^init: a passphrase must be at least 14 characters\. Nothing was made$/m],
-    [['one long enough passphrase', 'another long passphrase'], /^init: the two passphrases are not the same\. Nothing was made$/m],
+    [['too short'], /^That is too short: a passphrase must be at least 14 characters\. Try again\.$/m],
+    [['one long enough passphrase', 'another long passphrase'], /^The two passphrases are not the same\. Type both again\.$/m],
   ] as const) {
     const at = place();
     const out: string[] = [];
@@ -135,13 +135,17 @@ test('a passphrase refused at init is refused in init\'s name, on standard error
       out: (line) => out.push(line),
       err: (line) => err.push(line),
       terminal: true,
-      secret: async () => typed[Math.min(next++, typed.length - 1)]!,
+      secret: async () => {
+        if (next === typed.length) throw new Interrupted('interrupted');
+        return typed[next++]!;
+      },
       env: at.env,
       cwd: at.project,
       signer: async () => assert.fail('init does not start the signer'),
     });
     assert.notEqual(code, 0);
-    assert.match(err.join('\n'), said);
+    assert.match(out.join('\n'), said);
+    assert.equal(err.join('\n'), 'init: stopped');
     // The person ran init: nothing it says is in another command's name.
     assert.doesNotMatch([...out, ...err].join('\n'), /^signer:/m);
     assert.deepEqual(snapshot(at.project, at.own), new Map(), 'nothing was made');
@@ -333,7 +337,7 @@ test('without a person at a terminal no wallet is made and nothing is written', 
 });
 
 test('a passphrase that is too short, or typed two ways, makes nothing', async () => {
-  for (const typed of [['short', 'short'], [RULE_PASSPHRASE, `${RULE_PASSPHRASE}.`]]) {
+  for (const typed of [['made up', 'made up'], [RULE_PASSPHRASE, `${RULE_PASSPHRASE}.`]]) {
     const at = place();
     const answers = [...typed];
     const err: string[] = [];
@@ -342,7 +346,11 @@ test('a passphrase that is too short, or typed two ways, makes nothing', async (
       out: (line) => out.push(line),
       err: (line) => err.push(line),
       terminal: true,
-      secret: async () => answers.shift() ?? '',
+      secret: async () => {
+        const next = answers.shift();
+        if (next === undefined) throw new Interrupted('interrupted');
+        return next;
+      },
       env: at.env,
       cwd: at.project,
       signer: async () => 0,

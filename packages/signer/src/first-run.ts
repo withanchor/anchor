@@ -42,6 +42,7 @@ import { Journal } from './journal.ts';
 import { createKeystore, openKeystore, openRuleKey, sealRuleKey, type OpenKeystore } from './keystore.ts';
 import { LOG_FILE } from './log.ts';
 import { PAUSE_FILE } from './pause.ts';
+import { answered } from './prompt.ts';
 import { MIN_PASSPHRASE_LENGTH, type Sealed } from './seal.ts';
 
 export const KEYSTORE_FILE = 'wallet.keystore.json';
@@ -322,7 +323,6 @@ export function windowLines(rules: readonly RuleOn[]): string[] {
     ...rows('until', [`${clock(new Date(policy.expiresAt))} (${span(policy)})`]),
     ...rows('your approval', [policy.approveAbove === undefined ? 'never asked' : `asked for each payment above ${rules.map((rule) => amount(rule, policy.approveAbove!)).join(' or ')}`]),
     ...rows('who may be paid', [...(policy.anySeller ? ['any seller: whatever address a paid URL names'] : []), ...addresses]),
-    '',
   ];
 }
 
@@ -343,13 +343,25 @@ export function addressPages({ allowedDestinations }: Policy): string[][] {
 
 type Ask = (question: string) => Promise<string>;
 
-/** Ask for a new passphrase, twice. */
-export async function newPassphrase(ask: Ask, what: string): Promise<string> {
-  const first = await ask(`New ${what === '' ? '' : `${what} `}passphrase (at least ${MIN_PASSPHRASE_LENGTH} characters, nothing is shown): `);
-  if ([...first.normalize('NFKC')].length < MIN_PASSPHRASE_LENGTH) throw new Stop(`a passphrase must be at least ${MIN_PASSPHRASE_LENGTH} characters. Nothing was made`);
-  const second = await ask(`The ${what === '' ? '' : `${what} `}passphrase again: `);
-  if (first !== second) throw new Stop('the two passphrases are not the same. Nothing was made');
-  return first;
+/** How a person is told why they are asked again. */
+type Say = (why: string) => void;
+
+/**
+ * Ask for a new passphrase, twice, until it is long enough and typed the
+ * same both times. Ctrl-C is the way out. What is said tells the rule, and
+ * never what was typed or how long it was.
+ */
+export async function newPassphrase(ask: Ask, say: Say, what: string): Promise<string> {
+  const named = what === '' ? '' : `${what} `;
+  for (;;) {
+    const first = await answered(ask, say, `New ${named}passphrase (at least ${MIN_PASSPHRASE_LENGTH} characters, nothing is shown): `);
+    if ([...first.normalize('NFKC')].length < MIN_PASSPHRASE_LENGTH) {
+      say(`That is too short: a passphrase must be at least ${MIN_PASSPHRASE_LENGTH} characters. Try again.`);
+      continue;
+    }
+    if ((await answered(ask, say, `The ${named}passphrase again: `)) === first) return first;
+    say('The two passphrases are not the same. Type both again.');
+  }
 }
 
 /** What a first run made, in memory: the files' texts, and the wallet, opened from its own sealed copy. No key that signs a rule. */
@@ -372,17 +384,20 @@ const fileText = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
  *
  * The passphrases and the rule key live in this call and end with it.
  * `sealedRuleKey`: one that is there already and is kept. Its passphrase is
- * asked for once, because opening it proves it.
+ * asked for once, because opening it proves it. `say`: why a question comes again.
  */
-export async function makeFirst(ask: Ask, policies: readonly Policy[], options: { sealedRuleKey?: Sealed; ruleKeyPath: string; twoPassphrases: boolean }): Promise<FirstMade> {
+export async function makeFirst(ask: Ask, say: Say, policies: readonly Policy[], options: { sealedRuleKey?: Sealed; ruleKeyPath: string; twoPassphrases: boolean }): Promise<FirstMade> {
   const kept = options.sealedRuleKey;
   const rulePassphrase = kept
-    ? await ask(`Passphrase of the rule key that is there, ${options.ruleKeyPath} (nothing is shown): `)
-    : await newPassphrase(ask, options.twoPassphrases ? 'rule' : '');
+    ? await answered(ask, say, `Passphrase of the rule key that is there, ${options.ruleKeyPath} (nothing is shown): `)
+    : await newPassphrase(ask, say, options.twoPassphrases ? 'rule' : '');
   // Before anything else is typed: a wrong one is said now.
   let ruleKey: KeyObject = kept ? openRuleKey(kept, rulePassphrase) : generateKeyPairSync('ed25519').privateKey;
-  const walletPassphrase = options.twoPassphrases ? await newPassphrase(ask, 'wallet') : rulePassphrase;
-  if (options.twoPassphrases && walletPassphrase.normalize('NFKC') === rulePassphrase.normalize('NFKC')) throw new Stop('two passphrases were asked for, and the two typed are the same. Nothing was made');
+  let walletPassphrase = options.twoPassphrases ? await newPassphrase(ask, say, 'wallet') : rulePassphrase;
+  while (options.twoPassphrases && walletPassphrase.normalize('NFKC') === rulePassphrase.normalize('NFKC')) {
+    say('That is the rule passphrase, and the wallet has one of its own here. Try again.');
+    walletPassphrase = await newPassphrase(ask, say, 'wallet');
+  }
 
   let ruleKeyText: string | undefined;
   if (!kept) {

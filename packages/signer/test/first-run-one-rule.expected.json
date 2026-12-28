@@ -243,7 +243,6 @@
     "  your approval    asked for each payment above 0.0025 OUSD",
     "  who may be paid  0x1111111111111111111111111111111111111111",
     "                   0x2222222222222222222222222222222222222222",
-    "",
     "Typing your passphrases makes your wallet, signs this rule and starts the signer.",
     "Nothing is made before that. Use several random words. Nobody can recover them.",
     "One signs rules, the other starts the signer. Make them different.",
@@ -860,7 +859,9 @@
     "",
     "ASKED New passphrase (at least 14 characters, nothing is shown): ",
     "ASKED The passphrase again: ",
-    "signer: the two passphrases are not the same. Nothing was made"
+    "The two passphrases are not the same. Type both again.",
+    "ASKED New passphrase (at least 14 characters, nothing is shown): ",
+    "signer: stopped. Nothing was made"
    ],
    "files": []
   },

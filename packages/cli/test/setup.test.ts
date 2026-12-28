@@ -624,6 +624,26 @@ test('an agent tool: its file is shown first; left as it is on "n"; an entry tha
   assert.ok(code.out.includes(`node "--env-file=${c.settings}" your-file.js`));
 });
 
+test('setup waits while the person tries again, and goes on by itself with the one that was right', SLOW, async () => {
+  const c = await computer();
+  // Longer between two tries than any of its own looks at the port take.
+  const slowly = (answers: string[]) => async () => {
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    return answers.shift() ?? Promise.reject(new Interrupted('interrupted'));
+  };
+  const left = await c.setup(c.ALL, [], { secret: slowly(['short', '', ONE, 'another long passphrase', 'short']) });
+  assert.equal(left.code, 1);
+  assert.equal(left.typings.length, 6);
+  assert.match(left.err, /the signer did not start; it said why above\. Nothing was made/);
+  assert.deepEqual(filesIn(c.own), {});
+
+  const ran = await c.setup(c.ALL, [], { secret: slowly(['short', ONE, 'another long passphrase', ONE, ONE]) });
+  assert.equal(ran.code, 0, ran.err);
+  assert.equal(ran.typings.length, 5);
+  assert.equal(ran.started.length, 1, 'the signer was started more than once');
+  assert.equal(ran.out.split('That is too short').length - 1, 1);
+});
+
 test('Windows: the person is sent to the window, and a window that closes leaves nothing', SLOW, async () => {
   const c = await computer();
   const closed = await c.setup(c.ALL, [], { platform: 'win32', launch: async () => 0 } as never);

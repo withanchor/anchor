@@ -17,7 +17,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { signPolicy, type Policy, type SignedPolicy } from '@withanchor/core';
-import { JOURNAL_FILE, KEYSTORE_FILE, openRuleKey, readSealed, RULE_KEY_FILE, runSigner, stateDir, type SignerIo } from '../src/index.ts';
+import { Interrupted, JOURNAL_FILE, KEYSTORE_FILE, openKeystore, openRuleKey, readSealed, RULE_KEY_FILE, runSigner, stateDir, type SignerIo } from '../src/index.ts';
 
 type Hex = `0x${string}`;
 
@@ -181,19 +181,31 @@ test('init: before the first prompt it says which passphrases are coming and wha
   assert.match(one.before, /cannot be recovered/i);
 });
 
-test('init: a short passphrase, or two that differ, makes nothing', async () => {
-  const short = join(folder(), 'state');
-  const tooShort = await run(['init', '--dir', short], { secret: () => 'short' });
-  assert.equal(tooShort.code, 1);
-  assert.match(tooShort.out, /at least 14 characters/);
-  assert.ok(!existsSync(join(short, KEYSTORE_FILE)) && !existsSync(join(short, RULE_KEY_FILE)));
+test('init: a short passphrase, or two that differ, is asked for again, and nothing is made before it is right', async () => {
+  const dir = join(folder(), 'state');
+  const typed = ['short', 'a passphrase, number 1', 'a passphrase, number 2', RULE_PASSPHRASE, RULE_PASSPHRASE, 'short', WALLET_PASSPHRASE, WALLET_PASSPHRASE];
+  const right = await run(['init', '--dir', dir], { secret: () => typed.shift()! });
+  assert.equal(right.code, 0, right.out);
+  assert.equal(typed.length, 0);
+  assert.equal(right.out.split('That is too short: a passphrase must be at least 14 characters. Try again.').length - 1, 2);
+  assert.equal(right.out.split('The two passphrases are not the same. Type both again.').length - 1, 1);
+  assert.doesNotMatch(right.out, /number [12]/);
+  openKeystore(readSealed(join(dir, KEYSTORE_FILE)), WALLET_PASSPHRASE);
 
-  const differ = join(folder(), 'state');
-  let n = 0;
-  const differing = await run(['init', '--dir', differ], { secret: () => `a passphrase, number ${n++}` });
-  assert.equal(differing.code, 1);
-  assert.match(differing.out, /not the same/);
-  assert.ok(!existsSync(join(differ, KEYSTORE_FILE)) && !existsSync(join(differ, RULE_KEY_FILE)));
+  // Several that are refused, then Ctrl-C, at the first passphrase and at the second.
+  for (const answers of [['short', 'short'], [RULE_PASSPHRASE, RULE_PASSPHRASE, 'short', 'short']]) {
+    const left = join(folder(), 'state');
+    const stopped = await run(['init', '--dir', left], {
+      secret: () => {
+        const next = answers.shift();
+        if (next === undefined) throw new Interrupted('interrupted');
+        return next;
+      },
+    });
+    assert.equal(stopped.code, 1);
+    assert.match(stopped.out, /signer: stopped$/);
+    assert.ok(!existsSync(left));
+  }
 });
 
 test('init --import: the wallet key is taken at a prompt, and an existing rule key is pinned through its passphrase', async () => {

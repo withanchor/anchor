@@ -64,6 +64,16 @@ Not published yet: what 0.2.0 will hold.
   On Windows the signer's own window says the rules in a few lines, so that
   the question for the passphrase is in sight when the window opens. The
   terminal you typed the command in shows them whole.
+  **A new passphrase that cannot be used is asked for again.** One that is too
+  short, or not the same the second time, ended the command. Now it says so
+  and asks again, until you press Ctrl-C: in `setup`, `init`, `signer init`,
+  `policy create` and `policy seal-key`. Enter alone is no answer anywhere a
+  passphrase is asked for, one that opens something included. **On Windows
+  each such question says how to paste: right-click in the window.** Ctrl+V
+  does not paste there. It was dropped without a word, so a passphrase out of
+  a password manager was called too short; now that is said at the key. A
+  paste of more than one line is refused whole, and keys pressed before a
+  question was asked do not answer it.
 
 - **`withanchor setup --network <name>`: one network, or the second one.** On
   a new machine it sets up that network only. On a setup for one network, the

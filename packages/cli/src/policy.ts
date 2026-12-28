@@ -72,7 +72,7 @@ import { createPrivateKey, createPublicKey, generateKeyPairSync, verify, type Ke
 import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { approvalSeconds, canonical, decimalFromUnits, PolicyNotUsable, readPublicKey, readSignedPolicy, REAL_FUNDS_ASSETS, signPolicy, unitsFromDecimal, type Policy } from '@withanchor/core';
-import { fingerprintOf, KEYSTORE_FILE, MIN_PASSPHRASE_LENGTH, openRuleKey, readSealed, RULE_KEY_FILE, SealError, sealRuleKey, spaced, stateDir, writeSealed } from '@withanchor/signer';
+import { fingerprintOf, KEYSTORE_FILE, newPassphrase, openRuleKey, readSealed, RULE_KEY_FILE, SealError, sealRuleKey, spaced, stateDir, writeSealed } from '@withanchor/signer';
 import { NETWORKS } from '@withanchor/x402';
 import { networksIn, WhichNetwork } from './networks.ts';
 import { findSettings, namesRealFunds, networkOf, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
@@ -268,14 +268,8 @@ function needPerson(io: PolicyIo, command: string): void {
   if (!io.terminal) throw new NoTerminal(`policy ${command} needs a person at a terminal. The rule passphrase is typed there, and is taken from nowhere else`);
 }
 
-/** Ask for a new passphrase, twice. Nothing is made until both are in hand. */
-async function newPassphrase(io: PolicyIo): Promise<string> {
-  const first = await io.secret(`New rule passphrase (at least ${MIN_PASSPHRASE_LENGTH} characters, nothing is shown): `);
-  if ([...first.normalize('NFKC')].length < MIN_PASSPHRASE_LENGTH) throw new Stop(`a passphrase must be at least ${MIN_PASSPHRASE_LENGTH} characters. Nothing was made`);
-  const second = await io.secret('The rule passphrase again: ');
-  if (first !== second) throw new Stop('the two passphrases are not the same. Nothing was made');
-  return first;
-}
+/** Ask for a new rule passphrase, twice, until it can be used. Nothing is made until it is in hand. */
+const newRulePassphrase = (io: PolicyIo): Promise<string> => newPassphrase((question) => io.secret(question), io.err, 'rule');
 
 async function sealKey(args: string[], io: PolicyIo): Promise<number> {
   const options = parse(args, { '--from': 'one', '--out': 'one' });
@@ -287,7 +281,7 @@ async function sealKey(args: string[], io: PolicyIo): Promise<number> {
   if (existsSync(outPath)) throw new Stop(`${outPath} is already there. A sealed key is never replaced; name another file with --out, or move the old one away yourself`);
   const key = loadPlainKey(from);
 
-  writeSealed(outPath, sealRuleKey(key, await newPassphrase(io)));
+  writeSealed(outPath, sealRuleKey(key, await newRulePassphrase(io)));
   io.out(`sealed key     ${outPath}`);
   io.out(`rule key       ${spaced(fingerprintOf(createPublicKey(key)))}`);
   io.out(`plain key      ${from} is still there, and whoever can read it can sign a rule. Delete it yourself once the sealed key has signed one.`);
@@ -510,7 +504,7 @@ async function sign(rules: readonly [Prepared, ...Prepared[]], io: PolicyIo, now
 
   let signingKey: KeyObject;
   if (sealedKey === undefined) {
-    const passphrase = await newPassphrase(io);
+    const passphrase = await newRulePassphrase(io);
     signingKey = generateKeyPairSync('ed25519').privateKey;
     writeSealed(signingKeyPath, sealRuleKey(signingKey, passphrase));
   } else {

@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { Engine, Ledger, loadPolicyForStart, MockProvider, PolicyNotUsable, readPublicKey, verifyPolicy, type SignedPolicy } from '@withanchor/core';
-import { fingerprintOf, openRuleKey, readSealed, RULE_KEY_FILE, spaced, stateDir } from '@withanchor/signer';
+import { fingerprintOf, Interrupted, NOTHING_TYPED, openRuleKey, readSealed, RULE_KEY_FILE, spaced, stateDir } from '@withanchor/signer';
 import { runPolicy } from '../src/policy.ts';
 
 const DESTINATION = '0x5085249D9cf732f9B54cCd7991A5799Ef86F509e';
@@ -52,7 +52,8 @@ async function run(args: string[], now: Date = T0, person: { terminal?: boolean;
     terminal: person.terminal ?? true,
     secret: async (question) => {
       asked.push(question);
-      return typed ? (typed.shift() ?? '') : PASSPHRASE;
+      if (typed?.length === 0) throw new Interrupted('interrupted');
+      return typed ? typed.shift()! : PASSPHRASE;
     },
     // A question whose answer may be shown. Unless the test gives answers, the person just presses Enter.
     line: async (question) => {
@@ -170,19 +171,28 @@ test('policy create: the signing key is sealed in its own file, made once, and o
   assert.ok(!existsSync(edited.policy));
 });
 
-test('policy create: a new passphrase must be long enough and typed the same twice', async () => {
-  const short = workspace();
-  const tooShort = await run(createArgs(short), T0, { typed: ['short', 'short'] });
-  assert.equal(tooShort.code, 1);
-  assert.match(tooShort.err, /at least 14 characters/);
-  assert.ok(!existsSync(short.signingKey) && !existsSync(short.policy) && !existsSync(short.publicKey), 'nothing was made');
+test('policy create and seal-key: a new passphrase must be long enough and typed the same twice, and is asked for until it is', async () => {
+  const w = workspace();
+  const typed = ['short', '', 'one passphrase long enough', 'another passphrase long enough', PASSPHRASE, PASSPHRASE];
+  const right = await run(createArgs(w), T0, { typed });
+  assert.equal(right.code, 0, right.err);
+  assert.equal(right.asked.length, typed.length);
+  const [short, nothing, differ, ...more] = right.err.split('\n');
+  assert.deepEqual([short, nothing, differ, more], ['That is too short: a passphrase must be at least 14 characters. Try again.', NOTHING_TYPED, 'The two passphrases are not the same. Type both again.', []]);
+  assert.ok(!(right.out + right.err).includes('passphrase long enough'));
+  openRuleKey(readSealed(w.signingKey), PASSPHRASE);
 
-  const differ = workspace();
-  const mismatch = await run(createArgs(differ), T0, { typed: ['one passphrase long enough', 'another passphrase long enough'] });
-  assert.equal(mismatch.code, 1);
-  assert.match(mismatch.err, /not the same/);
-  assert.ok(!existsSync(differ.signingKey) && !existsSync(differ.policy) && !existsSync(differ.publicKey), 'nothing was made');
-  assert.ok(!(mismatch.out + mismatch.err).includes('one passphrase long enough'));
+  const plain = join(w.dir, 'plain.pem');
+  writeFileSync(plain, generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }));
+  const sealed = await run(['seal-key', '--from', plain, '--out', join(w.dir, 'other.json')], T0, { typed: ['short', PASSPHRASE, PASSPHRASE] });
+  assert.equal(sealed.code, 0, sealed.err);
+
+  // Several that are refused, then Ctrl-C.
+  for (const answers of [['short', 'short'], ['one passphrase long enough', 'another passphrase long enough', 'short']]) {
+    const left = workspace();
+    await assert.rejects(run(createArgs(left), T0, { typed: answers }), Interrupted);
+    assert.ok(!existsSync(left.signingKey) && !existsSync(left.policy) && !existsSync(left.publicKey), 'nothing was made');
+  }
 });
 
 test('policy create needs a person at a terminal: without one nothing is asked, signed or written', async () => {
@@ -370,8 +380,7 @@ test('a signing key in plain text is refused, and policy seal-key seals it witho
   assert.equal(wrongFile.code, 2);
   assert.match(wrongFile.err, /not a private key in PEM form/);
   assert.equal((await run(['seal-key', '--out', join(w.dir, 'x.sealed.json')])).code, 2, '--from is required');
-  const short = await run(['seal-key', '--from', plain, '--out', join(w.dir, 'keys', 'short.sealed.json')], T0, { typed: ['short', 'short'] });
-  assert.equal(short.code, 1);
+  await assert.rejects(run(['seal-key', '--from', plain, '--out', join(w.dir, 'keys', 'short.sealed.json')], T0, { typed: ['short', 'short'] }), Interrupted);
   assert.ok(!existsSync(join(w.dir, 'keys', 'short.sealed.json')));
 });
 

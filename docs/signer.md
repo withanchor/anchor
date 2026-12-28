@@ -214,6 +214,18 @@ other.
 - A passphrase comes from the terminal and from nowhere else. There is no
   option, variable or file that supplies one, and none will be added for
   convenience.
+- A new one that is too short, or not the same the second time, is asked for
+  again, until Ctrl-C. What is said never tells what was typed or how long it
+  was. One that opens something is asked for once, as before; Enter alone is
+  no answer to either.
+- It may be pasted. The keys are read one by one so that nothing is shown,
+  and in that mode a console window on Windows passes Ctrl+V and Shift+Insert
+  on in place of pasting. Node cannot set the mode in which it would paste,
+  and the clipboard is never read, so the line above each question there says
+  that a right click pastes, and the key itself is answered at once. A paste
+  with a line break in its middle is refused whole. What was typed before a
+  question is thrown away, once no key has come for a tenth of a second: the
+  signer's window takes the focus, and an Enter held down goes to it.
 - A wrong passphrase and a damaged file give the same message, which names
   the file and nothing from it.
 - The sealed keystore can be copied as a backup. That is an improvement on

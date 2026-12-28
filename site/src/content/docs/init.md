@@ -20,7 +20,8 @@ there:
 Before the first prompt it says what is coming: a rule passphrase, which
 protects the rule key, and a wallet passphrase, which protects the wallet
 key. Make them different, at least 14 characters each; several random words
-from a password manager do well. Neither can be recovered by anyone.
+from a password manager do well. On Windows, paste with a right click.
+Neither can be recovered by anyone.
 
 It asks for the two passphrases, twice each, and prints the wallet's address and
 where to get test USDC for it (`https://faucet.circle.com`, Base Sepolia; the

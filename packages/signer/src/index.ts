@@ -12,4 +12,4 @@ export * from './lock.ts';
 export * from './client.ts';
 export * from './commands.ts';
 export * from './prompt.ts';
-export { firstRule, halfMadeForTwo, halfMadeSetup, inAll, nextSetupRuleId, ruleLines, SETUP_NOTE_FILE, setupRuleId, START_AGAIN, togetherLine, type FirstRunTerms, type RuleOn } from './first-run.ts';
+export { firstRule, halfMadeForTwo, halfMadeSetup, inAll, newPassphrase, nextSetupRuleId, ruleLines, SETUP_NOTE_FILE, setupRuleId, START_AGAIN, togetherLine, type FirstRunTerms, type RuleOn } from './first-run.ts';

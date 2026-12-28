@@ -11,7 +11,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, test } from 'node:test';
 import type { SignedPolicy } from '@withanchor/core';
-import { firstArgs, madeUp, place, type Place, run, stopAll, swapped, twoArgs } from './first-run-help.ts';
+import { Interrupted, NOTHING_TYPED, TO_PASTE } from '../src/index.ts';
+import { filesIn, firstArgs, madeUp, place, type Place, run, stopAll, swapped, twoArgs } from './first-run-help.ts';
 
 const SLOW = { timeout: 180_000 };
 after(stopAll);
@@ -37,6 +38,10 @@ async function ask(question: string): Promise<string> {
   return next;
 }
 
+/** What the prompt itself puts above a question for a secret, on Windows (prompt.ts). */
+const PASTE_LINE = 'To paste here, right-click in the window.';
+if (process.platform === 'win32') assert.equal(TO_PASTE, PASTE_LINE);
+
 /** Each question, with everything the window shows above it. */
 function screens(seen: string[]): Array<{ question: string; shown: string[] }> {
   const all: Array<{ question: string; shown: string[] }> = [];
@@ -44,7 +49,7 @@ function screens(seen: string[]): Array<{ question: string; shown: string[] }> {
   for (const line of seen) {
     if (line === CLEARED) shown = [];
     else if (line.startsWith('ASKED ')) {
-      shown = [...shown, line.slice('ASKED '.length)];
+      shown = [...shown, ...(/passphrase/.test(line) ? [PASTE_LINE] : []), line.slice('ASKED '.length)];
       all.push({ question: shown.at(-1)!, shown });
     } else shown = [...shown, line];
   }
@@ -92,5 +97,46 @@ for (const [name, args, typed] of [
     const everything = seen.join('\n');
     for (const { allowedDestinations } of rules) for (const address of allowedDestinations) assert.ok(everything.includes(address), `not shown: ${address}`);
     if (name.includes('thirty')) assert.match(above, /and the 30 addresses you have just seen/);
+  });
+}
+
+for (const [name, args] of [
+  ['two rules, two passphrases and four sellers', (at: Place) => [...twoArgs(at, listed(4)), '--two-passphrases']],
+  ['two rules and thirty sellers', (at: Place) => twoArgs(at, ['--any-seller', ...listed(30)])],
+] as const) {
+  test(`in a window, ${name}: after any number of tries the question is in sight, under the rules and the reason`, SLOW, async () => {
+    const at = place();
+    const pages = name.includes('thirty') ? ['', '', ''] : [];
+    const tries = Array.from({ length: 12 }, () => ['short', '', madeUp(), madeUp()]).flat();
+    answersLeft = [...pages, ...tries];
+    ran_seen.splice(0);
+    const ran = await run([...args(at), '--lasting'], [], {
+      lasting: { window: true, leave: () => {}, clear: () => ran_seen.push(CLEARED) },
+      out: (line) => void ran_seen.push(line),
+      secret: async (question) => (answersLeft.length > 0 ? ask(question) : (ran_seen.push(`ASKED ${question}`), Promise.reject(new Interrupted('interrupted')))),
+      line: ask,
+    });
+    assert.equal(await ran.code, 1);
+    assert.equal(ran.url, '');
+    const seen = ran_seen.splice(0);
+    assert.equal(seen.at(-1), 'signer: stopped. Nothing was made');
+    assert.deepEqual(filesIn(at.root), {});
+
+    const each = screens(seen).slice(pages.length);
+    assert.equal(each.length, tries.length + 1);
+    for (const { columns, rows } of WINDOWS) {
+      for (const { question, shown } of each) {
+        const taken = rowsOf(shown, columns);
+        assert.ok(taken <= rows, `${question} is on row ${taken} of a window of ${columns} by ${rows}:\n${shown.join('\n')}`);
+      }
+    }
+    for (const [i, { shown }] of each.entries()) {
+      assert.match(shown.join('\n'), /You are about to sign two rules:[^]*pol_base-sepolia-1[^]*pol_tempo-moderato-1/);
+      if (i === 0) continue;
+      const why = [/^That is too short/, /^Nothing was typed/, undefined, /are not the same/][(i - 1) % 4];
+      if (why) assert.match(shown.at(-3)!, why);
+      else assert.match(shown.at(-1)!, /passphrase again: $/);
+    }
+    assert.ok(seen.includes(NOTHING_TYPED));
   });
 }

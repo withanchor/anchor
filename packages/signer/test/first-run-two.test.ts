@@ -162,7 +162,7 @@ test('neither rule may be over by the time it is signed, and each has a file', S
   const passphrase = madeUp();
   const [base, tempo] = firstRules(TERMS, new Date()).map(({ policy }) => policy) as [SignedPolicy['policy'], SignedPolicy['policy']];
   const over = { notBefore: '2026-01-01T00:00:00.000Z', expiresAt: '2026-01-02T00:00:00.000Z' };
-  const make = (policies: SignedPolicy['policy'][]) => makeFirst(async () => passphrase, policies, { ruleKeyPath: 'none', twoPassphrases: false });
+  const make = (policies: SignedPolicy['policy'][]) => makeFirst(async () => passphrase, () => {}, policies, { ruleKeyPath: 'none', twoPassphrases: false });
   await assert.rejects(make([base, { ...tempo, ...over }]), /cannot be used any more.*Nothing was made/);
   await assert.rejects(make([{ ...base, ...over }, tempo]), /cannot be used any more.*Nothing was made/);
   const paths = firstRunPaths(at.dir, { rulePath: at.rule, publicKeyPath: at.publicKey, second: { network: 'tempo-moderato', rulePath: at.secondRule, number: 1 } });
@@ -292,6 +292,7 @@ test('a folder for the second rule that cannot be had: nothing is made, or what 
 });
 
 test('a passphrase too short, two that differ, or leaving at either prompt: nothing was made', SLOW, async () => {
+  // The first two are asked for again. Nobody has more to type, which is Ctrl-C.
   for (const answers of [['short', 'short'], [madeUp(), madeUp()], [], [madeUp()]]) {
     const at = place();
     const ran = await run(twoArgs(at), answers);

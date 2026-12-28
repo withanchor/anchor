@@ -42,7 +42,7 @@ import { LOG_FILE, oneLine, SignerLog } from './log.ts';
 import { createKeystore, openKeystore, openRuleKey, sealRuleKey, type OpenKeystore } from './keystore.ts';
 import { asksAboutLimits, LIMITS_ANSWER, LIMITS_FILE, LIMITS_QUESTION, limitsUnread, noteLimitsRead } from './limits.ts';
 import { PAUSE_FILE, PauseSwitch } from './pause.ts';
-import { Interrupted } from './prompt.ts';
+import { answered, Interrupted } from './prompt.ts';
 import { MIN_PASSPHRASE_LENGTH, readSealed, SealError, writeSealed } from './seal.ts';
 import { Signer } from './signer.ts';
 
@@ -238,8 +238,11 @@ export function startOptions(args: string[], env: Record<string, string | undefi
   }
 }
 
-/** Ask for a new passphrase, twice. */
-const newPassphrase = (io: SignerIo, what: string): Promise<string> => newPassphraseFrom((question) => io.secret(question), what);
+/** Ask for something secret, until something is typed. */
+const typedSecret = (io: SignerIo, question: string): Promise<string> => answered((text) => io.secret(text), io.out, question);
+
+/** Ask for a new passphrase, twice, until it can be used. */
+const newPassphrase = (io: SignerIo, what: string): Promise<string> => newPassphraseFrom((question) => io.secret(question), io.out, what);
 
 /**
  * What a person is told before the first passphrase prompt of `init`: how
@@ -296,7 +299,7 @@ async function init(options: Options, io: SignerIo): Promise<number> {
   let ruleKey: KeyObject;
   let ruleSealed;
   if (haveRuleKey) {
-    ruleKey = openRuleKey(readSealed(ruleKeyPath), await io.secret(`Rule passphrase, for ${ruleKeyPath} (nothing is shown): `));
+    ruleKey = openRuleKey(readSealed(ruleKeyPath), await typedSecret(io, `Rule passphrase, for ${ruleKeyPath} (nothing is shown): `));
   } else {
     ruleKey = generateKeyPairSync('ed25519').privateKey;
     ruleSealed = sealRuleKey(ruleKey, await newPassphrase(io, 'rule'));
@@ -304,7 +307,7 @@ async function init(options: Options, io: SignerIo): Promise<number> {
 
   let walletKey: `0x${string}` | undefined;
   if (options.importKey) {
-    const typed = (await io.secret('Wallet key to import, as 64 hex digits (nothing is shown): ')).trim();
+    const typed = (await typedSecret(io, 'Wallet key to import, as 64 hex digits (nothing is shown): ')).trim();
     const hex = typed.startsWith('0x') ? typed : `0x${typed}`;
     if (!/^0x[0-9a-fA-F]{64}$/.test(hex)) throw new Stop('that is not a 32-byte hex key. Nothing was made');
     walletKey = hex as `0x${string}`;
@@ -368,7 +371,7 @@ async function start(given: Options, io: SignerIo): Promise<number> {
     if ((await io.line(`Type "${LIMITS_ANSWER}" to go on: `)) !== LIMITS_ANSWER) throw new Stop('not started. Nothing was signed and nothing was changed');
   }
 
-  const keystore: OpenKeystore = openKeystore(sealed, await io.secret(`Wallet passphrase, for ${keystorePath} (nothing is shown): `));
+  const keystore: OpenKeystore = openKeystore(sealed, await typedSecret(io, `Wallet passphrase, for ${keystorePath} (nothing is shown): `));
   if (asks && !noteLimitsRead(options.dir, sealed.about)) io.out(`The note that you read this could not be written (${join(options.dir, LIMITS_FILE)}), so it is asked again at the next start.`);
 
   return holding(options, async (held, lock) => {
@@ -468,10 +471,11 @@ async function firstRun(given: Options, terms: FirstRunTerms, io: SignerIo): Pro
 async function askAndMake(paths: FirstRunPaths, terms: FirstRunTerms, io: SignerIo): Promise<FirstMade> {
   const sealedRuleKey = existsSync(paths.ruleKey) ? readSealed(paths.ruleKey) : undefined;
   const rules = firstRules(terms, new Date());
-  if (io.lasting?.window) await sayInWindow(rules, terms.twoPassphrases, io);
+  let say = io.out;
+  if (io.lasting?.window) say = await sayInWindow(rules, terms.twoPassphrases, io);
   else sayWhole(rules, terms.twoPassphrases, io);
   try {
-    return await makeFirst((question) => io.secret(question), rules.map(({ policy }) => policy), { sealedRuleKey, ruleKeyPath: paths.ruleKey, twoPassphrases: terms.twoPassphrases });
+    return await makeFirst((question) => io.secret(question), say, rules.map(({ policy }) => policy), { sealedRuleKey, ruleKeyPath: paths.ruleKey, twoPassphrases: terms.twoPassphrases });
   } catch (error) {
     if (error instanceof Interrupted) throw new Stop('stopped. Nothing was made');
     throw error;
@@ -492,12 +496,23 @@ function sayWhole(rules: RuleOn[], twoPassphrases: boolean, io: SignerIo): void 
   io.out('');
 }
 
-/** The same in a window of the signer's own, which opens with few rows: brief, so that the question below is in sight. */
-async function sayInWindow(rules: RuleOn[], twoPassphrases: boolean, io: SignerIo): Promise<void> {
+/**
+ * The same in a window of the signer's own, which opens with few rows: brief,
+ * so that the question below is in sight. Returns how to say why a question
+ * comes again: with the window emptied and the rules shown once more above
+ * it, so that no number of tries moves the question out of sight.
+ */
+async function sayInWindow(rules: RuleOn[], twoPassphrases: boolean, io: SignerIo): Promise<(why: string) => void> {
   const top = () => {
     if (io.lasting?.clear === undefined) return;
     io.lasting.clear();
     for (const line of windowTop('first-run')) io.out(line);
+  };
+  const brief = () => {
+    for (const line of windowLines(rules)) io.out(line);
+    io.out(`Typing ${twoPassphrases ? 'your passphrases' : 'a passphrase'} makes your wallet, signs ${rules.length > 1 ? 'both rules' : 'this rule'} and starts the signer.`);
+    io.out('Nothing is made before that. Use several random words. Nobody can recover them.');
+    if (twoPassphrases) io.out('One signs rules, the other starts the signer. Make them different.');
   };
   const pages = addressPages(rules[0]!.policy);
   for (const [at, page] of pages.entries()) {
@@ -506,10 +521,14 @@ async function sayInWindow(rules: RuleOn[], twoPassphrases: boolean, io: SignerI
     await io.line('Press Enter to go on: ');
   }
   if (pages.length > 0) top();
-  for (const line of windowLines(rules)) io.out(line);
-  io.out(`Typing ${twoPassphrases ? 'your passphrases' : 'a passphrase'} makes your wallet, signs ${rules.length > 1 ? 'both rules' : 'this rule'} and starts the signer.`);
-  io.out('Nothing is made before that. Use several random words. Nobody can recover them.');
-  if (twoPassphrases) io.out('One signs rules, the other starts the signer. Make them different.');
+  brief();
+  return (why) => {
+    if (io.lasting?.clear !== undefined) {
+      top();
+      brief();
+    }
+    io.out(why);
+  };
 }
 
 /** Sign what the rules allow, at a port that is held, until told to stop. Closes the count. */

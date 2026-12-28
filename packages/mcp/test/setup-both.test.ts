@@ -13,7 +13,7 @@ import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSyn
 import { join } from 'node:path';
 import { after, afterEach, before, beforeEach, test } from 'node:test';
 import { loadConfig } from '@withanchor/mcp';
-import { halfMadeForTwo, JOURNAL_FILE, KEYSTORE_FILE, SETUP_NOTE_FILE, signerControl } from '@withanchor/signer';
+import { halfMadeForTwo, Interrupted, JOURNAL_FILE, KEYSTORE_FILE, SETUP_NOTE_FILE, signerControl } from '@withanchor/signer';
 import { type Way } from './both-kit.ts';
 import { computer, type Computer, endSigner, endSigners, filesIn, filesOf } from './setup-person.ts';
 import { NAMES, type Networks, startNetworks, WAYS } from './two-networks.ts';
@@ -30,6 +30,11 @@ beforeEach(() => {
   n.tempo.balance = 0n;
 });
 
+/** A person who types one that is refused, and then presses Ctrl-C. */
+const leaving = () => {
+  const answers = ['short'];
+  return async () => answers.shift() ?? Promise.reject(new Interrupted('interrupted'));
+};
 const url = () => `${n.shop.origin}/report`;
 const money = (c: Computer, way: Way, units: bigint) => (way === 'x402' ? n.base.rpc.balances : n.tempo.balances).set(c.wallet().toLowerCase(), units);
 
@@ -191,7 +196,7 @@ test('leaving at the passphrase: nothing is made, and rules of a wallet that is 
   // The signer's folder is lost, and the settings and rules are not.
   renameSync(c.dir, join(c.root, 'lost'));
   const before = filesIn(c.own);
-  const left = await c.setup(['--accept-rule', '--tool', 'skip', '--wait', '0'], [], { secret: async () => 'short' });
+  const left = await c.setup(['--accept-rule', '--tool', 'skip', '--wait', '0'], [], { secret: leaving() });
   assert.equal(left.code, 1);
   assert.match(left.err, /Nothing was made/);
   assert.deepEqual(filesIn(c.own), before);
@@ -227,7 +232,7 @@ test('a setup for two that stopped part-way, then one for one network: told what
     assert.match(one.err, /an earlier setup for two test networks stopped part-way.*First run "npx @withanchor\/cli setup" with no --network, and type "start again".*leave it when it asks for the passphrase, and then run this one again/s);
   }
   // As it says: for both, "start again", and left at the passphrase.
-  const both = await c.setup(['--accept-rule', '--tool', 'skip', '--wait', '0'], ['start again'], { secret: async () => 'short' });
+  const both = await c.setup(['--accept-rule', '--tool', 'skip', '--wait', '0'], ['start again'], { secret: leaving() });
   assert.equal(both.code, 1);
   assert.ok(!existsSync(join(c.dir, SETUP_NOTE_FILE)));
   const one = await c.setup(['--accept-rule', '--tool', 'skip', '--wait', '0', '--network', 'base-sepolia']);
