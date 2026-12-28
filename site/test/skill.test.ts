@@ -15,7 +15,6 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DIST, REPO, SITE, page } from './html.ts';
 import { claims } from '../src/data/claims.ts';
-import { HARD_CAPS } from '../../packages/core/src/caps.ts';
 import { decimalFromUnits } from '../../packages/core/src/amount.ts';
 import { CLI_USAGE } from '../../packages/cli/src/cli.ts';
 import { AGENT_TOOLS } from '../../packages/cli/src/mcp.ts';
@@ -275,11 +274,9 @@ test("the part for real funds is the guide's: its commands, its settings and its
     assert.match(quote, new RegExp(`io\\.out\\(\`${label} `), `quote prints no line "${label}"`);
   }
 
-  // The hard caps, as packages/core sets them.
-  const usdc = HARD_CAPS.USDC!;
-  const asShown = (units: string) => Number(decimalFromUnits(units, usdc.decimals)).toFixed(2);
-  assert.ok(part.replace(/\s+/g, ' ').includes(`never pays more than ${asShown(usdc.maxPerPayment)} USDC a payment or ${asShown(usdc.maxTotal)} USDC in total`));
-  assert.ok(part.includes(`more than ${asShown(usdc.maxTotal)} USDC is of no use to it`));
+  // The limits of the published versions.
+  assert.ok(part.replace(/\s+/g, ' ').includes('never pays more than 0.10 USDC a payment or 2.00 USDC in total'));
+  assert.ok(part.includes('more than 2.00 USDC is of no use to it'));
 
   // Step 4: the agent only prints the entry. Writing it takes a person, who types the network's name.
   const step4 = skill.slice(end, skill.indexOf('## Step 5'));

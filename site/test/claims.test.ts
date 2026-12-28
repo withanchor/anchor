@@ -12,7 +12,6 @@ import { join } from 'node:path';
 import { REPO, SITE, page, text, claimed, hrefs } from './html.ts';
 import { claims } from '../src/data/claims.ts';
 import { policyExample } from '../src/data/examples.ts';
-import { HARD_CAPS } from '../../packages/core/src/caps.ts';
 import { decimalFromUnits } from '../../packages/core/src/amount.ts';
 import type { Policy } from '../../packages/core/src/policy.ts';
 import { CLI_USAGE } from '../../packages/cli/src/cli.ts';
@@ -40,11 +39,8 @@ test('the benchmark numbers are those of bench/results.json, seed 1, and the pag
   assert.deepEqual(claimed(html, 'purchases'), [String(claims.benchmark.purchases)]);
 });
 
-test('the caps on real funds are the hard caps in packages/core, and the page shows them', () => {
-  const usdc = HARD_CAPS.USDC!;
-  const asShown = (units: string) => Number(decimalFromUnits(units, usdc.decimals)).toFixed(2);
-  assert.equal(asShown(usdc.maxPerPayment), claims.caps.perPayment);
-  assert.equal(asShown(usdc.maxTotal), claims.caps.total);
+test('the caps on real funds are those of the published versions, and the page shows them', () => {
+  assert.deepEqual([claims.caps.perPayment, claims.caps.total], ['0.10', '2.00']);
   assert.deepEqual(claimed(html, 'cap-total'), [claims.caps.total]);
   const page = text(html);
   assert.ok(page.includes(`capped in code at ${claims.caps.total} USDC`), 'the FAQ gives the total cap');
@@ -366,8 +362,7 @@ test('the example page links the live site, gives a price command that runs as w
   assert.doesNotMatch(exampleArticle, /cli@beta fetch/);
   assert.match(readFileSync(join(REPO, 'packages', 'fetch', 'src', 'index.ts'), 'utf8'), /if \(network\.realFunds\) \{\s+throw new ConfigError\(`on \$\{network\.name\} funds are real, and real funds are paid by the payment server only/);
   assert.ok(exampleArticle.includes('fetch pays on test networks only'));
-  const usdc = HARD_CAPS.USDC!;
-  assert.ok(exampleArticle.includes(`never pays more than ${Number(decimalFromUnits(usdc.maxPerPayment, usdc.decimals)).toFixed(2)} USDC a payment or ${Number(decimalFromUnits(usdc.maxTotal, usdc.decimals)).toFixed(2)} USDC in total`));
+  assert.ok(exampleArticle.includes('never pays more than 0.10 USDC a payment or 2.00 USDC in total'));
   assert.ok(hrefs(examplePage).includes('/docs/mainnet/'), 'the page does not link the real-funds guide');
   const curl = exampleArticle.match(/curl -i '([^']+)'/);
   assert.ok(curl && curl[1]!.startsWith(`${example.url}/v1/`), 'the page has no unpaid request to try');

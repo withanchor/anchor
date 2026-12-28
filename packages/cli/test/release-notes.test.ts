@@ -1,14 +1,13 @@
 /**
  * The release notes (PLAN-3 task 3.5) say what is true today: the
  * benchmark as its results file has it, no network proven without its
- * evidence file, the caps as the code has them, and links that lead
- * somewhere.
+ * evidence file, what limits real funds as that version has it, and links
+ * that lead somewhere.
  */
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { HARD_CAPS, decimalFromUnits } from '@withanchor/core';
 import { NETWORKS } from '@withanchor/x402';
 
 const REPO = join(import.meta.dirname, '..', '..', '..');
@@ -31,14 +30,21 @@ test('the benchmark table is the one in bench/results.md, with its limits beside
   }
 });
 
-test('a network is called proven only with its evidence file, and the caps are the code\'s', () => {
+/** The versions that had a limit of their own on real funds, beside the rules: 0.10 USDC a payment and 2.00 in all. Published, so this list does not grow. */
+const HAD_LIMITS = ['0.1.0', '0.2.0-beta.0', '0.2.0-beta.1'];
+
+test('a network is called proven only with its evidence file, and what limits real funds is said as that version has it', () => {
   const proven = Object.values(NETWORKS).filter((network) => network.support === 'proven');
   if (proven.length === 0) assert.match(NOTES, /No network with real funds is proven in this release/);
   for (const network of proven) assert.ok(NOTES.includes(`docs/evidence/${network.name}.json`), `${network.name} is proven: link its evidence`);
-  const usdc = HARD_CAPS.USDC!;
-  const two = (units: string) => Number(decimalFromUnits(units, usdc.decimals)).toFixed(2);
-  assert.ok(NOTES.includes(`${two(usdc.maxPerPayment)} USDC a\npayment`) || NOTES.includes(`${two(usdc.maxPerPayment)} USDC a payment`));
-  assert.ok(NOTES.replace(/\s+/g, ' ').includes(`${two(usdc.maxTotal)} USDC in total`));
+  const flat = NOTES.replace(/\s+/g, ' ');
+  if (HAD_LIMITS.includes(version)) {
+    assert.ok(flat.includes('0.10 USDC a payment'));
+    assert.ok(flat.includes('2.00 USDC in total'));
+  } else {
+    // From 0.2.0 on the signed rules are the only limit, and whoever upgrades has to read that.
+    assert.match(flat, /no limit of its own on real funds/, 'say that the rules are the only limit');
+  }
 });
 
 test('it says how to report a problem, and every link in it leads to a file', () => {
