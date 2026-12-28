@@ -123,8 +123,11 @@ Then:
    docker compose -f examples/test-seller/deploy/compose.yml up -d --build
    ```
 
-   It runs as the user `node`, not root, publishes no port on the host, and
-   keeps its data on the volume `test-seller-data`.
+   It runs as user 10001, not root, publishes no port on the host, and
+   keeps its data on the volume `test-seller-data`. It sees the server's
+   process ids (`pid: host`), and so the names and arguments of the programs
+   that run there: a sales ledger's lock names its writer by process id, and
+   only so does the seller start again by itself after a power cut.
 4. Read its log: `docker logs anchor-test-seller`. It must say that it
    listens, name both networks and both addresses, and say that priced
    routes are open and that they take MPP payments. Those two lines come
@@ -176,7 +179,9 @@ Check afterwards, from your own machine:
     ```
 
 11. Restart it (`docker restart anchor-test-seller`) and run step 10 again:
-    the same two sales are there.
+    the same two sales are there. Then once as a power cut would do it:
+    `docker kill anchor-test-seller`, then `docker start anchor-test-seller`.
+    It must start, and the same two sales are there.
 
 The seller looks the front's address up when it starts, and not again. If
 the front's container is made again and gets another address, restart the

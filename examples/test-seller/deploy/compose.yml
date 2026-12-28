@@ -19,6 +19,13 @@ services:
       dockerfile: examples/test-seller/deploy/Dockerfile
     container_name: anchor-test-seller
     restart: unless-stopped
+    # A sales ledger's lock names its writer by process id and host name. In a
+    # container's own numbering the seller has the same id at each start, so
+    # after a power cut it would take its own old lock for a running writer and
+    # not start again. With the server's ids, and a name that stays when the
+    # container is made again, it can tell that the writer is gone.
+    pid: host
+    hostname: anchor-test-seller
     env_file: [.env]
     environment:
       # The image's own, said again so that the server's `.env` cannot move them.

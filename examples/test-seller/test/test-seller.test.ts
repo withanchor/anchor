@@ -513,7 +513,9 @@ test('the image runs as a user that is not root, keeps its data on a volume, and
   const lines = dockerfile.split('\n').filter((line) => line !== '' && !line.startsWith('#'));
   assert.equal(lines[0], 'FROM node:22-slim', 'the Node the site is built with, which runs TypeScript as it is');
   const user = lines.findIndex((line) => line.startsWith('USER '));
-  assert.equal(lines[user], 'USER node');
+  // Not `node`: that is number 1000, and with the server's process ids in view (compose.yml) it would be a person's there.
+  assert.equal(lines[user], 'USER 10001:10001');
+  assert.match(dockerfile, /mkdir -p \/data && chown 10001:10001 \/data/);
   assert.ok(user > lines.findIndex((line) => line.includes('npm ci')), 'the install is done before the user is changed');
   assert.ok(user < lines.findIndex((line) => line.startsWith('CMD ')), 'and the seller runs as that user');
   assert.equal(lines.at(-1), 'CMD ["node", "examples/test-seller/main.ts"]');
@@ -536,6 +538,9 @@ test('the compose file publishes no port, keeps the sales on a named volume, and
   assert.match(compose, /^  test-seller-data: \{\}$/m);
   assert.match(compose, /^    env_file: \[\.env\]$/m);
   assert.match(compose, /^    restart: unless-stopped$/m);
+  // What a lock names its writer by: a process id and a host name. A container's own would make the seller take its own old lock for a running writer.
+  assert.match(compose, /^    pid: host$/m);
+  assert.match(compose, /^    hostname: anchor-test-seller$/m);
   assert.match(compose, /dockerfile: examples\/test-seller\/deploy\/Dockerfile/);
   assert.doesNotMatch(compose, /PAY_TO|0x[0-9a-fA-F]{6,}/);
 });

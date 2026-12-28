@@ -27,10 +27,11 @@ COPY examples/test-seller/api.ts examples/test-seller/seller.ts examples/test-se
 
 # The seller file, both sales ledgers, the kept answers and the secret that
 # binds MPP challenges live here, on a volume: a restart loses no sale.
-RUN mkdir -p /data && chown node:node /data
+RUN mkdir -p /data && chown 10001:10001 /data
 
-# Not root. `node` is the user the base image makes for this.
-USER node
+# Not root, and not `node`, which is number 1000: the container sees the
+# server's process ids (compose.yml), and 1000 is often a person there.
+USER 10001:10001
 
 ENV TEST_SELLER_DATA=/data TEST_SELLER_HOST=0.0.0.0 TEST_SELLER_PORT=4021
 VOLUME /data
