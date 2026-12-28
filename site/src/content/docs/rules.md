@@ -32,6 +32,13 @@ a terminal, with nothing shown, and takes it from nowhere else: no option,
 variable or file supplies one. Run from a script, through a pipe or by an
 agent's tool, it stops before it has asked, signed or written anything.
 
+**For real funds, you type the total too.** Before the passphrase, `create`
+shows both amounts in USDC and asks you to type the total. It suggests no
+answer, and a wrong one signs nothing. It takes a rule to be for real funds
+when your settings or `ANCHOR_NETWORK` name such a network, or when the
+wallet keystore beside the signing key was made with `--real-funds`. This
+is from 0.2.0.
+
 `create` writes three files:
 
 | File | What it is | Who needs it |
@@ -148,3 +155,9 @@ payment. `status`, `send` and the payment server's answer say so.
 A new id starts a count of its own: a new total on top of what was signed
 for before. A new version of the same id makes no room unless its total is
 larger.
+
+Both count by the rule's id, and where funds are real, over every network
+together: a rule with a total of 1 USDC pays 1 USDC in all, not 1 on each
+network. For a total on each, sign a rule for each with its own `--id`.
+There `status` counts the ledgers of all those networks. If one cannot be
+read, it says that what is left is not known.

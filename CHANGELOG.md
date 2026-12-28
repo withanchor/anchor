@@ -318,6 +318,28 @@ Not published yet: what 0.2.0 will hold.
   the same id makes no room unless its total is larger. See
   [Spending rules](https://withanchor.dev/docs/rules/#what-is-left).
 
+- **Signing a rule for real funds, you type its total.** `withanchor policy
+  create` shows both amounts in USDC and asks you to type the total before
+  the passphrase. It suggests no answer, and a wrong one signs nothing. It
+  knows a rule is for real funds by your settings, by `ANCHOR_NETWORK`, or
+  by the wallet keystore beside the signing key; where none of them says, it
+  says so and shows the amounts in USDC. A script that answers its prompts
+  has one more to answer. Test networks are as before.
+
+- **One rule has one total over every network with real funds.** The engine
+  counted a rule's total in one network's ledger only, and the signer always
+  counted it over all. Now both count it over all, by the rule's `--id`. If
+  you pay on two of these networks with one rule, its total is reached
+  sooner than before: for a total on each, sign a rule for each with its own
+  `--id`. An approval used on one of them is used on all. `status`,
+  `approve`, the alerts for 50%, 80% and 100%, and the sentence that says
+  what is left count the same way, and give no figure when another ledger
+  cannot be read. The hard caps are as they were.
+
+- **Real funds are refused on Tempo by a check of its own.** No Tempo
+  network with real funds was ever on Anchor's list, and none is now. If one
+  were, the MPP adapter and the signer would refuse it by name.
+
 - **A rule may pay any seller.** `withanchor policy create --any-seller`
   signs a rule that names no seller: an agent can pay whatever address a
   paid URL names, over x402 or MPP. `--destination` is then not required.
