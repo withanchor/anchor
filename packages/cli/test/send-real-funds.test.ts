@@ -139,7 +139,8 @@ before(async () => {
     },
     terminal: true,
     secret,
-    line: async () => '',
+    // The rule below is for real funds, so its total is typed: 3 USDC.
+    line: async (question) => (/Type the total, in USDC/.test(question) ? '3' : ''),
     env,
     cwd: project,
     // The signer, in this process, given what the command line would give it. Started, it is left running.

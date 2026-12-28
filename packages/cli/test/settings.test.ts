@@ -589,7 +589,7 @@ test('policy create: a destination that is not an address on the network the set
 
     // An address is still signed for, in either case of its letters, and the rule holds it as it was given.
     for (const [address, id] of [[ADDRESS, 'pol_mixed'], [ADDRESS.toLowerCase(), 'pol_lower']] as const) {
-      assert.equal(await runCli(createFor([address, '0x000000000000000000000000000000000000dEaD'], '--profile', 'real', '--id', id, '--replace'), w.io), 0, w.said());
+      assert.equal(await runCli(createFor([address, '0x000000000000000000000000000000000000dEaD'], '--profile', 'real', '--id', id, '--replace'), { ...w.io, line: async () => '0.05' }), 0, w.said());
       const written = JSON.parse(readFileSync(join(dir, 'policy.json'), 'utf8')) as { policy: { allowedDestinations: string[] } };
       assert.deepEqual(written.policy.allowedDestinations, [address, '0x000000000000000000000000000000000000dEaD']);
     }

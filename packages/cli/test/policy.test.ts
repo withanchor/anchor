@@ -616,7 +616,7 @@ const createWithout = (w: ReturnType<typeof workspace>, extra: string[] = []) =>
 };
 
 /** Run `policy create` and keep what was printed and what was asked in the order it happened. */
-async function inOrder(args: string[], env: Record<string, string> = {}) {
+async function inOrder(args: string[], answers: string[] = []) {
   const events: Array<['out' | 'err' | 'asked', string]> = [];
   const code = await runPolicy(args, {
     out: (line) => events.push(['out', line]),
@@ -629,9 +629,9 @@ async function inOrder(args: string[], env: Record<string, string> = {}) {
     },
     line: async (question) => {
       events.push(['asked', question]);
-      return '';
+      return answers.shift() ?? '';
     },
-    env,
+    env: {},
   });
   return { code, events, text: events.map(([, line]) => line).join('\n') };
 }
@@ -770,7 +770,7 @@ test('policy create --any-seller where the settings name a network with real fun
   assert.match(neither.err, /missing --destination or --any-seller/);
   assert.ok(!existsSync(join(dir, 'policy.json')));
 
-  const made = await inOrder([...args, '--any-seller']);
+  const made = await inOrder([...args, '--any-seller'], ['0.05']);
   assert.equal(made.code, 0, made.text);
   const sentence = made.events.findIndex(([kind, line]) => kind === 'out' && /^Any seller may be paid under this rule, on base-mainnet, where FUNDS ARE REAL: an agent can pay whatever address a paid URL names, up to 10000 a payment and 50000 in total \(smallest units of USDC\), until 2026-12-05T13:00:00\.000Z\.$/.test(line));
   assert.ok(sentence >= 0, made.text);

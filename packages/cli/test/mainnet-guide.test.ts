@@ -65,7 +65,7 @@ function command(section: string, swaps: Array<[string, string]> = []): { env: R
   return { env, args: after!.trim().split(/\s+/) };
 }
 
-function io(env: Record<string, string> = {}): { io: CliIo; said: string[] } {
+function io(env: Record<string, string> = {}, line: (question: string) => Promise<string> = async () => ''): { io: CliIo; said: string[] } {
   const said: string[] = [];
   const secret = async (question: string) => (/rule/i.test(question) ? RULE_PASSPHRASE : WALLET_PASSPHRASE);
   const cli: CliIo = {
@@ -73,7 +73,7 @@ function io(env: Record<string, string> = {}): { io: CliIo; said: string[] } {
     err: (line) => said.push(line),
     terminal: true,
     secret,
-    line: async () => '',
+    line,
     env,
     cwd: project,
     // The signer, in this process: it is given the same arguments the command line would give it.
@@ -160,10 +160,18 @@ test('step 4: the price and the recipient, read and nothing paid', async () => {
 
 test('step 5: a rule for that seller, signed with the rule key from step 1, and the settings the guide gives start the server', async () => {
   const { args } = command(step(5), [['0xSellerAddressFromStep4', payTo], ['.anchor/', `${join(project, '.anchor')}/`]]);
-  const run = io();
+  const [question, expected] = blocks(step(5), 'text');
+  // The one question whose answer shows, as the guide has it, and the answer the guide says to type.
+  const asked: string[] = [];
+  const answer = /^Type `([\d.]+)`, or what you chose\./m.exec(step(5))![1]!;
+  const run = io({}, async (text) => {
+    asked.push(text);
+    return answer;
+  });
   assert.equal(await runCli(args, run.io), 0, run.said.join('\n'));
+  assert.equal(asked.length, 1);
+  assert.match(asked[0]!.trim(), shown(question!)[0]!);
   assert.ok(run.said.some((line) => line === `rule key       ${ruleKey}`), `the rule is not signed with the key from step 1:\n${run.said.join('\n')}`);
-  const [expected] = blocks(step(5), 'text');
   sees(run.said, expected!.replace(/\.anchor\//g, '...').replace(/\.\.\.\/anchor-real-funds\//, '...'), 'step 5');
   const rule = JSON.parse(readFileSync(join(project, '.anchor', 'policy.json'), 'utf8')) as Record<string, unknown>;
   assert.ok(JSON.stringify(rule).includes(payTo));

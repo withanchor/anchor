@@ -120,7 +120,19 @@ npx @withanchor/cli policy create --asset USDC --max-per-payment 10000 --max-tot
   --public-key .anchor/public-key.pem --out .anchor/policy.json
 ```
 
-Type the rule passphrase. You should see the rule as it was signed (the
+Because the wallet is for real funds, you are asked for the total first, in
+USDC and not in the smallest unit:
+
+```text
+This rule is for REAL FUNDS: up to 0.01 USDC a payment and 0.05 USDC in total, until .... Type the total, in USDC, to sign it:
+```
+
+Type `0.05`, or what you chose. Any other answer signs nothing. It is the most
+this rule can ever spend, whichever network it is spent on: a rule's total is
+counted by its `--id`, over every network with real funds together. To pay on
+two networks with a total for each, sign a rule for each with its own `--id`.
+
+Then type the rule passphrase. You should see the rule as it was signed (the
 recipient, the two limits, the expiry), then:
 
 ```text

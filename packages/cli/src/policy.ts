@@ -54,6 +54,10 @@
  * be given together: any seller may then be paid, and the addresses are
  * where `withanchor send` may send, which goes to a listed address only.
  *
+ * Where funds are real the person types the rule's total, in USDC, before
+ * the passphrase: see `totalTyped`. Every rule of this command line is
+ * signed in `sign`, so `rule`, `allow` and `setup` pass there too.
+ *
  * An address is checked before anybody is asked for anything. A
  * rule signed for something that is no address pays nobody, and says so
  * only when a payment is refused. Where the settings found say which network
@@ -67,8 +71,9 @@
 import { createPrivateKey, createPublicKey, generateKeyPairSync, verify, type KeyObject } from 'node:crypto';
 import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { approvalSeconds, canonical, decimalFromUnits, PolicyNotUsable, readPublicKey, readSignedPolicy, signPolicy, type Policy } from '@withanchor/core';
-import { fingerprintOf, MIN_PASSPHRASE_LENGTH, openRuleKey, readSealed, RULE_KEY_FILE, SealError, sealRuleKey, spaced, stateDir, writeSealed } from '@withanchor/signer';
+import { approvalSeconds, canonical, decimalFromUnits, PolicyNotUsable, readPublicKey, readSignedPolicy, REAL_FUNDS_ASSETS, signPolicy, unitsFromDecimal, type Policy } from '@withanchor/core';
+import { fingerprintOf, KEYSTORE_FILE, MIN_PASSPHRASE_LENGTH, openRuleKey, readSealed, RULE_KEY_FILE, SealError, sealRuleKey, spaced, stateDir, writeSealed } from '@withanchor/signer';
+import { NETWORKS } from '@withanchor/x402';
 import { networksIn, WhichNetwork } from './networks.ts';
 import { findSettings, namesRealFunds, networkOf, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
 
@@ -135,6 +140,13 @@ With --approve-above, a payment above that amount is refused until a person
 approves that one payment with "withanchor approve <payment id>". An approval is
 good for 15 minutes unless --approval-lasts says otherwise. Without
 --approve-above no payment ever needs one.
+
+A rule for real funds: its amounts are shown in USDC and you type the total
+before the passphrase. A wrong answer signs nothing. It is for real funds when
+the settings or ANCHOR_NETWORK name such a network, or when the wallet
+keystore beside the signing key was made with --real-funds.
+One --id has one total, counted over every network with real funds together.
+For a total of its own on each network, give each network's rule its own --id.
 
 The signing key is sealed under a passphrase and kept, unless --signing-key
 says otherwise, in your own state folder outside the project. It is made the
@@ -493,6 +505,9 @@ async function sign(rules: readonly [Prepared, ...Prepared[]], io: PolicyIo, now
   // ---- What an open rule is, in one sentence, before the passphrase that signs it is asked for.
   for (const { policy, settings } of rules) if (policy.anySeller === true) io.out(anySellerSentence(policy, settings));
 
+  // ---- Where funds are real, the person types the total. It is the most that can be lost under the rule.
+  for (const rule of rules) await totalTyped(rule, io);
+
   let signingKey: KeyObject;
   if (sealedKey === undefined) {
     const passphrase = await newPassphrase(io);
@@ -582,6 +597,66 @@ function anySellerSentence(policy: Policy, settings: FoundSettings | undefined):
     `Any seller may be paid under this rule${where}: an agent can pay whatever address a paid URL names, ` +
     `up to ${policy.maxPerPayment} a payment and ${policy.maxTotal} in total (smallest units of ${typed(policy.asset).slice(1, -1)})${person}, until ${policy.expiresAt}.`
   );
+}
+
+/**
+ * Whether a rule is for real funds. A rule names no network, so this is told
+ * by what is around it: the settings it is for, ANCHOR_NETWORK in this
+ * terminal, and the wallet keystore beside the key that signs it, which says
+ * in the clear what kind it is. Any one that says "real" is enough, and a
+ * keystore that cannot be read is not taken to be one for tests. Undefined
+ * when there is none of them.
+ */
+function forRealFunds({ settings, signingKeyPath }: Prepared, io: PolicyIo): boolean | undefined {
+  const names = [settings?.settings.ANCHOR_NETWORK, settings?.settings.ANCHOR_SECOND_NETWORK, io.env.ANCHOR_NETWORK].filter((name) => name !== undefined && name !== '');
+  if (names.some((name) => namesRealFunds({ ANCHOR_NETWORK: name }) !== undefined)) return true;
+  const keystore = join(dirname(signingKeyPath), KEYSTORE_FILE);
+  if (existsSync(keystore)) {
+    try {
+      return readSealed(keystore).about.realFunds !== false;
+    } catch {
+      return true;
+    }
+  }
+  return settings === undefined && names.length === 0 ? undefined : false;
+}
+
+/** The decimals of an asset that is paid where funds are real, from the list of networks. Undefined for any other. */
+function realDecimals(asset: string): number | undefined {
+  if (!REAL_FUNDS_ASSETS.includes(asset)) return undefined;
+  return Object.values(NETWORKS).find((network) => network.realFunds && network.token.label === asset)?.token.decimals;
+}
+
+/**
+ * For a rule for real funds, have the person type its total, in the asset
+ * and not in smallest units. No answer is suggested, and Enter alone is a
+ * wrong one. Returns when it is the rule's total, or when the rule is not
+ * for real funds. Throws otherwise: nothing has been signed or written by
+ * then, and no passphrase asked for.
+ */
+async function totalTyped(rule: Prepared, io: PolicyIo): Promise<void> {
+  const { policy } = rule;
+  const real = forRealFunds(rule, io);
+  if (real === false) return;
+  const decimals = realDecimals(policy.asset);
+  const amount = (units: string) => decimalFromUnits(units, decimals!);
+  if (real === undefined) {
+    if (decimals !== undefined) io.out(`It is not known here whether this rule is for real funds: nothing read here names a network. In ${policy.asset} it allows up to ${amount(policy.maxPerPayment)} a payment and ${amount(policy.maxTotal)} in total.`);
+    return;
+  }
+  if (decimals === undefined) throw new Stop(`this rule is for real funds, and ${typed(policy.asset).slice(1, -1)} is not an asset Anchor pays in there (${REAL_FUNDS_ASSETS.join(', ')} is). Nothing was signed`);
+  if (io.line === undefined) throw new Stop('this rule is for real funds, and there is nobody to type its total. Nothing was signed');
+  const answer = await io.line(
+    `This rule is for REAL FUNDS: up to ${amount(policy.maxPerPayment)} ${policy.asset} a payment and ${amount(policy.maxTotal)} ${policy.asset} in total, until ${policy.expiresAt}. ` +
+      `Type the total, in ${policy.asset}, to sign it: `,
+  );
+  let given: string | undefined;
+  try {
+    given = unitsFromDecimal(answer.trim(), decimals);
+  } catch {
+    // Not an amount. Said below, without repeating what was typed.
+  }
+  if (given !== policy.maxTotal) throw new Stop("that is not this rule's total. Nothing was signed");
 }
 
 /** The fingerprint of the public key in a file, or 'unreadable'. Never what the file holds. */
