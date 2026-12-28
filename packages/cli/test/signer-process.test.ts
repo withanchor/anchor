@@ -10,13 +10,13 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, before, test } from 'node:test';
-import { portTaken, runSigner, signerControl, stateDir, type SignerIo } from '@withanchor/signer';
+import { LIMITS_ANSWER, LIMITS_FILE, portTaken, runSigner, signerControl, stateDir, type SignerIo } from '@withanchor/signer';
 import { CLI_USAGE, runCli, type CliIo } from '../src/index.ts';
 import { runSignerProcess, signerCommand, windowCommand, type SignerProcessIo, type Started } from '../src/signer-process.ts';
 
@@ -231,6 +231,30 @@ test('no process is handed a passphrase: not in what is run, and not in what the
     assert.equal(await runSignerProcess([option, PASSPHRASE], x.io), 7);
     assert.equal(x.calls.lasting.length, 0);
   }
+});
+
+test('a signer for real funds that has to ask about its limits: the command says where, and says it runs only once that is answered', async () => {
+  // Made here, in a folder of its own, and holds nothing. What makes it one for real funds is a word in it.
+  const real = join(own, 'real');
+  assert.equal(await runSigner(['init', '--real-funds', '--dir', real], signerIo()), 0);
+  rmSync(join(real, LIMITS_FILE));
+  const args = async () => ['--dir', real, '--port', String(await freePort())];
+  for (const platform of ['linux', 'win32']) {
+    const refused = world({ platform });
+    assert.equal(await runSignerProcess(await args(), refused.io), 1);
+    assert.equal(refused.calls.lasting.length, 1);
+    assert.ok(!refused.out().includes('running at'));
+    if (platform === 'win32') assert.match(refused.out(), /is open\. It asks you something about your rules first\. Answer that, and type your wallet passphrase, there, and not here\.$/m);
+  }
+  assert.equal(existsSync(join(real, LIMITS_FILE)), false);
+  const answered = world({ platform: 'win32' }, (given) => runSigner(given, signerIo({ line: async () => LIMITS_ANSWER })));
+  assert.equal(await runSignerProcess(await args(), answered.io), 0, answered.err());
+  assert.match(answered.out(), /running at .*\(a wallet for REAL FUNDS\)/);
+  const again = world({ platform: 'win32' });
+  // Once: the next one is told of the passphrase alone.
+  await ended(running.at(-1)!);
+  assert.equal(await runSignerProcess(await args(), again.io), 0, again.err());
+  assert.match(again.out(), /is open\. Type your wallet passphrase there, and not here\.$/m);
 });
 
 test('Windows: the window is opened by whole paths, and nothing in a path can add to the line', () => {

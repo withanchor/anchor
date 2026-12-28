@@ -41,6 +41,7 @@ import { spaced } from './fingerprint.ts';
 import { SignerLocked, signerIn, takeSignerLock, type SignerLock } from './lock.ts';
 import { LOG_FILE, oneLine, SignerLog } from './log.ts';
 import { createKeystore, openKeystore, openRuleKey, sealRuleKey, type OpenKeystore } from './keystore.ts';
+import { asksAboutLimits, LIMITS_ANSWER, LIMITS_FILE, LIMITS_QUESTION, limitsUnread, noteLimitsRead } from './limits.ts';
 import { PAUSE_FILE, PauseSwitch } from './pause.ts';
 import { Interrupted } from './prompt.ts';
 import { MIN_PASSPHRASE_LENGTH, readSealed, SealError, writeSealed } from './seal.ts';
@@ -313,6 +314,8 @@ async function init(options: Options, io: SignerIo): Promise<number> {
   writeSealed(keystorePath, made.sealed);
   // The count starts with the keystore, so that a missing count is never the ordinary case.
   Journal.create(journalPath, { key: made.journalKey, keystoreId: made.id }).close();
+  // Nothing was signed under a new rule key, so there is no old rule to ask about. An older one is asked about at the first start.
+  if (options.realFunds && ruleSealed) noteLimitsRead(options.dir, made.sealed.about);
 
   io.out(`wallet     ${made.address}`);
   io.out(`           ${options.realFunds ? 'REAL FUNDS: this keystore signs on networks with real funds, and only there' : 'for a test network. It never signs where funds are real'}`);
@@ -357,7 +360,15 @@ async function start(given: Options, io: SignerIo): Promise<number> {
   if (other) throw other;
   if (await portTaken(options.port)) throw new Stop(portRefusal(options.port));
 
+  // Rules signed before this version may allow more than their signer counted on. Asked before the passphrase, so that a "no" opens nothing.
+  const asks = asksAboutLimits(options.dir, sealed.about);
+  if (asks) {
+    for (const line of LIMITS_QUESTION) io.out(line);
+    if ((await io.line(`Type "${LIMITS_ANSWER}" to go on: `)) !== LIMITS_ANSWER) throw new Stop('not started. Nothing was signed and nothing was changed');
+  }
+
   const keystore: OpenKeystore = openKeystore(sealed, await io.secret(`Wallet passphrase, for ${keystorePath} (nothing is shown): `));
+  if (asks && !noteLimitsRead(options.dir, sealed.about)) io.out(`The note that you read this could not be written (${join(options.dir, LIMITS_FILE)}), so it is asked again at the next start.`);
 
   return holding(options, async (held, lock) => {
     await lock();
@@ -569,6 +580,7 @@ export async function runSigner(args: string[], io: SignerIo): Promise<number> {
 
     if (!io.terminal) {
       io.out('signer: this needs a person at a terminal. Its passphrase is typed, and is taken from nowhere else');
+      if (command === 'start' && limitsUnread(options.dir)) io.out('        This one, for real funds, also has a question about its limits before its first start. Run this at a terminal: npx @withanchor/cli signer');
       return 2;
     }
     if (command !== 'init') {

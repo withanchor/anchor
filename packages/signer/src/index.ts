@@ -3,6 +3,7 @@ export * from './seal.ts';
 export * from './keystore.ts';
 export * from './journal.ts';
 export * from './pause.ts';
+export * from './limits.ts';
 export * from './decide.ts';
 export * from './signer.ts';
 export * from './http.ts';

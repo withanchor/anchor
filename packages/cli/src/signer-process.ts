@@ -30,7 +30,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, extname, join, resolve as resolvePath, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { KEYSTORE_FILE, LOG_FILE, portRefusal, portTaken, readSealed, SIGNER_HOST, signerControl, signerIn, startOptions, stopCommand, type SignerInfo } from '@withanchor/signer';
+import { KEYSTORE_FILE, limitsUnread, LOG_FILE, portRefusal, portTaken, readSealed, SIGNER_HOST, signerControl, signerIn, startOptions, stopCommand, type SignerInfo } from '@withanchor/signer';
 
 /** The signer's entry point, beside its index and written in the same language: `main.ts` in this repository, `main.js` once installed. */
 export function signerMainBeside(index: string): string {
@@ -238,6 +238,7 @@ export async function runSignerProcess(args: string[], io: SignerProcessIo): Pro
   }
 
   // ---- Start it. The passphrase is typed into it, and this process waits.
+  const asks = limitsUnread(dir);
   const started = io.lasting(['start', '--lasting', '--dir', dir, '--port', String(start.port)], dir);
   if (!started) {
     io.err('signer: a window cannot be opened for it: a path it needs holds a character that a command line cannot carry safely. Nothing was started');
@@ -245,7 +246,7 @@ export async function runSignerProcess(args: string[], io: SignerProcessIo): Pro
     return 1;
   }
   const windows = io.platform === 'win32';
-  if (windows) io.out(`A window named "${WINDOW_TITLE}" is open. Type your wallet passphrase there, and not here.`);
+  if (windows) io.out(`A window named "${WINDOW_TITLE}" is open. ${asks ? 'It asks you something about your rules first. Answer that, and type your wallet passphrase,' : 'Type your wallet passphrase'} there, and not here.`);
 
   const info = await untilServing(started, url, (answer) => answer.address.toLowerCase() === wallet.toLowerCase(), windows);
   if (info === 'interrupted') {

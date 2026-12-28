@@ -15,14 +15,14 @@
  */
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { JOURNAL_FILE, LOG_FILE, portTaken, runSigner, signerControl, stateDir } from '../src/index.ts';
+import { JOURNAL_FILE, LIMITS_ANSWER, LIMITS_FILE, limitsUnread, LOG_FILE, portTaken, runSigner, signerControl, stateDir } from '../src/index.ts';
 
 const REPO = join(import.meta.dirname, '..', '..', '..');
 const PASSPHRASE = 'made up for this test, twice over';
@@ -264,6 +264,48 @@ test('started by a script: a later Ctrl-C there does not reach it, and at its en
     const now = at.seen().slice(at.seen().indexOf('woke-4'));
     assert.match(now, /[ ;]-echo[ ;]/, 'the signer put the terminal back as it had found it');
     assert.match(now, /[ ;]-icanon[ ;]/);
+  } finally {
+    await at.close();
+  }
+});
+
+test('a signer for real funds with no note that its limits were read: the question is asked at this terminal, first, and a wrong answer leaves nothing running', { skip }, async () => {
+  // A keystore of its own, made here, that holds nothing. What makes it one for real funds is a word in it.
+  const fresh = mkdtempSync(join(tmpdir(), 'signer-terminal-limits-'));
+  const its = stateDir({ XDG_STATE_HOME: fresh, HOME: fresh });
+  const said: string[] = [];
+  const code = await runSigner(['init', '--real-funds', '--dir', its], { out: (line) => said.push(line), secret: async () => PASSPHRASE, line: async () => '', terminal: true, execArgv: [], env, serving: async () => {} });
+  assert.equal(code, 0, said.join('\n'));
+  rmSync(join(its, LIMITS_FILE));
+  const port = await freePort();
+  ports.push(port);
+  const line = `XDG_STATE_HOME='${fresh}' HOME='${fresh}' '${process.execPath}' packages/cli/src/main.ts signer --port ${port}\r`;
+  const at = terminal();
+  try {
+    at.type(line);
+    await at.until(/The fixed limits are gone\.[\s\S]*Type "my rules are the limit" to go on: /);
+    await sleep(300);
+    at.type('yes\r');
+    await at.until(/signer: not started\. Nothing was signed and nothing was changed/);
+    at.type('echo back-$((40+4))\r');
+    await at.until(/back-44/);
+    assert.ok(!at.seen().includes('passphrase'), 'the passphrase was asked for');
+    assert.equal(await portTaken(port), false);
+    assert.equal(limitsUnread(its), true);
+
+    at.type(line);
+    await at.until(/not started[\s\S]*Type "my rules are the limit" to go on: /);
+    await sleep(300);
+    at.type(`${LIMITS_ANSWER}\r`);
+    await at.until(/Wallet passphrase, for .*nothing is shown\): /);
+    await sleep(300);
+    at.type(`${PASSPHRASE}\r`);
+    await at.until(/signer {5}running at http:\/\/127\.0\.0\.1:\d+, signs as 0x[0-9a-fA-F]{40} \(a wallet for REAL FUNDS\)/);
+    at.type('echo back-$((40+5))\r');
+    await at.until(/back-45/);
+    assert.ok(!at.seen().includes(PASSPHRASE), 'what was typed was shown');
+    assert.equal(limitsUnread(its), false);
+    assert.equal((await infoAt(port)).realFunds, true);
   } finally {
     await at.close();
   }
