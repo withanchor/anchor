@@ -15,7 +15,7 @@
 import { closeSync, openSync, readFileSync, unlinkSync, writeSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
-import { Ledger, type Payment } from '@withanchor/core';
+import { COUNTS_AS_SPENT, Ledger, type Payment } from '@withanchor/core';
 import { NETWORKS, type X402Network } from '@withanchor/x402';
 
 /** The file name of a network's ledger where funds are real. Fixed, and git-ignored by name. */
@@ -50,6 +50,22 @@ export function countedOnOtherNetworks(network: X402Network, home: string): () =
   if (!network.realFunds) return () => [];
   const others = realFundsLedgers(home).filter((other) => other.network.id !== network.id);
   return () => others.flatMap((other) => Ledger.read(other.path, other.network));
+}
+
+/**
+ * What these payments have spent of a rule's total, by the rule's id, as the
+ * engine counts it. For what a person is told is left. Throws on an amount
+ * that is not a whole number of smallest units, for which the engine refuses
+ * to pay: read as a number it could make room that is not there.
+ */
+export function spentUnder(payments: readonly Payment[], policyId: string): bigint {
+  let spent = 0n;
+  for (const { policyId: under, state, request } of payments) {
+    if (under !== policyId || !COUNTS_AS_SPENT.has(state)) continue;
+    if (typeof request.amount !== 'string' || !/^\d+$/.test(request.amount)) throw new Error('a payment under the rule has an amount that is not a whole number of smallest units');
+    spent += BigInt(request.amount);
+  }
+  return spent;
 }
 
 /** The file that says a server is counting the total. Kept beside the ledgers, fixed, and git-ignored by name. */

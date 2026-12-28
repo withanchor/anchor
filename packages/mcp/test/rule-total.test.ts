@@ -20,7 +20,7 @@ import { after, before, test } from 'node:test';
 import { Ledger, signPolicy, type Policy } from '@withanchor/core';
 import { networkNamed, type X402Network } from '@withanchor/x402';
 import { FakeChain } from '@withanchor/x402/testing';
-import { countedOnOtherNetworks, heldElsewhere, ledgerNameFor, LedgerNotAsRecorded, PaymentService, registerAtStart, type Alert, type Alerts } from '../src/index.ts';
+import { countedOnOtherNetworks, heldElsewhere, ledgerNameFor, LedgerNotAsRecorded, PaymentService, registerAtStart, spentUnder, type Alert, type Alerts } from '../src/index.ts';
 
 const BASE = networkNamed('base-mainnet');
 const POLYGON = networkNamed('polygon');
@@ -148,6 +148,15 @@ test('when the other ledger can no longer be counted, no figure is said and no s
   recordPaid(a.ledger, '45000');
   assert.equal((await a.pay()).state, 'unknown');
   assert.deepEqual(a.budget(), [], 'a share worked out from this ledger alone could be too low');
+});
+
+test('an amount that is no whole number is not counted as room: it is an error, and only for its own rule', () => {
+  const w = world(BASE);
+  recordPaid(w.ledger, '35000');
+  recordPaid(w.other, '-90000');
+  assert.throws(() => spentUnder(w.other.all(), RULE.id), /not a whole number of smallest units/);
+  assert.equal(spentUnder(w.other.all(), 'pol_other'), 0n);
+  assert.equal(spentUnder(w.ledger.all(), RULE.id), 35_000n);
 });
 
 test('on a test network nothing of another ledger is counted or asked for', async () => {

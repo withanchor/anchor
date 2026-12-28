@@ -35,9 +35,9 @@ export interface EngineOptions {
   countedElsewhere?: () => readonly Payment[];
   /**
    * Runs a section while no other engine that shares this one's totals, the
-   * hard caps' and the policy's, runs its own. Without it, two engines on two ledgers can each
-   * count the other before either has recorded its payment, and pass the
-   * total together.
+   * hard caps' and the policy's, runs its own. Without it, two engines on
+   * two ledgers can each count the other before either has recorded its
+   * payment, and pass the total together.
    *
    * On a network with real funds the engine puts one step inside it: count
    * the other ledgers, check the caps and the policy, and record the payment

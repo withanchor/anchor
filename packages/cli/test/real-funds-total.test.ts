@@ -110,9 +110,23 @@ test('status: with another ledger that cannot be counted, nothing is said to be 
   const { code, out } = await w.run('status');
   assert.equal(code, 0, out);
   assert.match(out, /^spent {6}0\.02 USDC or more of 0\.1 USDC under this rule\. What is left is not known$/m);
-  assert.match(out, /The ledgers of the other networks with real funds could not be counted, and nothing is paid until they can be: /);
+  assert.match(out, /Not all that is spent could be counted, over the ledgers of all networks with real funds, and nothing is paid under this rule until it can be: /);
   assert.match(out, /The rule has too little left of its total for a payment of 0\.045 USDC, so a person/);
   assert.doesNotMatch(out, /USDC left|USDC is left|0\.08|0\.07/);
+});
+
+test('status: an amount that is no whole number, in either ledger, gives no figure for what is left', async () => {
+  for (const which of ['here', 'there'] as const) {
+    for (const amount of ['-90000', '', '0x1', 'x']) {
+      const w = world();
+      record(w.here, '20000', 'completed');
+      record(w[which], amount, 'completed');
+      const { code, out } = await w.run('status');
+      assert.equal(code, 0, `${which} ${JSON.stringify(amount)}\n${out}`);
+      assert.match(out, /or more of 0\.1 USDC under this rule\. What is left is not known$/m, `${which} ${JSON.stringify(amount)}`);
+      assert.doesNotMatch(out, /USDC left|USDC is left/);
+    }
+  }
 });
 
 test('approve: a payment the rule has no room for over all the ledgers is not approved', async () => {

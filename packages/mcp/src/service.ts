@@ -52,6 +52,7 @@ import { fetchOnNewConnection as fetchOverMpp, MppAdapter, mppNetworkWithId, sel
 import { checkRefund, fetchOnNewConnection, NETWORKS, redeliver, X402Adapter, type ChainReader, type Offer, type Redelivery, type RefundPointer, type TypedDataSigner } from '@withanchor/x402';
 import { withoutQuery, type Alerts } from './alerts.ts';
 import { askedNetworks, watchingAnswers, type AskedNetworks } from './asked-networks.ts';
+import { spentUnder } from './ledgers.ts';
 import { refillLevel, watchingBalance } from './low-balance.ts';
 import { ruleInForce, type RuleInForce } from './rule.ts';
 import {
@@ -1414,20 +1415,18 @@ export class PaymentService {
   /**
    * Everything counted against the rule's total so far, in smallest units:
    * by the rule's id, and where funds are real over the other ledgers too,
-   * as the engine counts it. Undefined when one of those cannot be counted.
+   * as the engine counts it. Undefined when that cannot be counted.
    * Then nothing may be said to be left: any figure could be too high.
    */
   private spentUnderRule(): bigint | undefined {
     const { id } = this.signedPolicy.policy;
-    let spent = 0n;
     try {
       const elsewhere = this.ledger.network?.realFunds && this.countedElsewhere ? this.countedElsewhere() : [];
-      for (const payment of [...this.ledger.all(), ...elsewhere]) if (payment.policyId === id && COUNTS_AS_SPENT.has(payment.state)) spent += BigInt(payment.request.amount);
+      return spentUnder([...this.ledger.all(), ...elsewhere], id);
     } catch (error) {
-      this.log(`rule: what is left of its total is not known: another ledger could not be counted (${(error as Error).message.slice(0, 300)})`);
+      this.log(`rule: what is left of its total is not known, because what is spent could not be counted (${(error as Error).message.slice(0, 300)})`);
       return undefined;
     }
-    return spent;
   }
 
   /** Tell whoever asked to be told about a payment just made, refused or left open. Never throws. */

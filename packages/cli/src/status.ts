@@ -43,7 +43,7 @@
 import { existsSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { findSettings, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
-import { approvalSeconds, COUNTS_AS_SPENT, decimalFromUnits, hardCapFor, Ledger, NEEDS_RECOVERY, readPublicKey, readSignedPolicy, verifyPolicy, type Payment, type Policy, type SignedPolicy } from '@withanchor/core';
+import { approvalSeconds, decimalFromUnits, hardCapFor, Ledger, NEEDS_RECOVERY, readPublicKey, readSignedPolicy, verifyPolicy, type Payment, type Policy, type SignedPolicy } from '@withanchor/core';
 import {
   approveCommand,
   ConfigError,
@@ -69,6 +69,7 @@ import {
   SIGNER_NOT_RUNNING,
   signerRefusedForTotal,
   signerTotalUsedUp,
+  spentUnder,
   walletTooLittle,
   webhookAlerts,
   withSettings,
@@ -260,25 +261,25 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
       if (signed) {
         const { policy } = signed;
         const total = BigInt(policy.maxTotal);
-        const spentIn = (held: readonly Payment[]) => held.reduce((sum, payment) => (payment.policyId === policy.id && COUNTS_AS_SPENT.has(payment.state) ? sum + BigInt(payment.request.amount) : sum), 0n);
-        const inThis = spentIn(payments);
         // Where funds are real the rule's id has one total over every network's ledger, as the engine counts it.
-        // With one of them not counted there is no figure for what is left: any would be too high.
+        // With any of it not counted there is no figure for what is left: any would be too high.
+        let inThis = 0n;
         let elsewhere: Payment[] | undefined;
         let there = 0n;
         let uncounted = '';
         try {
-          elsewhere = heldElsewhere(network, ledgerPath);
-          there = spentIn(elsewhere);
+          inThis = spentUnder(payments, policy.id);
+          const others = heldElsewhere(network, ledgerPath);
+          there = spentUnder(others, policy.id);
+          elsewhere = others;
         } catch (error) {
-          elsewhere = undefined;
           uncounted = plain((error as Error).message, 1000);
         }
         const spent = inThis + there;
         const left = elsewhere === undefined ? undefined : total > spent ? total - spent : 0n;
         if (left === undefined) {
           io.out(`spent      ${amount(inThis)} or more of ${amount(total)} under this rule. What is left is not known`);
-          more(`The ledgers of the other networks with real funds could not be counted, and nothing is paid until they can be: ${uncounted}`);
+          more(`Not all that is spent could be counted${network.realFunds ? ', over the ledgers of all networks with real funds' : ''}, and nothing is paid under this rule until it can be: ${uncounted}`);
         } else {
           io.out(`spent      ${amount(spent)} of ${amount(total)} under this rule; ${amount(left)} left${left === 0n ? '. Nothing more is paid under it' : ''}`);
           if (there > 0n) more(`${amount(there)} of it was spent on other networks with real funds. One rule id has one total over all of them.`);
@@ -299,7 +300,7 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
           return went(payment, 'unknown') || went(payment, 'submitted') || SIGNED_AND_NOT_SENT.some((start) => note.startsWith(start));
         });
         let failedAfter = 0n;
-        for (const payment of signedFor) failedAfter += BigInt(payment.request.amount);
+        for (const payment of signedFor) if (/^\d+$/.test(payment.request.amount)) failedAfter += BigInt(payment.request.amount);
         const counting = left === undefined ? undefined : left > failedAfter ? left - failedAfter : 0n;
         if (signedFor.length > 0) {
           const [they, them] = signedFor.length === 1 ? ['1 payment', 'it'] : [`${signedFor.length} payments`, 'them'];
