@@ -324,7 +324,8 @@ Not published yet: what 0.2.0 will hold.
   knows a rule is for real funds by your settings, by `ANCHOR_NETWORK`, or
   by the wallet keystore beside the signing key; where none of them says, it
   says so and shows the amounts in USDC. A script that answers its prompts
-  has one more to answer. Test networks are as before.
+  has one more to answer. Test networks are as before. See
+  [A rule for real funds](https://withanchor.dev/docs/mainnet/#a-rule-for-real-funds).
 
 - **One rule has one total over every network with real funds.** The engine
   counted a rule's total in one network's ledger only, and the signer always

@@ -20,6 +20,22 @@ wallet to one payment, step by step; a test runs every step that needs no
 real money.
 :::
 
+## A rule for real funds
+
+**You type its total.** Before the passphrase, `withanchor policy create`
+shows both amounts in USDC and asks you to type the total. It suggests no
+answer, and a wrong one signs nothing. It takes a rule to be for real funds
+when your settings or `ANCHOR_NETWORK` name such a network, or when the
+wallet keystore beside the signing key was made with `--real-funds`.
+
+**One rule has one total.** It is counted by the rule's id, over every
+network with real funds together: a rule with a total of 1 USDC pays 1 USDC
+in all, not 1 on each network. For a total on each, sign a rule for each
+with its own `--id`. `withanchor status` counts the ledgers of all those
+networks. If one cannot be read, it says that what is left is not known.
+
+Both are from 0.2.0.
+
 ## Networks
 
 The network is a setting. [`packages/x402/src/networks.ts`](https://github.com/withanchor/anchor/blob/main/packages/x402/src/networks.ts) lists the seven the
