@@ -127,6 +127,8 @@ export interface RulePlace {
   rulePath: string;
   publicKeyPath: string;
   ledgerPath: string;
+  /** Other ledgers that count a rule by its id: where funds are real, those of the other networks. */
+  otherLedgers?: readonly string[];
   /** The signer's folder, which has the sealed rule key and the signer's count. */
   dir: string;
 }
@@ -159,7 +161,8 @@ export interface Keystore {
   ruleKey: string;
 }
 
-export function keystoreIn(dir: string): Keystore | undefined {
+/** The keystore in this folder, which must be of the kind asked for: one for real funds is never taken for a test wallet, or the other way round. */
+export function keystoreIn(dir: string, realFunds = false): Keystore | undefined {
   const path = join(dir, KEYSTORE_FILE);
   if (!existsSync(path)) return undefined;
   let about: Record<string, unknown>;
@@ -168,7 +171,8 @@ export function keystoreIn(dir: string): Keystore | undefined {
   } catch (error) {
     throw new Stop(`${path} cannot be read as a keystore: ${(error as Error).message}. It is left as it is, and nothing was made`);
   }
-  if (about.realFunds === true) throw new Stop(`${path} is a wallet for REAL FUNDS, ${plain(String(about.address), 60)}, and this command is for test networks only. It is left as it is, and nothing was made`);
+  if (!realFunds && about.realFunds === true) throw new Stop(`${path} is a wallet for REAL FUNDS, ${plain(String(about.address), 60)}, and this command is for test networks only. It is left as it is, and nothing was made`);
+  if (realFunds && about.realFunds !== true) throw new Stop(`${path} is a test wallet, and real funds take a wallet of their own, in a folder of its own. It is left as it is, and nothing was made. Name another folder with --dir`);
   return { address: String(about.address), ruleKey: String(about.ruleKey) };
 }
 
@@ -239,7 +243,7 @@ export function usedIds(place: RulePlace): string[] {
       /* not a rule */
     }
   }
-  for (const [path, field] of [[join(place.dir, JOURNAL_FILE), 'policyId'], [place.ledgerPath, 'policyId']] as const) {
+  for (const [path, field] of [[join(place.dir, JOURNAL_FILE), 'policyId'], ...[place.ledgerPath, ...(place.otherLedgers ?? [])].map((path) => [path, 'policyId'] as const)] as const) {
     for (const line of read(path).split('\n')) {
       try {
         const id = (JSON.parse(line) as Record<string, unknown>)[field];
@@ -283,6 +287,7 @@ export function ruleFrom(terms: Terms, place: RulePlace, number: number, now: Da
         rulePath: place.rulePath,
         publicKeyPath: place.publicKeyPath,
         twoPassphrases: false,
+        realFunds: place.network.realFunds,
       },
       now,
     );

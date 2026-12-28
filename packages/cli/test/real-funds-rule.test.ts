@@ -153,7 +153,7 @@ test('two rules signed together: each total is typed, and one wrong answer signs
   assert.equal(signedIn(join(w.dir, 'second.json')).maxTotal, '7000000');
 });
 
-test('a rule is signed in two places in the packages: here, and in the first run, which is for test networks only', () => {
+test('a rule is signed in two places in the packages: here, and in the first run, which types its total too where funds are real', () => {
   const packages = join(import.meta.dirname, '..', '..');
   const sources = readdirSync(packages, { recursive: true, encoding: 'utf8' })
     .map((path) => path.replaceAll('\\', '/'))
@@ -161,8 +161,11 @@ test('a rule is signed in two places in the packages: here, and in the first run
   assert.ok(sources.length > 50, 'the sources were found');
   const signing = sources.filter((path) => /(?<!function )\bsignPolicy\(/.test(readFileSync(join(packages, path), 'utf8')));
   assert.deepEqual(signing.sort(), ['cli/src/policy.ts', 'signer/src/first-run.ts']);
-  // The first run offers test networks and seals its wallet as one for tests, so the signer it makes signs nowhere else.
+  // Without --real-funds the first run offers test networks alone. One value picks the networks and what is sealed, so neither is for real funds without the other.
   const firstRun = readFileSync(join(packages, 'signer', 'src', 'first-run.ts'), 'utf8');
   assert.match(firstRun, /filter\(\(network\) => !network\.realFunds\)/);
-  assert.match(firstRun, /createKeystore\(\{ rulePublicKey: ruleKey, realFunds: false \}/);
+  assert.match(firstRun, /createKeystore\(\{ rulePublicKey: ruleKey, realFunds: options\.realFunds \}/);
+  // What asks for the total is one function, and both ask with it.
+  const asking = sources.filter((path) => /(?<!function )\btotalTyped\(/.test(readFileSync(join(packages, path), 'utf8')));
+  assert.deepEqual(asking.sort(), ['cli/src/policy.ts', 'signer/src/commands.ts']);
 });

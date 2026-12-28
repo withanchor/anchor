@@ -40,6 +40,18 @@ Not published yet: what 0.2.0 will hold.
   total could not be counted` instead of `the hard cap total could not be
   counted`.
 
+- **`withanchor setup --real-funds`: a wallet with real USDC on Base, set up
+  in one run.** It makes a wallet and a rule, starts the signer, writes the
+  settings, and adds Anchor to an agent tool if you type the network's name.
+  It makes no payment, and no option makes it: it ends with a price, read from
+  a URL you give. No limit has a default. The rule's total is typed before it
+  is signed, and the passphrase once more, from where you saved it, before the
+  address to fund is shown. Everything is apart from a test setup: the
+  signer's folder (`signer-real-funds`), its port (4027) and the profile
+  (`base-mainnet`). A wallet for real funds that you have already is left
+  alone, and is set up when you name its folder with `--dir`. Base only; real
+  funds on Tempo stay refused.
+
 - **`withanchor setup`: from nothing to a first test payment, with one
   command.** It sets up both test networks, Base Sepolia and Tempo Moderato:
   one wallet address, one signer, one settings file and one entry in your
@@ -57,7 +69,7 @@ Not published yet: what 0.2.0 will hold.
   are kept, an earlier version's keystore with two passphrases included, and
   the first payment is never made twice, whichever of the two ledgers has
   it. Money on either network is enough for it: the command asks Tempo's
-  faucet itself, and names the page for Base Sepolia. Test networks only. Anchor has no
+  faucet itself, and names the page for Base Sepolia. Anchor has no
   test seller online yet, so for now the payment needs `--pay-url`; without
   it, setup is done all the same and says that nothing was paid.
   `withanchor init` and the other commands are as they were.

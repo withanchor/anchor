@@ -16,6 +16,13 @@ because it chooses them so. Versions 0.1.0 and the 0.2.0 betas also stop at
 Commands are shown as `npx @withanchor/cli ...`. In a copy of this repository,
 `node packages/cli/src/main.ts ...` is the same command.
 
+From version 0.2.0, which is not published yet,
+`withanchor setup --real-funds` does steps 1, 3, 4 and 5 for Base in
+one run, in folders of its own, and pays nothing: you type every limit, then
+the rule's total, then your passphrase twice and once more from where you
+saved it. It starts a signer that goes on by itself, at port 4027. The steps
+below are the same by hand, and for the other networks.
+
 Steps 2 and 6 move real money and are checked by hand only. A test runs every
 other step, as written here, against a local seller (see the end).
 

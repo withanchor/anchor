@@ -9,7 +9,8 @@
  *                  for `withanchor setup`, which starts it: show one rule,
  *                  or one for each of two networks, ask for one new
  *                  passphrase, make both keys under it, sign what was shown,
- *                  and go on as `start` does (first-run.ts)
+ *                  and go on as `start` does (first-run.ts). For a test
+ *                  network, or with --real-funds for Base
  *
  * A signer started with `--here` stays in its terminal and ends with it.
  * `withanchor signer` starts it with `--lasting` instead: once it listens
@@ -31,7 +32,7 @@ import { join, posix, resolve, win32 } from 'node:path';
 import { ALLOW_UNTESTED_NETWORKS, NETWORKS } from '@withanchor/x402';
 import { Stop, Usage } from './errors.ts';
 import {
-  addressPages, firstRules, firstRunPaths, halfMadeSetup, inTheWay, JOURNAL_FILE, KEYSTORE_FILE, leftovers, makeFirst, moveAside, newPassphrase as newPassphraseFrom, ruleLines, rulePaths, RULE_KEY_FILE, START_AGAIN,
+  addressPages, CAN_BE_LOST, firstRules, firstRunPaths, halfMadeSetup, inTheWay, JOURNAL_FILE, KEYSTORE_FILE, leftovers, makeFirst, moveAside, newPassphrase as newPassphraseFrom, ruleLines, rulePaths, RULE_KEY_FILE, START_AGAIN,
   togetherLine, windowLines, writeFirst, type FirstMade, type FirstRunPaths, type FirstRunTerms, type RuleOn, type Wrote,
 } from './first-run.ts';
 import { DEFAULT_SIGNER_PORT, type HeldPort, holdPort, portTaken, SIGNER_HOST, stopCommand } from './http.ts';
@@ -43,8 +44,10 @@ import { createKeystore, openKeystore, openRuleKey, sealRuleKey, type OpenKeysto
 import { asksAboutLimits, LIMITS_ANSWER, LIMITS_FILE, LIMITS_QUESTION, limitsUnread, noteLimitsRead } from './limits.ts';
 import { PAUSE_FILE, PauseSwitch } from './pause.ts';
 import { answered, Interrupted } from './prompt.ts';
+import { typedFromSaved } from './saved.ts';
 import { MIN_PASSPHRASE_LENGTH, readSealed, SealError, writeSealed } from './seal.ts';
 import { Signer } from './signer.ts';
+import { NOT_THE_TOTAL, totalTyped } from './total.ts';
 
 /** The files of a signer's folder. */
 export { JOURNAL_FILE, KEYSTORE_FILE, RULE_KEY_FILE };
@@ -121,7 +124,7 @@ nothing until "withanchor resume" lifts that.
 It listens on 127.0.0.1, port ${DEFAULT_SIGNER_PORT} unless --port says otherwise.
 
 first-run is started by "withanchor setup", with the terms of the first rule.
-It is for test networks only.
+It is for test networks, or with --real-funds for Base.
 
 Passphrases and keys are typed at the terminal. No option takes one.`;
 
@@ -132,10 +135,12 @@ interface Options {
   realFunds: boolean;
   here: boolean;
   lasting: boolean;
+  /** Ask for the wallet passphrase as one typed from where it was saved, and note that it was right (saved.ts). `withanchor setup` gives it. */
+  savedPassphrase: boolean;
 }
 
 function parse(args: string[], env: Record<string, string | undefined>): Options {
-  const options: Options = { dir: stateDir(env), port: DEFAULT_SIGNER_PORT, importKey: false, realFunds: false, here: false, lasting: false };
+  const options: Options = { dir: stateDir(env), port: DEFAULT_SIGNER_PORT, importKey: false, realFunds: false, here: false, lasting: false, savedPassphrase: false };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     // Only the name of an option is ever repeated back, never what came with it.
@@ -143,6 +148,7 @@ function parse(args: string[], env: Record<string, string | undefined>): Options
     else if (arg === '--real-funds') options.realFunds = true;
     else if (arg === '--here') options.here = true;
     else if (arg === '--lasting') options.lasting = true;
+    else if (arg === '--saved-passphrase') options.savedPassphrase = true;
     else if (arg === '--dir' || arg === '--port') {
       const value = args[++i];
       if (value === undefined || value === '') throw new Usage(`${arg} needs a value`);
@@ -169,11 +175,13 @@ function parseFirstRun(args: string[], env: Record<string, string | undefined>):
   const destinations: string[] = [];
   let anySeller = false;
   let twoPassphrases = false;
+  let realFunds = false;
   const VALUED = ['--network', '--max-per-payment', '--max-total', '--expires-in', '--approve-above', '--rule', '--public-key', '--rule-number', '--second-network', '--second-rule', '--second-rule-number'];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '--any-seller') anySeller = true;
     else if (arg === '--two-passphrases') twoPassphrases = true;
+    else if (arg === '--real-funds') realFunds = true;
     else if (VALUED.includes(arg) || arg === '--destination') {
       const value = args[++i];
       if (value === undefined || value === '') throw new Usage(`${arg} needs a value`);
@@ -217,6 +225,7 @@ function parseFirstRun(args: string[], env: Record<string, string | undefined>):
       rulePath: given.get('--rule')!,
       publicKeyPath: given.get('--public-key')!,
       twoPassphrases,
+      ...(realFunds ? { realFunds } : {}),
       ...(secondNetwork === undefined ? {} : { second: { network: secondNetwork, rulePath: given.get('--second-rule')!, number: number('--second-rule-number') } }),
     },
   };
@@ -228,11 +237,11 @@ function parseFirstRun(args: string[], env: Record<string, string | undefined>):
  * anything that is not a start, or that it would refuse: that is left for
  * the signer to say.
  */
-export function startOptions(args: string[], env: Record<string, string | undefined>): { dir: string; port: number; here: boolean } | undefined {
+export function startOptions(args: string[], env: Record<string, string | undefined>): { dir: string; port: number; here: boolean; savedPassphrase: boolean } | undefined {
   if (args[0] !== undefined && args[0] !== 'start' && !args[0].startsWith('--')) return undefined;
   try {
-    const { dir, port, here, lasting, importKey, realFunds } = parse(args[0] === 'start' ? args.slice(1) : args, env);
-    return importKey || realFunds || lasting ? undefined : { dir, port, here };
+    const { dir, port, here, lasting, importKey, realFunds, savedPassphrase } = parse(args[0] === 'start' ? args.slice(1) : args, env);
+    return importKey || realFunds || lasting ? undefined : { dir, port, here, savedPassphrase };
   } catch {
     return undefined;
   }
@@ -278,7 +287,15 @@ function passphraseGuide(haveRuleKey: boolean, ruleKeyPath: string): string[] {
 }
 
 /** Said by every command that would use what a setup that stopped left behind. */
-const halfMade = (dir: string): string => `a setup in ${resolve(dir)} stopped part-way, and what it left is not used. Run that setup again with "npx @withanchor/cli setup", and it will offer to start again`;
+function halfMade(dir: string): string {
+  let real = '';
+  try {
+    if (readSealed(join(dir, KEYSTORE_FILE)).about.realFunds === true) real = ` --real-funds --dir "${resolve(dir)}"`;
+  } catch {
+    /* it stopped before the keystore was written */
+  }
+  return `a setup in ${resolve(dir)} stopped part-way, and what it left is not used. Run that setup again with ${real === '' ? '"npx @withanchor/cli setup"' : `npx @withanchor/cli setup${real}`}, and it will offer to start again`;
+}
 
 async function init(options: Options, io: SignerIo): Promise<number> {
   const keystorePath = join(options.dir, KEYSTORE_FILE);
@@ -371,7 +388,9 @@ async function start(given: Options, io: SignerIo): Promise<number> {
     if ((await io.line(`Type "${LIMITS_ANSWER}" to go on: `)) !== LIMITS_ANSWER) throw new Stop('not started. Nothing was signed and nothing was changed');
   }
 
-  const keystore: OpenKeystore = openKeystore(sealed, await typedSecret(io, `Wallet passphrase, for ${keystorePath} (nothing is shown): `));
+  const keystore: OpenKeystore = options.savedPassphrase
+    ? await typedFromSaved(options.dir, 'wallet passphrase', io, emptied('start', io))
+    : openKeystore(sealed, await typedSecret(io, `Wallet passphrase, for ${keystorePath} (nothing is shown): `));
   if (asks && !noteLimitsRead(options.dir, sealed.about)) io.out(`The note that you read this could not be written (${join(options.dir, LIMITS_FILE)}), so it is asked again at the next start.`);
 
   return holding(options, async (held, lock) => {
@@ -444,6 +463,10 @@ async function firstRun(given: Options, terms: FirstRunTerms, io: SignerIo): Pro
   const refuseWhatIsThere = () => {
     const there = inTheWay(paths);
     if (there !== undefined) throw new Stop(`${there}. Nothing was made`);
+    // Whoever has used that key may have signed rules with it that a new wallet would obey. Making one for it is asked for by name.
+    if (terms.realFunds && existsSync(paths.ruleKey) && !halfMadeSetup(options.dir)) {
+      throw new Stop(`${paths.ruleKey} is there already, with no wallet beside it. A new wallet for real funds gets a new rule key, and this one is left as it is. Nothing was made. To make a wallet that obeys that key: npx @withanchor/cli signer init --real-funds --dir "${paths.dir}"`);
+    }
   };
   if (!halfMadeSetup(options.dir)) refuseWhatIsThere();
 
@@ -463,6 +486,15 @@ async function firstRun(given: Options, terms: FirstRunTerms, io: SignerIo): Pro
     io.out('           your wallet, sealed. Keep a copy of this file: with your passphrase it is the wallet');
     if (made.ruleKey !== undefined) io.out(`           ${paths.ruleKey}, the key that signs rules, sealed`);
     for (const path of rulePaths(paths)) io.out(`signed     ${path}`);
+    if (terms.realFunds) {
+      // No rule was ever signed with a key made a moment ago, so there is no old one to ask about.
+      noteLimitsRead(options.dir, readSealed(paths.keystore).about);
+      io.out('');
+      const top = emptied('first-run', io);
+      top?.();
+      await typedFromSaved(options.dir, terms.twoPassphrases ? 'wallet passphrase' : 'passphrase', io, top);
+      io.out('');
+    }
     return serve(options, io, held, made.open, Journal.open(paths.count, { key: made.open.journalKey, keystoreId: made.open.id }));
   });
 }
@@ -471,24 +503,44 @@ async function firstRun(given: Options, terms: FirstRunTerms, io: SignerIo): Pro
 async function askAndMake(paths: FirstRunPaths, terms: FirstRunTerms, io: SignerIo): Promise<FirstMade> {
   const sealedRuleKey = existsSync(paths.ruleKey) ? readSealed(paths.ruleKey) : undefined;
   const rules = firstRules(terms, new Date());
-  let say = io.out;
-  if (io.lasting?.window) say = await sayInWindow(rules, terms.twoPassphrases, io);
-  else sayWhole(rules, terms.twoPassphrases, io);
   try {
-    return await makeFirst((question) => io.secret(question), say, rules.map(({ policy }) => policy), { sealedRuleKey, ruleKeyPath: paths.ruleKey, twoPassphrases: terms.twoPassphrases });
+    let say = io.out;
+    if (io.lasting?.window) say = await sayInWindow(rules, terms.twoPassphrases, io);
+    else await sayWhole(rules, terms.twoPassphrases, io);
+    return await makeFirst((question) => io.secret(question), say, rules.map(({ policy }) => policy), { sealedRuleKey, ruleKeyPath: paths.ruleKey, twoPassphrases: terms.twoPassphrases, realFunds: terms.realFunds === true });
   } catch (error) {
     if (error instanceof Interrupted) throw new Stop('stopped. Nothing was made');
     throw error;
   }
 }
 
+/** Where funds are real, say what can be lost and have each rule's total typed. A wrong one ends the run before anything is made. */
+async function realTotals(rules: RuleOn[], io: SignerIo): Promise<boolean> {
+  const real = rules.filter(({ network }) => network.realFunds);
+  if (real.length === 0) return false;
+  io.out(CAN_BE_LOST);
+  for (const { network, policy } of real) if (!(await totalTyped(policy, network.token.decimals, (question) => io.line(question)))) throw new Stop(`${NOT_THE_TOTAL}. Nothing was signed and nothing was made`);
+  return true;
+}
+
+/** How to empty a window of the signer's own and say again what it is. Undefined where there is none. */
+function emptied(command: 'start' | 'first-run', io: SignerIo): (() => void) | undefined {
+  const clear = io.lasting?.window ? io.lasting.clear : undefined;
+  if (clear === undefined) return undefined;
+  return () => {
+    clear();
+    for (const line of windowTop(command)) io.out(line);
+  };
+}
+
 /** The rules whole, in the terminal the command runs in, and what typing does. */
-function sayWhole(rules: RuleOn[], twoPassphrases: boolean, io: SignerIo): void {
+async function sayWhole(rules: RuleOn[], twoPassphrases: boolean, io: SignerIo): Promise<void> {
   for (const { network, policy } of rules) for (const line of ruleLines(policy, network.name)) io.out(line);
   if (rules.length > 1) {
     io.out(togetherLine(rules));
     io.out('');
   }
+  if (await realTotals(rules, io)) io.out('');
   io.out(`Typing your passphrase${twoPassphrases ? 's' : ''} makes your wallet, signs ${rules.length > 1 ? 'both rules' : 'this rule'} and starts`);
   io.out('the signer. Nothing is made before that. Nobody can recover it.');
   if (twoPassphrases) io.out('The rule passphrase signs rules; the wallet passphrase starts the signer. Make them different.');
@@ -503,14 +555,11 @@ function sayWhole(rules: RuleOn[], twoPassphrases: boolean, io: SignerIo): void 
  * it, so that no number of tries moves the question out of sight.
  */
 async function sayInWindow(rules: RuleOn[], twoPassphrases: boolean, io: SignerIo): Promise<(why: string) => void> {
-  const top = () => {
-    if (io.lasting?.clear === undefined) return;
-    io.lasting.clear();
-    for (const line of windowTop('first-run')) io.out(line);
-  };
+  const top = emptied('first-run', io) ?? (() => {});
   const brief = () => {
     for (const line of windowLines(rules)) io.out(line);
-    io.out(`Typing ${twoPassphrases ? 'your passphrases' : 'a passphrase'} makes your wallet, signs ${rules.length > 1 ? 'both rules' : 'this rule'} and starts the signer.`);
+    const signed = rules.length > 1 ? 'both rules' : 'this rule';
+    io.out(twoPassphrases ? `Your passphrases make your wallet, sign ${signed} and start the signer.` : `Typing a passphrase makes your wallet, signs ${signed} and starts the signer.`);
     io.out('Nothing is made before that. Use several random words. Nobody can recover them.');
     if (twoPassphrases) io.out('One signs rules, the other starts the signer. Make them different.');
   };
@@ -521,6 +570,12 @@ async function sayInWindow(rules: RuleOn[], twoPassphrases: boolean, io: SignerI
     await io.line('Press Enter to go on: ');
   }
   if (pages.length > 0) top();
+  // The question took some rows, so the rule is shown again above the passphrase.
+  if (rules.some(({ network }) => network.realFunds)) {
+    for (const line of windowLines(rules)) io.out(line);
+    await realTotals(rules, io);
+    top();
+  }
   brief();
   return (why) => {
     if (io.lasting?.clear !== undefined) {
@@ -620,6 +675,7 @@ export async function runSigner(args: string[], io: SignerIo): Promise<number> {
     if (command === 'start' && (options.importKey || options.realFunds)) throw new Usage('--import and --real-funds belong to init');
     if (command === 'init' && rest.includes('--port')) throw new Usage('--port belongs to start');
     if (command === 'init' && (options.here || options.lasting)) throw new Usage('--here belongs to start');
+    if (command === 'init' && options.savedPassphrase) throw new Usage('--saved-passphrase belongs to start');
     if (options.here && options.lasting) throw new Usage('--here stays in this terminal, and --lasting does not');
 
     if (!io.terminal) {

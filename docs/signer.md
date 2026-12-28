@@ -147,7 +147,8 @@ The pin is changed only by making a new keystore.
 three. It is the part of `withanchor setup` that holds the keys. That command
 starts it, with the rule's terms, the folder and the port as its options and
 nothing secret among them, and learns of it only whether it ended, what
-`/v1/info` answers, and what the files say in the clear. Test networks only. At a terminal, behind the same checks as
+`/v1/info` answers, and what the files say in the clear. It is for test
+networks, or with `--real-funds` for Base (below). At a terminal, behind the same checks as
 `start`, it:
 
 1. takes the port, and refuses if another signer runs on the folder, or if a
@@ -173,6 +174,18 @@ amounts, the end, the approval and who may be paid are all there. A list of
 more than four addresses is read first, a page at a time. If a sealed rule key
 is there with no keystore, it asks for that key's passphrase once and seals the
 new wallet under the same.
+
+With `--real-funds`, which `withanchor setup --real-funds` gives, the network
+is `base-mainnet` and no other, there is no second one, and a rule key that is
+there without its keystore is refused. It says what can be lost and has the
+rule's total typed before the passphrase, with the function that `policy
+create` uses. After the files are written, and before the wallet's address is
+shown, the passphrase is typed once more, from where it was saved, and is
+checked against the sealed keystore. Three wrong ones end it. That it was right
+is noted in `passphrase-saved.json`: the address, the rule key's fingerprint
+and a hash of the keystore file. Without that note `setup --real-funds` starts
+the signer with `--saved-passphrase`, which asks in the same way. The note is
+not sealed. It guards against a mistake and holds no money back.
 
 With `--second-network <name>` and `--second-rule <file>` it makes a rule for
 each of two test networks, with the same terms: the amounts are given once, so

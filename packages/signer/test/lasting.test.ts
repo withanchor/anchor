@@ -409,8 +409,9 @@ test('stop, asked of a signer from before there was one, says how to end it', as
 test('what the command reads of a start is what the signer reads', () => {
   const env = { LOCALAPPDATA: join('C:', 'own'), XDG_STATE_HOME: '/own' };
   assert.equal(startOptions([], env)!.port, 4025);
-  assert.deepEqual(startOptions(['--dir', 'here', '--port', '4999'], env), { dir: 'here', port: 4999, here: false });
-  assert.deepEqual(startOptions(['start', '--here', '--dir', 'here', '--port', '4999'], env), { dir: 'here', port: 4999, here: true });
+  assert.deepEqual(startOptions(['--dir', 'here', '--port', '4999'], env), { dir: 'here', port: 4999, here: false, savedPassphrase: false });
+  assert.deepEqual(startOptions(['start', '--here', '--dir', 'here', '--port', '4999'], env), { dir: 'here', port: 4999, here: true, savedPassphrase: false });
+  assert.equal(startOptions(['start', '--saved-passphrase'], env)!.savedPassphrase, true);
   // Left for the signer to refuse, or to do.
   for (const args of [['init'], ['stop'], ['--nothing'], ['start', 'extra'], ['--port', 'x'], ['--port'], ['start', '--import'], ['--real-funds'], ['--lasting']]) assert.equal(startOptions(args, env), undefined, args.join(' '));
 });

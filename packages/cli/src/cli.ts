@@ -2,6 +2,7 @@
  * The `withanchor` command: one name for the commands a developer runs.
  *
  *   withanchor setup                          everything for a first test payment, in one run
+ *   withanchor setup --real-funds             a wallet for real USDC on Base, with its rule and signer; pays nothing
  *   withanchor init                           a test wallet, a rule key, settings and ignore lines
  *   withanchor policy create|seal-key|show ...
  *   withanchor rule                           sign the next rule, with the one in force as the default
@@ -43,6 +44,7 @@ import { runPolicy } from './policy.ts';
 import { runQuote } from './quote.ts';
 import { runReceipt } from './receipt.ts';
 import { runSend, type SendIo } from './send.ts';
+import { runRealSetup } from './setup-real.ts';
 import { runSetup, type SetupIo } from './setup.ts';
 import { runSignerStop } from './signer-stop.ts';
 import { runStatus } from './status.ts';
@@ -64,6 +66,8 @@ export const CLI_USAGE = `usage: withanchor <command> ...
 
   setup                everything for a first test payment: a test wallet, a rule, the signer,
                        settings and your agent tool. Run it again to go on from where it stopped
+  setup --real-funds   the same for a wallet with real USDC on Base, apart from the test one.
+                       You choose every limit. It makes no payment
   init                 make a test wallet, a rule key, settings and ignore lines
   rule                 sign the next spending rule, with the one you have as the default. A new total
   allow <url>          let one more seller be paid under the rule you have. Adds no money
@@ -118,7 +122,7 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
     io.out(cliVersion());
     return 0;
   }
-  if (command === 'setup') return runSetup(rest, io);
+  if (command === 'setup') return rest.includes('--real-funds') ? runRealSetup(rest, io) : runSetup(rest, io);
   if (command === 'init') return runInit(rest, io);
   if (command === 'rule') return runRule(rest, io);
   if (command === 'allow') return runAllow(rest, io);

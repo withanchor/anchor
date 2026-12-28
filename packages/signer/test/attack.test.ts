@@ -736,6 +736,15 @@ test('attempt: a first run. It cannot make one in any form, and a note it plants
     }
   }
 
+  // Nor one for real funds, with the total typed for it.
+  const real = terms.map((arg) => (arg === 'base-sepolia' ? 'base-mainnet' : arg));
+  for (const more of [[], ['--lasting']]) {
+    const ran = spawnSync(process.execPath, ['--disable-sigusr1', SIGNER, 'first-run', '--real-funds', ...more, ...real, ...files, '--dir', made, '--port', '0'], { cwd: project, input: '20\nlet me in, let me in\nlet me in, let me in\nlet me in, let me in\n', encoding: 'utf8', timeout: 60_000, env: { ...process.env, LOCALAPPDATA: join(project, 'local'), XDG_STATE_HOME: join(project, 'xdg') } });
+    assert.equal(ran.status, 2, ran.stderr);
+    assert.match(ran.stderr, /needs a person at a terminal/);
+    assert.equal(existsSync(made), false);
+  }
+
   // It cannot make the person's wallet go, so it asks the person to: a note saying that this keystore is of a setup that stopped.
   const note = join(state, SETUP_NOTE_FILE);
   const inNote = { ruleKey: before[1], keystore: before[0], rule: hash(ruleFile), publicKey: hash(publicKeyFile) };
@@ -787,6 +796,11 @@ test('attempt: setup. The agent cannot run it in any form, and what it plants fo
     nothing();
     assert.equal(await portTaken(Number(port)), false);
   }
+  // The same for real funds, and every limit given.
+  const ran = spawnSync(process.execPath, [POLICY, 'setup', '--real-funds', '--max-per-payment', '20', '--max-total', '20', '--expires-in', '365d', '--approve-above', 'never', '--any-seller', '--tool', 'codex', '--port', port], { cwd: work, input: '\n20\nlet me in, let me in\nlet me in, let me in\nlet me in, let me in\nbase-mainnet\n', encoding: 'utf8', timeout: 60_000, env: { ...process.env, ...env } });
+  assert.equal(ran.status, 2, ran.stderr);
+  assert.match(ran.stderr, /setup: this needs a person at a terminal/);
+  nothing();
   // Nor does it take a passphrase any other way.
   for (const option of ['--passphrase', '--rule-passphrase', '--passphrase-file']) {
     const ran = spawnSync(process.execPath, [POLICY, 'setup', option, 'let me in, let me in'], { cwd: work, input: '', encoding: 'utf8', timeout: 60_000, env: { ...process.env, ...env, ANCHOR_PASSPHRASE: 'let me in, let me in' } });

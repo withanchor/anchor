@@ -148,18 +148,18 @@ function settingPath(path: string, inProject: boolean): string {
  * three are in the profile's folder. The project's text is what it always
  * was, to the byte.
  */
-function settingsText(folder: string, profile?: string, network: string = INIT_NETWORK, port: number = DEFAULT_SIGNER_PORT): string {
+function settingsText(folder: string, profile?: string, network: string = INIT_NETWORK, port: number = DEFAULT_SIGNER_PORT, real?: { signerDir: string }): string {
   const inProject = profile === undefined;
   const at = (...parts: string[]) => settingPath(join(folder, ...parts), inProject);
   const rule = inProject ? ['.anchor', 'policy.json'] : ['policy.json'];
   const key = inProject ? ['.anchor', 'public-key.pem'] : ['public-key.pem'];
   return [
-    `# Settings for the Anchor payment server${inProject ? '' : `, profile "${profile}"`}. Made by \`withanchor init\`.`,
+    `# Settings for the Anchor payment server${inProject ? '' : `, profile "${profile}"`}. Made by \`withanchor ${real === undefined ? 'init' : 'setup --real-funds'}\`.`,
     '#',
     '# NO KEY BELONGS IN THIS FILE. The wallet key is sealed in the signer\'s keystore, and the',
     '# payment server does not start if it finds one here (EVM_PRIVATE_KEY, EVM_PRIVATE_KEY_MAINNET).',
     '',
-    '# A test network. Its funds are not real.',
+    real === undefined ? '# A test network. Its funds are not real.' : '# REAL FUNDS. What is paid with these settings is real money.',
     `ANCHOR_NETWORK=${network}`,
     '',
     '# The signed spending rule and the public key it is checked with. Both are made by',
@@ -168,14 +168,22 @@ function settingsText(folder: string, profile?: string, network: string = INIT_N
     `POLICY_FILE=${at(...rule)}`,
     `POLICY_PUBLIC_KEY_FILE=${at(...key)}`,
     '',
-    '# Every payment is written here before it is sent.',
-    `LEDGER_PATH=${at(INIT_LEDGER)}`,
+    ...(real === undefined
+      ? ['# Every payment is written here before it is sent.', `LEDGER_PATH=${at(INIT_LEDGER)}`]
+      : [
+          '# The ledger is not a setting where funds are real, and a LEDGER_PATH here is refused. It is',
+          `# always ${network}.ledger.jsonl, in the folder that Anchor keeps for the ledgers of real funds.`,
+        ]),
     '',
     '# Where the signer listens once you start it with `withanchor signer`. Only this machine is accepted.',
+    ...(real === undefined ? [] : [`# This one is started with: npx @withanchor/cli signer --dir "${real.signerDir.replace(/[\r\n]/g, '?')}" --port ${port}`]),
     `ANCHOR_SIGNER_URL=http://${SIGNER_HOST}:${port}`,
     '',
   ].join('\n');
 }
+
+/** The settings of a profile for real funds, for `setup --real-funds`. They name no ledger. Throws as `profileSettings` does. */
+export const realFundsSettings = (folder: string, profile: string, network: string, port: number, signerDir: string): string => settingsText(folder, profile, network, port, { signerDir });
 
 /** The settings of a profile, as `init` writes them. For `setup`, which names the test network and the port. Throws where the folder's name cannot stand in an env file. */
 export const profileSettings = (folder: string, profile: string, network: string, port: number): string => settingsText(folder, profile, network, port);

@@ -37,8 +37,9 @@ somewhere else.
 
 `withanchor setup` does what `init` does and the rest of the way to a first
 test payment: the rules, the signer, your agent tool, test money, and one
-payment of 0.01 at most. It is for test networks only. You type one new passphrase, twice, into the
-signer; `--two-passphrases` keeps one for each key.
+payment of 0.01 at most. It is for test networks; with `--real-funds` it is
+[another command](/docs/mainnet/#a-wallet-on-base-in-one-run), which pays
+nothing. You type one new passphrase, twice, into the signer; `--two-passphrases` keeps one for each key.
 
 ```bash
 withanchor setup
@@ -123,5 +124,5 @@ it with `--profile <name>`: nothing but `test` is ever chosen for you.
 it is run in, with the rule in `.anchor/` and the ledger beside it, as
 version 0.1.0 did. A project set up that way goes on working unchanged.
 
-The wallet is for a test network. This command cannot make one for real
-funds.
+The wallet is for a test network. `init` cannot make one for real funds:
+`setup --real-funds` does, on Base.

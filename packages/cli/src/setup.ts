@@ -42,7 +42,9 @@
  * either is asked about and never sent again, on either network, and one that
  * completed is only reported.
  *
- * Test networks only. Nothing here leads to a wallet or a rule for real funds.
+ * Test networks only. `setup --real-funds` is another command, in
+ * setup-real.ts. It takes from here how the signer is started and asked, how
+ * a rule on disk is checked and how an agent tool is added.
  */
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -92,6 +94,8 @@ export interface SetupIo extends InitIo, FetchIo, McpIo {
   progress?: (line?: string) => void;
   /** For tests: how the wait for money passes the time. Left out, a timer. */
   pause?: (ms: number) => Promise<void>;
+  /** For tests: the folder of the real-funds ledgers. Left out, this computer's own. Only `setup --real-funds` reads it. */
+  fundsHome?: string;
   /** For tests: called after each thing that adding a network writes. A test stops there. */
   wrote?: (what: string) => void;
 }
@@ -112,6 +116,10 @@ It sets up two test networks, ${testNetworks().map((network) => titleOf(network.
 and for each network a rule, a ledger and money of its own. The rule you are
 asked about is for both, and you are shown what the two allow together. To
 add the second network to a setup for one, name it with --network.
+
+With --real-funds it is another command: a wallet for real USDC on Base, in
+a folder of its own. It makes no payment. It has options of its own, and
+"withanchor setup --real-funds --help" lists them.
 
 The rule. Enter takes ${DEFAULT_RULE.perPayment} a payment, ${DEFAULT_RULE.total} in all, for 7 days, to any seller:
 ${TERM_USAGE}
@@ -166,7 +174,7 @@ function parse(args: string[]): Options {
     }
     const values: Record<string, (value: string) => void> = {
       '--network': (value) => {
-        if (!testNetworks().some((network) => network.name === value)) throw new Usage(`--network must be a test network: ${testNetworks().map((network) => network.name).join(' or ')}`);
+        if (!testNetworks().some((network) => network.name === value)) throw new Usage(`--network must be a test network: ${testNetworks().map((network) => network.name).join(' or ')}. For real funds on Base there is: npx @withanchor/cli setup --real-funds`);
         options.network = value;
       },
       '--tool': (value) => {
@@ -201,8 +209,8 @@ function parse(args: string[]): Options {
 }
 
 /** The choice typed: a tool's id or its number in the list, the person's own code, or none. */
-function toolNamed(typed: string): string | undefined {
-  const ids = [...AGENT_TOOLS.map((tool) => tool.id), OWN_CODE, SKIP];
+export function toolNamed(typed: string, ownCodeToo = true): string | undefined {
+  const ids = [...AGENT_TOOLS.map((tool) => tool.id), ...(ownCodeToo ? [OWN_CODE] : []), SKIP];
   const answer = typed.trim().toLowerCase();
   if (/^\d{1,2}$/.test(answer)) return ids[Number(answer) - 1];
   return ids.find((id) => id === answer);
@@ -211,14 +219,24 @@ function toolNamed(typed: string): string | undefined {
 /** Settings that a terminal's environment would lay over the ones written here. With one of them set, what is set up is not what the commands would use. */
 const IN_THE_WAY = ['ANCHOR_NETWORK', 'POLICY_FILE', 'POLICY_PUBLIC_KEY_FILE', 'LEDGER_PATH', 'ANCHOR_SIGNER_URL', 'EVM_PRIVATE_KEY', 'EVM_PRIVATE_KEY_MAINNET', ...SECOND_SETTINGS];
 
+/** Nothing is set up under settings that this terminal lays over the ones written here. */
+export function refuseSetInTerminal(io: Pick<SetupIo, 'env'>): void {
+  const set = IN_THE_WAY.filter((name) => io.env[name]);
+  if (set.length > 0) {
+    throw new Stop(`${set.join(' and ')} ${set.length === 1 ? 'is' : 'are'} set in this terminal's environment, and would win over the settings made here. Nothing was made. Run this in a terminal where ${set.length === 1 ? 'it is' : 'they are'} not set`);
+  }
+}
+
 /** Where everything is, or will be. */
-interface Place extends RulePlace {
+export interface Place extends RulePlace {
   profile: string;
   settingsPath: string;
   /** What the settings file will hold. Undefined: one is there, and is left as it is. */
   settingsText?: string;
   port: number;
   url: string;
+  /** What is typed to run this again. */
+  again: string;
   /** The second network's rule and ledger, where this is a setup for two. The signer, the public key and the settings are one. */
   second?: RulePlace;
   /** What is added to settings that name one network, so that they name the second too. Written last. */
@@ -248,10 +266,7 @@ function earlierFor(network: string, io: SetupIo): Earlier | undefined {
 
 /** Find what is there, and what this run is for: one network, two, or a second beside the one there is. */
 function locate(options: Options, io: SetupIo): Place {
-  const set = IN_THE_WAY.filter((name) => io.env[name]);
-  if (set.length > 0) {
-    throw new Stop(`${set.join(' and ')} ${set.length === 1 ? 'is' : 'are'} set in this terminal's environment, and would win over the settings made here. Nothing was made. Run this in a terminal where ${set.length === 1 ? 'it is' : 'they are'} not set`);
-  }
+  refuseSetInTerminal(io);
   let have: ReturnType<typeof settingsIn>;
   let profile = DEFAULT_PROFILE;
   let joins: Earlier | undefined;
@@ -312,6 +327,7 @@ function locate(options: Options, io: SetupIo): Place {
     ledgerPath: have ? at(have.config.ledgerPath) : join(folder, INIT_LEDGER),
     port,
     url: `http://${SIGNER_HOST}:${port}`,
+    again: 'npx @withanchor/cli setup',
     dir,
     ...(secondPlace === undefined ? {} : { second: secondPlace }),
     ...(adds === undefined ? {} : { adds }),
@@ -410,7 +426,7 @@ function asideName(path: string, now: Date): string {
 }
 
 /** A rule that was shown and taken, where it goes, and the number in its id. */
-interface Chosen {
+export interface Chosen {
   place: RulePlace;
   number: number;
   policy: Policy;
@@ -420,16 +436,17 @@ interface Chosen {
  * The signer's first run: it makes both keys, signs this rule, or these two,
  * and goes on as the signer. What was typed there is not known here.
  */
-async function firstRun([{ policy, number }, second]: readonly [Chosen, ...Chosen[]], lasts: string, options: Options, place: Place, io: SetupIo): Promise<{ info: SignerInfo; keystore: Keystore }> {
+export async function firstRun([{ policy, number }, second]: readonly [Chosen, ...Chosen[]], lasts: string, options: { twoPassphrases: boolean }, place: Place, io: SetupIo): Promise<{ info: SignerInfo; keystore: Keystore }> {
   const process = io.signerProcess!;
   const windows = process.platform === 'win32';
+  const real = place.network.realFunds;
   const args = [
     'first-run', '--network', place.network.name, '--max-per-payment', policy.maxPerPayment, '--max-total', policy.maxTotal, '--expires-in', lasts,
     ...(policy.anySeller ? ['--any-seller'] : []), ...policy.allowedDestinations.flatMap((address) => ['--destination', address]),
     ...(policy.approveAbove === undefined ? [] : ['--approve-above', policy.approveAbove]),
     '--rule', place.rulePath, '--public-key', place.publicKeyPath, '--rule-number', String(number),
     ...(second === undefined ? [] : ['--second-network', second.place.network.name, '--second-rule', second.place.rulePath, '--second-rule-number', String(second.number)]),
-    ...(options.twoPassphrases ? ['--two-passphrases'] : []),
+    ...(options.twoPassphrases ? ['--two-passphrases'] : []), ...(real ? ['--real-funds'] : []),
     '--dir', place.dir, '--port', String(place.port), '--lasting',
   ];
   // The window on Windows is opened from this folder, so it is there first. Nothing is in it yet.
@@ -460,12 +477,13 @@ async function firstRun([{ policy, number }, second]: readonly [Chosen, ...Chose
   const started = process.lasting(args, place.dir);
   if (!started) {
     nothingMade();
-    throw new Stop('a window cannot be opened for the signer: a path it needs holds a character that a command line cannot carry safely. Nothing was made. Set up by hand instead, beginning with: npx @withanchor/cli init');
+    throw new Stop('a window cannot be opened for the signer: a path it needs holds a character that a command line cannot carry safely. Nothing was made. ' + (real ? 'docs/mainnet.md says how each step is done by hand' : 'Set up by hand instead, beginning with: npx @withanchor/cli init'));
   }
-  if (windows) io.out(`A window named "${WINDOW_TITLE}" is open. It shows ${second === undefined ? 'this rule' : 'these rules'} again. Type your new passphrase there, and not here.`);
+  if (windows) io.out(`A window named "${WINDOW_TITLE}" is open. It shows ${second === undefined ? 'this rule' : 'these rules'} again. ${real ? 'Type its total there, then your new passphrase' : 'Type your new passphrase there'}, and not here.`);
+  if (windows && real) io.out('It asks for the passphrase once more at the end, from where you saved it.');
   const whole = (info: SignerInfo): boolean => {
     try {
-      return !existsSync(join(place.dir, SETUP_NOTE_FILE)) && same(keystoreIn(place.dir)?.address ?? '', info.address);
+      return !existsSync(join(place.dir, SETUP_NOTE_FILE)) && same(keystoreIn(place.dir, real)?.address ?? '', info.address);
     } catch {
       return false;
     }
@@ -473,19 +491,19 @@ async function firstRun([{ policy, number }, second]: readonly [Chosen, ...Chose
   const answer = await untilServing(started, place.url, whole, windows);
   if (answer === 'interrupted' || 'ended' in answer) {
     const how = answer !== 'interrupted' ? (windows ? 'the signer\'s window was closed, or said why it could not go on' : 'the signer did not start; it said why above') : windows ? `not waiting any more. If the window named "${WINDOW_TITLE}" is still open, close it` : 'stopped';
-    throw new Stop(`${how}. ${nothingMade() ? 'Nothing was made' : 'What was made stays. Run "npx @withanchor/cli setup" again: it goes on from there, or offers to start again'}`);
+    throw new Stop(`${how}. ${nothingMade() ? 'Nothing was made' : `What was made stays. Run ${real ? place.again : `"${place.again}"`} again: it goes on from there, or offers to start again`}`);
   }
   for (const [path, aside] of moved) io.out(`moved      ${path}, which no signer here obeys, to ${aside}`);
-  return { info: answer, keystore: keystoreIn(place.dir)! };
+  return { info: answer, keystore: keystoreIn(place.dir, real)! };
 }
 
 /** Whether what answers is this keystore's signer, for every network here. Anything else is said, and nothing goes on. */
-function checkSigner(info: SignerInfo, keystore: Keystore, place: Place): void {
+export function checkSigner(info: SignerInfo, keystore: Keystore, place: Place): void {
   const missing = placesOf(place).find(({ network }) => !info.networks.includes(network.id));
   const wrong = !same(info.address, keystore.address)
     ? 'signs for another wallet than your keystore\'s'
-    : info.realFunds
-      ? 'says that it holds real funds'
+    : info.realFunds !== place.network.realFunds
+      ? (info.realFunds ? 'says that it holds real funds' : 'says that it holds a test wallet')
       : info.ruleKey !== keystore.ruleKey
         ? 'obeys another rule key than your keystore names'
         : missing !== undefined
@@ -494,8 +512,37 @@ function checkSigner(info: SignerInfo, keystore: Keystore, place: Place): void {
   if (wrong !== undefined) throw new Stop(`the signer at ${place.url} ${wrong}. Nothing goes on with it. End it with: ${stopCommand(place.port)}`);
 }
 
+/**
+ * What is at the signer's port: this keystore's own signer, or nobody.
+ * Anything else is said, and nothing goes on.
+ */
+export async function ownSignerAt(place: Place, keystore: Keystore | undefined, io: SetupIo): Promise<SignerInfo | undefined> {
+  const info = await askedAt(place.url);
+  const elsewhere = place.settingsText === undefined ? `, once ANCHOR_SIGNER_URL in ${place.settingsPath} names it` : '';
+  if (info && !(keystore !== undefined && same(info.address, keystore.address) && info.realFunds === place.network.realFunds)) {
+    throw new Stop(`another signer is at ${place.url}: it signs as ${plain(info.address, 60)} (${info.realFunds ? 'a wallet for REAL FUNDS' : 'a test wallet'}). It is left running, and nothing was made. Give this one another port with --port <n>${elsewhere}`);
+  }
+  if (info) {
+    checkSigner(info, keystore!, place);
+    return info;
+  }
+  const holding = await signerIn(place.dir).catch((error: Error) => error);
+  if (holding) throw new Stop(`${holding.message}. Nothing was made`);
+  if (await portTaken(place.port)) {
+    throw new Stop(`${portRefusal(place.port)}${elsewhere}. Nothing was made${io.signerProcess!.platform === 'win32' ? `. A window named "${WINDOW_TITLE}" that an earlier run left open holds the port too: close it` : ''}`);
+  }
+  return undefined;
+}
+
+/** Make sure that the rule on disk is in force, and is the one that was shown where one was. `show` is the command that reads it. */
+export function checkStanding({ rulePath }: RulePlace, rule: Rule, shown: Policy | undefined, show: string): void {
+  if (rule.is !== 'in force') throw new Stop(`the rule in ${rulePath} cannot be used${rule.is === 'of no use' ? `: ${rule.why}` : ''}. Run this again to sign another`);
+  const terms = ({ id, asset, maxPerPayment, maxTotal, approveAbove, anySeller, allowedDestinations }: Policy) => JSON.stringify([id, asset, maxPerPayment, maxTotal, approveAbove ?? null, anySeller === true, allowedDestinations]);
+  if (shown !== undefined && terms(rule.policy) !== terms(shown)) throw new Stop(`the rule in ${rulePath} is not the one that was shown. Nothing goes on with it. Look at it with: npx @withanchor/cli ${show}`);
+}
+
 /** The lines that say how to pay from a program of the person's own. */
-const ownCode = (place: Place): string[] => [
+const ownCode = (place: Pick<Place, 'settingsPath'>): string[] => [
   `npm install @withanchor/fetch@${cliVersion()}`,
   '',
   "import { openAnchor } from '@withanchor/fetch';",
@@ -510,20 +557,22 @@ const ownCode = (place: Place): string[] => [
 ];
 
 /** Add Anchor to an agent tool, or show how a program pays. Returns what the last screen says of it, and the file that was written. */
-async function agentTool(options: Options, place: Place, io: SetupIo): Promise<{ said: string; file?: string }> {
+export async function agentTool(options: { tool?: string }, place: Pick<Place, 'profile' | 'settingsPath' | 'network'>, io: SetupIo): Promise<{ said: string; file?: string }> {
   const byHand = `npx @withanchor/cli mcp install ${options.tool !== undefined && AGENT_TOOLS.some((tool) => tool.id === options.tool) ? options.tool : '<tool>'} --profile ${place.profile}`;
-  let choice = options.tool === undefined ? undefined : toolNamed(options.tool);
+  // Code of the person's own pays through @withanchor/fetch, which pays on test networks only.
+  const ownCodeToo = !place.network.realFunds;
+  let choice = options.tool === undefined ? undefined : toolNamed(options.tool, ownCodeToo);
   if (choice === undefined) {
     io.out('');
-    io.out('Which agent tool will pay with Anchor?');
+    io.out(`Which agent tool will pay with Anchor${ownCodeToo ? '' : ', with REAL FUNDS'}?`);
     io.out('');
     AGENT_TOOLS.forEach((tool, index) => io.out(`  ${String(index + 1).padStart(2)}  ${tool.title.split(' (')[0]}`));
-    io.out(`  ${AGENT_TOOLS.length + 1}  my own code`);
-    io.out(`  ${AGENT_TOOLS.length + 2}  none now`);
+    if (ownCodeToo) io.out(`  ${AGENT_TOOLS.length + 1}  my own code`);
+    io.out(`  ${AGENT_TOOLS.length + (ownCodeToo ? 2 : 1)}  none now`);
     io.out('');
     while (choice === undefined) {
       const answer = await io.line!('Its number, or Enter for none now: ');
-      choice = answer.trim() === '' ? SKIP : toolNamed(answer);
+      choice = answer.trim() === '' ? SKIP : toolNamed(answer, ownCodeToo);
     }
   }
   if (choice === SKIP) return { said: `none. Add one with: npx @withanchor/cli mcp install <tool> --profile ${place.profile}` };
@@ -773,18 +822,7 @@ export async function runSetup(args: string[], io: SetupIo): Promise<number> {
     }
 
     // The port: this keystore's own signer, nobody's, or somebody else's.
-    let info = await askedAt(place.url);
-    const elsewhere = place.settingsText === undefined ? `, once ANCHOR_SIGNER_URL in ${place.settingsPath} names it` : '';
-    if (info && !(keystore !== undefined && same(info.address, keystore.address) && !info.realFunds)) {
-      throw new Stop(`another signer is at ${place.url}: it signs as ${plain(info.address, 60)} (${info.realFunds ? 'a wallet for REAL FUNDS' : 'a test wallet'}). It is left running, and nothing was made. Give this one another port with --port <n>${elsewhere}`);
-    }
-    if (!info) {
-      const holding = await signerIn(place.dir).catch((error: Error) => error);
-      if (holding) throw new Stop(`${holding.message}. Nothing was made`);
-      if (await portTaken(place.port)) {
-        throw new Stop(`${portRefusal(place.port)}${elsewhere}. Nothing was made${io.signerProcess.platform === 'win32' ? `. A window named "${WINDOW_TITLE}" that an earlier run left open holds the port too: close it` : ''}`);
-      }
-    } else checkSigner(info, keystore!, place);
+    let info = await ownSignerAt(place, keystore, io);
 
     // ---- 2 and 3. The rule, or one for each network, the keys and the signer.
     const newKeys = keystore === undefined;
@@ -849,10 +887,7 @@ export async function runSetup(args: string[], io: SetupIo): Promise<number> {
     const standing = places.map((at) => ({ place: at, rule: ruleOf(at, wallet.ruleKey, now()) }));
     for (const { place: at, rule } of standing) {
       if (!meant.some((one) => one.place === at)) continue;
-      if (rule.is !== 'in force') throw new Stop(`the rule in ${at.rulePath} cannot be used${rule.is === 'of no use' ? `: ${rule.why}` : ''}. Run this again to sign another`);
-      const shown = chosen?.find((one) => one.place === at)?.policy;
-      const terms = ({ id, asset, maxPerPayment, maxTotal, approveAbove, anySeller, allowedDestinations }: Policy) => JSON.stringify([id, asset, maxPerPayment, maxTotal, approveAbove ?? null, anySeller === true, allowedDestinations]);
-      if (shown !== undefined && terms(rule.policy) !== terms(shown)) throw new Stop(`the rule in ${at.rulePath} is not the one that was shown. Nothing goes on with it. Look at it with: npx @withanchor/cli policy show${second === undefined || adds !== undefined ? '' : ` --network ${at.network.name}`}`);
+      checkStanding(at, rule, chosen?.find((one) => one.place === at)?.policy, `policy show${second === undefined || adds !== undefined ? '' : ` --network ${at.network.name}`}`);
     }
 
     // The second network's lines, last of all that adding it writes.

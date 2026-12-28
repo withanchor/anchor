@@ -249,7 +249,7 @@ test('behind the same checks as start: a terminal, no debugger, and the option t
   }
 });
 
-test('no road to real funds, and terms that are not a rule are refused before anything is asked', SLOW, async () => {
+test('no network with real funds unless --real-funds is given, and terms that are not a rule are refused before anything is asked', SLOW, async () => {
   const at = place();
   const base = firstArgs(at);
   const swap = (name: string, value: string) => base.map((arg, i) => (base[i - 1] === name ? value : arg));
@@ -258,7 +258,7 @@ test('no road to real funds, and terms that are not a rule are refused before an
     [swap('--network', 'base-mainnet'), /must be a test network: base-sepolia or tempo-moderato/],
     [swap('--network', 'ethereum'), /must be a test network/],
     [swap('--network', '__proto__'), /must be a test network/],
-    [[...base, '--real-funds'], /no option --real-funds/],
+    [[...base, '--real-funds'], /--network must be base-mainnet with --real-funds/],
     [[...base, '--import'], /no option --import/],
     [[...base, '--passphrase', 'x'], /no option --passphrase/],
     [[...base, '--id', 'pol_agent'], /no option --id/],

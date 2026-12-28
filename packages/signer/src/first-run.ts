@@ -26,8 +26,13 @@
  *                           types that they want to start again. All of it
  *                           is moved, or nothing is and it is said why
  *
- * It is for test networks. No option, name or file here leads to a keystore
- * for real funds or to a rule for one.
+ * It is for test networks, unless it is told `--real-funds`. Then it is for
+ * Base alone, with one rule and a new rule key, and two things are typed that
+ * no option gives: the rule's total before it is signed (total.ts), and after
+ * the files are written the passphrase once more, from where the person saved
+ * it (saved.ts). The kind is one value, `FirstRunTerms.realFunds`: it picks
+ * the networks a rule may be for and what is sealed in the keystore, so that
+ * neither can be for real funds without the other.
  */
 import { createHash, createPublicKey, generateKeyPairSync, randomBytes, type KeyObject } from 'node:crypto';
 import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeSync } from 'node:fs';
@@ -71,6 +76,8 @@ export interface FirstRunTerms {
   publicKeyPath: string;
   /** A passphrase for each key, in place of one for both. */
   twoPassphrases: boolean;
+  /** For real funds, on Base. Left out or false: for a test network. */
+  realFunds?: boolean;
   /**
    * A second network, with a rule of its own. The amounts, the time and who
    * may be paid are those above, for each of the two: given once, so that
@@ -142,12 +149,19 @@ export function firstRunPaths(dir: string, terms: Pick<FirstRunTerms, 'rulePath'
 interface RuleNetwork {
   name: string;
   token: { label: string; decimals: number };
+  realFunds?: boolean;
 }
 
 const testNetworks = (): RuleNetwork[] => [...Object.values(NETWORKS), ...Object.values(MPP_NETWORKS)].filter((network) => !network.realFunds);
 
-function testNetwork(name: string, option = '--network', networks: readonly RuleNetwork[] = testNetworks()): RuleNetwork {
+/** The networks with real funds that a first run makes a rule for: the one where a real payment through the signer is on record. */
+const realNetworks = (): RuleNetwork[] => [NETWORKS['base-mainnet']!];
+
+const networksFor = ({ realFunds }: Pick<FirstRunTerms, 'realFunds'>): RuleNetwork[] => (realFunds === true ? realNetworks() : testNetworks());
+
+function networkIn(networks: readonly RuleNetwork[], name: string, option = '--network'): RuleNetwork {
   const network = networks.find((one) => one.name === name);
+  if (!network && networks.every((one) => one.realFunds)) throw new Usage(`${option} must be ${networks.map((one) => one.name).join(' or ')} with --real-funds`);
   if (!network) throw new Usage(`${option} must be a test network: ${networks.map((one) => one.name).join(' or ')}`);
   return network;
 }
@@ -176,7 +190,7 @@ const MINUTE = 60_000;
  * Its end is a whole minute, so that the time shown is the time signed.
  */
 export function firstRule(terms: FirstRunTerms, now: Date): Policy {
-  const network = testNetwork(terms.network);
+  const network = networkIn(networksFor(terms), terms.network);
   const perPayment = BigInt(terms.maxPerPayment);
   if (perPayment <= 0n) throw new Usage('--max-per-payment must be above zero');
   if (perPayment > BigInt(terms.maxTotal)) throw new Usage('--max-per-payment is above --max-total');
@@ -215,11 +229,12 @@ export interface RuleOn {
  * The first rule, and the second where there is a second network, both dated
  * from the same moment. Made once, then shown and signed as they are.
  */
-export function firstRules(terms: FirstRunTerms, now: Date, networks: readonly RuleNetwork[] = testNetworks()): RuleOn[] {
-  const first: RuleOn = { network: testNetwork(terms.network, '--network', networks), policy: firstRule(terms, now) };
+export function firstRules(terms: FirstRunTerms, now: Date, networks: readonly RuleNetwork[] = networksFor(terms)): RuleOn[] {
+  const first: RuleOn = { network: networkIn(networks, terms.network), policy: firstRule(terms, now) };
   const { second } = terms;
   if (second === undefined) return [first];
-  const network = testNetwork(second.network, '--second-network', networks);
+  if (terms.realFunds) throw new Usage('--real-funds is for one network, and --second-network names another');
+  const network = networkIn(networks, second.network, '--second-network');
   if (network.name === first.network.name) throw new Usage('--second-network is the same network as --network');
   if (network.token.decimals !== first.network.token.decimals) {
     const [one, other] = [first.network, network].map(({ name, token }) => `${token.label} on ${titleOf(name)}`);
@@ -270,13 +285,18 @@ function span(policy: Policy): string {
   return `${n} ${unit}${n === 1 ? '' : 's'}`;
 }
 
+const kindOf = (network: RuleNetwork): string => (network.realFunds ? 'REAL FUNDS' : 'test money');
+
+/** Said before a rule for real funds is chosen, and before it is signed. */
+export const CAN_BE_LOST = 'All that your rules allow can be lost, up to all that the wallet holds.';
+
 /** Everything a first rule says, in a person's words, read out of the rule itself. */
 export function ruleLines(policy: Policy, networkName: string): string[] {
-  const network = testNetwork(networkName);
+  const network = networkIn([...testNetworks(), ...realNetworks()], networkName);
   const money = (units: string) => `${dollars(units, network.token.decimals)} ${policy.asset}`;
   const listed = policy.allowedDestinations;
   return [
-    `The rule your agent will pay under. ${titleOf(network.name)}, test money.`,
+    `The rule your agent will pay under. ${titleOf(network.name)}, ${kindOf(network)}.`,
     '',
     `  one payment      up to ${money(policy.maxPerPayment)}`,
     `  in all           up to ${money(policy.maxTotal)}`,
@@ -317,7 +337,7 @@ export function windowLines(rules: readonly RuleOn[]): string[] {
   return [
     rules.length > 1 ? 'You are about to sign two rules:' : 'You are about to sign one rule:',
     ...rules.flatMap((rule) =>
-      rows(titleOf(rule.network.name), [`test money. ${rule.policy.id}, version ${rule.policy.version}, for "${rule.policy.agentId}"`, `up to ${amount(rule, rule.policy.maxPerPayment)} a payment, ${amount(rule, rule.policy.maxTotal)} in all`]),
+      rows(titleOf(rule.network.name), [`${kindOf(rule.network)}. ${rule.policy.id}, version ${rule.policy.version}, for "${rule.policy.agentId}"`, `up to ${amount(rule, rule.policy.maxPerPayment)} a payment, ${amount(rule, rule.policy.maxTotal)} in all`]),
     ),
     ...(rules.length > 1 ? rows('together', [`up to ${sumOf(rules.map((rule) => ({ network: rule.network, units: BigInt(rule.policy.maxTotal) })))}`]) : []),
     ...rows('until', [`${clock(new Date(policy.expiresAt))} (${span(policy)})`]),
@@ -386,13 +406,15 @@ const fileText = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
  * `sealedRuleKey`: one that is there already and is kept. Its passphrase is
  * asked for once, because opening it proves it. `say`: why a question comes again.
  */
-export async function makeFirst(ask: Ask, say: Say, policies: readonly Policy[], options: { sealedRuleKey?: Sealed; ruleKeyPath: string; twoPassphrases: boolean }): Promise<FirstMade> {
+export async function makeFirst(ask: Ask, say: Say, policies: readonly Policy[], options: { sealedRuleKey?: Sealed; ruleKeyPath: string; twoPassphrases: boolean; realFunds: boolean }): Promise<FirstMade> {
   const kept = options.sealedRuleKey;
   const rulePassphrase = kept
     ? await answered(ask, say, `Passphrase of the rule key that is there, ${options.ruleKeyPath} (nothing is shown): `)
     : await newPassphrase(ask, say, options.twoPassphrases ? 'rule' : '');
   // Before anything else is typed: a wrong one is said now.
   let ruleKey: KeyObject = kept ? openRuleKey(kept, rulePassphrase) : generateKeyPairSync('ed25519').privateKey;
+  // In a window this clears the four rows that are done with, too.
+  if (options.twoPassphrases) say('The rule passphrase is taken. Now one for the wallet.');
   let walletPassphrase = options.twoPassphrases ? await newPassphrase(ask, say, 'wallet') : rulePassphrase;
   while (options.twoPassphrases && walletPassphrase.normalize('NFKC') === rulePassphrase.normalize('NFKC')) {
     say('That is the rule passphrase, and the wallet has one of its own here. Try again.');
@@ -404,13 +426,13 @@ export async function makeFirst(ask: Ask, say: Say, policies: readonly Policy[],
     ruleKeyText = fileText(sealRuleKey(ruleKey, rulePassphrase));
     ruleKey = openRuleKey(JSON.parse(ruleKeyText), rulePassphrase);
   }
-  const made = createKeystore({ rulePublicKey: ruleKey, realFunds: false }, walletPassphrase);
+  const made = createKeystore({ rulePublicKey: ruleKey, realFunds: options.realFunds }, walletPassphrase);
   const keystoreText = fileText(made.sealed);
   const open = openKeystore(JSON.parse(keystoreText), walletPassphrase);
   const publicKey = createPublicKey(ruleKey);
   const signed = policies.map((policy) => signPolicy(policy, ruleKey));
   // The copies must hold what was made, and the wallet's copy must obey the rules: else the files would be a setup that cannot pay.
-  if (open.address !== made.address || open.realFunds || open.fingerprint !== fingerprintOf(publicKey)) throw new Stop('a sealed copy does not hold what was sealed. Nothing was made');
+  if (open.address !== made.address || open.realFunds !== options.realFunds || open.fingerprint !== fingerprintOf(publicKey)) throw new Stop('a sealed copy does not hold what was sealed. Nothing was made');
   for (const rule of signed) {
     const usable = verifyPolicy(rule, open.pinned, new Date(), 0);
     if (!usable.allowed) throw new Stop(`the rule shown cannot be used any more: ${usable.reason}. Nothing was made`);

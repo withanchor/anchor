@@ -20,6 +20,21 @@ wallet to one payment, step by step; a test runs every step that needs no
 real money.
 :::
 
+## A wallet on Base in one run
+
+`withanchor setup --real-funds` makes a wallet and a rule for Base,
+starts the signer, writes the settings, and adds Anchor to your agent tool
+if you want it to. **It makes no payment.** It comes with 0.2.0, which is not
+published yet.
+
+You type every limit: none has a default. Then you type the rule's total, and
+your passphrase once more, from where you saved it. Only then is the address
+to fund shown, because nobody can recover the money without it.
+
+The signer it starts signs by itself whatever the rule allows, until you stop
+it. The wallet, its signer and its settings are apart from a test setup. Run
+it again to go on from where it stopped.
+
 ## A rule for real funds
 
 **You type its total.** Before the passphrase, `withanchor policy create`
@@ -90,11 +105,9 @@ Three things about the list are worth knowing before sending money anywhere:
 - **The same wallet address exists on every one of these networks**, with a
   separate balance on each. Funds sent on one network pay only on that one.
 
-Each setting also names a public RPC endpoint. They are run by other people
-and rate-limited. Ethereum's documentation names no endpoint of its own, so
-the one listed for `ethereum` is a third party's; any endpoint of the same
-network can be set with `RPC_URL`, and whichever is used has its chain ID
-checked. Paying on `ethereum` also costs the seller's side far more in fees
+Each setting also names a public RPC endpoint, run by other people and
+rate-limited. The one for `ethereum` is a third party's. Any endpoint of the
+same network can be set with `RPC_URL`, and its chain ID is checked. Paying on `ethereum` also costs the seller's side far more in fees
 than on the others, so few sellers settle there for small amounts.
 
 Three checks follow from the setting:

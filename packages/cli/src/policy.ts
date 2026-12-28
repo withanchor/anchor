@@ -55,7 +55,7 @@
  * where `withanchor send` may send, which goes to a listed address only.
  *
  * Where funds are real the person types the rule's total, in USDC, before
- * the passphrase: see `totalTyped`. Every rule of this command line is
+ * the passphrase: see `totalOf`. Every rule of this command line is
  * signed in `sign`, so `rule`, `allow` and `setup` pass there too.
  *
  * An address is checked before anybody is asked for anything. A
@@ -71,8 +71,8 @@
 import { createPrivateKey, createPublicKey, generateKeyPairSync, verify, type KeyObject } from 'node:crypto';
 import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { approvalSeconds, canonical, decimalFromUnits, PolicyNotUsable, readPublicKey, readSignedPolicy, REAL_FUNDS_ASSETS, signPolicy, unitsFromDecimal, type Policy } from '@withanchor/core';
-import { fingerprintOf, KEYSTORE_FILE, newPassphrase, openRuleKey, readSealed, RULE_KEY_FILE, SealError, sealRuleKey, spaced, stateDir, writeSealed } from '@withanchor/signer';
+import { approvalSeconds, canonical, decimalFromUnits, PolicyNotUsable, readPublicKey, readSignedPolicy, REAL_FUNDS_ASSETS, signPolicy, type Policy } from '@withanchor/core';
+import { fingerprintOf, KEYSTORE_FILE, newPassphrase, NOT_THE_TOTAL, openRuleKey, readSealed, RULE_KEY_FILE, SealError, sealRuleKey, spaced, stateDir, totalTyped, writeSealed } from '@withanchor/signer';
 import { NETWORKS } from '@withanchor/x402';
 import { networksIn, WhichNetwork } from './networks.ts';
 import { findSettings, namesRealFunds, networkOf, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
@@ -500,7 +500,7 @@ async function sign(rules: readonly [Prepared, ...Prepared[]], io: PolicyIo, now
   for (const { policy, settings } of rules) if (policy.anySeller === true) io.out(anySellerSentence(policy, settings));
 
   // ---- Where funds are real, the person types the total. It is the most that can be lost under the rule.
-  for (const rule of rules) await totalTyped(rule, io);
+  for (const rule of rules) await totalOf(rule, io);
 
   let signingKey: KeyObject;
   if (sealedKey === undefined) {
@@ -628,7 +628,7 @@ function realDecimals(asset: string): number | undefined {
  * for real funds. Throws otherwise: nothing has been signed or written by
  * then, and no passphrase asked for.
  */
-async function totalTyped(rule: Prepared, io: PolicyIo): Promise<void> {
+async function totalOf(rule: Prepared, io: PolicyIo): Promise<void> {
   const { policy } = rule;
   const real = forRealFunds(rule, io);
   if (real === false) return;
@@ -640,17 +640,7 @@ async function totalTyped(rule: Prepared, io: PolicyIo): Promise<void> {
   }
   if (decimals === undefined) throw new Stop(`this rule is for real funds, and ${typed(policy.asset).slice(1, -1)} is not an asset Anchor pays in there (${REAL_FUNDS_ASSETS.join(', ')} is). Nothing was signed`);
   if (io.line === undefined) throw new Stop('this rule is for real funds, and there is nobody to type its total. Nothing was signed');
-  const answer = await io.line(
-    `This rule is for REAL FUNDS: up to ${amount(policy.maxPerPayment)} ${policy.asset} a payment and ${amount(policy.maxTotal)} ${policy.asset} in total, until ${policy.expiresAt}. ` +
-      `Type the total, in ${policy.asset}, to sign it: `,
-  );
-  let given: string | undefined;
-  try {
-    given = unitsFromDecimal(answer.trim(), decimals);
-  } catch {
-    // Not an amount. Said below, without repeating what was typed.
-  }
-  if (given !== policy.maxTotal) throw new Stop("that is not this rule's total. Nothing was signed");
+  if (!(await totalTyped(policy, decimals, (question) => io.line!(question)))) throw new Stop(`${NOT_THE_TOTAL}. Nothing was signed`);
 }
 
 /** The fingerprint of the public key in a file, or 'unreadable'. Never what the file holds. */
