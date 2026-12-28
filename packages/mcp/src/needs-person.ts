@@ -128,6 +128,29 @@ export const PAYMENTS_PAUSED: ForPerson = {
   command: PERSON_COMMANDS.resume,
 };
 
+/**
+ * How a signer from before 0.2.0 ends a payment it refuses by the limits
+ * that were in those versions. From its first letter to its last. They were
+ * the same numbers in every one of them, so no other number is one.
+ */
+const OLD_SIGNER_REFUSAL =
+  /^could not sign the authorisation: signer refused: amount (?:is above the hard cap of 0\.1 USDC per payment on eip155:\d{1,20}|would pass the hard cap of 2 USDC in total on eip155:\d{1,20} \(\d{1,40}(?:\.\d{1,40})? USDC already counted\))$/;
+
+/** Whether a failed payment's reason is the refusal of a signer from before 0.2.0, whole. */
+export const signerIsOld = (reason: string | undefined): boolean => reason !== undefined && OLD_SIGNER_REFUSAL.test(reason);
+
+/**
+ * The signer that runs was started from an earlier version and goes on
+ * holding that version's limits. It is stopped where it runs: the published
+ * versions have nothing that answers `withanchor signer stop`.
+ */
+export const SIGNER_IS_OLD: ForPerson = {
+  sentence:
+    "The signer that is running is from an earlier version of Anchor and holds to that version's own limits, 0.10 USDC a payment and 2.00 USDC in all, " +
+    'so a person has to stop it with Ctrl+C in the terminal it runs in, and start it again there',
+  command: PERSON_COMMANDS.signer,
+};
+
 // ---- The rule
 
 /** How the engine says a rule is past its end. The whole reason. */

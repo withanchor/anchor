@@ -322,6 +322,34 @@ test('the hard cap refuses an amount the rule would allow', async () => {
   assert.equal(CAP.maxPerPayment, '100000');
 });
 
+test('a signer from before 0.2.0 refuses by its own limits: send says that it is an old one, and what a person does', async () => {
+  // Stands between: it answers as the signer does, and refuses to sign in the words the published versions have.
+  const there = io.env.ANCHOR_SIGNER_URL!;
+  const old = createServer((req, res) => {
+    if (req.url === '/v1/info') return void fetch(`${there}/v1/info`).then(async (info) => res.setHeader('content-type', 'application/json').end(await info.text()));
+    res.statusCode = 403;
+    res.setHeader('content-type', 'application/json').end(JSON.stringify({ refused: 'amount would pass the hard cap of 2 USDC in total on eip155:8453 (1.995 USDC already counted)' }));
+  }).listen(0, '127.0.0.1');
+  await new Promise((resolve) => old.once('listening', resolve));
+  io.env.ANCHOR_SIGNER_URL = `http://127.0.0.1:${(old.address() as AddressInfo).port}`;
+  try {
+    const before = settles();
+    const ran = await send('0.01', 'old-signer');
+    assert.equal(ran.code, 1, ran.all);
+    assert.match(ran.err, /^send: nothing was sent: could not sign the authorisation: signer refused: amount would pass the hard cap of 2 USDC in total/);
+    assert.match(
+      ran.err,
+      /^ *The signer that is running is from an earlier version of Anchor and holds to that version's own limits, 0\.10 USDC a payment and 2\.00 USDC in all, so a person has to stop it with Ctrl\+C in the terminal it runs in, and start it again there: npx @withanchor\/cli signer$/m,
+    );
+    assert.equal(named('old-signer')[0]!.state, 'failed');
+    assert.equal(settles(), before);
+  } finally {
+    io.env.ANCHOR_SIGNER_URL = there;
+    old.closeAllConnections();
+    await new Promise((resolve) => old.close(resolve));
+  }
+});
+
 test('with no signer for real funds answering, nothing is sent or recorded', async () => {
   const there = io.env.ANCHOR_SIGNER_URL;
   const closed = createServer().listen(0);

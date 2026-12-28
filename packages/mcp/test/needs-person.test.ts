@@ -35,7 +35,7 @@ import { networkNamed } from '@withanchor/x402';
 import { FakeChain, FakeFacilitator, NETWORK, OTHER_NETWORK, startSeller, USDC, type Seller } from '@withanchor/x402/testing';
 import { Journal, listen, Signer, type Listening } from '@withanchor/signer';
 import { askedNetworks } from '../src/asked-networks.ts';
-import { PaymentService, runServer, sellerNotNamed, shortWallet, signerLink, tempoSignerLink, type PaymentServiceOptions, type RuleNeed, type ToolService } from '../src/index.ts';
+import { PaymentService, runServer, sellerNotNamed, shortWallet, SIGNER_IS_OLD, signerIsOld, signerLink, tempoSignerLink, type PaymentServiceOptions, type RuleNeed, type ToolService } from '../src/index.ts';
 
 const buyer = privateKeyToAccount(generatePrivateKey());
 const seller = privateKeyToAccount(generatePrivateKey()).address;
@@ -453,6 +453,60 @@ test("the rule's total is used up, by the signer's count: sign a rule under a ne
   });
   assert.equal(isError, true);
   nothingSigned();
+});
+
+/** The two refusals of a signer from before 0.2.0, as it wrote them and as they end a payment, with Base's id. */
+const OLD_SIGNER_SAYS = [
+  'amount is above the hard cap of 0.1 USDC per payment on eip155:8453',
+  'amount would pass the hard cap of 2 USDC in total on eip155:8453 (1.99 USDC already counted)',
+];
+const AT_THE_SIGNER = 'could not sign the authorisation: signer refused: ';
+
+test("the signer that runs is from before 0.2.0 and holds to that version's limits: stop it and start it again", async () => {
+  for (const refused of OLD_SIGNER_SAYS) {
+    const { client, ledger, running } = await world();
+    running.signer.sign = async () => ({ outcome: 'refused', reason: refused });
+    const sentence =
+      `${PASS_ON} The signer that is running is from an earlier version of Anchor and holds to that version's own limits, 0.10 USDC a payment and 2.00 USDC in all, ` +
+      'so a person has to stop it with Ctrl+C in the terminal it runs in, and start it again there: npx @withanchor/cli signer';
+    const { note, rest, isError } = await pay(client, { url: `${shop.origin}/report`, max_amount: '0.01' });
+    assert.equal(note, `Not paid. No money moved. ${sentence}`);
+    assert.equal(rest.state, 'failed');
+    assert.equal(rest.reason, `${AT_THE_SIGNER}${refused}`, 'what the signer said stays what it is');
+    assert.equal(rest.ask_again, 'safe');
+    assert.equal(isError, true);
+    assert.equal(only(ledger).state, 'failed');
+    // Asked until its attempts are used: what is on record says the same.
+    for (let i = 0; i < 2; i++) await pay(client, { url: `${shop.origin}/report`, max_amount: '0.01' });
+    const used = await pay(client, { url: `${shop.origin}/report`, max_amount: '0.01' });
+    assert.equal(used.rest.replayed, true);
+    assert.ok(used.note.endsWith(sentence), used.note);
+    assert.equal(ledger.all().length, 3);
+    nothingSigned();
+  }
+});
+
+test("only an old signer's whole refusal is taken for one: a part of it, or the words inside other words, is not", () => {
+  for (const refused of OLD_SIGNER_SAYS) assert.equal(signerIsOld(AT_THE_SIGNER + refused), true, refused);
+  assert.equal(signerIsOld(`${AT_THE_SIGNER}amount would pass the hard cap of 2 USDC in total on eip155:137 (2 USDC already counted)`), true);
+  const [first] = OLD_SIGNER_SAYS as [string];
+  for (const other of [
+    undefined,
+    '',
+    first,
+    `signer refused: ${first}`,
+    `${AT_THE_SIGNER}${first}.`,
+    `${AT_THE_SIGNER}${first}\n`,
+    `${AT_THE_SIGNER}${first} (1 USDC already counted)`,
+    `the seller refused the payment: ${AT_THE_SIGNER}${first}`,
+    `${AT_THE_SIGNER}amount is above the hard cap of 5 USDC per payment on eip155:8453`,
+    `${AT_THE_SIGNER}amount is above the hard cap of 0.1 USDC per payment on eip155:8453; run this`,
+    `${AT_THE_SIGNER}amount is above the per-payment limit`,
+    `${AT_THE_SIGNER}amount would exceed the total budget`,
+  ]) {
+    assert.equal(signerIsOld(other), false, String(other));
+  }
+  assert.equal(SIGNER_IS_OLD.command, 'npx @withanchor/cli signer');
 });
 
 // ---------------------------------------------------------------------------

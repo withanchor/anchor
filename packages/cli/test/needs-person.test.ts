@@ -26,6 +26,7 @@ import {
   ruleEndsSoon,
   ruleTotalUsedUp,
   sellerNotNamed,
+  SIGNER_IS_OLD,
   SIGNER_NOT_RUNNING,
   signerTotalUsedUp,
   walletTooLittle,
@@ -102,6 +103,7 @@ test('every command a sentence names is one the command line has', async () => {
   const ends = { expiresAt: '2026-12-31T00:00:00Z' };
   const every: ForPerson[] = [
     SIGNER_NOT_RUNNING,
+    SIGNER_IS_OLD,
     PAYMENTS_PAUSED,
     ruleEnded(ends),
     ruleEndsSoon(ends),

@@ -68,6 +68,8 @@ import {
   sellerNotNamed,
   sellerRefusal,
   shortWallet,
+  SIGNER_IS_OLD,
+  signerIsOld,
   signerTotalUsedUp,
   walletTooLittle,
   withSettings,
@@ -1159,7 +1161,8 @@ export class PaymentService {
           : result.outcome === 'attempts-used'
             ? `Its last ${MAX_ATTEMPTS} attempts failed.`
             : '';
-    const person = noRoom ? signerTotalUsedUp(this.newRuleLine('new-total'), this.whoseRule) : undefined;
+    const oldSigner = payment.state === 'failed' && signerIsOld(recorded) ? SIGNER_IS_OLD : undefined;
+    const person = noRoom ? signerTotalUsedUp(this.newRuleLine('new-total'), this.whoseRule) : oldSigner;
     return this.withPerson(person, {
       state: payment.state,
       replayed: true,
@@ -1235,6 +1238,7 @@ export class PaymentService {
     }
     if (payment.state === 'failed') {
       if (signerRefusedForTotal(reason)) return signerTotalUsedUp(this.newRuleLine('new-total'), this.whoseRule);
+      if (signerIsOld(reason)) return SIGNER_IS_OLD;
       const short = shortWallet(reason);
       if (short) {
         const fee = short.feeInPrice && this.feeCeiling !== undefined ? { feeCeiling: shown(this.feeCeiling) } : {};

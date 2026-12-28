@@ -84,6 +84,8 @@ import {
   said,
   sharedTotal,
   SIGNER_COUNTS,
+  SIGNER_IS_OLD,
+  signerIsOld,
   signerLink,
   signerRefusedForTotal,
   signerTotalReason,
@@ -644,7 +646,9 @@ export async function runSend(args: string[], io: SendIo): Promise<number> {
       const next = used
         ? `This transfer has used all ${MAX_ATTEMPTS} of its attempts: running this again sends nothing. ${intent === undefined ? 'Give it a name with --intent to try again.' : 'Give it a new --intent to try again.'}`
         : `Safe to run again: no money moved.${attempt === undefined ? '' : ` Running this again ${again} is attempt ${attempt + 1} of ${MAX_ATTEMPTS}.`}`;
-      return say(1, [`${sentNow && byChain ? 'not sent' : 'nothing was sent'}: ${reason}`, line, next], answer(reason));
+      // A signer from an earlier version goes on refusing by that version's limits until a person starts another.
+      const old = signerIsOld(ended?.note) ? [said(SIGNER_IS_OLD)] : [];
+      return say(1, [`${sentNow && byChain ? 'not sent' : 'nothing was sent'}: ${reason}`, line, ...old, next], answer(reason));
     }
 
     // submitting, submitted or unknown: the money moved or may have, and the chain has not said.
