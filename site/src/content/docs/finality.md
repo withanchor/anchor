@@ -35,7 +35,7 @@ by:
 A payment the seller answered normally is `submitted` at once and its
 content is delivered; the move to `completed`, which is the chain's
 confirmation, comes that much later. A payment whose answer was lost stays
-`unknown` for as long, and counts against the budget and the hard caps
+`unknown` for as long, and counts against the rule's total
 meanwhile.
 
 The transaction hash is found in one of two ways. If the seller reported a

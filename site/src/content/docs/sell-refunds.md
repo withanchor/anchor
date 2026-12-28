@@ -49,9 +49,10 @@ signer holds, with every check `send` has. So it needs what `send` needs:
 - **The payment ledger to itself.** A payment server on the same settings
   holds the ledger while it runs: stop it, refund, and start it again.
 
-Where funds are real, the [hard caps](/docs/caps/) apply to a refund as to
-any transfer. A sale that received more than the cap on one transfer
-cannot be refunded with this command; use `--sent`, below.
+Where funds are real, [the rule is the only limit](/docs/caps/) on a refund,
+as on any transfer: it must list the buyer and allow the whole amount in one
+payment. The betas also stop at 0.10 USDC a transfer; above that, use
+`--sent`, below.
 
 ## It is sent once
 
@@ -77,7 +78,7 @@ wallet or another ledger than the file names.
 
 ## A refund you made yourself
 
-The wallet may not be on this machine, or the amount may be above the cap.
+The wallet may not be on this machine, or you may not want to sign a rule for the amount.
 Then pay the buyer back with any wallet and record it: the same command
 with `--sent` and the transaction's hash. It sends nothing, and takes no
 payment settings. It asks you to type `refund`, and writes the refund file
@@ -127,7 +128,7 @@ wallet, which may not be the address you are paid at, and the receipt says
 so.
 
 **A refund gives nothing back to a buyer's budget.** What the buyer's rule
-has spent stays spent, and so does what counts towards its hard caps.
+has spent stays spent.
 
 ## Before the first refund
 

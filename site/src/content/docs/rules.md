@@ -87,8 +87,8 @@ it asks for the passphrase. There is no default: such a rule is made only
 when you ask for it by name, on a test network and with real funds alike.
 
 **What still limits it:** the most for one payment, the most in all, the
-end date, the amount above which you approve each payment, the hard caps
-where funds are real, and the signer's own count. None of these changes.
+end date, the amount above which you approve each payment, and the
+signer's own count. None of these changes.
 
 **What it no longer limits:**
 

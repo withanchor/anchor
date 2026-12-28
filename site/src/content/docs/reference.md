@@ -67,7 +67,7 @@ it. The payment server has no tool for it. See
 sends it.
 
 Where funds are real, `send` has the guards the payment server has there:
-the hard caps, one total across those networks, the ledger of the network
+one total for a rule across those networks, the ledger of the network
 in the folder for real funds, and reads at the finalised block. A transfer
 there must have a name, `--intent`. The chain's answer comes minutes later,
 so the first run usually ends with exit 3: run it again with the same name,

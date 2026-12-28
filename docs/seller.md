@@ -807,10 +807,11 @@ rule as it is, give refunds a profile of their own (`npx
 `--profile refunds`. There is no rule that means "any buyer": the signer
 cannot see your sales, so it could not check that.
 
-**The hard caps apply.** Where funds are real, one transfer is at most 0.10
-USDC and everything paid together at most 2.00 USDC, and a refund counts
-towards both. A sale that received more than 0.10 USDC cannot be refunded
-with this command, and nothing here changes the caps.
+**The rule is the limit.** Where funds are real, a refund needs a rule that
+lists the buyer's address and allows the whole amount in one payment, and it
+counts towards that rule's total as any transfer does. Until 0.2.0 is out,
+the beta also stops at 0.10 USDC a transfer and 2.00 USDC in all: with it, a
+sale that received more cannot be refunded with this command.
 
 **Stop a payment server on the same ledger first**, as for any `send`: a
 ledger has one writer. Where funds are real, every profile on a network
@@ -819,7 +820,7 @@ their payment server to refund.
 
 **A refund made with another wallet.** The wallet may not be where the
 proxy is, the receiving address may be a wallet Anchor does not hold, or
-the amount may be above the cap. Then pay the buyer back yourself, and
+you may not want to sign a rule for the amount. Then pay the buyer back yourself, and
 record it:
 
 ```bash

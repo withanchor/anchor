@@ -1,6 +1,6 @@
 # @withanchor/core
 
-The engine: the payment state machine, the ledger file, signed spending rules, the hard caps and the adapter interface. No runtime dependencies, nothing specific to a protocol or provider.
+The engine: the payment state machine, the ledger file, signed spending rules and the adapter interface. No runtime dependencies, nothing specific to a protocol or provider.
 
 ```
 npm install @withanchor/core

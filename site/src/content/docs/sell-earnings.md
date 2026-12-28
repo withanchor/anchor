@@ -82,9 +82,9 @@ address is.
   [`send`](/docs/reference/), which a person runs: through the signer,
   under a rule you signed that lists the address the money goes to.
 
-Where funds are real, `send` is held to the [hard caps](/docs/caps/), as
-every payment is, and no rule raises them. So the signer's wallet is no
-place to collect real earnings: be paid at a wallet you hold elsewhere.
+Where funds are real, `send` pays [what your rule allows](/docs/caps/), as
+every payment does. The signer's wallet is one an agent can spend from, so it
+is no place to collect real earnings: be paid at a wallet you hold elsewhere.
 
 To be paid at another address, make a new seller with it, and keep the old
 one for its records:

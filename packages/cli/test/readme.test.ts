@@ -107,7 +107,7 @@ test('every section of the old README is in the docs, as a page of its own or a 
     ['from-code', 'From plain code'],
     ['mainnet', 'Networks'],
     ['finality', 'Finalised reads'],
-    ['caps', 'Hard caps'],
+    ['caps', 'What limits real funds'],
     ['lock', 'The lock and the registry'],
     ['real-funds-files', 'Real funds have their own files'],
     ['limits', 'Risks'],

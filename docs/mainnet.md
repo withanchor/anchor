@@ -5,10 +5,13 @@ payment server and the separate signer. Read [risks.md](risks.md) first: the
 software is a prototype, nobody outside the project has audited it, and a
 mistake here costs real money.
 
-The amounts are small on purpose. Whatever a rule says, the payment server
-never pays more than **0.10 USDC a payment** or **2.00 USDC in total**, across
-every network with real funds together. These are constants in the code,
-not settings.
+**What you can lose is everything the rules you sign allow, up to all the
+wallet holds.** Nothing in Anchor limits an amount: from version 0.2.0 the
+rule you sign is the only limit, and its total is counted across every
+network with real funds together. The amounts in this guide are small
+because it chooses them so. Versions 0.1.0 and the 0.2.0 betas also stop at
+0.10 USDC a payment and 2.00 USDC in all, whatever a rule says. See
+[What limits real funds](https://withanchor.dev/docs/caps/).
 
 Commands are shown as `npx @withanchor/cli ...`. In a copy of this repository,
 `node packages/cli/src/main.ts ...` is the same command.
@@ -50,9 +53,8 @@ Send USDC to the address from step 1, on one network.
 - **Compare the token contract.** The same table lists the USDC contract for
   each network. Send that token and no other: a token with the same name on
   another contract is not USDC.
-- **Send no more than you can lose, and no more than 2.00 USDC if you can.**
-  The server never spends more than that in total, so more is of no use to
-  it.
+- **Send no more than you can lose.** A rule signed too large, or a bug,
+  can cost all that the wallet holds.
 
 Base is proven: a payment through the signer is recorded in
 [evidence/base-mainnet.json](evidence/base-mainnet.json), so the server and
@@ -80,11 +82,16 @@ Type the wallet passphrase. You should see:
 wallet     0x...  REAL FUNDS
 rule key   ...
 untested   ALLOW_UNTESTED_NETWORKS=1: signs on arbitrum-one, ... too, where no real payment through a signer has been recorded
-hard caps  0.1 USDC a payment, 2 USDC in total. No rule raises them
+limits     your signed rules alone. This version has no limit of its own on a payment or a total
 listening  http://127.0.0.1:4025  (this machine only). Stop with Ctrl-C.
 ```
 
 The `rule key` is the one from step 1.
+
+If this wallet was made with an earlier version of Anchor, the signer first
+says that the fixed limits are gone and asks you to type `my rules are the
+limit`. Go on only if no rule you signed allows more than you mean. It asks
+once.
 
 ## 4. Ask the seller its price
 

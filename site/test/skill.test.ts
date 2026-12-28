@@ -274,9 +274,10 @@ test("the part for real funds is the guide's: its commands, its settings and its
     assert.match(quote, new RegExp(`io\\.out\\(\`${label} `), `quote prints no line "${label}"`);
   }
 
-  // The limits of the published versions.
-  assert.ok(part.replace(/\s+/g, ' ').includes('never pays more than 0.10 USDC a payment or 2.00 USDC in total'));
-  assert.ok(part.includes('more than 2.00 USDC is of no use to it'));
+  // Nothing in the code limits an amount, so the person is told what they can lose, and the amounts are theirs.
+  const plain = part.replace(/\s+/g, ' ');
+  assert.ok(plain.includes('nothing in Anchor limits the amounts except the rule the person signs, and what they can lose is all it allows, up to what the wallet holds. Say so. Ask them for each amount, and do not suggest one.'));
+  assert.ok(plain.includes('never more than they can afford to lose'));
 
   // Step 4: the agent only prints the entry. Writing it takes a person, who types the network's name.
   const step4 = skill.slice(end, skill.indexOf('## Step 5'));

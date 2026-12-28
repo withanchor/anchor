@@ -107,7 +107,7 @@ Sepolia, and with real funds in the example below. From 0.2.0, [`sell setup`](ht
 
 - **Protocol:** x402. **Network:** Base, proven with a real payment. Others are
   configured and off by default. A second protocol, MPP, on a test network only: [the MPP adapter](https://withanchor.dev/docs/mpp/). From 0.2.0, [`withanchor setup`](https://withanchor.dev/docs/init/#everything-in-one-run) sets up both test networks.
-- **Real funds are capped in code:** 0.10 USDC a payment, 2.00 USDC in total.
+- **Real funds:** up to 0.2.0-beta.1, capped in code at 0.10 USDC a payment and 2.00 in total. From 0.2.0, [the rule you sign](https://withanchor.dev/docs/caps/) is the only limit.
 - **A lost answer and a refund**, in the beta: a seller on Anchor keeps a
   paid answer and sends it again, free, and `withanchor receipt` records a
   refund the chain shows, with `--ask-seller` or `--refund`. A lost answer
@@ -137,7 +137,7 @@ page per topic, each with a Markdown copy for agents.
 | [Spending rules](https://withanchor.dev/docs/rules/) | Writing and signing a rule |
 | [The signer](https://withanchor.dev/docs/signer/) | What it protects against, and what it does not |
 | [From plain code](https://withanchor.dev/docs/from-code/) | Paying with `@withanchor/fetch` |
-| [Real funds](https://withanchor.dev/docs/mainnet/) | The networks, the caps, and a first capped payment |
+| [Real funds](https://withanchor.dev/docs/mainnet/) | The networks, what limits a payment, and a first small one |
 | [Compatibility](https://withanchor.dev/docs/compatibility/) | Which x402 sellers and buyers it was run against |
 | [Reference](https://withanchor.dev/docs/reference/) | Commands, settings and packages |
 

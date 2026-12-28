@@ -78,11 +78,13 @@ way out is `send`, through the signer, under a rule you sign.
    command again, with the same `--intent`. It asks the chain and sends
    nothing a second time.
 
-Where funds are real, `send` is held to the hard caps in Anchor's code:
-0.10 USDC a transfer and 2.00 USDC in all, counted together with every
-payment the wallet has made on networks with real funds. No rule raises
-them. So the signer's wallet is no place to collect real earnings: be paid
-at a wallet you hold elsewhere (section 2).
+Where funds are real, `send` pays what your rule allows and no more: its
+most for one transfer, and its total, counted together with every payment
+made under that rule on networks with real funds. The signer's wallet is one
+that an agent can spend from, so it is no place to collect real earnings: be
+paid at a wallet you hold elsewhere (section 2). Until 0.2.0 is out, the beta
+also stops at 0.10 USDC a transfer and 2.00 USDC in all, whatever the rule
+says.
 
 ## 4. If the receiving wallet is one you hold elsewhere
 

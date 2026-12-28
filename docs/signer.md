@@ -8,6 +8,9 @@ https://withanchor.dev/docs/signer/. The decisions in section 11 were all
 taken as recommended. Where the code that followed differs from this
 document, the notebook says so.
 
+The hard caps that sections 1 to 11 speak of, and `checkHardCaps` with them,
+were removed in version 0.2.0: the signed rules are the only limit since.
+
 Section 12 was added on 2026-12-25. It is not part of the proposal: it
 describes a second request the signer has answered since, for one Tempo
 transaction, as the code has it.
@@ -684,8 +687,8 @@ that fails is the reason given.
    (`MAX_TEMPO_SECONDS`) is in the signer and is not a setting.
 7. This signer has not signed the nonce before. The journal holds it as 32
    bytes, so one journal answers that for both requests.
-8. The value is not zero, and the hard caps hold: `checkHardCaps`,
-   unchanged, asked about the counted amount (below).
+8. The value is not zero, and the asset is one that is paid where funds are
+   real, if they are: `checkRealFunds`.
 9. The rule's limits hold: `evaluate`, unchanged, asked about the counted
    amount, with the recipient compared as in section 5. Where the rule asks
    for a person's approval, it is checked here, as for the first request.
@@ -705,7 +708,7 @@ paused signer counts nothing either.
 
 What is counted is the most that could leave the wallet.
 
-| Form | Who pays the network fee | What the rule, the caps and an approval are asked about, and what the journal holds |
+| Form | Who pays the network fee | What the rule and an approval are asked about, and what the journal holds |
 |---|---|---|
 | `sponsored` | The seller | The value |
 | `self-paid` | The wallet, in the listed token | The value and the fee's ceiling: the list's gas limit times its ceiling per gas for this form. On the test network that is 400,000 gas at 1.44 x 10^9 a gas, or 0.000576 OUSD |
@@ -731,10 +734,9 @@ under "A known limit: the memo is the seller's".
   `tempo:42431`.
 - **Only a test network is on the Tempo list today**: Moderato,
   `tempo:42431`, paid in OUSD. So a keystore for real funds refuses every
-  Tempo request and lists no Tempo network. A network with real funds would
-  need its own entry in the list and a hard cap for its token:
-  `checkHardCaps` refuses an asset with no cap where funds are real, and
-  there is none for OUSD. Neither exists.
+  Tempo request and lists no Tempo network. Were a network with real funds on
+  the list, the signer would still refuse it, by a check of its own, and
+  `checkRealFunds` refuses every asset but USDC where funds are real.
 - **A keystore that exists needs nothing new.** The same wallet key signs,
   the same rule key is pinned, and the journal is the same file with the
   same lines. What is new for a person is a rule for the network's token,

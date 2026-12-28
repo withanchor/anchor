@@ -13,12 +13,13 @@ money behind it. Each point is stated plainly because it is true today; the
   and cannot reverse, refund or recover a payment, or a key you lose.
 - **Payments on a blockchain are final.** Once a transfer is on the chain,
   nothing in Anchor or anywhere else takes it back.
-- **The hard caps are the most a bug can cost you.** Where funds are real,
-  Anchor pays at most 0.10 USDC a payment and 2.00 USDC in total, across
-  every network together. They are constants in the code, not settings, and
-  the signer enforces them as well as the engine. They exist because this is
-  early software: whatever goes wrong, a wallet behind Anchor should not lose
-  more than the total cap. Fund the wallet with no more than that.
+- **Nothing in the code limits an amount.** From version 0.2.0, where funds
+  are real, what you can lose is everything the rules you signed allow, up
+  to all the wallet holds. The rule you sign is the only limit: its most for
+  one payment and its total. This is early software, and a bug, or a rule
+  signed too large, can cost you that much. Keep no more in the wallet than
+  you can lose. Versions 0.1.0 and the 0.2.0 betas also stopped at 0.10 USDC
+  a payment and 2.00 USDC in all.
 - **What the signer protects against, and what it does not.** It stops an
   agent from paying outside the rule you signed: another recipient, a larger
   amount, a larger total, after the rule expires. An agent cannot write or
@@ -31,7 +32,7 @@ money behind it. Each point is stated plainly because it is true today; the
 - **The ledger file is the record.** If it is lost:
   - *Still recoverable:* every transfer is on the chain; the signer's journal
     lists every signature it gave, with its amount, recipient and nonce; the
-    hard cap total still holds, because the signer counts it; on a network
+    rule's total still holds, because the signer counts it; on a network
     with real funds the server notices the ledger is missing and stops paying
     until a person puts it right.
   - *Not recoverable:* which purchase each payment was for, the content a

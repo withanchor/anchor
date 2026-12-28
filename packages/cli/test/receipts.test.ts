@@ -447,8 +447,9 @@ test('the guide to moving earnings gives only Anchor\'s own commands, and moves 
   }
   // No other way of moving funds, and no key.
   assert.doesNotMatch(GUIDE, /npx anchor\b|cast send|private key|EVM_PRIVATE_KEY|mnemonic|seed phrase|export(?:s|ing)? the key/i);
-  // What it says of the hard caps is what the code holds.
-  assert.match(GUIDE, /0\.10 USDC a transfer and 2\.00 USDC in all/);
+  // The rule is the limit; what the published beta also stops at is said of the beta.
+  assert.match(GUIDE, /`send` pays what your rule allows and no more/);
+  assert.match(GUIDE, /the beta\s+also stops at 0\.10 USDC a transfer and 2\.00 USDC in all/);
 });
 
 test('as the guide says, a sales ledger keeps its receiving address: a configuration paid elsewhere does not read it', async () => {

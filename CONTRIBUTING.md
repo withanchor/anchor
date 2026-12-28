@@ -125,7 +125,7 @@ issue form of that name, and code follows only once the design is agreed.
 
 Anything that touches keys, or decides whether money moves, stays in the
 packages in this repository, under the same licence, where anyone can read
-and test it. That covers the engine, the ledger, the rules and caps, the
+and test it. That covers the engine, the ledger, the rules, the
 signer and every adapter. A pull request that moves such a decision into a
 hosted service, a closed dependency or a remote call will not be merged.
 

@@ -48,8 +48,7 @@ Paying it takes Anchor's setup for [real funds](/docs/mainnet/): a wallet
 made for real funds, a rule you signed that names the seller's address,
 the signer, and the payment server, which an agent pays through. A test
 wallet does not pay it, and `fetch` pays on test networks only. The
-payment server never pays more than 0.10 USDC a payment or 2.00 USDC in
-total.
+rule you sign is [the only limit](/docs/caps/) on what it pays, from 0.2.0.
 
 Any x402 client that speaks version 2 and holds USDC on Base can pay it
 too.

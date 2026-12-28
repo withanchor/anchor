@@ -8,6 +8,38 @@ change behaviour.
 
 Not published yet: what 0.2.0 will hold.
 
+- **The hard caps are gone: where funds are real, the rules you sign are the
+  only limit.** 0.1.0 and the betas stopped at 0.10 USDC a payment and 2.00
+  USDC in all, whatever a rule said. This version does not. **What you can
+  lose is everything the rules you signed allow, up to all the wallet
+  holds**, and nothing limits the sum of several rules. **A rule you signed
+  for more than the old limits, and that has not ended, is now good for all
+  it says.** Look at your rules before you upgrade: how to end one is in
+  [What limits real funds](https://withanchor.dev/docs/caps/). What stays:
+  the rule's own limits, held by the engine and again by the signer; one
+  total for a rule over every network with real funds, counted under a lock;
+  the record that notices a missing ledger; reads at the finalised block;
+  `--intent` for `send`; and USDC as the only asset paid.
+  **The signer asks once.** The first time it starts on a wallet for real
+  funds from an earlier version, it says that the fixed limits are gone and
+  has you type `my rules are the limit` before the passphrase. Anything else
+  starts nothing. A script that answers its prompts has one more to answer.
+  Test wallets are never asked, nor is a wallet made with this version and a
+  rule key of its own. Every
+  start prints a line `limits`.
+  **A signer that was running before you upgraded keeps the old limits.** When
+  it refuses a payment for them, `pay` and `send` say so, and that you have to
+  stop it and start it again.
+  A refund with `sell refund` is no longer held to 0.10 USDC: it needs a rule
+  that lists the buyer and allows the amount.
+  **In code:** `HARD_CAPS`, `HardCap`, `hardCapFor` and `checkHardCaps` are no
+  longer exported by `@withanchor/core`. `checkRealFunds` and
+  `REAL_FUNDS_ASSETS` say which assets are paid where funds are real. An
+  `Engine` used by itself with real funds has the rule you give it and no
+  other limit. When the total cannot be counted, the reason begins `the rule's
+  total could not be counted` instead of `the hard cap total could not be
+  counted`.
+
 - **`withanchor setup`: from nothing to a first test payment, with one
   command.** It sets up both test networks, Base Sepolia and Tempo Moderato:
   one wallet address, one signer, one settings file and one entry in your
@@ -335,7 +367,7 @@ Not published yet: what 0.2.0 will hold.
   `--id`. An approval used on one of them is used on all. `status`,
   `approve`, the alerts for 50%, 80% and 100%, and the sentence that says
   what is left count the same way, and give no figure when another ledger
-  cannot be read. The hard caps are as they were.
+  cannot be read.
 
 - **Real funds are refused on Tempo by a check of its own.** No Tempo
   network with real funds was ever on Anchor's list, and none is now. If one
@@ -345,10 +377,9 @@ Not published yet: what 0.2.0 will hold.
   signs a rule that names no seller: an agent can pay whatever address a
   paid URL names, over x402 or MPP. `--destination` is then not required.
   The rule's other limits are unchanged and the signer holds each of them
-  as before: the most for one payment, the most in all, the end date, the
-  amount above which a person approves, and the hard caps where funds are
-  real. There is no default: a rule pays any seller only when it is asked
-  for by name, and `create` says what that means in one sentence before it
+  as before: the most for one payment, the most in all, the end date
+  and the amount above which a person approves. There is no default: a
+  rule pays any seller only when it is asked for by name, and `create` says what that means in one sentence before it
   asks for the passphrase. A rule that lists its sellers means what it
   always did. In the rule file it is one new field, `anySeller`.
   **Under such a rule the total is the whole protection.** The signer signs

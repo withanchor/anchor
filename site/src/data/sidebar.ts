@@ -171,7 +171,7 @@ export const sidebar = [
         link: "/docs/mainnet/"
       },
       {
-        label: "Hard caps",
+        label: "What limits real funds",
         link: "/docs/caps/"
       },
       {

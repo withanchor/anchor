@@ -58,7 +58,7 @@ What an approval is, and is not:
   `--approval-lasts` (`approvalLastsSeconds`). An approval that claims
   longer than its rule allows is refused whole.
 - **Not a way round any other limit.** The recipient list, the per-payment
-  limit, the total, the rule's expiry and the hard caps are checked first
+  limit, the total and the rule's expiry are checked first
   and hold with an approval in hand. A payment refused by one of those is
   never sent to a person: `approve` says an approval would not get it paid.
 - **Without the body in it.** The approval holds the body's hash. The body

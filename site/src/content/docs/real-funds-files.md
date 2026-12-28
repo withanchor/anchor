@@ -19,7 +19,7 @@ the networks with real funds have their own:
   does.
 - Where funds are real `LEDGER_PATH` is refused. The ledger's name and place
   are fixed in code, so no setting can point the server at an empty ledger
-  and start the 2.00 total again. On the test network a ledger may not take
+  and start a rule's total again. On the test network a ledger may not take
   one of those names.
 - One keystore for real funds serves all six networks, because an address
   is the same on each. `ANCHOR_NETWORK` in the server's env file says which

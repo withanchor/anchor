@@ -2,9 +2,10 @@
 
 Anchor, the open-source payments engine, is early software, version 0.1.0.
 It has not been audited or reviewed by anyone outside the project. Do not put
-it in charge of money you are not prepared to lose. Where funds are real it
-pays at most 0.10 USDC a payment and 2.00 USDC in all, and those caps are
-constants in `packages/core/src/caps.ts`, not settings.
+it in charge of money you are not prepared to lose. From 0.2.0 the only limit
+on an amount is the rule the developer signs, where funds are real too: there
+is none in the code. Version 0.1.0 and the 0.2.0 betas also stop at 0.10 USDC
+a payment and 2.00 USDC in all.
 
 ## Supported versions
 
@@ -41,9 +42,9 @@ Any way to:
 - **pay twice**: make the engine send a payment again after a timeout, a
   crash, a restart or any answer from a seller, or make a second payment for
   one intent while the first could still have moved money;
-- **exceed a rule or a cap**: pay to a recipient, an amount, a total or at a
-  time the developer's signed rule does not allow, or beyond the hard caps
-  where funds are real, across every such network together;
+- **exceed a rule**: pay to a recipient, an amount, a total or at a time the
+  developer's signed rule does not allow. Where funds are real, a rule's
+  total is counted across every such network together;
 - **sign outside a rule**: have the signer sign anything the rule it was
   given does not allow, accept a rule signed by another key, or accept an
   approval twice;

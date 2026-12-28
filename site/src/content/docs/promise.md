@@ -22,7 +22,7 @@ it does not do, or has not been shown to do, starting with the promise on the
   on one disk. A payer whose ledger is lost or put back to an older copy
   knows no more than a payer that never had one. The signer's own count
   still bounds the total either way. Where funds are real a missing or
-  shortened ledger also stops payments (see [Hard caps](/docs/caps/)); on a test network nothing notices.
+  shortened ledger also stops payments (see [One total for a rule](/docs/caps/#one-total-for-a-rule)); on a test network nothing notices.
 - **It believes the chain it is shown.** Outcomes are read from one RPC
   endpoint. Its chain ID is checked, and where funds are real only finalised
   blocks are read, but an endpoint that answers falsely for the right chain

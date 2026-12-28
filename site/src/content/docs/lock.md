@@ -4,7 +4,7 @@ description: "How two servers cannot pass the total together, and why a missing 
 ---
 
 Two servers on two networks cannot pass the total by paying in the same
-instant. Counting the other ledgers, checking the caps and the rule, and
+instant. Counting the other ledgers, checking the rule, and
 recording the payment as authorised are one step, and a server takes that
 step alone, holding the file `real-funds.lock` beside the ledgers for the
 milliseconds it takes. A server that cannot get the lock within two seconds

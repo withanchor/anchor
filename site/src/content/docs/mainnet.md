@@ -8,9 +8,9 @@ Avalanche, Polygon and Ethereum. Where funds are real:
 
 - only the payment server pays, with a keystore made for real funds
   (`signer init --real-funds`), which never signs on a test network;
-- the server never pays more than **0.10 USDC a payment** or **2.00 USDC in
-  total**, across every network together: constants, not settings (see
-  [Hard caps](/docs/caps/));
+- what you can lose is all that the rules you signed allow, up to what the
+  wallet holds: from 0.2.0 no limit in the code stands behind them (see
+  [What limits real funds](/docs/caps/));
 - a network is used only once a real payment through the signer is recorded
   on it, or with `ALLOW_UNTESTED_NETWORKS=1`. Base is the one recorded so far.
 

@@ -39,15 +39,11 @@ test('the benchmark numbers are those of bench/results.json, seed 1, and the pag
   assert.deepEqual(claimed(html, 'purchases'), [String(claims.benchmark.purchases)]);
 });
 
-test('the caps on real funds are those of the published versions, and the page shows them', () => {
-  assert.deepEqual([claims.caps.perPayment, claims.caps.total], ['0.10', '2.00']);
-  assert.deepEqual(claimed(html, 'cap-total'), [claims.caps.total]);
+test('the page says that the rule is the only limit on real funds, and promises no cap', () => {
+  assert.deepEqual(claimed(html, 'real-funds-limit'), ['Your rule']);
   const page = text(html);
-  assert.ok(page.includes(`capped in code at ${claims.caps.total} USDC`), 'the FAQ gives the total cap');
-  // No other amount is given as a cap.
-  for (const match of page.matchAll(/(\d+\.\d+) USDC cap|capped in code at (\d+\.\d+)/g)) {
-    assert.equal(match[1] ?? match[2], claims.caps.total);
-  }
+  assert.ok(page.includes('nothing in the code limits an amount: the rule you sign does'), 'the FAQ says what limits an amount');
+  assert.doesNotMatch(page, /USDC cap|capped in code|hard cap/i);
 });
 
 test('the first real payment is the one docs/evidence records', () => {
@@ -358,11 +354,11 @@ test('the example page links the live site, gives a price command that runs as w
   assert.equal(quote![2], example.network);
   assert.match(CLI_USAGE, /quote <url> \[--network <name>\]/);
   // Where funds are real the fetch wrapper refuses, so the page gives no fetch command for the live site,
-  // and the caps it states are the code's.
+  // and it says what limits what the payment server pays.
   assert.doesNotMatch(exampleArticle, /cli@beta fetch/);
   assert.match(readFileSync(join(REPO, 'packages', 'fetch', 'src', 'index.ts'), 'utf8'), /if \(network\.realFunds\) \{\s+throw new ConfigError\(`on \$\{network\.name\} funds are real, and real funds are paid by the payment server only/);
   assert.ok(exampleArticle.includes('fetch pays on test networks only'));
-  assert.ok(exampleArticle.includes('never pays more than 0.10 USDC a payment or 2.00 USDC in total'));
+  assert.ok(exampleArticle.includes('The rule you sign is the only limit on what it pays, from 0.2.0.'));
   assert.ok(hrefs(examplePage).includes('/docs/mainnet/'), 'the page does not link the real-funds guide');
   const curl = exampleArticle.match(/curl -i '([^']+)'/);
   assert.ok(curl && curl[1]!.startsWith(`${example.url}/v1/`), 'the page has no unpaid request to try');

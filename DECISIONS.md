@@ -58,6 +58,9 @@ withanchor.dev put up.
    them after release changes the risk users signed up for and has to be
    said plainly; raising them beyond this line is outside PLAN-3.
 
+   27 December 2026: removed by the owner, from 0.2.0 on. The signed rule is
+   the only limit.
+
 7. Proven networks: Base (decided 7 Dec)
 
    Each network named here needs one recorded real payment through the

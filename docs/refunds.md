@@ -7,6 +7,9 @@ changed is listed in section 10. The questions for the owner are in section
 
 **Approved by the owner on 23 December 2026, every question as recommended.**
 
+*28 December 2026: the hard caps this design speaks of were removed for 0.2.0.
+A refund is held to the rule it is sent under, and to nothing in the code.*
+
 ## The design in short
 
 A refund is a new transfer, made by a person. A payment on the chain cannot be

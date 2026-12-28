@@ -116,8 +116,10 @@ Tell the person first that a payment with real funds is final, and that
 Anchor is early software nobody outside the project has audited. Point
 them to https://withanchor.dev/docs/mainnet/ and to the guide it links,
 https://github.com/withanchor/anchor/blob/main/docs/mainnet.md, which has
-each step below and what it should print. Whatever a rule says, the payment
-server never pays more than 0.10 USDC a payment or 2.00 USDC in total.
+each step below and what it should print. From version 0.2.0 nothing in
+Anchor limits the amounts except the rule the person signs, and what they
+can lose is all it allows, up to what the wallet holds. Say so. Ask them for
+each amount, and do not suggest one.
 
 This part is for Base (`base-mainnet`), the one network with real funds on
 which a payment through the signer is recorded. For another network, the
@@ -138,7 +140,7 @@ person follows the guide themselves.
    It asks for two new passphrases, one for the rule key and one for the
    wallet, and prints the wallet's address. The person sends that address a
    little real USDC on Base, by hand. It must be a new wallet, never one
-   that holds their own money, and more than 2.00 USDC is of no use to it.
+   that holds their own money, and never more than they can afford to lose.
 
 3. The person signs a rule for that seller, in the folder you are working
    in. Do not run it. It is the `withanchor policy create` command above,

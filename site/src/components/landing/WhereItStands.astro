@@ -1,11 +1,11 @@
 ---
 import { claims } from '../../data/claims.ts';
 
-const { caps, firstRealPayment, mpp } = claims;
+const { firstRealPayment, mpp } = claims;
 const facts = [
   { value: 'x402', label: 'protocol', claim: 'protocol' },
   { value: 'Base', label: 'proven network', claim: 'network' },
-  { value: caps.total, label: 'USDC cap on real funds', claim: 'cap-total' },
+  { value: 'Your rule', label: 'the only limit on real funds', claim: 'real-funds-limit' },
   { value: '0', label: 'funds we hold', claim: 'funds-held', green: true },
 ];
 ---

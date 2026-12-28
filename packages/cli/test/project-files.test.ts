@@ -26,7 +26,7 @@ test('the security policy names the contact, asks for no public issue, and says 
   assert.match(policy, /security@withanchor\.dev/);
   assert.match(policy, /do not open a public issue/i);
   assert.match(policy, /no bug bounty/i);
-  for (const kind of [/pay twice/i, /exceed a rule or a cap/i, /sign outside a rule/i, /lose or forge a ledger record/i, /leak a key/i]) assert.match(policy, kind);
+  for (const kind of [/pay twice/i, /exceed a rule/i, /sign outside a rule/i, /lose or forge a ledger record/i, /leak a key/i]) assert.match(policy, kind);
   assert.doesNotMatch(policy, /not set up yet|no address has been chosen/i, 'the placeholder from before the contact was chosen');
 });
 
@@ -63,7 +63,7 @@ test('the risks are stated once, in the same words, on the docs page and in docs
   // The same words: the docs page links the files it names, docs/risks.md only names them.
   const words = (text: string) => text.replace(/\[(`[^`]+`)\]\(https:\/\/github\.com\/withanchor\/anchor\/[^)]+\)/g, '$1');
   assert.equal(words(inReadme!), words(inDocs!));
-  for (const risk of [/not audited|Nobody outside the project has\s+audited/i, /final/i, /hard caps/i, /signer protects against/i, /ledger file is the record/i, /proven/i, /not yet verified/i, /deliver nothing/i, /benchmark/i, /law/i]) {
+  for (const risk of [/not audited|Nobody outside the project has\s+audited/i, /final/i, /Nothing in the code limits an amount/, /everything the rules you signed allow, up\s+to all the wallet holds/, /signer protects against/i, /ledger file is the record/i, /proven/i, /not yet verified/i, /deliver nothing/i, /benchmark/i, /law/i]) {
     assert.match(inReadme, risk);
   }
 });

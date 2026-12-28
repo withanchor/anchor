@@ -82,7 +82,7 @@ What it checks on every request, whoever sends it:
   from that and not from a ledger. Deleting or replacing a ledger makes no
   room. A signature once given is counted for good, whatever became of the
   payment.
-- **The hard caps**, where funds are real.
+- **The asset**, where funds are real: [only USDC](/docs/caps/).
 - **The authorisation itself:** from its own wallet, on a network from the
   fixed list, valid for ten minutes at most, with a nonce it has not signed
   before. It builds what it signs from the values it is sent and its own
@@ -136,7 +136,7 @@ a person starts the signer until it stops, provided the code it started from
 was the code they meant and the passphrase was not observed. An agent that
 can read and write every file in the project and call the signer cannot sign
 a rule or widen one, cannot have another public key accepted, cannot get a
-signature outside a rule signed by the sealed key or beyond the hard caps,
+signature outside a rule signed by the sealed key,
 cannot make room in a total by deleting ledgers, and finds the wallet key in
 no file and no variable. [`packages/signer/test/attack.test.ts`](https://github.com/withanchor/anchor/blob/main/packages/signer/test/attack.test.ts) plays that
 agent against the real signer, commands and payment server, and tries each

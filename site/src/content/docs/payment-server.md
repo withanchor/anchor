@@ -90,7 +90,7 @@ server. With either set it does not start.
 With `ANCHOR_ALERT_WEBHOOK` set, the payment server and `@withanchor/fetch`
 send one HTTP POST of JSON to that URL when:
 
-- a payment is refused by the rule or a hard cap;
+- a payment is refused by the rule;
 - a payment waits for your approval, with the command that approves it;
 - a payment fails, or its outcome is not known, and again when the chain
   has said what became of it;
