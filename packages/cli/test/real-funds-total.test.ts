@@ -30,9 +30,9 @@ const RULE: Policy = {
   allowedDestinations: [seller], notBefore: '2026-01-01T00:00:00Z', expiresAt: '2100-01-01T00:00:00Z',
 };
 
-function record(ledger: Ledger, amount: string, state: State, policyId = RULE.id, note?: string): string {
+function record(ledger: Ledger, amount: string, state: State, policyId = RULE.id, note?: string, asset = RULE.asset): string {
   const id = randomUUID();
-  ledger.create(id, { idempotencyKey: randomUUID(), agentId: 'agent', destination: seller, amount, asset: 'USDC', resource: 'https://seller.test/report' });
+  ledger.create(id, { idempotencyKey: randomUUID(), agentId: 'agent', destination: seller, amount, asset, resource: 'https://seller.test/report' });
   if (state === 'rejected') {
     ledger.transition(id, 'rejected', 'reported', { note: note ?? 'no' });
     return id;
@@ -44,12 +44,12 @@ function record(ledger: Ledger, amount: string, state: State, policyId = RULE.id
   return id;
 }
 
-function world() {
+function world(rule = RULE) {
   const project = mkdtempSync(join(tmpdir(), 'real-total-project-'));
   const home = mkdtempSync(join(tmpdir(), 'real-total-ledgers-'));
   const own = mkdtempSync(join(tmpdir(), 'real-total-own-'));
   const developer = generateKeyPairSync('ed25519');
-  writeFileSync(join(project, 'policy.json'), JSON.stringify(signPolicy(RULE, developer.privateKey)));
+  writeFileSync(join(project, 'policy.json'), JSON.stringify(signPolicy(rule, developer.privateKey)));
   writeFileSync(join(project, 'public-key.pem'), developer.publicKey.export({ type: 'spki', format: 'pem' }) as string);
   const slash = (path: string) => path.replaceAll('\\', '/');
   writeFileSync(join(project, 'settings'), `ANCHOR_NETWORK=base-mainnet\nPOLICY_FILE=${slash(join(project, 'policy.json'))}\nPOLICY_PUBLIC_KEY_FILE=${slash(join(project, 'public-key.pem'))}\nANCHOR_SIGNER_URL=http://127.0.0.1:9\n`);
@@ -144,4 +144,12 @@ test('approve: a payment the rule has no room for over all the ledgers is not ap
   const unread = await w.run('approve', waiting);
   assert.equal(unread.code, 1, unread.out);
   assert.match(unread.out, /what the rule has left is not known, so nothing was approved: the ledgers of the networks with real funds could not be counted/);
+});
+
+test('approve: a payment in an asset that is not paid with real funds is not approved, whatever the rule says', async () => {
+  const w = world({ ...RULE, asset: 'OUSD' });
+  const waiting = record(w.here, '40000', 'rejected', RULE.id, 'it needs an approval', 'OUSD');
+  const refused = await w.run('approve', waiting);
+  assert.equal(refused.code, 1, refused.out);
+  assert.match(refused.out, new RegExp(`an approval would not get payment ${waiting} paid: OUSD is not an asset Anchor pays in where funds are real`));
 });
