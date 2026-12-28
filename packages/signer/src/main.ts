@@ -32,6 +32,9 @@ const leave = (dir: string): void => {
   process.chdir(dir);
 };
 
+/** Empty a window of the signer's own, with what was scrolled out of it, and go to its top. */
+const clear = (): void => void process.stderr.write('\u001b[2J\u001b[3J\u001b[H');
+
 let serving = false;
 const stopped = new Promise<void>((resolve) => {
   process.once('SIGINT', () => resolve());
@@ -51,7 +54,7 @@ try {
     execArgv: process.execArgv,
     debugger: debuggerUrl() !== undefined,
     env: process.env,
-    ...(lasting ? { lasting: { window: ownWindow, leave } } : {}),
+    ...(lasting ? { lasting: { window: ownWindow, leave, ...(ownWindow ? { clear } : {}) } } : {}),
     serving: () => {
       serving = true;
       return stopped;

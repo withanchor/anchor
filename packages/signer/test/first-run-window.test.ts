@@ -1,0 +1,96 @@
+/**
+ * The first run in a window of its own, on Windows: whatever is asked there
+ * can be seen when the window opens.
+ *
+ * A console window opens at 120 columns and 30 rows. An older setting, and a
+ * small screen, give 80 by 25. A row that is longer than the window is wide
+ * takes more than one, and is counted so. What the window has to show all the
+ * same: which rules are signed, their amounts, their end, and who may be paid.
+ */
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { after, test } from 'node:test';
+import type { SignedPolicy } from '@withanchor/core';
+import { firstArgs, madeUp, place, type Place, run, stopAll, swapped, twoArgs } from './first-run-help.ts';
+
+const SLOW = { timeout: 180_000 };
+after(stopAll);
+
+const WINDOWS = [{ columns: 120, rows: 30 }, { columns: 80, rows: 25 }];
+/** The rows these lines take. One that fills a row to its end is counted as if it began another. */
+const rowsOf = (lines: string[], columns: number): number => lines.reduce((rows, line) => rows + Math.floor(line.length / columns) + 1, 0);
+const CLEARED = '--- the window is cleared ---';
+const sellers = (many: number) => Array.from({ length: many }, (_, i) => `0x${String(i + 1).padStart(40, 'a')}`);
+const listed = (many: number) => sellers(many).flatMap((address) => ['--destination', address]);
+
+/** A run in a window, and what it shows each time it has asked something: from the last time the window was cleared. */
+async function inWindow(args: string[], answers: string[]) {
+  const ran = await run([...args, '--lasting'], answers, { lasting: { window: true, leave: () => {}, clear: () => ran_seen.push(CLEARED) }, out: (line) => void ran_seen.push(line), secret: ask, line: ask });
+  return { ran, seen: ran_seen.splice(0) };
+}
+const ran_seen: string[] = [];
+let answersLeft: string[] = [];
+async function ask(question: string): Promise<string> {
+  ran_seen.push(`ASKED ${question}`);
+  const next = answersLeft.shift();
+  if (next === undefined) assert.fail(`nobody expected to be asked: ${question}`);
+  return next;
+}
+
+/** Each question, with everything the window shows above it. */
+function screens(seen: string[]): Array<{ question: string; shown: string[] }> {
+  const all: Array<{ question: string; shown: string[] }> = [];
+  let shown: string[] = [];
+  for (const line of seen) {
+    if (line === CLEARED) shown = [];
+    else if (line.startsWith('ASKED ')) {
+      shown = [...shown, line.slice('ASKED '.length)];
+      all.push({ question: shown.at(-1)!, shown });
+    } else shown = [...shown, line];
+  }
+  return all;
+}
+
+for (const [name, args, typed] of [
+  ['one rule', (at: Place) => firstArgs(at), 1],
+  ['two rules', (at: Place) => twoArgs(at), 1],
+  ['two rules, large, with an approval and four sellers', (at: Place) => swapped(twoArgs(at, [...listed(4), '--approve-above', '1234567']), ['--max-per-payment', '123456789'], ['--max-total', '9999123456']), 1],
+  ['two rules and thirty sellers', (at: Place) => twoArgs(at, ['--any-seller', ...listed(30)]), 1],
+  ['two rules and two passphrases', (at: Place) => [...twoArgs(at), '--two-passphrases'], 2],
+] as const) {
+  test(`in a window, ${name}: every question is in sight, and so is what is signed`, SLOW, async () => {
+    const at = place();
+    const passphrases = Array.from({ length: typed }, madeUp).flatMap((one) => [one, one]);
+    // A list of many is read a page at a time, with Enter.
+    const pages = name.includes('thirty') ? ['', '', ''] : [];
+    answersLeft = [...pages, ...passphrases];
+    const { ran, seen } = await inWindow(args(at), []);
+    assert.notEqual(ran.url, '', seen.join('\n'));
+    assert.equal(answersLeft.length, 0);
+    ran.stop();
+    assert.equal(await ran.code, 0);
+
+    const each = screens(seen);
+    assert.equal(each.length, pages.length + passphrases.length);
+    for (const { columns, rows } of WINDOWS) {
+      for (const { question, shown } of each) {
+        const taken = rowsOf(shown, columns);
+        assert.ok(taken <= rows, `${question} is on row ${taken} of a window of ${columns} by ${rows}:\n${shown.join('\n')}`);
+      }
+    }
+
+    // The first thing said, before anything is asked, is when not to type.
+    assert.match(each[0]!.shown[1]!, /^If you did not just run "withanchor setup" yourself, close this window\.$/);
+    const above = each.find(({ question }) => /passphrase/.test(question))!.shown.join('\n');
+    const rules = [at.rule, ...(name === 'one rule' ? [] : [at.secondRule])].map((path) => (JSON.parse(readFileSync(path, 'utf8')) as SignedPolicy).policy);
+    const large = name.includes('large');
+    for (const { id, asset } of rules) for (const text of [id, large ? `up to 123.456789 ${asset} a payment, 9999.123456 ${asset} in all` : `up to 0.01 ${asset} a payment, 0.50 ${asset} in all`]) assert.ok(above.includes(text), `not shown: ${text}\n${above}`);
+    if (rules.length > 1) assert.ok(above.includes(large ? 'up to 19998.246912' : 'up to 1.00'), above);
+    assert.match(above, / until +\d{1,2} [A-Z][a-z]+ \d{4}, \d\d:\d\d UTC.* \(7 days\)/);
+    assert.match(above, large ? /asked for each payment above 1\.234567/ : /never asked/);
+    assert.equal(above.includes('any seller'), !large);
+    const everything = seen.join('\n');
+    for (const { allowedDestinations } of rules) for (const address of allowedDestinations) assert.ok(everything.includes(address), `not shown: ${address}`);
+    if (name.includes('thirty')) assert.match(above, /and the 30 addresses you have just seen/);
+  });
+}

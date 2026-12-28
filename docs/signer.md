@@ -166,8 +166,13 @@ nothing secret among them, and learns of it only whether it ended, what
    can be in a half-made wallet.
 
 It makes no network request, and reads nothing but its own folder and the two
-rule files. If a sealed rule key is there with no keystore, it asks for that
-key's passphrase once and seals the new wallet under the same.
+rule files. In a window of its own, on Windows, it says the rules in a few
+lines and not whole, so that the question for the passphrase is in sight when
+the window opens: the command that opened it has just shown them whole. The
+amounts, the end, the approval and who may be paid are all there. A list of
+more than four addresses is read first, a page at a time. If a sealed rule key
+is there with no keystore, it asks for that key's passphrase once and seals the
+new wallet under the same.
 
 With `--second-network <name>` and `--second-rule <file>` it makes a rule for
 each of two test networks, with the same terms: the amounts are given once, so

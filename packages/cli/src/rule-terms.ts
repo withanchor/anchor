@@ -321,7 +321,7 @@ export interface Choosing {
 }
 
 /** Show one set of terms as a rule on each of these networks, whole, and with more than one their sum, and have them taken or changed. What comes back is the rules to be signed, and their terms. */
-export async function chooseRules(options: { terms: Terms; acceptRule: boolean }, each: readonly Choosing[], newKeys: boolean, io: ChoosingIo): Promise<{ policies: Policy[]; terms: Terms }> {
+export async function chooseRules(options: { terms: Terms; acceptRule: boolean }, each: readonly Choosing[], shownNext: boolean, io: ChoosingIo): Promise<{ policies: Policy[]; terms: Terms }> {
   const now = () => io.now?.() ?? new Date();
   const [it, them, those] = each.length === 1 ? ['this rule', 'it', 'The rule is as it was'] : ['these rules', 'them', 'The rules are as they were'];
   const made = (from: Terms) => {
@@ -332,8 +332,8 @@ export async function chooseRules(options: { terms: Terms; acceptRule: boolean }
   let terms = options.terms;
   // Wrong options are said before anything is asked.
   let policies = made(terms);
-  // The signer's first run shows the whole rule itself, above its passphrase.
-  if (options.acceptRule && newKeys) return { policies, terms };
+  // `shownNext`: the signer's first run shows the whole rule itself, in this terminal, above its passphrase.
+  if (options.acceptRule && shownNext) return { policies, terms };
   for (;;) {
     for (const [at, policy] of policies.entries()) {
       for (const line of ruleLines(policy, each[at]!.place.network.name)) io.out(line);

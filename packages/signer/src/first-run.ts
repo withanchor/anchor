@@ -242,10 +242,14 @@ export function togetherLine(rules: readonly RuleOn[]): string {
 
 /** Amounts on several networks as one sum, a dollar of one token counted as a dollar of the other, and what it is made of. */
 export function inAll(parts: ReadonlyArray<{ network: RuleNetwork; units: bigint }>): string {
-  const finest = Math.max(...parts.map(({ network }) => network.token.decimals));
-  const sum = parts.reduce((all, { network, units }) => all + units * 10n ** BigInt(finest - network.token.decimals), 0n);
   const each = parts.map(({ network, units }) => `${dollars(units, network.token.decimals)} ${network.token.label} on ${titleOf(network.name)}`);
-  return `${dollars(sum, finest)}: ${each.join(' and ')}`;
+  return `${sumOf(parts)}: ${each.join(' and ')}`;
+}
+
+/** That sum alone. */
+function sumOf(parts: ReadonlyArray<{ network: RuleNetwork; units: bigint }>): string {
+  const finest = Math.max(...parts.map(({ network }) => network.token.decimals));
+  return dollars(parts.reduce((all, { network, units }) => all + units * 10n ** BigInt(finest - network.token.decimals), 0n), finest);
 }
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -286,6 +290,51 @@ export function ruleLines(policy: Policy, networkName: string): string[] {
       ? ['Any seller means any address a paid URL names. The total, ' + `${money(policy.maxTotal)},`, 'is the most an agent can be talked into paying under this rule.', '']
       : []),
   ];
+}
+
+/** How many addresses a window shows above the passphrase. More are read first, a page at a time. */
+const ADDRESSES_IN_SIGHT = 4;
+const ADDRESSES_ON_A_PAGE = 12;
+
+/** Rows for a window of the signer's own: a name in front of the first, and nothing in front of the rest. */
+const rows = (name: string, lines: string[]): string[] => lines.map((line, i) => `  ${(i === 0 ? name : '').padEnd(16)} ${line}`);
+
+/**
+ * The same rules in few lines, for a window of the signer's own. It opens
+ * with some 30 rows, or 25, and the question under the rules has to be in
+ * sight. The command that opened it has shown them whole (`ruleLines`). Read
+ * out of the rules too, and nothing they allow is left out. What two rules
+ * have in common, which is all but the network and its token, is said once.
+ */
+export function windowLines(rules: readonly RuleOn[]): string[] {
+  const [{ policy }] = rules as [RuleOn];
+  const shared = ({ expiresAt, notBefore, approveAbove, anySeller, allowedDestinations }: Policy) => JSON.stringify([expiresAt, notBefore, approveAbove, anySeller, allowedDestinations]);
+  if (rules.some((rule) => shared(rule.policy) !== shared(policy))) throw new Error('two rules made from one set of terms differ in them');
+  const amount = ({ network, policy: { asset } }: RuleOn, units: string) => `${dollars(units, network.token.decimals)} ${asset}`;
+  const listed = policy.allowedDestinations;
+  const addresses = listed.length > ADDRESSES_IN_SIGHT ? [`${policy.anySeller ? 'and ' : ''}the ${listed.length} addresses you have just seen`] : listed;
+  return [
+    rules.length > 1 ? 'You are about to sign two rules:' : 'You are about to sign one rule:',
+    ...rules.flatMap((rule) =>
+      rows(titleOf(rule.network.name), [`test money. ${rule.policy.id}, version ${rule.policy.version}, for "${rule.policy.agentId}"`, `up to ${amount(rule, rule.policy.maxPerPayment)} a payment, ${amount(rule, rule.policy.maxTotal)} in all`]),
+    ),
+    ...(rules.length > 1 ? rows('together', [`up to ${sumOf(rules.map((rule) => ({ network: rule.network, units: BigInt(rule.policy.maxTotal) })))}`]) : []),
+    ...rows('until', [`${clock(new Date(policy.expiresAt))} (${span(policy)})`]),
+    ...rows('your approval', [policy.approveAbove === undefined ? 'never asked' : `asked for each payment above ${rules.map((rule) => amount(rule, policy.approveAbove!)).join(' or ')}`]),
+    ...rows('who may be paid', [...(policy.anySeller ? ['any seller: whatever address a paid URL names'] : []), ...addresses]),
+    '',
+  ];
+}
+
+/** The addresses a rule lists, in pages that a window shows whole, where they are too many to stand above the passphrase. */
+export function addressPages({ allowedDestinations }: Policy): string[][] {
+  if (allowedDestinations.length <= ADDRESSES_IN_SIGHT) return [];
+  const pages: string[][] = [];
+  for (let at = 0; at < allowedDestinations.length; at += ADDRESSES_ON_A_PAGE) {
+    const page = allowedDestinations.slice(at, at + ADDRESSES_ON_A_PAGE);
+    pages.push([`Who may be paid, ${at + 1} to ${at + page.length} of ${allowedDestinations.length}:`, ...page.map((address) => `  ${address}`)]);
+  }
+  return pages;
 }
 
 // ---------------------------------------------------------------------------

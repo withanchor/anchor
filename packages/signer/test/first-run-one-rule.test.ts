@@ -3,7 +3,9 @@
  * it could make two rules.
  *
  * `first-run-one-rule.expected.json` was written by the code of the commit
- * before that work began (827e700), and is not made by any switch here. What
+ * before that work began (827e700), and is not made by any switch here. One
+ * thing was changed since, by hand: what a window of the signer's own shows
+ * above the passphrase is brief now (first-run-window.test.ts). What
  * is compared: the exit code, every line shown and every question, each write
  * in its order, the note as it stands on disk, the signed rule, the log and
  * the names of the files left. What differs from one run to the next (ids,

@@ -805,7 +805,8 @@ export async function runSetup(args: string[], io: SetupIo): Promise<number> {
     let lasts = '';
     if (toSign.length > 0) {
       const each = toSign.map(({ place: at }) => ({ place: at, number: nextNumber(at) }));
-      const { policies, terms } = await chooseRules(options, each, newKeys, io);
+      // In a window of its own the signer says the rules briefly, so there they are always shown whole here.
+      const { policies, terms } = await chooseRules(options, each, newKeys && io.signerProcess.platform !== 'win32', io);
       const [one, ...more] = each.map((choosing, i): Chosen => ({ ...choosing, policy: policies[i]! }));
       chosen = [one!, ...more];
       lasts = terms.lasts;

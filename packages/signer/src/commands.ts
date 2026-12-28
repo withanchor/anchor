@@ -31,8 +31,8 @@ import { join, posix, resolve, win32 } from 'node:path';
 import { ALLOW_UNTESTED_NETWORKS, NETWORKS } from '@withanchor/x402';
 import { Stop, Usage } from './errors.ts';
 import {
-  firstRules, firstRunPaths, halfMadeSetup, inTheWay, JOURNAL_FILE, KEYSTORE_FILE, leftovers, makeFirst, moveAside, newPassphrase as newPassphraseFrom, ruleLines, rulePaths, RULE_KEY_FILE, START_AGAIN,
-  togetherLine, writeFirst, type FirstMade, type FirstRunPaths, type FirstRunTerms, type Wrote,
+  addressPages, firstRules, firstRunPaths, halfMadeSetup, inTheWay, JOURNAL_FILE, KEYSTORE_FILE, leftovers, makeFirst, moveAside, newPassphrase as newPassphraseFrom, ruleLines, rulePaths, RULE_KEY_FILE, START_AGAIN,
+  togetherLine, windowLines, writeFirst, type FirstMade, type FirstRunPaths, type FirstRunTerms, type RuleOn, type Wrote,
 } from './first-run.ts';
 import { DEFAULT_SIGNER_PORT, type HeldPort, holdPort, portTaken, SIGNER_HOST, stopCommand } from './http.ts';
 import { Journal, JournalError } from './journal.ts';
@@ -71,6 +71,8 @@ export interface SignerIo {
     window: boolean;
     /** Let go of the terminal, and of the folder it was started in, for the signer's own. Nothing is said at the terminal afterwards. */
     leave(dir: string): void;
+    /** Empty the window, so that what follows begins at its top. Left out, it goes on below. */
+    clear?(): void;
   };
   env: Record<string, string | undefined>;
   /** Called once the signer listens. The signer stops when this settles. */
@@ -93,7 +95,7 @@ export function stateDir(env: Record<string, string | undefined>, platform: stri
 export const NO_DEBUGGER = '--disable-sigusr1';
 
 /** The first lines in a window of the signer's own. Any program could have opened one in front of a person, so they say when not to type into it. */
-const windowLines = (command: 'start' | 'first-run') => [
+const windowTop = (command: 'start' | 'first-run') => [
   'Anchor signer. It holds your wallet key and signs the payments your rules allow.',
   `If you did not just run ${command === 'start' ? '"withanchor signer" or "withanchor setup"' : '"withanchor setup"'} yourself, close this window.`,
   '',
@@ -466,22 +468,48 @@ async function firstRun(given: Options, terms: FirstRunTerms, io: SignerIo): Pro
 async function askAndMake(paths: FirstRunPaths, terms: FirstRunTerms, io: SignerIo): Promise<FirstMade> {
   const sealedRuleKey = existsSync(paths.ruleKey) ? readSealed(paths.ruleKey) : undefined;
   const rules = firstRules(terms, new Date());
-  for (const { network, policy } of rules) for (const line of ruleLines(policy, network.name)) io.out(line);
-  if (rules.length > 1) {
-    io.out(togetherLine(rules));
-    io.out('');
-  }
-  io.out(`Typing your passphrase${terms.twoPassphrases ? 's' : ''} makes your wallet, signs ${rules.length > 1 ? 'both rules' : 'this rule'} and starts`);
-  io.out('the signer. Nothing is made before that. Nobody can recover it.');
-  if (terms.twoPassphrases) io.out('The rule passphrase signs rules; the wallet passphrase starts the signer. Make them different.');
-  else io.out('It protects both your wallet and the key that signs your rules. Several random words are a good choice.');
-  io.out('');
+  if (io.lasting?.window) await sayInWindow(rules, terms.twoPassphrases, io);
+  else sayWhole(rules, terms.twoPassphrases, io);
   try {
     return await makeFirst((question) => io.secret(question), rules.map(({ policy }) => policy), { sealedRuleKey, ruleKeyPath: paths.ruleKey, twoPassphrases: terms.twoPassphrases });
   } catch (error) {
     if (error instanceof Interrupted) throw new Stop('stopped. Nothing was made');
     throw error;
   }
+}
+
+/** The rules whole, in the terminal the command runs in, and what typing does. */
+function sayWhole(rules: RuleOn[], twoPassphrases: boolean, io: SignerIo): void {
+  for (const { network, policy } of rules) for (const line of ruleLines(policy, network.name)) io.out(line);
+  if (rules.length > 1) {
+    io.out(togetherLine(rules));
+    io.out('');
+  }
+  io.out(`Typing your passphrase${twoPassphrases ? 's' : ''} makes your wallet, signs ${rules.length > 1 ? 'both rules' : 'this rule'} and starts`);
+  io.out('the signer. Nothing is made before that. Nobody can recover it.');
+  if (twoPassphrases) io.out('The rule passphrase signs rules; the wallet passphrase starts the signer. Make them different.');
+  else io.out('It protects both your wallet and the key that signs your rules. Several random words are a good choice.');
+  io.out('');
+}
+
+/** The same in a window of the signer's own, which opens with few rows: brief, so that the question below is in sight. */
+async function sayInWindow(rules: RuleOn[], twoPassphrases: boolean, io: SignerIo): Promise<void> {
+  const top = () => {
+    if (io.lasting?.clear === undefined) return;
+    io.lasting.clear();
+    for (const line of windowTop('first-run')) io.out(line);
+  };
+  const pages = addressPages(rules[0]!.policy);
+  for (const [at, page] of pages.entries()) {
+    if (at > 0) top();
+    for (const line of page) io.out(line);
+    await io.line('Press Enter to go on: ');
+  }
+  if (pages.length > 0) top();
+  for (const line of windowLines(rules)) io.out(line);
+  io.out(`Typing ${twoPassphrases ? 'your passphrases' : 'a passphrase'} makes your wallet, signs ${rules.length > 1 ? 'both rules' : 'this rule'} and starts the signer.`);
+  io.out('Nothing is made before that. Use several random words. Nobody can recover them.');
+  if (twoPassphrases) io.out('One signs rules, the other starts the signer. Make them different.');
 }
 
 /** Sign what the rules allow, at a port that is held, until told to stop. Closes the count. */
@@ -581,7 +609,7 @@ export async function runSigner(args: string[], io: SignerIo): Promise<number> {
       return 2;
     }
     if (command !== 'init') {
-      if (options.lasting && io.lasting?.window) for (const line of windowLines(command)) io.out(line);
+      if (options.lasting && io.lasting?.window) for (const line of windowTop(command)) io.out(line);
       // A debugger attached to this process can read the wallet key out of it.
       const debugging = io.debugger === true || [...io.execArgv, ...(io.env.NODE_OPTIONS ?? '').split(/\s+/)].some((option) => /^--inspect/.test(option));
       if (debugging) {

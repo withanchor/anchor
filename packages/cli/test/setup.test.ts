@@ -629,6 +629,8 @@ test('Windows: the person is sent to the window, and a window that closes leaves
   const closed = await c.setup(c.ALL, [], { platform: 'win32', launch: async () => 0 } as never);
   assert.equal(closed.code, 1);
   assert.match(closed.out, /A window named "Anchor signer" is open\. It shows this rule again\. Type your new passphrase there, and not here\./);
+  // The window says the rule in a few lines, so with --accept-rule too it is shown whole here.
+  assert.match(closed.out, /The rule your agent will pay under\. Base Sepolia, test money\.[^]*A window named/);
   assert.match(closed.err, /window was closed, or said why it could not go on\. Nothing was made/);
   assert.deepEqual(filesIn(c.own), {});
 });

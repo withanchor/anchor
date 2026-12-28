@@ -61,6 +61,9 @@ Not published yet: what 0.2.0 will hold.
   test seller online yet, so for now the payment needs `--pay-url`; without
   it, setup is done all the same and says that nothing was paid.
   `withanchor init` and the other commands are as they were.
+  On Windows the signer's own window says the rules in a few lines, so that
+  the question for the passphrase is in sight when the window opens. The
+  terminal you typed the command in shows them whole.
 
 - **`withanchor setup --network <name>`: one network, or the second one.** On
   a new machine it sets up that network only. On a setup for one network, the
