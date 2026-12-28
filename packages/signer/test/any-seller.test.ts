@@ -27,7 +27,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { verifyTypedData } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { HARD_CAPS, signApproval, signPolicy, type Approval, type Policy, type SignedApproval, type SignedPolicy } from '@withanchor/core';
+import { signApproval, signPolicy, type Approval, type Policy, type SignedApproval, type SignedPolicy } from '@withanchor/core';
 import { mppNetworkWithId, readSignedTransfer, selfPaidFeeCeiling, signedTransaction, signingHash, type TempoTransfer } from '@withanchor/mpp';
 import { AUTHORIZATION_TYPES, networkWithId } from '@withanchor/x402';
 import { decide, decideTempo, Journal, listen, MAX_AUTHORIZATION_SECONDS, MAX_TEMPO_SECONDS, parseRequest, parseTempoRequest, Signer, type JournalOptions } from '../src/index.ts';
@@ -445,42 +445,39 @@ test('under an open rule: the network, the asset, the wallet, the nonce and the 
   }
 });
 
-test('under an open rule, with a keystore for real funds: a test network is refused, and the hard caps hold whatever the rule says', async () => {
+test('under an open rule, with a keystore for real funds: a test network is refused, and the rule\'s own limits are the limit, whoever is paid', async () => {
   const w = await world({ realFunds: true });
   try {
-    const cap = HARD_CAPS.USDC!;
-    const generous = sign(w, open({ maxPerPayment: '1000000', maxTotal: '100000000' }));
-    const on = (network: string, over: Fields = {}) => post(w, '/v1/sign', { network, authorization: authorization(w, over), rule: generous });
+    const wide = sign(w, open({ maxPerPayment: '1000000', maxTotal: '5000000' }));
+    const on = (network: string, over: Fields = {}) => post(w, '/v1/sign', { network, authorization: authorization(w, over), rule: wide });
 
     refused(await on(BASE_SEPOLIA), /is a test network, and this keystore is for real funds/);
-    refused(await on(BASE, { value: (BigInt(cap.maxPerPayment) + 1n).toString() }), /above the hard cap of 0\.1 USDC per payment/);
+    refused(await on(BASE, { value: '1000001' }), /^amount is above the per-payment limit$/);
 
     // What is already counted on such a network is put in the journal by hand: no test signs there.
-    const payments = Number(BigInt(cap.maxTotal) / BigInt(cap.maxPerPayment));
-    for (let i = 0; i < payments; i++) {
-      w.journal.append({ network: BASE, realFunds: true, asset: 'USDC', payer: w.address, to: privateKeyToAccount(generatePrivateKey()).address, value: cap.maxPerPayment, validBefore: seconds() + 60, nonce: nonce(), policyId: 'pol_open', policyVersion: 1 });
+    for (let i = 0; i < 5; i++) {
+      w.journal.append({ network: BASE, realFunds: true, asset: 'USDC', payer: w.address, to: privateKeyToAccount(generatePrivateKey()).address, value: '1000000', validBefore: seconds() + 60, nonce: nonce(), policyId: 'pol_open', policyVersion: 1 });
     }
-    refused(await on(BASE, { value: '1' }), /pass the hard cap of 2 USDC in total/);
-    refused(await on(BASE, { value: '1', to: another }), /pass the hard cap of 2 USDC in total/);
+    refused(await on(BASE, { value: '1' }), /^amount would exceed the total budget$/);
+    refused(await on(BASE, { value: '1', to: another }), /^amount would exceed the total budget$/);
     assert.equal(w.signatures(), 0);
   } finally {
     w.close();
   }
 });
 
-test('the decision alone, which signs nothing: where funds are real an open rule is allowed up to the cap, to any address, and not a unit above', () => {
+test('the decision alone, which signs nothing: where funds are real an open rule is allowed up to its own limit, to any address, and not a unit above', () => {
   const developer = generateKeyPairSync('ed25519');
   const address = privateKeyToAccount(generatePrivateKey()).address;
-  const cap = HARD_CAPS.USDC!;
-  const generous = signPolicy(open({ maxPerPayment: '1000000', maxTotal: '100000000' }), developer.privateKey);
+  const wide = signPolicy(open({ maxPerPayment: '1000000', maxTotal: '100000000' }), developer.privateKey);
   const context = { address, pinned: developer.publicKey, realFunds: true, allowUntested: true, now: new Date(), entries: [] };
   const auth = (value: string) => ({ from: address, to: stranger, value, validAfter: '0', validBefore: String(seconds() + 60), nonce: nonce() });
 
-  assert.equal(decide({ network: BASE, authorization: auth(cap.maxPerPayment), rule: generous }, context).allowed, true);
-  assert.equal(decide({ network: BASE, authorization: auth((BigInt(cap.maxPerPayment) + 1n).toString()), rule: generous }, context).allowed, false);
+  assert.equal(decide({ network: BASE, authorization: auth('1000000'), rule: wide }, context).allowed, true);
+  assert.equal(decide({ network: BASE, authorization: auth('1000001'), rule: wide }, context).allowed, false);
   // The same rule with a list instead: the stranger is refused there, as before.
   const withList = signPolicy(closed({ maxPerPayment: '1000000', maxTotal: '100000000' }), developer.privateKey);
-  const refusal = decide({ network: BASE, authorization: auth(cap.maxPerPayment), rule: withList }, context);
+  const refusal = decide({ network: BASE, authorization: auth('1000000'), rule: withList }, context);
   assert.match(refusal.allowed ? '' : refusal.reason, /is not on the allowed list/);
 });
 

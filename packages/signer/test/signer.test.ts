@@ -321,26 +321,25 @@ test('the total holds after the ledger is deleted: the engine counts nothing, th
   }
 });
 
-test('hard caps hold whatever the rule says: on a network with real funds a generous rule gets no signature above them', async () => {
+test("on networks with real funds a rule is held to its own limits, counted over all of them, and no other limit is there", async () => {
   const w = await world({ realFunds: true });
   try {
-    // The rule allows 1.00 a payment and 100.00 in total. The caps are 0.10 and 2.00.
-    const generous = rule(w, { maxPerPayment: '1000000', maxTotal: '100000000' });
-    refused(await ask(w, authorization(w, { value: '100001' }), generous, REAL_NETWORK), /above the hard cap of 0\.1 USDC per payment/);
+    // 1.00 a payment and 20.00 in total.
+    const wide = rule(w, { maxPerPayment: '1000000', maxTotal: '20000000' });
+    refused(await ask(w, authorization(w, { value: '1000001' }), wide, REAL_NETWORK), /^amount is above the per-payment limit$/);
 
     // What is already counted on such networks is put in the journal by hand: no test signs there.
     for (let i = 0; i < 20; i++) {
-      w.journal.append({ network: REAL_NETWORK, realFunds: true, asset: 'USDC', payer: w.address, to: recipient, value: '100000', validBefore: seconds() + 60, nonce: nonce(), policyId: 'pol_signer', policyVersion: 1 });
+      w.journal.append({ network: i % 2 === 0 ? REAL_NETWORK : UNTESTED_NETWORK, realFunds: true, asset: 'USDC', payer: w.address, to: recipient, value: '1000000', validBefore: seconds() + 60, nonce: nonce(), policyId: 'pol_signer', policyVersion: 1 });
     }
-    refused(await ask(w, authorization(w, { value: '1' }), generous, REAL_NETWORK), /pass the hard cap of 2 USDC in total/);
-    // Another rule id has a total of its own under the rule, and none under the caps.
-    refused(await ask(w, authorization(w, { value: '1' }), rule(w, { id: 'pol_another', maxPerPayment: '1000000', maxTotal: '100000000' }), REAL_NETWORK), /pass the hard cap/);
+    for (const network of [REAL_NETWORK, UNTESTED_NETWORK]) refused(await ask(w, authorization(w, { value: '1' }), wide, network), /^amount would exceed the total budget$/);
+    assert.equal(w.signatures(), 0);
   } finally {
     w.close();
   }
 });
 
-test('the decision alone, which signs nothing: within the caps a real-funds payment would be allowed, and above them not', async () => {
+test('the decision alone, which signs nothing: where funds are real a payment is allowed up to the rule and not a unit above', async () => {
   const developer = generateKeyPairSync('ed25519');
   const address = privateKeyToAccount(generatePrivateKey()).address;
   const signed = signPolicy(policy({ maxPerPayment: '1000000', maxTotal: '100000000' }), developer.privateKey);
@@ -348,10 +347,16 @@ test('the decision alone, which signs nothing: within the caps a real-funds paym
   const auth = (value: string) => ({ from: address, to: recipient, value, validAfter: '0', validBefore: String(seconds() + 60), nonce: nonce() });
 
   assert.equal(decide({ network: REAL_NETWORK, authorization: auth('100000'), rule: signed }, context).allowed, true);
-  const above = decide({ network: REAL_NETWORK, authorization: auth('100001'), rule: signed }, context);
-  assert.equal(above.allowed, false);
-  // The same amount on a test network is the rule's business alone.
-  assert.equal(decide({ network: TEST_NETWORK, authorization: auth('100001'), rule: signed }, { ...context, realFunds: false }).allowed, true);
+  assert.equal(decide({ network: REAL_NETWORK, authorization: auth('1000000'), rule: signed }, context).allowed, true);
+  const above = decide({ network: REAL_NETWORK, authorization: auth('1000001'), rule: signed }, context);
+  assert.deepEqual(above, { allowed: false, reason: 'amount is above the per-payment limit' });
+  // Another rule has a total of its own, whatever was signed under this one.
+  const spent = { ...context, entries: [{ seq: 1, at: new Date().toISOString(), network: REAL_NETWORK, realFunds: true, asset: 'USDC', payer: address, to: recipient, value: '100000000', validBefore: seconds() + 60, nonce: nonce(), policyId: 'pol_signer', policyVersion: 1 }] };
+  assert.equal(decide({ network: REAL_NETWORK, authorization: auth('1'), rule: signed }, spent).allowed, false);
+  const another = signPolicy(policy({ id: 'pol_another', maxPerPayment: '1000000', maxTotal: '100000000' }), developer.privateKey);
+  assert.equal(decide({ network: REAL_NETWORK, authorization: auth('1000000'), rule: another }, spent).allowed, true);
+  // A test network is no different.
+  assert.equal(decide({ network: TEST_NETWORK, authorization: auth('1000000'), rule: signed }, { ...context, realFunds: false }).allowed, true);
 });
 
 test('on a network that is configured but untested nothing is signed, unless the signer was started allowing it', async () => {
@@ -362,12 +367,12 @@ test('on a network that is configured but untested nothing is signed, unless the
     refused(await ask(strict, authorization(strict), rule(strict), UNTESTED_NETWORK), /arbitrum-one is configured but untested.*ALLOW_UNTESTED_NETWORKS=1/);
     assert.ok(!strict.signer.info().networks.includes(UNTESTED_NETWORK), 'it offers no untested network');
     assert.ok(allowing.signer.info().networks.includes(UNTESTED_NETWORK));
-    // Base is proven: offered without the setting, and a payment there meets the other checks, here the hard cap.
+    // Base is proven: offered without the setting, and a payment there meets the other checks, here the rule's own.
     assert.equal(networkWithId(REAL_NETWORK)!.support, 'proven');
     assert.deepEqual(strict.signer.info().networks, [REAL_NETWORK], 'it offers the proven network and no other');
-    refused(await ask(strict, authorization(strict, { value: '100001' }), rule(strict, { maxPerPayment: '1000000', maxTotal: '100000000' }), REAL_NETWORK), /hard cap/);
+    refused(await ask(strict, authorization(strict, { value: '1000001' }), rule(strict, { maxPerPayment: '1000000', maxTotal: '100000000' }), REAL_NETWORK), /per-payment limit/);
     // Allowed, the untested network meets the same checks. Still nothing is signed by a test.
-    refused(await ask(allowing, authorization(allowing, { value: '100001' }), rule(allowing, { maxPerPayment: '1000000', maxTotal: '100000000' }), UNTESTED_NETWORK), /hard cap/);
+    refused(await ask(allowing, authorization(allowing, { value: '1000001' }), rule(allowing, { maxPerPayment: '1000000', maxTotal: '100000000' }), UNTESTED_NETWORK), /per-payment limit/);
     assert.equal(strict.signatures(), 0);
     assert.equal(allowing.signatures(), 0);
   } finally {

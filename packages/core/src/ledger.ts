@@ -154,7 +154,7 @@ export interface QuotedPaymentRequest {
  *              showed. Verified, never the seller's word. Once per payment,
  *              and only for one that completed. The payment stays completed,
  *              and what it spent stays spent: a refund gives nothing back to
- *              a rule's budget or to the hard caps (docs/refunds.md).
+ *              a rule's budget (docs/refunds.md).
  */
 export type FactKind = 'reference' | 'delivery' | 'refund';
 

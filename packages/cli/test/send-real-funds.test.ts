@@ -1,6 +1,7 @@
 /**
  * `withanchor send` on a network where funds are real: the same guards the
- * payment server has there.
+ * payment server has there. And `withanchor sell refund`, which sends
+ * through it.
  *
  * Nothing here is real. The wallet is made up for the test, in a keystore
  * made as the guide makes one; the chain and the facilitator are fakes on
@@ -14,23 +15,26 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSy
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { dirname, join } from 'node:path';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { after, before, beforeEach, test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { hardCapFor, Ledger, type Payment } from '@withanchor/core';
+import { COUNTS_AS_SPENT, decimalFromUnits, Ledger, SaleLedger, type Payment, type Sale } from '@withanchor/core';
 import { HOME, LEDGER_REGISTRY, ledgerNameFor, TOTAL_LOCK } from '@withanchor/mcp';
 import { runSigner } from '@withanchor/signer';
 import { BlockNotReadable, fetchOnNewConnection, networkNamed, WrongChain } from '@withanchor/x402';
 import { FakeChain, FakeFacilitator, startFacilitator, type FacilitatorServer } from '@withanchor/x402/testing';
 import { runCli, type CliIo } from '../src/index.ts';
+import { salesLedgerFor } from '../src/sell.ts';
 
 const RULE_PASSPHRASE = 'made up for the rule key in this test';
 const WALLET_PASSPHRASE = 'made up for the wallet in this test';
 
 const MAINNET = networkNamed('base-mainnet');
 const POLYGON = networkNamed('polygon');
-const CAP = hardCapFor(MAINNET, 'USDC')!;
+/** The rule: 0.20 USDC a payment and 3.00 in all. Both are more than any version before 0.2.0 paid. */
+const PER_PAYMENT = 200_000n;
+const TOTAL = 3_000_000n;
 
 const friend = privateKeyToAccount(generatePrivateKey()).address;
 
@@ -182,9 +186,8 @@ before(async () => {
   mkdirSync(join(project, '.anchor'));
   const policyFile = join(project, '.anchor', 'policy.json');
   const publicKeyFile = join(project, '.anchor', 'public-key.pem');
-  // The rule allows more a payment than the hard cap does, so that the cap is what refuses.
   const rule = await anchor(
-    'policy', 'create', '--asset', 'USDC', '--max-per-payment', '200000', '--max-total', '3000000', '--destination', friend, '--expires-in', '1h',
+    'policy', 'create', '--asset', 'USDC', '--max-per-payment', PER_PAYMENT.toString(), '--max-total', TOTAL.toString(), '--destination', friend, '--expires-in', '1h',
     '--signing-key', join(funds, 'rule-key.sealed.json'), '--public-key', publicKeyFile, '--out', policyFile,
   );
   assert.equal(rule.code, 0, said.join('\n'));
@@ -311,15 +314,116 @@ test('a transfer the chain has not finalised yet is exit 3 and says to ask again
   assert.equal(named('refund-2').length, 1);
 });
 
-test('the hard cap refuses an amount the rule would allow', async () => {
+test("the rule's most for one payment is the limit: it is sent, and a unit more is not", async () => {
   const before = settles();
-  const ran = await send('0.15', 'too-much');
-  assert.equal(ran.code, 1, ran.all);
-  assert.match(ran.err, /nothing was sent: the rule refused it: .*hard cap/);
-  assert.match(ran.err, /0\.1 USDC/);
+  const over = await send('0.200001', 'too-much');
+  assert.equal(over.code, 1, over.all);
+  assert.match(over.err, /^send: nothing was sent: the rule refused it: amount is above the per-payment limit$/m);
   assert.equal(named('too-much')[0]!.state, 'rejected');
   assert.equal(settles(), before);
-  assert.equal(CAP.maxPerPayment, '100000');
+
+  const most = await send('0.2', 'all-of-it');
+  assert.equal(most.code, 0, most.all);
+  assert.equal(named('all-of-it')[0]!.state, 'completed');
+  assert.equal(settles(), before + 1);
+});
+
+test('an address the rule does not list gets nothing', async () => {
+  const stranger = privateKeyToAccount(generatePrivateKey()).address;
+  const before = settles();
+  const ran = await anchor('send', stranger, '0.01', '--intent', 'to-a-stranger', '--env', SETTINGS);
+  assert.equal(ran.code, 1, ran.all);
+  assert.match(ran.err, /nothing was sent: the rule refused it: destination 0x[0-9a-fA-F]{40} is not on the allowed list/);
+  assert.equal(named('to-a-stranger')[0]!.state, 'rejected');
+  assert.equal(settles(), before);
+});
+
+/** A sale on Base in a sales ledger made up for this test, paid by `payer`. Its folder is a temporary one, never the person's own. */
+function soldTo(payer: string, amount: bigint): { sale: Sale; config: string; refunds: () => string[] } {
+  const dir = mkdtempSync(join(tmpdir(), 'send-real-seller-'));
+  const config = join(dir, 'seller.json');
+  const payTo = '0x1111111111111111111111111111111111111111';
+  writeFileSync(
+    config,
+    JSON.stringify({
+      version: 1,
+      upstream: { url: 'http://127.0.0.1:8080' },
+      network: MAINNET.name,
+      realFunds: true,
+      payTo,
+      facilitator: { use: 'coinbase' },
+      routes: [{ method: 'GET', path: '/v1/report', price: decimalFromUnits(amount.toString(), 6) }],
+      refunds: { terms: 'Refunded in full if the API fails after payment.', contact: 'mailto:payments@example.com', windowDays: 7 },
+    }),
+  );
+  const salesFile = salesLedgerFor(config, { network: MAINNET, payTo }, { LOCALAPPDATA: own, XDG_STATE_HOME: own });
+  assert.ok(salesFile.startsWith(own), 'the made-up sales are under the folder made for this test');
+  mkdirSync(dirname(salesFile), { recursive: true });
+  const ledger = new SaleLedger(salesFile, { network: { id: MAINNET.id, realFunds: true }, payTo });
+  const transaction = `0x${randomBytes(32).toString('hex')}`;
+  const sale = ledger.receive({
+    key: `${MAINNET.id}|${MAINNET.token.address.toLowerCase()}|${payer.toLowerCase()}|0x${randomBytes(32).toString('hex')}`,
+    route: 'GET /v1/report',
+    fingerprint: `sha256:${'cd'.repeat(32)}`,
+    payer,
+    payTo,
+    asset: MAINNET.token.address,
+    authorised: amount.toString(),
+    validBefore: 1_797_674_461,
+    facilitator: 'coinbase',
+    delivery: 'included',
+    flow: 'authorization',
+  });
+  ledger.move(sale.id, 'verified', 'facilitator');
+  ledger.move(sale.id, 'settling', 'proxy');
+  ledger.move(sale.id, 'claimed', 'facilitator', { transaction });
+  ledger.move(sale.id, 'confirmed', 'chain', { finalised: true, block: 12_345_678, transaction, logIndex: 4, settled: amount.toString() });
+  ledger.close();
+  const files = (at: string): string[] => readdirSync(at, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? files(join(at, entry.name)) : [entry.name]));
+  return { sale, config, refunds: () => files(dirname(salesFile)).filter((name) => name === `${sale.id}.json`) };
+}
+/** Refund it, with a person who types the word. */
+async function refund(sold: ReturnType<typeof soldTo>) {
+  const line = io.line!;
+  io.line = async (question) => (/Type "refund"/.test(question) ? 'refund' : line(question));
+  try {
+    return await anchor('sell', 'refund', sold.sale.id, '--config', sold.config, '--env', SETTINGS);
+  } finally {
+    io.line = line;
+  }
+}
+
+test("a refund where funds are real: the rule must list the buyer and allow the amount, and then it is sent once", async () => {
+  const before = settles();
+  const unlisted = soldTo('0x2222222222222222222222222222222222222222', 10_000n);
+  const toStranger = await refund(unlisted);
+  assert.equal(toStranger.code, 1, toStranger.all);
+  assert.match(toStranger.err, /does not list the buyer's address, 0x2222222222222222222222222222222222222222/);
+  assert.match(toStranger.err, /policy create .*--max-per-payment 10000 --max-total 10000 --destination 0x2{40} /);
+
+  const large = soldTo(friend, PER_PAYMENT + 1n);
+  const over = await refund(large);
+  assert.equal(over.code, 1, over.all);
+  assert.match(over.err, /allows at most 0\.2 USDC a payment, and the refund is 0\.200001 USDC/);
+  assert.equal(settles(), before);
+  for (const sold of [unlisted, large]) {
+    assert.deepEqual(named(`refund-${sold.sale.id}`), [], 'nothing was recorded');
+    assert.deepEqual(sold.refunds(), [], 'and no refund was started');
+  }
+
+  // More than any version before 0.2.0 refunded, and all the rule allows for one payment.
+  const allowed = soldTo(friend, PER_PAYMENT);
+  const sent = await refund(allowed);
+  assert.equal(sent.code, 0, sent.all);
+  assert.equal(settles(), before + 1);
+  assert.deepEqual([relay.requests.at(-1)!.body.paymentRequirements.payTo, relay.requests.at(-1)!.body.paymentRequirements.amount], [friend, '200000']);
+  const [payment] = named(`refund-${allowed.sale.id}`);
+  assert.equal(payment!.state, 'completed');
+  assert.equal(allowed.refunds().length, 1);
+  // Run again: it is refunded once.
+  await refund(allowed);
+  assert.equal(settles(), before + 1);
+  assert.equal(named(`refund-${allowed.sale.id}`).length, 1);
 });
 
 test('a signer from before 0.2.0 refuses by its own limits: send says that it is an old one, and what a person does', async () => {
@@ -398,28 +502,42 @@ test('a lock left behind by a server that was counting the total refuses the tra
   }
 });
 
-test('the total is one total across the networks with real funds: what another network has counted leaves no room here', async () => {
-  // Another network's ledger, with nearly the whole total spent in it.
+test("the rule's total is one total across the networks with real funds: what another network has counted under it leaves no room here", async () => {
   const other = new Ledger(join(ledgers, ledgerNameFor(POLYGON)), POLYGON);
-  const spent = (BigInt(CAP.maxTotal) - 25_000n).toString();
-  for (let left = BigInt(spent); left > 0n; left -= BigInt(CAP.maxPerPayment)) {
+  const paid = (policyId: string, amount: bigint) => {
     const id = randomUUID();
-    const amount = left < BigInt(CAP.maxPerPayment) ? left.toString() : CAP.maxPerPayment;
-    other.create(id, { idempotencyKey: randomUUID(), agentId: 'agent', destination: friend, amount, asset: 'USDC' });
-    other.transition(id, 'authorized', 'reported', { policyId: 'pol_other', policyVersion: 1 });
+    other.create(id, { idempotencyKey: randomUUID(), agentId: 'agent', destination: friend, amount: amount.toString(), asset: 'USDC' });
+    other.transition(id, 'authorized', 'reported', { policyId, policyVersion: 1 });
     other.transition(id, 'submitting', 'reported', { provider: 'x402' });
     other.transition(id, 'completed', 'verified', { providerRef: `0x${'ab'.repeat(32)}` });
-  }
-  other.close();
+  };
+  const { id: rule } = (JSON.parse(readFileSync(join(project, '.anchor', 'policy.json'), 'utf8')) as { policy: { id: string } }).policy;
+  const counted = () => payments().filter((payment) => payment.policyId === rule && COUNTS_AS_SPENT.has(payment.state)).reduce((sum, payment) => sum + BigInt(payment.request.amount), 0n);
 
+  // Under another rule, far more than this one's total: that is the other rule's business.
+  paid('pol_other', 50_000_000n);
   const before = settles();
-  // What this network has counted so far, and 0.01 more, would pass the total.
+  assert.equal((await send('0.01', 'beside-another-rule')).code, 0, said.join('\n'));
+  assert.equal(settles(), before + 1);
+
+  // Under this rule, all but 0.009999 of what is left of its total.
+  paid(rule, TOTAL - counted() - 9_999n);
+  other.close();
   const ran = await send('0.01', 'no-room');
   assert.equal(ran.code, 1, ran.all);
-  assert.match(ran.err, /nothing was sent: the rule refused it: .*hard cap/);
-  assert.match(ran.err, /2 USDC/);
+  assert.match(ran.err, /^send: nothing was sent: the rule refused it: amount would exceed the total budget$/m);
   assert.equal(named('no-room')[0]!.state, 'rejected');
-  assert.equal(settles(), before);
+
+  // A refund has no other way round it.
+  const sold = soldTo(friend, 10_000n);
+  const refunded = await refund(sold);
+  assert.equal(refunded.code, 1, refunded.all);
+  assert.match(refunded.err, /amount would exceed the total budget/);
+  assert.equal(settles(), before + 1);
+
+  // And what is left can still be sent, to the unit.
+  assert.equal((await send('0.009999', 'the-rest')).code, 0, said.join('\n'));
+  assert.equal(settles(), before + 2);
 });
 
 test('a registered ledger that has gone missing stops every transfer, before anything is opened or sent', async () => {

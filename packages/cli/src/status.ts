@@ -43,7 +43,7 @@
 import { existsSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { findSettings, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
-import { approvalSeconds, decimalFromUnits, hardCapFor, Ledger, NEEDS_RECOVERY, readPublicKey, readSignedPolicy, verifyPolicy, type Payment, type Policy, type SignedPolicy } from '@withanchor/core';
+import { approvalSeconds, decimalFromUnits, Ledger, NEEDS_RECOVERY, readPublicKey, readSignedPolicy, verifyPolicy, type Payment, type Policy, type SignedPolicy } from '@withanchor/core';
 import {
   approveCommand,
   ConfigError,
@@ -213,8 +213,7 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
     const lineFor = (policy: Policy, need: RuleNeed): string => ruleLine(policy, need) ?? byHand;
     io.out(`network    ${network.name} (${network.id})${network.realFunds ? ', where FUNDS ARE REAL' : ', a test network'}`);
     if (network.realFunds) {
-      const cap = hardCapFor(network, token.label);
-      if (cap) more(`hard caps: ${amount(cap.maxPerPayment)} a payment, ${amount(cap.maxTotal)} in total across every network with real funds. No rule raises them`);
+      more('limits: the rule below, and no other. Its total is counted across every network with real funds');
     }
 
     // ---- The rule, as the payment server would load it.

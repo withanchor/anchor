@@ -5,10 +5,12 @@
  * key and signs nothing, so it can be asked about anything, a network with
  * real funds included, without anything happening.
  *
- * The rule's meaning and the hard caps are not written again here. The four
- * checks that carry them are the engine's own, from `@withanchor/core`:
- * `verifyPolicy`, `checkHardCaps`, `checkRealFunds` and `evaluate`. What they count is the
- * signer's journal, handed to them in the shape they take.
+ * The rule's meaning is not written again here, nor which assets are paid
+ * where funds are real. The three checks that carry them are the engine's
+ * own, from `@withanchor/core`: `verifyPolicy`, `checkRealFunds` and
+ * `evaluate`. What they count is the signer's journal, handed to them in
+ * the shape they take: one file, whatever the network, so a rule has one
+ * total over all of them. Nothing here limits an amount but the rule.
  *
  * The request names no signing domain and no type. The one thing that can
  * be signed is a transfer authorisation on the token of a network in the
@@ -25,7 +27,7 @@
  */
 import type { KeyObject } from 'node:crypto';
 import { getAddress } from 'viem';
-import { checkHardCaps, checkRealFunds, evaluate, verifyPolicy, type Payment, type PaymentRequest, type SignedApproval, type SignedPolicy } from '@withanchor/core';
+import { checkRealFunds, evaluate, verifyPolicy, type Payment, type PaymentRequest, type SignedApproval, type SignedPolicy } from '@withanchor/core';
 import { isMemo, MAX_NONCE, mppNetworkWithId, realFundsRefusal, selfPaidFeeCeiling, type MppNetwork, type TempoForm, type TempoTransfer } from '@withanchor/mpp';
 import { networkWithId, untestedRefusal, type X402Network } from '@withanchor/x402';
 import type { JournalEntry, NewEntry } from './journal.ts';
@@ -242,8 +244,6 @@ export function decide(request: SignRequest, context: DecideContext): SignDecisi
     ...(approval === undefined ? {} : { approval, ...statedRequest(approval) }),
   };
   const others = context.entries.map(counted);
-  const capped = checkHardCaps(network, asked, others);
-  if (!capped.allowed) return no(capped.reason);
   const payable = checkRealFunds(network, asked.asset);
   if (!payable.allowed) return no(payable.reason);
   const within = evaluate(policy, asked, others, { developerPublicKey: context.pinned, now: context.now, network: network.id });
@@ -406,8 +406,8 @@ export function decideTempo(request: TempoSignRequest, context: DecideContext): 
   if (value === 0n) return no('a transfer of nothing is not signed');
   // What could leave the wallet. When the seller pays the fee, that is the
   // value. When the wallet pays it, the fee is taken in the same token, up
-  // to a ceiling the network list fixes: the rule and the caps are asked
-  // about the value and that ceiling together, and so is a person's approval.
+  // to a ceiling the network list fixes: the rule is asked about the value
+  // and that ceiling together, and so is a person's approval.
   const most = asked.form === 'self-paid' ? value + selfPaidFeeCeiling(network) : value;
   const to = getAddress(asked.to.toLowerCase());
   const approval = request.approval;
@@ -420,8 +420,8 @@ export function decideTempo(request: TempoSignRequest, context: DecideContext): 
     ...(approval === undefined ? {} : { approval, ...statedRequest(approval) }),
   };
   const others = context.entries.map(counted);
-  const capped = checkHardCaps(network, payment, others);
-  if (!capped.allowed) return no(capped.reason);
+  const payable = checkRealFunds(network, payment.asset);
+  if (!payable.allowed) return no(payable.reason);
   const within = evaluate(policy, payment, others, { developerPublicKey: context.pinned, now: context.now, network: network.id });
   if (!within.allowed) return no(within.reason);
 

@@ -23,15 +23,15 @@ const [name, ...homes] = process.argv.slice(2);
 const network = networkNamed(name!);
 const developer = generateKeyPairSync('ed25519');
 const SERVICE = '0xServiceWallet';
-// Far looser than the caps: only the caps can refuse these payments.
+// 0.10 a payment and 2.00 in all, under the id the payments already in the folders were made under: only its total can refuse these payments.
 const rule = signPolicy(
   {
-    id: 'pol_child',
+    id: 'pol_shared_total',
     version: 1,
     agentId: 'agent',
     asset: 'USDC',
-    maxPerPayment: '50000000',
-    maxTotal: '1000000000',
+    maxPerPayment: '100000',
+    maxTotal: '2000000',
     allowedDestinations: [SERVICE],
     notBefore: '2026-01-01T00:00:00Z',
     expiresAt: '2100-01-01T00:00:00Z',

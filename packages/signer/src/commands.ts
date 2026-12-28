@@ -28,7 +28,6 @@ import { generateKeyPairSync, type KeyObject } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, posix, resolve, win32 } from 'node:path';
-import { decimalFromUnits, HARD_CAPS } from '@withanchor/core';
 import { ALLOW_UNTESTED_NETWORKS, NETWORKS } from '@withanchor/x402';
 import { Stop, Usage } from './errors.ts';
 import {
@@ -528,9 +527,7 @@ async function serve(options: Options, io: SignerIo, listening: HeldPort, keysto
             : `untested   not signed on: ${untested.join(', ')}. No real payment through a signer is recorded there. ALLOW_UNTESTED_NETWORKS=1 allows them`,
         );
       }
-      for (const [asset, cap] of Object.entries(HARD_CAPS)) {
-        say(`hard caps  ${decimalFromUnits(cap.maxPerPayment, cap.decimals)} ${asset} a payment, ${decimalFromUnits(cap.maxTotal, cap.decimals)} ${asset} in total. No rule raises them`);
-      }
+      say('limits     your signed rules alone. This version has no limit of its own on a payment or a total');
     }
     describeCount(journal, say);
     if (pause.current) {

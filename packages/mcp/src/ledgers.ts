@@ -2,10 +2,10 @@
  * The ledgers of the networks with real funds.
  *
  * Each such network has one ledger, named after it and kept in one folder.
- * The name is not a setting. The hard caps count what a ledger holds, and
- * their total is one total across all of these: a server on one network
- * reads the others' ledgers before every payment, so that choosing another
- * network cannot start the total again from zero.
+ * The name is not a setting. A rule's total is counted from what these
+ * ledgers hold under its id, and is one total across all of them: a server
+ * on one network reads the others' ledgers before every payment, so that
+ * choosing another network cannot start the total again from zero.
  *
  * Two servers on two of these networks could each read the other's ledger
  * before either had recorded its payment. So the reading, the checks and the
@@ -38,7 +38,7 @@ export function realFundsLedgers(home: string): Array<{ network: X402Network; pa
 
 /**
  * What the other networks with real funds have in their ledgers, for the
- * engine to count against the hard cap total. The files are read from disk
+ * engine to count against the rule's total. The files are read from disk
  * each time this is asked, and only read: none is created, bound or written.
  * A ledger that is not there holds nothing. One that cannot be read, or that
  * belongs to a network other than the one it is named for, throws, and the

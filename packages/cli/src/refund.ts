@@ -17,9 +17,10 @@
  * refund (`@withanchor/seller`).
  *
  * Sending is done by `send`, with every guard `send` has: the signed rule,
- * the signer, the hard caps, the ledger registry and its one writer. This
- * file calls that command and reads its answer. What it adds can only stop
- * a transfer:
+ * the signer, the ledger registry and its one writer. This file calls that
+ * command and reads its answer. The amount is what the sale received, and
+ * the rule must list the buyer's address and allow that amount. What this
+ * file adds can only stop a transfer:
  *
  *   the refund file     is on disk, flushed, before the signer is asked. It
  *                       names the wallet and the ledger. A run with another
@@ -40,7 +41,7 @@
  */
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { decimalFromUnits, hardCapFor, Ledger, MAX_ATTEMPTS, type Payment, type Sale } from '@withanchor/core';
+import { decimalFromUnits, Ledger, MAX_ATTEMPTS, type Payment, type Sale } from '@withanchor/core';
 import { assertLedgersAsRecorded, HOME } from '@withanchor/mcp';
 import type { RefundFile, RefundOwed, SellerConfig } from '@withanchor/seller';
 import type { ChainReader } from '@withanchor/x402';
@@ -303,14 +304,6 @@ export async function runRefund(asked: string, options: RefundArgs, context: Ref
 
   if (started !== undefined && started.by === 'sent') {
     say(`sale ${sale.id} already has a refund recorded, made by ${started.transaction}. A sale is refunded once. Nothing was sent`, [proxyNote]);
-    return 1;
-  }
-  // Where funds are real, a transfer above the hard cap is refused by `send`. Said here, before the person types anything.
-  const cap = hardCapFor(config.network, token.label);
-  if (cap !== undefined && BigInt(owed.amount) > BigInt(cap.maxPerPayment)) {
-    say(`sale ${sale.id} received ${units(owed.amount)}, and where funds are real one transfer is at most ${units(cap.maxPerPayment)}. This command cannot send it, and nothing changes that limit. Nothing was sent`, [
-      `Refund it with a wallet of your own, then record it: ${again} --sent <transaction>`,
-    ]);
     return 1;
   }
 

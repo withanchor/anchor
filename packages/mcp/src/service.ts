@@ -158,9 +158,8 @@ export interface PaymentServiceOptions {
   /** The folder every paid response is written to, whole, before `pay` answers. */
   responsesDir: string;
   /**
-   * What other ledgers hold that counts against the same totals, the hard
-   * cap's and the rule's, for a wallet that pays on several networks with
-   * real funds. Passed to the engine as it is, and read again for what is
+   * What other ledgers hold that counts against the rule's total too, for a
+   * wallet that pays on several networks with real funds. Passed to the engine as it is, and read again for what is
    * said to be left of the rule. See `countedOnOtherNetworks`.
    */
   countedElsewhere?: () => readonly Payment[];

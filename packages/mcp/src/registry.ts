@@ -2,8 +2,8 @@
  * A record of every ledger with real funds, so that a ledger that has gone
  * missing is not taken for an empty one.
  *
- * The hard caps count what the ledgers hold. Delete a ledger, or cut it
- * short, and its payments leave the count. A server cannot tell that from a
+ * The total of a rule is counted from what the ledgers hold. Delete a ledger,
+ * or cut it short, and its payments leave the count. A server cannot tell that from a
  * ledger that was never written, unless something outside the ledger says
  * it existed. That is this registry: a folder beside the ledgers with one
  * small file for each ledger, written when the ledger is first made or first
@@ -15,8 +15,8 @@
  *   a ledger with no record yet                    registered at the next start
  *   no ledger and no record                        the first ever: nothing to refuse
  *
- * "No payment" is on every network with real funds, since their total is
- * one total. Nothing here repairs anything. It never makes a ledger, never
+ * "No payment" is on every network with real funds, since a rule has one
+ * total over all of them. Nothing here repairs anything. It never makes a ledger, never
  * removes a record and never lowers the length in one. Putting the file
  * back, or deciding that its payments are to be counted some other way, is
  * a person's to do.
@@ -127,7 +127,7 @@ export function assertLedgersAsRecorded(home: string): void {
     if (!existsSync(path)) {
       throw new LedgerNotAsRecorded(
         `the ledger ${path} is not there, and it was: ${was}. A missing ledger is not an empty one. ` +
-          `Its payments count against the hard caps, so nothing is paid on any network with real funds while it is gone. ` +
+          `Its payments count against the totals of your rules, so nothing is paid on any network with real funds while it is gone. ` +
           `${TODO} put the file back from wherever it went. If it cannot be had back, what it held has to be counted again from the chain before anything more is paid. ` +
           `Removing its record starts that count from nothing, and is yours alone to decide`,
       );
@@ -136,7 +136,7 @@ export function assertLedgersAsRecorded(home: string): void {
     if (size < record.bytes) {
       throw new LedgerNotAsRecorded(
         `the ledger ${path} is ${size} bytes long and was ${was}. A ledger only grows. ` +
-          `Part of it is gone, and with it payments that count against the hard caps, so nothing is paid on any network with real funds. ` +
+          `Part of it is gone, and with it payments that count against the totals of your rules, so nothing is paid on any network with real funds. ` +
           `${TODO} put the whole file back from wherever a copy is. If there is none, what it held has to be counted again from the chain before anything more is paid`,
       );
     }

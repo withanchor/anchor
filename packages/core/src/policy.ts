@@ -33,8 +33,8 @@ export interface Policy {
    * A payment above this amount (smallest units) is refused unless a person
    * approved that one payment. A payment of exactly this amount needs no
    * approval. Absent: no payment ever needs one. The other limits are not
-   * touched by an approval: it never lifts `maxPerPayment`, `maxTotal`, the
-   * list of destinations or a hard cap.
+   * touched by an approval: it never lifts `maxPerPayment`, `maxTotal` or the
+   * list of destinations.
    */
   approveAbove?: string;
   /** How long an approval made under this policy can be used, in seconds. Absent: `DEFAULT_APPROVAL_SECONDS`. */

@@ -20,7 +20,7 @@ import { after, before, test } from 'node:test';
 import { Ledger, signPolicy, type Policy } from '@withanchor/core';
 import { networkNamed, type X402Network } from '@withanchor/x402';
 import { FakeChain } from '@withanchor/x402/testing';
-import { countedOnOtherNetworks, heldElsewhere, ledgerNameFor, LedgerNotAsRecorded, PaymentService, registerAtStart, spentUnder, type Alert, type Alerts } from '../src/index.ts';
+import { ConfigError, countedOnOtherNetworks, heldElsewhere, ledgerNameFor, LedgerNotAsRecorded, loadRule, PaymentService, registerAtStart, spentUnder, type Alert, type Alerts } from '../src/index.ts';
 
 const BASE = networkNamed('base-mainnet');
 const POLYGON = networkNamed('polygon');
@@ -46,7 +46,6 @@ after(() => {
   shop.close();
 });
 
-/** Far under the hard cap of 2.00, so that what refuses here is the rule. */
 const RULE: Policy = {
   id: 'pol_agent',
   version: 1,
@@ -183,4 +182,19 @@ test('what a command counts elsewhere: every other ledger as recorded, or an err
   assert.throws(() => heldElsewhere(BASE, w.ledger.path), LedgerNotAsRecorded);
   rmSync(path);
   assert.throws(() => heldElsewhere(BASE, w.ledger.path), LedgerNotAsRecorded);
+});
+
+test('a rule for a token that is not paid with real funds is not loaded where funds are real, and is on a test network', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rule-asset-'));
+  const policyPath = join(dir, 'policy.json');
+  writeFileSync(policyPath, JSON.stringify(signPolicy({ ...RULE, asset: 'OUSD' }, developer.privateKey)));
+  const ledger = new Ledger(join(dir, 'test.ledger.jsonl'));
+  try {
+    // A made-up network: every listed one with real funds pays in USDC.
+    const load = (realFunds: boolean) => loadRule({ policyPath, publicKey: developer.publicKey, ledger, network: { id: 'test:real', name: 'made-up', realFunds, token: { label: 'OUSD' } } });
+    assert.throws(() => load(true), (error) => error instanceof ConfigError && error.message === 'OUSD is not an asset Anchor pays in where funds are real, so nothing is paid in it on test:real');
+    assert.equal(load(false).policy.asset, 'OUSD');
+  } finally {
+    ledger.close();
+  }
 });

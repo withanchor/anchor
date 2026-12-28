@@ -28,7 +28,7 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { KeyObject } from 'node:crypto';
-import { hardCapFor, PolicyNotUsable, readSignedPolicy, verifyPolicy, type Ledger, type SignedPolicy } from '@withanchor/core';
+import { checkRealFunds, PolicyNotUsable, readSignedPolicy, verifyPolicy, type Ledger, type SignedPolicy } from '@withanchor/core';
 import { ConfigError } from './config.ts';
 import { RULE_HAS_ENDED } from './needs-person.ts';
 
@@ -65,7 +65,8 @@ export function loadRule({ policyPath, publicKey, ledger, network, who = 'this s
   // That it has ended is the last thing `verifyPolicy` looks at: a rule it says this of is right in all the rest.
   if (!decision.allowed && !(orEnded && decision.reason === RULE_HAS_ENDED)) throw new PolicyNotUsable(decision.reason);
   if (policy.asset !== network.token.label) throw new ConfigError(`the rule is for the asset ${policy.asset}, but ${who} in ${network.token.label}`);
-  if (network.realFunds && !hardCapFor(network, network.token.label)) throw new ConfigError(`no hard cap is set for ${network.token.label}, so nothing can be paid on ${network.name}`);
+  const payable = checkRealFunds(network, network.token.label);
+  if (!payable.allowed) throw new ConfigError(payable.reason);
   return signed;
 }
 

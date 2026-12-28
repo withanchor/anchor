@@ -22,8 +22,8 @@
  * and only then begins to serve. On a network with real funds it first makes
  * sure the RPC endpoint is that network and can be read at a finalised block,
  * and does not start if it cannot. There it also reads the ledgers of the
- * other networks with real funds, at start and before every payment: the
- * hard cap total is one total across all of them, and a lock file beside the
+ * other networks with real funds, at start and before every payment: a
+ * rule's total is one total across all of them, and a lock file beside the
  * ledgers keeps two servers from counting it at the same moment. It keeps
  * asking the chain on a timer. It ends when its input ends.
  *
@@ -38,13 +38,13 @@
  * ledger that was held together with another network's by a server for two
  * is not opened: see pair.ts.
  */
-import { COUNTS_AS_SPENT, decimalFromUnits, hardCapFor, Ledger, LedgerLocked, LedgerNetworkMismatch, PolicyNotUsable, readPublicKey, readSignedPolicy } from '@withanchor/core';
+import { decimalFromUnits, Ledger, LedgerLocked, LedgerNetworkMismatch, PolicyNotUsable, readPublicKey, readSignedPolicy } from '@withanchor/core';
 import { webhookAlerts } from './alerts.ts';
 import { approvalsDir, readApprovals } from './approvals.ts';
 import { tempoChainReaderFor, WrongChain as WrongTempoChain, type MppNetwork } from '@withanchor/mpp';
 import { BlockNotReadable, chainReaderFor, WrongChain, type X402Network } from '@withanchor/x402';
 import { ConfigError, loadConfig, protocolOf, servedOverMpp } from './config.ts';
-import { sharedTotal } from './ledgers.ts';
+import { sharedTotal, spentUnder } from './ledgers.ts';
 import { openAlone, PairedLedger } from './pair.ts';
 import { assertLedgersAsRecorded, guardedByRegistry, LedgerNotAsRecorded, recordLedgerSize, registerAtStart } from './registry.ts';
 import { loadRule, RuleInForce } from './rule.ts';
@@ -112,8 +112,8 @@ async function run(env: ServeOptions['env'], home: string, personCommands?: Pers
   const tempo = protocolOf(network) === 'mpp' ? servedOverMpp(network as MppNetwork) : undefined;
   const listed = tempo ? undefined : (network as X402Network);
 
-  // What the other networks with real funds have counted against the one
-  // total. Read now, before this network's own ledger is opened, so that a
+  // What the other networks with real funds hold, which counts against the
+  // rule's one total. Read now, before this network's own ledger is opened, so that a
   // ledger that cannot be counted stops the server and leaves no file behind.
   //
   // Before that, and before anything is opened: every ledger with real funds
@@ -122,9 +122,7 @@ async function run(env: ServeOptions['env'], home: string, personCommands?: Pers
   // an empty ledger.
   if (network.realFunds) assertLedgersAsRecorded(home);
   const shared = listed ? guardedByRegistry(sharedTotal(listed, home), listed, home) : {};
-  const elsewhere = (shared.countedElsewhere?.() ?? [])
-    .filter((payment) => payment.request.asset === token.label && COUNTS_AS_SPENT.has(payment.state))
-    .reduce((sum, payment) => sum + BigInt(payment.request.amount), 0n);
+  const elsewhere = shared.countedElsewhere?.() ?? [];
 
   // The ledger is bound to the network. One that belongs to another network
   // is refused here, before anything is served.
@@ -260,10 +258,15 @@ async function run(env: ServeOptions['env'], home: string, personCommands?: Pers
   sayRule(policy, { token, policyFile: config.policyFile }, log);
   log(alerts ? `alerts: sent to the webhook at ${alerts.destination}` : 'alerts: none. Name a webhook in ANCHOR_ALERT_WEBHOOK to be told of refusals, failures and spending');
   if (network.realFunds) {
-    // Said at start so nobody reads the rule's limits as the last word. That there is a cap is one of the rule's checks.
-    const cap = hardCapFor(network, token.label)!;
-    log(`hard caps on ${network.name}: ${amount(cap.maxPerPayment)} per payment, ${amount(cap.maxTotal)} in total. No rule or setting raises them`);
-    log(`that total is one total across every network with real funds; ${amount(elsewhere.toString())} of it is counted on the others so far`);
+    // Said at start so nobody counts on a limit that earlier versions had and this one has not.
+    log(`limits on ${network.name}: your signed rule alone. Anchor 0.1.0 and the 0.2.0 betas also stopped at 0.10 USDC a payment and 2.00 USDC in all; this version does not`);
+    let onOthers: string;
+    try {
+      onOthers = `${amount(spentUnder(elsewhere, policy.id).toString())} of it is counted on the others so far`;
+    } catch (error) {
+      onOthers = `what is counted on the others cannot be said (${(error as Error).message}), and nothing is paid until it can`;
+    }
+    log(`the rule's total is one total across every network with real funds; ${onOthers}`);
     for (const other of registered) log(`registered the ledger of ${other.name}: from now on, if it goes missing or gets shorter, nothing is paid on any network with real funds`);
     // Every outcome here is decided by reading the chain at a finalised
     // block. Find out now whether the endpoint can do that, not after a

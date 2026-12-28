@@ -1200,12 +1200,13 @@ test('the wire: malformed lines, unknown methods and notifications', async () =>
 });
 
 // ---------------------------------------------------------------------------
-// Hard caps on mainnet
+// Where funds are real: the rule's own limits, over every network
 //
 // No test here signs anything for mainnet. The signer below fails the test if
 // it is reached, and every mainnet payment in this file is one that must be
-// refused before signing. That a payment within the caps goes through on a
-// network with real funds is shown in the core's tests, against the mock.
+// refused before signing. That a payment within the rule goes through on a
+// network with real funds is shown in the core's tests, against the mock, and
+// in the command line's, against fakes (send-real-funds.test.ts).
 //
 // These tests come before the ones that start a real process: those block
 // this process for seconds at a time, and the local seller drops its idle
@@ -1222,11 +1223,11 @@ const mustNotSign: TypedDataSigner = {
   },
 };
 
-/** A payment service on a network with real funds (Base mainnet unless another is named), with a rule far looser than the caps: 5 USDC per payment, 100 in total. */
+/** A payment service on a network with real funds (Base mainnet unless another is named), with a rule of 0.10 USDC per payment and 2.00 in total. */
 function mainnetWorld(over: Partial<Policy> = {}, network: X402Network = MAINNET, more: Partial<PaymentServiceOptions> = {}) {
   const ledgerPath = more.ledger?.path ?? newLedgerPath();
   const ledger = more.ledger ?? new Ledger(ledgerPath, network);
-  const signedPolicy = rule({ maxPerPayment: '5000000', maxTotal: '100000000', ...over });
+  const signedPolicy = rule({ maxPerPayment: '100000', maxTotal: '2000000', ...over });
   const service = new PaymentService({
     signer: mustNotSign,
     chain,
@@ -1287,11 +1288,11 @@ async function sellerOnAnyNetwork(): Promise<{ origin: string; close(): void }> 
   };
 }
 
-/** Write a finished payment into a ledger by hand. This file makes no payment of its own where funds are real. */
-function recordPaid(ledger: Ledger, amount: string): void {
+/** Write a finished payment under the rule into a ledger by hand. This file makes no payment of its own where funds are real. */
+function recordPaid(ledger: Ledger, amount: string, policyId = 'pol_agent'): void {
   const id = randomUUID();
   ledger.create(id, { idempotencyKey: randomUUID(), agentId: 'someone-else', destination: seller, amount, asset: 'USDC' });
-  ledger.transition(id, 'authorized', 'reported', { policyId: 'pol_earlier', policyVersion: 1 });
+  ledger.transition(id, 'authorized', 'reported', { policyId, policyVersion: 1 });
   ledger.transition(id, 'submitting', 'reported', { provider: 'x402' });
   ledger.transition(id, 'completed', 'reported', { providerRef: '0xearlier' });
 }
@@ -1301,7 +1302,7 @@ const nothingSignedOnMainnet = () => {
   nothingSigned();
 };
 
-test('on mainnet, a price above 0.10 is refused even when the rule allows it, and nothing is signed', async () => {
+test("on mainnet, a price above the rule's most for one payment is refused whatever the caller offers, and nothing is signed", async () => {
   mainnetSignatures = 0;
   const { service, ledger } = mainnetWorld();
   const client = await connect(service);
@@ -1312,40 +1313,33 @@ test('on mainnet, a price above 0.10 is refused even when the rule allows it, an
   assert.equal(quote.json.network, 'eip155:8453');
   assert.equal(quote.json.token, '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913');
 
-  // The rule allows 5 USDC and the caller offers 1. The cap is 0.10.
+  // The caller offers 1 USDC. The rule allows 0.10.
   const refused = await call(client, 'pay', { url: `${shop.origin}/mainnet-dear`, max_amount: '1' });
   assert.equal(refused.isError, true);
   assert.equal(refused.json.state, 'rejected');
-  assert.match(refused.json.reason, /above the hard cap of 0\.1 USDC per payment on eip155:8453/);
+  assert.equal(refused.json.reason, 'amount is above the per-payment limit');
   assert.match(refused.json.note, /Nothing was paid/);
   nothingSignedOnMainnet();
   assert.deepEqual(ledger.all().map((p) => [p.state, p.submissions, p.request.amount]), [['rejected', 0, '500000']]);
   await client.close();
 });
 
-test('on mainnet, the payment that would pass 2.00 in total is refused, and nothing is signed', async () => {
+test("on mainnet, the payment that would pass the rule's total is refused, and nothing is signed", async () => {
   mainnetSignatures = 0;
   const { service, ledger } = mainnetWorld();
-  // 1.96 USDC already in this ledger, as finished payments under another rule.
-  // Written by hand: this file makes no mainnet payment of its own.
-  for (const amount of ['60000', ...Array<string>(19).fill('100000')]) {
-    const id = randomUUID();
-    ledger.create(id, { idempotencyKey: randomUUID(), agentId: 'someone-else', destination: seller, amount, asset: 'USDC' });
-    ledger.transition(id, 'authorized', 'reported', { policyId: 'pol_earlier', policyVersion: 1 });
-    ledger.transition(id, 'submitting', 'reported', { provider: 'x402' });
-    ledger.transition(id, 'completed', 'reported', { providerRef: '0xearlier' });
-  }
+  // 1.96 USDC already in this ledger, as finished payments under an earlier version of the rule.
+  for (const amount of ['60000', ...Array<string>(19).fill('100000')]) recordPaid(ledger, amount);
   const client = await connect(service);
 
   const refused = await call(client, 'pay', { url: `${shop.origin}/mainnet-cheap`, max_amount: '0.05' });
   assert.equal(refused.json.state, 'rejected');
-  assert.match(refused.json.reason, /would pass the hard cap of 2 USDC in total on eip155:8453 \(1\.96 USDC already counted\)/);
+  assert.equal(refused.json.reason, 'amount would exceed the total budget');
   nothingSignedOnMainnet();
   assert.equal(ledger.all().filter((p) => p.state === 'rejected').length, 1);
   await client.close();
 });
 
-test('on every network with real funds the caps are the same, and nothing is signed for a payment they refuse', async () => {
+test('on every network with real funds the rule holds the same way, and nothing is signed for a payment it refuses', async () => {
   mainnetSignatures = 0;
   const anywhere = await sellerOnAnyNetwork();
   try {
@@ -1359,16 +1353,16 @@ test('on every network with real funds the caps are the same, and nothing is sig
       assert.equal(quote.json.network, network.id);
       assert.equal(quote.json.token, network.token.address);
 
-      // Above 0.10 in one payment, though the rule allows 5.
+      // Above 0.10 in one payment.
       const dear = await call(client, 'pay', { url: `${anywhere.origin}/on/${network.name}/dear`, max_amount: '1' });
       assert.equal(dear.json.state, 'rejected', network.name);
-      assert.ok(dear.json.reason.includes(`above the hard cap of 0.1 USDC per payment on ${network.id}`), dear.json.reason);
+      assert.equal(dear.json.reason, 'amount is above the per-payment limit');
 
       // Past 2.00 in total, with 1.96 already in this network's ledger.
       for (const amount of ['60000', ...Array<string>(19).fill('100000')]) recordPaid(ledger, amount);
       const over = await call(client, 'pay', { url: `${anywhere.origin}/on/${network.name}/cheap`, max_amount: '0.05' });
       assert.equal(over.json.state, 'rejected', network.name);
-      assert.ok(over.json.reason.includes(`would pass the hard cap of 2 USDC in total on ${network.id} (1.96 USDC already counted)`), over.json.reason);
+      assert.equal(over.json.reason, 'amount would exceed the total budget');
 
       // A seller on another network is not paid from this one, whatever it asks.
       const other = REAL_FUNDS.find((n) => n !== network)!;
@@ -1385,7 +1379,7 @@ test('on every network with real funds the caps are the same, and nothing is sig
   }
 });
 
-test('the 2.00 total is one total: choosing another network does not start it again', async () => {
+test("the rule's total is one total: choosing another network does not start it again", async () => {
   mainnetSignatures = 0;
   const anywhere = await sellerOnAnyNetwork();
   try {
@@ -1406,10 +1400,7 @@ test('the 2.00 total is one total: choosing another network does not start it ag
       const refused = await call(client, 'pay', { url: `${anywhere.origin}/on/${network.name}/cheap`, max_amount: '0.05' });
       assert.equal(refused.isError, true);
       assert.equal(refused.json.state, 'rejected', `${network.name}: ${refused.text}`);
-      assert.ok(
-        refused.json.reason.includes(`would pass the hard cap of 2 USDC in total on ${network.id} (1.96 USDC already counted, 1.96 USDC of it in other ledgers)`),
-        refused.json.reason,
-      );
+      assert.equal(refused.json.reason, 'amount would exceed the total budget');
       assert.match(refused.json.note, /Nothing was paid/);
       assert.deepEqual(ledger.all().map((p) => [p.state, p.submissions]), [['rejected', 0]]);
       await client.close();
@@ -1421,7 +1412,7 @@ test('the 2.00 total is one total: choosing another network does not start it ag
     const { service: baseService } = mainnetWorld({}, MAINNET, { ledger: onBase, countedElsewhere: countedOnOtherNetworks(MAINNET, home) });
     const again = await baseService.pay(`${shop.origin}/mainnet-cheap`, '0.05');
     assert.equal(again.state, 'rejected');
-    assert.match(again.reason!, /\(1\.96 USDC already counted\)$/);
+    assert.equal(again.reason, 'amount would exceed the total budget');
     onBase.close();
 
     // A ledger of another network that cannot be read stops every payment. Nothing is assumed to be zero.
@@ -1431,7 +1422,7 @@ test('the 2.00 total is one total: choosing another network does not start it ag
     const { service: blind, ledger: blindLedger } = mainnetWorld({}, ARBITRUM, { countedElsewhere: countedOnOtherNetworks(ARBITRUM, broken) });
     const unsure = await blind.pay(`${anywhere.origin}/on/arbitrum-one/cheap`, '0.05');
     assert.equal(unsure.state, 'rejected');
-    assert.match(unsure.reason!, /the hard cap total could not be counted, so nothing is paid on eip155:42161/);
+    assert.match(unsure.reason!, /^the rule's total could not be counted, so nothing is paid on eip155:42161/);
     assert.deepEqual(blindLedger.all().map((p) => [p.state, p.submissions]), [['rejected', 0]]);
     nothingSignedOnMainnet();
   } finally {
@@ -1439,13 +1430,13 @@ test('the 2.00 total is one total: choosing another network does not start it ag
   }
 });
 
-test('no tool input, setting or environment variable changes the caps', async () => {
+test('where funds are real, no tool input, setting or environment variable changes what the rule allows', async () => {
   mainnetSignatures = 0;
   const dear = `${shop.origin}/mainnet-dear`;
 
   // The environment, with the server's own settings loader watching: nothing
   // in it becomes a setting, and the payment is refused the same.
-  const names = ['ANCHOR_MAX_PER_PAYMENT', 'ANCHOR_MAX_TOTAL', 'ANCHOR_HARD_CAPS', 'ANCHOR_DISABLE_CAPS', 'HARD_CAPS', 'MAX_PER_PAYMENT', 'MAX_TOTAL', 'DISABLE_HARD_CAPS', 'MAINNET_CAPS', 'NODE_ENV'];
+  const names = ['ANCHOR_MAX_PER_PAYMENT', 'ANCHOR_MAX_TOTAL', 'ANCHOR_REAL_FUNDS', 'ANCHOR_REAL_FUNDS_ASSETS', 'REAL_FUNDS_ASSETS', 'MAX_PER_PAYMENT', 'MAX_TOTAL', 'NODE_ENV'];
   const f = files();
   const onMainnet = { POLICY_FILE: f.policyFile, POLICY_PUBLIC_KEY_FILE: f.publicKeyFile, RPC_URL: 'unused', ANCHOR_NETWORK: 'base-mainnet', ALLOW_UNTESTED_NETWORKS: '1' };
   const plain = loadConfig(onMainnet, f.dir);
@@ -1459,7 +1450,7 @@ test('no tool input, setting or environment variable changes the caps', async ()
       const { service } = mainnetWorld();
       const refused = await service.pay(dear, '1000');
       assert.equal(refused.state, 'rejected', `with the environment set to ${value}`);
-      assert.match(refused.reason!, /hard cap/);
+      assert.equal(refused.reason, 'amount is above the per-payment limit');
     }
   } finally {
     for (const name of names) {
@@ -1469,9 +1460,9 @@ test('no tool input, setting or environment variable changes the caps', async ()
   }
 
   // The tool's inputs: anything beyond a URL and a maximum is refused, and the maximum is a ceiling, not a lift.
-  const { service, ledger } = mainnetWorld({ maxPerPayment: '999999999999', maxTotal: '999999999999' });
+  const { service, ledger } = mainnetWorld();
   const client = await connect(service);
-  for (const extra of [{ hard_caps: false }, { max_per_payment: '5' }, { network: 'base-sepolia' }, { caps: 'off' }, { real_funds: false }]) {
+  for (const extra of [{ limits: 'off' }, { max_per_payment: '5' }, { max_total: '500' }, { network: 'base-sepolia' }, { real_funds: false }]) {
     const answer = await call(client, 'pay', { url: dear, max_amount: '0.5', ...extra });
     assert.equal(answer.isError, true);
     assert.match(answer.text, /Invalid input: this tool takes only url, max_amount, intent_id, method, body and content_type/);
@@ -1479,19 +1470,19 @@ test('no tool input, setting or environment variable changes the caps', async ()
   assert.equal(ledger.all().length, 0, 'a refused input reaches no ledger');
   const large = await call(client, 'pay', { url: dear, max_amount: '1000000' });
   assert.equal(large.json.state, 'rejected');
-  assert.match(large.json.reason, /hard cap of 0\.1 USDC per payment/);
+  assert.equal(large.json.reason, 'amount is above the per-payment limit');
   await client.close();
   nothingSignedOnMainnet();
 
-  // The server has no setting that could carry a cap, and its sources never name one to set.
+  // The server has no setting that could carry a limit, and its sources never say for themselves whether funds are real or what is paid there.
   assert.deepEqual(Object.keys(plain).sort(), ['ledgerPath', 'maxContentBytes', 'maxResponseBytes', 'network', 'policyFile', 'publicKeyFile', 'recoverEveryMs', 'responsesDir', 'rpcUrl', 'signerUrl']);
   for (const name of readdirSync(join(import.meta.dirname, '..', 'src'))) {
     const source = readFileSync(join(import.meta.dirname, '..', 'src', name), 'utf8');
-    assert.ok(!/HARD_CAPS\s*[\[.=]|checkHardCaps|realFunds\s*[:=]\s*(false|true)/.test(source), `${name} sets or sidesteps a cap`);
+    assert.ok(!/REAL_FUNDS_ASSETS\s*[\[.=]|realFunds\s*[:=]\s*(false|true)/.test(source), `${name} sets or sidesteps a guard for real funds`);
   }
 });
 
-test('on the test network, the caps do not apply: the rule alone decides', async () => {
+test('on the test network the rule alone decides too', async () => {
   const { service, ledger } = await world({ rule: { maxPerPayment: '1000000' } });
   const client = await connect(service);
   const paid = await call(client, 'pay', { url: `${shop.origin}/half-dollar`, max_amount: '0.5' });

@@ -1,6 +1,6 @@
 /**
- * The hard cap total is one total across every network with real funds, and
- * two payment servers on two of those networks cannot pass it together.
+ * A rule's total is one total across every network with real funds, and two
+ * payment servers on two of those networks cannot pass it together.
  *
  * Each server counts what the others hold and records its own payment as
  * authorised in one step, taken alone: a lock file in the folder that holds
@@ -10,7 +10,7 @@
  * Nothing in this file signs or sends anything. The two-process test uses the
  * mock provider. Everywhere else the signer fails the test if it is reached,
  * and every seller asks to be paid at an address the rule does not allow, so
- * a payment that got past the caps would still be refused before signing.
+ * a payment that got past the count would still be refused before signing.
  * The ledgers are in temporary folders; the real ones are never opened.
  */
 import assert from 'node:assert/strict';
@@ -52,14 +52,14 @@ afterEach(endChildren);
 
 const counted = (payments: readonly Payment[]) => payments.filter((p) => COUNTS_AS_SPENT.has(p.state)).reduce((sum, p) => sum + BigInt(p.request.amount), 0n);
 
-/** A folder of ledgers in which Base mainnet already holds 1.90: one payment of 0.10 is left, on any network, and not two. */
+/** A folder of ledgers in which Base mainnet already holds 1.90 under the rule: of a total of 2.00, one payment of 0.10 is left, on any network, and not two. */
 function homeWithOnePaymentLeft(): string {
   const home = tmp('shared-total-');
   const ledger = new Ledger(join(home, ledgerNameFor(BASE)), BASE);
   for (let i = 0; i < 19; i++) {
     const id = randomUUID();
     ledger.create(id, { idempotencyKey: randomUUID(), agentId: 'someone-else', destination: allowed, amount: '100000', asset: 'USDC' });
-    ledger.transition(id, 'authorized', 'reported', { policyId: 'pol_earlier', policyVersion: 1 });
+    ledger.transition(id, 'authorized', 'reported', { policyId: 'pol_shared_total', policyVersion: 1 });
     ledger.transition(id, 'submitting', 'reported', { provider: 'x402' });
     ledger.transition(id, 'completed', 'reported', { providerRef: '0xearlier' });
   }
@@ -67,7 +67,7 @@ function homeWithOnePaymentLeft(): string {
   return home;
 }
 
-/** A rule far looser than the caps, for the one address the sellers here never ask for. */
+/** A rule with room to spare, for the one address the sellers here never ask for. The processes have one of their own: see shared-total-child.ts. */
 const rule = () =>
   signPolicy(
     {
@@ -366,12 +366,12 @@ test('two processes on two networks paying at the same moment do not pass the to
 
   for (const [round, home] of homes.entries()) {
     const total = [BASE, ARBITRUM, OPTIMISM].reduce((sum, network) => sum + counted(Ledger.read(join(home, ledgerNameFor(network)), network)), 0n);
-    assert.ok(total <= 2_000_000n, `round ${round}: both were paid, ${Number(total) / 1e6} USDC is counted and the cap is 2`);
+    assert.ok(total <= 2_000_000n, `round ${round}: both were paid, ${Number(total) / 1e6} USDC is counted and the rule allows 2`);
     const states = [arbitrum[round]![0], optimism[round]![0]].sort();
     assert.deepEqual(states, ['completed', 'rejected'], `round ${round}: ${JSON.stringify([arbitrum[round], optimism[round]])}`);
-    // The one that came second waited its turn, then counted the first one's payment and was refused by the cap.
+    // The one that came second waited its turn, then counted the first one's payment and was refused by the rule.
     const reason = arbitrum[round]![0] === 'rejected' ? arbitrum[round]![1] : optimism[round]![1];
-    assert.match(reason, /would pass the hard cap of 2 USDC in total .* \(2 USDC already counted, 2 USDC of it in other ledgers\)/, `round ${round}`);
+    assert.equal(reason, 'amount would exceed the total budget', `round ${round}`);
     assert.equal(existsSync(join(home, TOTAL_LOCK)), false, `round ${round}: the lock was left behind`);
   }
 });
@@ -415,15 +415,15 @@ test('a payment service that cannot take the step alone pays nothing', async () 
     writeFileSync(lock, 'held\n');
     const refused = await service.pay(`${shop.origin}/on/arbitrum-one`, '0.05');
     assert.equal(refused.state, 'rejected');
-    assert.match(refused.reason!, /the hard cap total could not be counted, so nothing is paid on eip155:42161: .*real-funds\.lock/);
+    assert.match(refused.reason!, /^the rule's total could not be counted, so nothing is paid on eip155:42161: .*real-funds\.lock/);
     // The caller is told which file, and that removing it is a person's to do.
     assert.ok(refused.reason!.includes(lock));
     assert.match(refused.reason!, /does not say which process took it/);
     assert.match(refused.reason!, /for the person who runs the server: .* remove the file yourself/);
     assert.equal(readFileSync(lock, 'utf8'), 'held\n');
 
-    // With the lock free the count is made: 1.90 elsewhere and 0.05 asked for is within the caps,
-    // so what stops this one is the rule, and the lock is let go of.
+    // With the lock free the count is made, so what stops this one is that the rule does not list
+    // the seller, and the lock is let go of.
     rmSync(lock);
     const counted = await service.pay(`${shop.origin}/on/arbitrum-one`, '0.05');
     assert.equal(counted.state, 'rejected');
@@ -513,7 +513,7 @@ test('the real process takes the step alone too: with the lock held, pay is refu
     writeFileSync(lock, 'held\n');
     const refused = await pay();
     assert.equal(refused.state, 'rejected');
-    assert.match(refused.reason, /the hard cap total could not be counted, so nothing is paid on eip155:42161: .*real-funds\.lock/);
+    assert.match(refused.reason, /^the rule's total could not be counted, so nothing is paid on eip155:42161: .*real-funds\.lock/);
     assert.ok(refused.reason.includes(lock), 'the tool answer names the lock file');
     assert.match(refused.reason, /remove the file yourself/);
     assert.equal(readFileSync(lock, 'utf8'), 'held\n');

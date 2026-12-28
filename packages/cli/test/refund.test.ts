@@ -26,22 +26,22 @@
  *                  from before the sale, and one already used record nothing
  *   --cancel       is refused once anything was or may have been sent
  *
+ * Where funds are real, a refund has the guards `send` has there, and is tested
+ * with them: see send-real-funds.test.ts.
+ *
  * All offline: the chain and the facilitator are fakes on localhost, the
  * signers are started in this process, and every passphrase is made up here.
  * A kill is the command stopped by an error thrown at that point: what is
  * on disk is what a killed process leaves.
  */
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { checkSaleLedger, decimalFromUnits, hardCapFor, SaleLedger, type Sale } from '@withanchor/core';
+import { checkSaleLedger, type Sale } from '@withanchor/core';
 import { createRefundFile, refundTransferName, removeRefundFile, type RefundFile } from '@withanchor/seller';
-import { networkNamed } from '@withanchor/x402';
-import { CLI_USAGE, runCli, type CliIo } from '../src/index.ts';
-import { salesLedgerFor } from '../src/sell.ts';
+import { CLI_USAGE } from '../src/index.ts';
 import { makeRefundWorld, PRICE, TESTNET, type RefundWorld } from './refund-world.ts';
 import { RULE_PASSPHRASE, WALLET_PASSPHRASE } from './world.ts';
 
@@ -767,79 +767,6 @@ test('--cancel is refused once anything was or may have been sent, and removes a
   assert.deepEqual(refundFacts(idle), ['refund_sent', 'refunded']);
   assert.deepEqual(refundFacts(open), []);
   clean();
-});
-
-test('where funds are real, a sale that received more than one transfer may carry is refused before anybody is asked, and the cap is not touched', async () => {
-  // A made-up sales ledger for a network with real funds, under a state folder made for this test: where funds are real a
-  // sales ledger has a fixed place under the state folder, and this must never be the one of the person running the tests.
-  const base = networkNamed('base-mainnet');
-  assert.equal(base.realFunds, true);
-  const cap = hardCapFor(base, base.token.label)!;
-  const paid = (BigInt(cap.maxPerPayment) + 1n).toString();
-  const dir = mkdtempSync(join(tmpdir(), 'refund-cap-'));
-  const own = mkdtempSync(join(tmpdir(), 'refund-cap-own-'));
-  const env = { LOCALAPPDATA: own, XDG_STATE_HOME: own };
-  const config = join(dir, 'seller.json');
-  const payTo = '0x1111111111111111111111111111111111111111';
-  const payer = '0x2222222222222222222222222222222222222222';
-  writeFileSync(
-    config,
-    JSON.stringify({
-      version: 1,
-      upstream: { url: 'http://127.0.0.1:8080' },
-      network: 'base-mainnet',
-      realFunds: true,
-      payTo,
-      facilitator: { use: 'coinbase' },
-      routes: [{ method: 'GET', path: '/v1/report', price: decimalFromUnits(paid, base.token.decimals) }],
-      refunds: { terms: 'Refunded in full if the API fails after payment.', contact: 'mailto:payments@example.com', windowDays: 7 },
-    }),
-  );
-  const salesFile = salesLedgerFor(config, { network: base, payTo }, env);
-  assert.ok(salesFile.startsWith(own), 'the made-up ledger is under the folder made for this test');
-  mkdirSync(dirname(salesFile), { recursive: true });
-  const ledger = new SaleLedger(salesFile, { network: { id: base.id, realFunds: true }, payTo });
-  const transaction = `0x${'ab'.repeat(32)}`;
-  const sale = ledger.receive({
-    key: `${base.id}|${base.token.address.toLowerCase()}|${payer}|0x${'01'.repeat(32)}`,
-    route: 'GET /v1/report',
-    fingerprint: `sha256:${'cd'.repeat(32)}`,
-    payer,
-    payTo,
-    asset: base.token.address,
-    authorised: paid,
-    validBefore: 1_797_674_461,
-    facilitator: 'coinbase',
-    delivery: 'included',
-    flow: 'authorization',
-  });
-  ledger.move(sale.id, 'verified', 'facilitator');
-  ledger.move(sale.id, 'settling', 'proxy');
-  ledger.move(sale.id, 'claimed', 'facilitator', { transaction });
-  ledger.move(sale.id, 'confirmed', 'chain', { finalised: true, block: 12_345_678, transaction, logIndex: 4, settled: paid });
-  ledger.close();
-
-  const out: string[] = [];
-  const err: string[] = [];
-  const code = await runCli(['sell', 'refund', sale.id, '--config', config], {
-    out: (line) => out.push(line),
-    err: (line) => err.push(line),
-    terminal: true,
-    secret: async () => assert.fail('nothing secret is asked'),
-    line: async () => assert.fail('nobody is asked to type: the command cannot send this'),
-    env,
-    cwd: dir,
-    signer: async () => assert.fail('no signer is started'),
-  } as CliIo);
-  assert.equal(code, 1, [...out, ...err].join('\n'));
-  assert.deepEqual(out, []);
-  const said = err.join('\n');
-  const shown = (units: string) => `${decimalFromUnits(units, base.token.decimals)} ${base.token.label}`;
-  assert.ok(said.includes(`received ${shown(paid)}, and where funds are real one transfer is at most ${shown(cap.maxPerPayment)}`), said);
-  assert.match(said, /nothing changes that limit\. Nothing was sent/);
-  assert.ok(said.includes(`sell refund ${sale.id} --config`) && said.includes('--sent <transaction>'), 'it says how to record a refund made with another wallet');
-  assert.deepEqual(readdirSync(dir), ['seller.json']);
-  assert.deepEqual(readdirSync(dirname(salesFile)), [basename(salesFile)], 'no refund file, no ledger of payments, nothing else');
 });
 
 test('nothing the commands printed is a passphrase', () => {

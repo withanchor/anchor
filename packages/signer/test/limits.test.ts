@@ -68,6 +68,8 @@ test('an old signer for real funds asks before the passphrase, and starts once t
   fresh();
   assert.equal(limitsUnread(real), true);
   const first = await start(real, { answer: WORDS });
+  // Said at every start, asked or not.
+  assert.match(first.out, /^limits     your signed rules alone\. This version has no limit of its own on a payment or a total$/m);
   assert.equal(first.code, 0, first.out);
   assert.equal(first.served, true);
   assert.equal(first.asked.length, 2);

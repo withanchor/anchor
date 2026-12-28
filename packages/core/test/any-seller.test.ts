@@ -6,7 +6,7 @@
  * be empty. Nothing else about the rule changes. So each limit a rule has is
  * tried here under an open rule: the agent, the asset, the most for one
  * payment, the most in all, the dates, the amount above which a person
- * approves, the hard caps where funds are real, and the version.
+ * approves, the assets paid where funds are real, and the version.
  *
  * A rule without the field, or with `anySeller: false`, means what a rule
  * meant before there was one.
@@ -24,7 +24,6 @@ import {
   DEFAULT_APPROVAL_SECONDS,
   Engine,
   evaluate,
-  HARD_CAPS,
   Ledger,
   loadPolicyForStart,
   MockProvider,
@@ -329,25 +328,26 @@ test('under an open rule: above the approval amount a person approves, for that 
   assert.match(over.reason!, /above the per-payment limit/);
 });
 
-test('under an open rule, where funds are real: the hard caps hold, for one payment and in all', async () => {
-  const cap = HARD_CAPS.USDC!;
-  const generous = signed(open({ maxPerPayment: '50000000', maxTotal: '1000000000' }));
+test('under an open rule, where funds are real: its own limits hold to the unit, for one payment and in all, and no other limit does', async () => {
+  // 5 USDC a payment and 100 in all. Anybody may be paid, so what the rule states is all there is.
+  const [maxPerPayment, maxTotal] = ['5000000', '100000000'];
+  const wide = signed(open({ maxPerPayment, maxTotal }));
   const { engine, provider } = setup({ network: MAINNET });
 
-  const over = await engine.pay(request((BigInt(cap.maxPerPayment) + 1n).toString()), generous);
+  const over = await engine.pay(request('5000001'), wide);
   assert.equal(over.payment.state, 'rejected');
-  assert.match(over.reason!, /above the hard cap/);
+  assert.equal(over.reason, 'amount is above the per-payment limit');
   assert.equal(provider.submitCalls, 0);
 
   // Up to the total, each to an address of its own. Then nothing more, to anyone.
-  const payments = Number(BigInt(cap.maxTotal) / BigInt(cap.maxPerPayment));
+  const payments = 20;
   for (let i = 0; i < payments; i++) {
-    const paid = await engine.pay(request(cap.maxPerPayment, { destination: `0xSeller${i}` }), generous);
+    const paid = await engine.pay(request(maxPerPayment, { destination: `0xSeller${i}` }), wide);
     assert.equal(paid.payment.state, 'completed', `payment ${i + 1}: ${paid.reason}`);
   }
-  const past = await engine.pay(request('1', { destination: '0xOneMore' }), generous);
+  const past = await engine.pay(request('1', { destination: '0xOneMore' }), wide);
   assert.equal(past.payment.state, 'rejected');
-  assert.match(past.reason!, /would pass the hard cap/);
+  assert.equal(past.reason, 'amount would exceed the total budget');
   assert.equal(provider.submitCalls, payments);
 });
 

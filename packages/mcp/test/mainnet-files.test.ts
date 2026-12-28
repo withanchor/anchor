@@ -404,11 +404,11 @@ test('every network with real funds has a ledger of its own, and takes no wallet
 // ---------------------------------------------------------------------------
 
 /** Write a finished payment into a ledger by hand. No test here makes a payment of its own on such a network. */
-function recordPaid(ledger: Ledger, amount: string, state: 'completed' | 'unknown' | 'failed' | 'rejected' = 'completed'): void {
+function recordPaid(ledger: Ledger, amount: string, state: 'completed' | 'unknown' | 'failed' | 'rejected' = 'completed', policyId = 'pol_mainnet_files'): void {
   const id = randomUUID();
   ledger.create(id, { idempotencyKey: randomUUID(), agentId: 'someone-else', destination: seller, amount, asset: 'USDC' });
   if (state === 'rejected') return void ledger.transition(id, 'rejected', 'reported', { note: 'no' });
-  ledger.transition(id, 'authorized', 'reported', { policyId: 'pol_earlier', policyVersion: 1 });
+  ledger.transition(id, 'authorized', 'reported', { policyId, policyVersion: 1 });
   ledger.transition(id, 'submitting', 'reported', { provider: 'x402' });
   if (state === 'completed') ledger.transition(id, 'completed', 'reported', { providerRef: '0xearlier' });
   else ledger.transition(id, state, state === 'failed' ? 'verified' : 'reported');
@@ -582,8 +582,8 @@ test('on mainnet the real process keeps one ledger, and checks the chain can be 
     assert.equal(started.status, 0, started.stderr);
     assert.ok(started.stderr.includes('on base-mainnet (eip155:8453), REAL FUNDS'), 'the log names the network');
     assert.match(started.stderr, /holds no wallet key/);
-    assert.match(started.stderr, /hard caps on base-mainnet: 0\.1 USDC per payment, 2 USDC in total/);
-    assert.match(started.stderr, /one total across every network with real funds; 0 USDC of it is counted on the others so far/);
+    assert.match(started.stderr, /limits on base-mainnet: your signed rule alone\. Anchor 0\.1\.0 and the 0\.2\.0 betas also stopped at 0\.10 USDC a payment and 2\.00 USDC in all; this version does not/);
+    assert.match(started.stderr, /the rule's total is one total across every network with real funds; 0 USDC of it is counted on the others so far/);
     assert.match(started.stderr, /can be read at the finalized block/);
     assert.deepEqual([...new Set(rpc.tagsAsked())], ['finalized'], 'the only block it asked for was the finalised one');
     assert.deepEqual([...new Set(rpc.requests.map((r) => r.method))].sort(), ['eth_chainId', 'eth_getBlockByNumber'], 'it only read');
@@ -632,7 +632,7 @@ test('on mainnet the real process keeps one ledger, and checks the chain can be 
   }
 });
 
-test('the real process on another network with real funds: its own ledger, the same caps, and the others counted', REAL_PROCESS, async () => {
+test('the real process on another network with real funds: its own ledger, and what the others hold under the rule counted', REAL_PROCESS, async () => {
   const entryDir = tmp('entry-');
   const entry = join(entryDir, 'entry.ts');
   writeFileSync(entry, `import { serve } from ${JSON.stringify(pathToFileURL(SERVE).href)};\nawait serve({ env: process.env, home: process.argv[2] });\n`);
@@ -659,6 +659,8 @@ test('the real process on another network with real funds: its own ledger, the s
     const basePath = join(home, 'base-mainnet.ledger.jsonl');
     const onBase = new Ledger(basePath, MAINNET);
     for (const amount of ['60000', ...Array<string>(19).fill('100000')]) recordPaid(onBase, amount);
+    // Another rule's payments are not this rule's.
+    recordPaid(onBase, '5000000', 'completed', 'pol_other');
     onBase.close();
     const baseBefore = readFileSync(basePath, 'utf8');
 
@@ -666,7 +668,7 @@ test('the real process on another network with real funds: its own ledger, the s
     const started = await start('arbitrum-one', home, rpc.url);
     assert.equal(started.status, 0, started.stderr);
     assert.ok(started.stderr.includes('on arbitrum-one (eip155:42161), REAL FUNDS'), 'the log names the network');
-    assert.match(started.stderr, /hard caps on arbitrum-one: 0\.1 USDC per payment, 2 USDC in total/);
+    assert.match(started.stderr, /limits on arbitrum-one: your signed rule alone\./);
     assert.match(started.stderr, /one total across every network with real funds; 1\.96 USDC of it is counted on the others so far/);
     assert.match(started.stderr, /can be read at the finalized block/);
     assert.deepEqual([...new Set(rpc.tagsAsked())], ['finalized']);

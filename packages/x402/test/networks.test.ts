@@ -139,7 +139,7 @@ test('the list is exactly these seven networks, one of them a test network, and 
     // Where funds are real, outcomes are read at a finalised block. Only the test network reads the latest.
     assert.equal(network.readAt, network.realFunds ? 'finalized' : 'latest', name);
   }
-  // Every token is paid in the same asset, as a rule names it: the hard caps are set for that asset.
+  // Every token is paid in the same asset, as a rule names it: it is the one the core pays where funds are real.
   assert.deepEqual([...new Set(networks.map(([, n]) => `${n.token.label}/${n.token.decimals}`))], ['USDC/6']);
   for (const field of ['id', 'chainId', 'rpcUrl', 'explorerUrl'] as const) {
     assert.equal(new Set(networks.map(([, n]) => n[field])).size, networks.length, `two networks share ${field}`);

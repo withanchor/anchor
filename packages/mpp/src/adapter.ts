@@ -15,7 +15,7 @@
  *   - The wallet pays it. The fee is taken in the same token, up to a
  *     ceiling the network list fixes. The payment is then counted at the
  *     price and that ceiling together: that is what `quote` returns, what
- *     the rule and the caps are asked about, and what the ledger records.
+ *     the rule is asked about, and what the ledger records.
  *     The ledger's amount is the most that could leave the wallet, not the
  *     amount transferred. These bytes are a whole transaction: whoever
  *     holds the credential can broadcast it, once, before its deadline,

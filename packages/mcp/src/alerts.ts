@@ -2,7 +2,7 @@
  * Alerts: a message to a place the developer chose, when something happens
  * that a person would want to know about without watching a terminal.
  *
- *   payment.refused          the rule or a hard cap said no. Nothing was paid. (A price
+ *   payment.refused          the rule said no. Nothing was paid. (A price
  *                            above the caller's own maximum is not told: that no is the caller's)
  *   payment.approval_needed  the rule asks a person; the message carries the command
  *   payment.failed           a payment that was tried, and moved no money

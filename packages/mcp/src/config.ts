@@ -66,8 +66,8 @@
  *
  *   - Its ledger is always `<network name>.ledger.jsonl` at the root of this
  *     repository, one file for each such network. LEDGER_PATH is refused
- *     there. The hard caps count those files, and a setting that could name
- *     a new one would start the total again from zero. See ledgers.ts.
+ *     there. A rule's total is counted from those files, and a setting that
+ *     could name a new one would start it again from zero. See ledgers.ts.
  *
  * Every paid response is written, whole, to `.anchor/responses/`: under the
  * folder the server was started in on a test network, and beside the ledgers
@@ -257,7 +257,7 @@ export function loadConfig(env: Env, home: string = HOME): ServerConfig {
     if (env.LEDGER_PATH) {
       throw new ConfigError(
         `LEDGER_PATH is set. On ${network.name} the ledger is not a setting: it is always ${ledgerNameFor(withRealFunds)} in ${home}, ` +
-          'so that the total the hard caps count cannot start again in a new file',
+          "so that the rule's total cannot start again in a new file",
       );
     }
     ledgerPath = join(home, ledgerNameFor(withRealFunds));

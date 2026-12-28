@@ -124,7 +124,7 @@ test('every dated row has a record behind it, and the one POST paid for with rea
   assert.equal(bought.onChain.transferUnits, bought.amountUnits);
   assert.equal(bought.onChain.finalisedWhenRead, true);
   assert.equal(bought.buyerRecord.delivered, true);
-  // Under a rule for that one payment, and within the hard caps.
+  // Under a rule for that one payment.
   assert.deepEqual([bought.rule.maxPerPaymentUnits, bought.rule.maxTotalUnits, bought.rule.destinations], [bought.amountUnits, bought.amountUnits, [bought.to]]);
   assert.ok(BigInt(bought.amountUnits) <= 100_000n);
   const exa = rows.find((cells) => cells[2]!.startsWith('Exa'))!;

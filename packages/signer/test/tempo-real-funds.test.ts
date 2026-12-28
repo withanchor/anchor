@@ -46,7 +46,7 @@ const body = (network: string) => ({
   rule,
 });
 
-test('a payment the rule and the caps would allow, on a Tempo network with real funds: refused for what the network is', () => {
+test('a payment the rule would allow, on a Tempo network with real funds: refused for what the network is', () => {
   const request = { ...body('tempo:99999'), transfer: { ...body('tempo:99999').transfer, form: 'sponsored' as const } };
   const decision = decideTempo(request, { address: wallet, pinned: developer.publicKey, realFunds: true, allowUntested: true, now: new Date(), entries: [] });
   assert.equal(changed, 1, 'the made-up network is on the list this process reads');

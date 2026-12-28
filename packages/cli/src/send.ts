@@ -25,7 +25,7 @@
  * (`serve.ts` in `@withanchor/mcp`), and takes them from that package: the
  * ledger is the network's own, in the folder for real funds, and is not a
  * setting; every registered ledger must be there and as long as recorded;
- * the hard caps count one total across those networks, under one lock; the
+ * the rule has one total across those networks, counted under one lock; the
  * endpoint must be the right chain and readable at the finalised block
  * before anything is signed; and what this run wrote is put on record
  * before it ends. There a transfer must also have a name, `--intent`.
@@ -49,10 +49,10 @@
 import { isAbsolute, resolve } from 'node:path';
 import {
   askAgain,
+  checkRealFunds,
   decimalFromUnits,
   DERIVED_INTENT,
   Engine,
-  hardCapFor,
   intentStatus,
   type Ledger,
   LedgerLocked,
@@ -320,8 +320,9 @@ export async function runSend(args: string[], io: SendIo): Promise<number> {
       io.err(`send: on ${network.name} funds are real, and a transfer there must have a name: give it one with --intent <name>. One name is one transfer, however often this is run. Nothing was sent`);
       return 2;
     }
-    if (!hardCapFor(network, token.label)) {
-      io.err(`send: no hard cap is set for ${token.label}, so nothing can be sent on ${network.name}. Nothing was sent`);
+    const payable = checkRealFunds(network, token.label);
+    if (!payable.allowed) {
+      io.err(`send: ${payable.reason}. Nothing was sent`);
       return 2;
     }
   }

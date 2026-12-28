@@ -1,7 +1,7 @@
 /**
  * A ledger with real funds that has gone missing is not an empty ledger.
  *
- * The hard caps count what the ledgers hold. A ledger that is deleted, or cut
+ * A rule's total is counted from the ledgers. A ledger that is deleted, or cut
  * short, takes its payments out of the count, and before the registry a
  * server could not tell that from a ledger that had never been written. Now
  * each such ledger is registered when it is first made, with how long it is,
@@ -357,7 +357,7 @@ test('a payment is refused while any registered ledger is missing or cut short, 
     rmSync(ledgerOf(home, BASE));
     const missing = await pay();
     assert.equal(missing.state, 'rejected');
-    assert.match(missing.reason!, /the hard cap total could not be counted, so nothing is paid on eip155:42161: .*base-mainnet\.ledger\.jsonl is not there, and it was/);
+    assert.match(missing.reason!, /^the rule's total could not be counted, so nothing is paid on eip155:42161: .*base-mainnet\.ledger\.jsonl is not there, and it was/);
     assert.equal(existsSync(ledgerOf(home, BASE)), false, 'it was not made again');
     assert.equal(existsSync(join(home, TOTAL_LOCK)), false, 'the lock was let go of');
 

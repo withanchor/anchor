@@ -3,13 +3,12 @@
  * recovery by asking the provider. No retries of money movement, ever.
  */
 import { createHash, randomUUID, type KeyObject } from 'node:crypto';
-import { checkHardCaps, uncountedTotal } from './caps.ts';
 import { Ledger, type Payment, type PaymentRequest, type QuotedPaymentRequest } from './ledger.ts';
 import type { Network } from './network.ts';
 import { evaluate, verifyApproval, verifyPolicy, type Decision, type Policy, type SignedApproval, type SignedPolicy } from './policy.ts';
 import type { ProviderAdapter, QuoteResult, ResourceCall } from './provider.ts';
 import { askAgain, DERIVED_INTENT, intentIdFor, intentStatus, MAX_ATTEMPTS, type AskAgain } from './intent.ts';
-import { checkRealFunds } from './realfunds.ts';
+import { checkRealFunds, uncountedTotal } from './realfunds.ts';
 import { NEEDS_RECOVERY } from './state.ts';
 
 export interface EngineOptions {
@@ -20,28 +19,28 @@ export interface EngineOptions {
   submitTimeoutMs?: number;
   now?: () => Date;
   /**
-   * Payments in OTHER ledgers that count against the same totals as this
-   * one's: the hard caps', and the policy's own for those made under its id.
-   * A wallet that pays on several networks with real funds keeps a ledger
-   * for each and has one total, not one per network. An approval used in one
-   * of them is used.
+   * Payments in OTHER ledgers that count against the total of the policy
+   * they were made under, as this one's do. A wallet that pays on several
+   * networks with real funds keeps a ledger for each, and a policy has one
+   * total over all of them, not one per network. An approval used in one of
+   * them is used.
    *
    * Asked before every payment on a network with real funds, and never on
    * any other. It must answer at once, from what is on disk: nothing waits
    * between the checks and the intent. What it returns is only ever added
-   * to the count. If it throws, the payment is rejected: a total that
-   * cannot be counted is not taken to be zero.
+   * to the count. If it throws, or gives anything but a list, the payment
+   * is rejected: a total that cannot be counted is not taken to be zero.
    */
   countedElsewhere?: () => readonly Payment[];
   /**
-   * Runs a section while no other engine that shares this one's totals, the
-   * hard caps' and the policy's, runs its own. Without it, two engines on
-   * two ledgers can each count the other before either has recorded its
-   * payment, and pass the total together.
+   * Runs a section while no other engine that counts the same ledgers runs
+   * its own. Without it, two engines on two ledgers can each count the
+   * other before either has recorded its payment, and pass the total
+   * together.
    *
    * On a network with real funds the engine puts one step inside it: count
-   * the other ledgers, check the caps and the policy, and record the payment
-   * as authorised. Never used on any other network. It must run the section
+   * the other ledgers, check the policy, and record the payment as
+   * authorised. Never used on any other network. It must run the section
    * once, there and then, and return what it returns; or throw without
    * running it, and the payment is then rejected. It must not wait on
    * anything but the other engines.
@@ -543,40 +542,34 @@ export class Engine {
     // against the total. It answers with the refusal, or with nothing once
     // the payment is authorised.
     const authorise = (): Refusal | undefined => {
-      // The hard caps of a network with real funds come first and stand apart
-      // from the policy: whatever the policy allows, it allows within them.
-      // Their total takes in what other ledgers have counted, read now.
-      let elsewhere: readonly Payment[] = [];
-      let capped: Decision;
-      try {
-        if (this.network?.realFunds && this.countedElsewhere) elsewhere = this.countedElsewhere();
-        capped = checkHardCaps(this.network, request, others, elsewhere);
-      } catch (error) {
-        // Only the count of other ledgers can fail here, and it is only made where funds are real.
-        if (!this.network) throw error;
-        capped = uncountedTotal(this.network, error instanceof Error ? error.message : String(error));
-      }
-      if (!capped.allowed) return { reason: capped.reason };
+      // Where funds are real, only a listed asset is paid, whatever the policy says.
       const payable = checkRealFunds(this.network, request.asset);
       if (!payable.allowed) return { reason: payable.reason };
 
       let decision: Decision;
       try {
+        // Where funds are real, what other ledgers hold counts against the policy's total too, read now.
+        let elsewhere: readonly Payment[] = [];
+        if (this.network?.realFunds && this.countedElsewhere) {
+          elsewhere = this.countedElsewhere();
+          // A text spreads without an error and counts as nothing, so what is no list is refused here.
+          if (!Array.isArray(elsewhere)) throw new Error('the payments in the other ledgers were not given as a list');
+        }
         const valid = verifyPolicy(
           signedPolicy,
           this.developerPublicKey,
           this.now(),
           this.ledger.highestPolicyVersion(policy.id),
         );
-        // The policy's total takes in the other ledgers too: one id is one total, whatever the network.
+        // One id is one total, whatever the network.
         // The same key and the same clock check an approval, when the policy asks for one.
         decision = valid.allowed
           ? evaluate(policy, request, [...others, ...elsewhere], { developerPublicKey: this.developerPublicKey, now: this.now(), network: this.network?.id })
           : valid;
       } catch (error) {
-        // Nothing is authorised yet. Where funds are real, a policy that cannot be checked is refused, and on record.
+        // Nothing is authorised yet. Where funds are real, a count or a check that broke off is a refusal, and on record.
         if (!this.network?.realFunds) throw error;
-        return { reason: `the rule could not be checked, so nothing is paid on ${this.network.id}: ${error instanceof Error ? error.message : String(error)}` };
+        decision = uncountedTotal(this.network, error instanceof Error ? error.message : String(error));
       }
       if (!decision.allowed) return { reason: decision.reason, ...(decision.approvalNeeded ? { approvalNeeded: true as const } : {}) };
       // An approval that let the payment through is on record from this line on, and pays nothing else.

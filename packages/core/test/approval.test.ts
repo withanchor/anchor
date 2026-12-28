@@ -26,7 +26,6 @@ import {
   DEFAULT_APPROVAL_SECONDS,
   Engine,
   evaluate,
-  HARD_CAPS,
   Ledger,
   MockProvider,
   signApproval,
@@ -450,20 +449,21 @@ test('approved payments count against the total like any other', async () => {
   assert.match(more.reason!, /budget/);
 });
 
-test('an approval does not lift the hard caps where funds are real', async () => {
+test('an approval lifts neither limit of the rule where funds are real', async () => {
   // A made-up network marked as having real funds, and the mock provider: nothing real is signed or sent.
   const { engine, provider } = setup({ network: MAINNET });
-  const generous = rule({ approveAbove: '50000', maxPerPayment: '50000000', maxTotal: '1000000000' });
-  const aboveCap = (BigInt(HARD_CAPS.USDC!.maxPerPayment) + 1n).toString();
-  const capped = await engine.pay(request(aboveCap, { approval: approved({ network: MAINNET.id, amount: aboveCap }) }), generous);
-  assert.equal(capped.payment.state, 'rejected');
-  assert.match(capped.reason!, /hard cap/i);
+  const asks = rule({ approveAbove: '50000', maxPerPayment: '3000000', maxTotal: '4000000' });
+  const buy = (amount: string) => engine.pay(request(amount, { approval: approved({ network: MAINNET.id, amount }) }), asks);
+  const above = await buy('3000001');
+  assert.equal(above.payment.state, 'rejected');
+  assert.equal(above.reason, 'amount is above the per-payment limit');
   assert.equal(provider.submitCalls, 0);
 
-  // Within the cap and above the rule's amount: the approval is what it takes, there too.
-  const within = HARD_CAPS.USDC!.maxPerPayment;
-  assert.equal((await engine.pay(request(within), generous)).approvalNeeded, true);
-  assert.equal((await engine.pay(request(within, { approval: approved({ network: MAINNET.id, amount: within }) }), generous)).payment.state, 'completed');
+  // Within the limits and above the amount that needs one: the approval is what it takes, there too.
+  assert.equal((await engine.pay(request('3000000'), asks)).approvalNeeded, true);
+  assert.equal((await buy('3000000')).payment.state, 'completed');
+  assert.equal((await buy('1000001')).reason, 'amount would exceed the total budget');
+  assert.equal(provider.submitCalls, 1);
 });
 
 // ---------- paying up to a maximum ----------

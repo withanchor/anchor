@@ -47,7 +47,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { findSettings, SettingsNotFound, SettingsRefused } from './settings.ts';
 import {
   approvalSeconds,
-  checkHardCaps,
+  checkRealFunds,
   decimalFromUnits,
   evaluate,
   Ledger,
@@ -264,8 +264,8 @@ async function approve(args: string[], io: ApproveIo): Promise<number> {
   } catch (error) {
     throw new Stop(`what the rule has left is not known, so nothing was approved: the ledgers of the networks with real funds could not be counted (${plain((error as Error).message, 1000)})`);
   }
-  const capped = checkHardCaps(network, wanted, others, elsewhere);
-  const within = capped.allowed ? evaluate(otherLimits, wanted, [...others, ...elsewhere]) : capped;
+  const payable = checkRealFunds(network, wanted.asset);
+  const within = payable.allowed ? evaluate(otherLimits, wanted, [...others, ...elsewhere]) : payable;
   if (!within.allowed) throw new Stop(`an approval would not get payment ${paymentId} paid: ${within.reason}`);
 
   // ---- For a POST, the body, from the person's own file. It is the one that was refused, or it is not looked at any further.

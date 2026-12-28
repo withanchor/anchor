@@ -24,7 +24,7 @@ const BASE = networkNamed('base-mainnet');
 const POLYGON = networkNamed('polygon');
 const seller = '0x2222222222222222222222222222222222222222';
 
-/** 0.10 in all, far under the hard cap; a person is asked above 0.01. */
+/** 0.10 in all; a person is asked above 0.01. */
 const RULE: Policy = {
   id: 'pol_agent', version: 1, agentId: 'agent', asset: 'USDC', maxPerPayment: '50000', maxTotal: '100000', approveAbove: '10000',
   allowedDestinations: [seller], notBefore: '2026-01-01T00:00:00Z', expiresAt: '2100-01-01T00:00:00Z',
@@ -84,6 +84,7 @@ test("status: what is spent and left is counted over every network's ledger, by 
   const both = await w.run('status');
   assert.equal(both.code, 0, both.out);
   assert.match(both.out, /^spent {6}0\.05 USDC of 0\.1 USDC under this rule; 0\.05 USDC left$/m);
+  assert.match(both.out, /limits: the rule below, and no other\. Its total is counted across every network with real funds$/m);
   assert.match(both.out, /0\.03 USDC of it was spent on other networks with real funds\. One rule id has one total over all of them\./);
   assert.match(both.out, /That is the ledgers' count\. The signer keeps its own/);
 
