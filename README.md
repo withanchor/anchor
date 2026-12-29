@@ -103,7 +103,7 @@ tool.
 Version 0.1.0. Early software, not audited. Selling an API is in beta, as
 0.2.0-beta.1: `npx @withanchor/cli@beta sell init`
 ([Sell an API](https://withanchor.dev/docs/sell/)). It has been run on Base
-Sepolia, and with real funds in the example below. From 0.2.0, [`sell setup`](https://withanchor.dev/docs/sell-setup/) does it in one run.
+Sepolia, and with real funds in the example below. From 0.2.0, [`sell setup`](https://withanchor.dev/docs/sell-setup/) does it in one run, and [`--real-funds`](https://withanchor.dev/docs/sell-real-funds/) makes a seller for real USDC from it.
 
 - **Protocol:** x402. **Network:** Base, proven with a real payment. Others are
   configured and off by default. A second protocol, MPP, on a test network only: [the MPP adapter](https://withanchor.dev/docs/mpp/). From 0.2.0, [`withanchor setup`](https://withanchor.dev/docs/init/#everything-in-one-run) sets up both test networks.

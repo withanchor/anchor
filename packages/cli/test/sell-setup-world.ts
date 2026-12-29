@@ -81,7 +81,7 @@ async function facilitatorAt(fake: FakeFacilitator) {
     const path = new URL(req.url ?? '/', 'http://facilitator.invalid').pathname;
     asked.push(path);
     const result =
-      path === '/supported' ? await fake.getSupported() : path === '/verify' ? await fake.verify(body.paymentPayload, body.paymentRequirements) : path === '/settle' ? await fake.settle(body.paymentPayload) : undefined;
+      path === '/supported' ? await fake.getSupported() : path === '/verify' ? await fake.verify(body.paymentPayload, body.paymentRequirements) : path === '/settle' ? { ...(await fake.settle(body.paymentPayload)), network: body.paymentRequirements.network } : undefined;
     res.writeHead(result === undefined ? 404 : 200, { 'content-type': 'application/json' });
     res.end(JSON.stringify(result ?? { errorMessage: 'not found' }));
   });

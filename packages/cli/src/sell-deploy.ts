@@ -12,7 +12,11 @@
  *                      are made in it
  *
  * It writes files and does nothing else: it starts nothing, reads no value of
- * a credential, and contacts nothing. Test networks only.
+ * a credential, and contacts nothing. For a seller with real funds only
+ * `sell setup --real-funds --deploy` writes it, with two differences: the
+ * state folder is inside `data`, because the sales with real funds are kept
+ * there and would be gone with the container; and it says what to do about a
+ * lock that is left, which with real funds no start takes over.
  *
  * What the files hold to, and why:
  *
@@ -140,11 +144,11 @@ function whereIs(api: URL): 'on that machine' | 'private' | 'elsewhere' {
 }
 
 /** Files that are the seller's own and never leave it, whatever names them. */
-const NEVER_COPIED = /\.ledger\.jsonl|\.secret$|\.answers\/|\.refunds\/|(^|\/)\.env/i;
+export const NEVER_COPIED = /\.ledger\.jsonl|\.secret$|\.answers\/|\.refunds\/|(^|\/)\.env/i;
 
-/** Why the files here would not run this seller rightly, and what to change. Undefined: they would. */
-export function serverProblem(config: SellerConfig): string | undefined {
-  if (config.realFunds) return 'this is a seller for REAL FUNDS, and this command is for test networks only';
+/** Why the files here would not run this seller rightly, and what to change. Undefined: they would. `realFunds`: whether the person asked for real funds. */
+export function serverProblem(config: SellerConfig, realFunds = false): string | undefined {
+  if (config.realFunds && !realFunds) return 'this is a seller for REAL FUNDS, and this command is for test networks only. For real funds it is "sell setup --real-funds --deploy <domain>", with the name of the test seller it was made from';
   const { host, port } = config.listen;
   if (host !== HERE) return `the proxy listens on "${plain(host, 60)}". On a server it has to listen on ${HERE}, so that nobody reaches it but through the HTTPS front. Change "listen" to { "host": "${HERE}", "port": ${port || 4021} }`;
   if (port < 1024) return `the proxy's port is ${port}. On a server it has to be one from 1024 to 65535, such as 4021: it does not run as root, and 80 and 443 are the HTTPS front's. Change it under "listen"`;
@@ -159,17 +163,22 @@ export function serverProblem(config: SellerConfig): string | undefined {
   return undefined;
 }
 
-const schemasOf = (config: SellerConfig): string[] => [...new Set(config.routes.flatMap((route) => [route.inputSchema, route.outputSchema]).filter((file) => file !== undefined))];
+export const schemasOf = (config: SellerConfig): string[] => [...new Set(config.routes.flatMap((route) => [route.inputSchema, route.outputSchema]).filter((file) => file !== undefined))];
 
 // ---- The files
 
 /** The variables whose values the proxy needs from its environment. Names only. */
 const credentialsOf = (config: SellerConfig, coinbase: readonly string[]): string[] => [
-  ...new Set([...Object.values(config.upstream.headersFromEnv), ...(config.facilitator.use === 'coinbase' ? coinbase : [])]),
+  ...new Set([...Object.values(config.upstream.headersFromEnv), ...(config.facilitator.use === 'coinbase' ? coinbase : []), ...(config.saleWebhookFromEnv === undefined ? [] : [config.saleWebhookFromEnv])]),
 ];
 
-const compose = (domain: string, credentials: readonly string[]): string => `# Anchor's seller proxy, and an HTTPS front for it, on a Linux server with Docker.
-# Written by "withanchor sell setup --deploy ${domain}". Test networks only.
+/** The state folder on the server, for a seller with real funds, as the container sees it: inside `data`. */
+export const SERVER_STATE = '/data/state';
+/** The sales with real funds, by their path in `data`. What `salesLedgerFor` gives with that state folder. */
+export const serverLedger = (config: SellerConfig): string => `state/anchor/funds/sales-${config.network.name}-${config.payTo.toLowerCase()}.ledger.jsonl`;
+
+const compose = (domain: string, credentials: readonly string[], real: string | undefined): string => `# Anchor's seller proxy, and an HTTPS front for it, on a Linux server with Docker.
+# Written by "withanchor sell setup ${real === undefined ? '' : '--real-funds '}--deploy ${domain}". ${real === undefined ? 'Test networks only.' : 'REAL FUNDS, on Base.'}
 #
 #   once:     sudo chown -R ${SERVER_USER}:${SERVER_USER} data
 #   start:    docker compose up -d --build
@@ -180,7 +189,18 @@ const compose = (domain: string, credentials: readonly string[]): string => `# A
 # Back up the folder "data": it has the seller's file and, once this has run,
 # the sales, the kept answers and the secret that ties an MPP payment to its
 # price. Never run a second seller on a copy of it.
-
+${
+  real === undefined
+    ? ''
+    : `#
+# After a crash or a power cut the proxy may not start: "docker compose logs
+# proxy" then names a lock. With real funds no start takes one over. Make sure
+# that no other seller writes these sales, and then:
+#   docker compose down
+#   sudo rm data/${real}.lock
+#   docker compose up -d
+`
+}
 name: anchor-seller-${domain.replaceAll('.', '_')}
 
 services:
@@ -193,12 +213,18 @@ services:
     # The server's process ids. A sales ledger's lock names its writer by one,
     # and only so can the next start tell a writer that is gone.
     pid: host
-${
+${credentials.length === 0 && real === undefined ? '' : '    environment:\n'}${
+  real === undefined
+    ? ''
+    : `      # The sales with real funds are kept in the state folder. Outside "data"
+      # they would be gone with the container.
+      XDG_STATE_HOME: ${SERVER_STATE}
+`
+}${
   credentials.length === 0
     ? ''
-    : `    # Credentials, by name. The values are in ".env" beside this file, on this
-    # server only: see .env.example. Without one, nothing starts.
-    environment:
+    : `      # Credentials, by name. The values are in ".env" beside this file, on this
+      # server only: see .env.example. Without one, nothing starts.
 ${credentials.map((name) => `      ${name}: \${${name}:?is not set. Put it in .env, beside compose.yml}\n`).join('')}`
 }    volumes:
       # A folder here, and not a volume of Docker's: "down -v" does not delete it.
@@ -303,7 +329,7 @@ export function serverFiles(domain: string, version: string, config: SellerConfi
     ['image/Dockerfile', dockerfile(version)],
     ['Caddyfile', caddyfile(domain, config.listen.port)],
     ...(credentials.length === 0 ? [] : [['.env.example', envExample(credentials)] as [string, string]]),
-    ['compose.yml', compose(domain, credentials)],
+    ['compose.yml', compose(domain, credentials, config.realFunds ? serverLedger(config) : undefined)],
   ]);
 }
 
@@ -318,12 +344,14 @@ export interface DeployFrom {
   seller: typeof import('@withanchor/seller');
   version: string;
   npx: string;
+  /** Whether the person asked for real funds. Without it, a seller for real funds is refused. */
+  realFunds?: boolean;
 }
 
 /** Write the folder for a seller that is there, and say what to do with it. */
-export function runDeploy({ deploy, named, config, ledgers, seller, version, npx }: DeployFrom, io: SellIo): number {
+export function runDeploy({ deploy, named, config, ledgers, seller, version, npx, realFunds = false }: DeployFrom, io: SellIo): number {
   const { domain } = deploy;
-  const problem = serverProblem(config);
+  const problem = serverProblem(config, realFunds);
   if (problem !== undefined) throw new Stop(`${named.path}: ${problem}. The file is left as it is, and no folder was written`);
   const examples = new Map<string, string>();
   try {
@@ -367,7 +395,7 @@ export function runDeploy({ deploy, named, config, ledgers, seller, version, npx
   };
   const width = Math.max(...[...files.keys()].map((name) => name.length));
   io.out('');
-  io.out(`${wrote > 0 ? 'WRITTEN' : 'THERE ALREADY, AS IT WOULD BE WRITTEN NOW'}, for a server of yours. Nothing was started, here or anywhere, and nothing was sent.`);
+  io.out(`${wrote > 0 ? 'WRITTEN' : 'THERE ALREADY, AS IT WOULD BE WRITTEN NOW'}, for a server of yours${config.realFunds ? ', FOR REAL FUNDS' : ''}. Nothing was started, here or anywhere, and nothing was sent.`);
   io.out('');
   io.out(`  ${folder}`);
   for (const name of [...files.keys()].reverse()) io.out(`    ${name.padEnd(width)}   ${what[name] ?? 'an example that buyers see'}`);
@@ -375,6 +403,7 @@ export function runDeploy({ deploy, named, config, ledgers, seller, version, npx
   io.out(`On the server the folder "data" also gets the sales${config.redelivery.keepHours > 0 ? ', the kept answers' : ''}${config.mpp ? ' and the secret that ties an MPP payment to its price' : ''}.`);
   io.out('It is the one to back up. Never run a second seller on a copy of it.');
   if ([ledgers.x402, ledgers.mpp].some((ledger) => ledger !== undefined && existsSync(ledger))) io.out('The sales made on this machine were not copied. They stay here, and the server starts with none.');
+  if (config.realFunds) io.out('Sell to this address from the server or from this machine, and not from both: each knows only its own sales.');
 
   const place = whereIs(new URL(config.upstream.url));
   const about: string[] = [];
@@ -409,7 +438,15 @@ export function runDeploy({ deploy, named, config, ledgers, seller, version, npx
   io.out('  docker compose down          stop it. The folder "data" stays');
   io.out('  To update: change the version in image/Dockerfile, then');
   io.out('  docker compose build --pull && docker compose pull front && docker compose up -d');
+  if (config.realFunds) {
+    io.out('');
+    io.out('After a crash or a power cut the proxy may not start, and its log then names a lock. With real funds');
+    io.out('no start takes one over. Make sure that no other seller writes those sales, and then, in that folder:');
+    io.out('  docker compose down');
+    io.out(`  sudo rm data/${serverLedger(config)}.lock`);
+    io.out('  docker compose up -d');
+  }
   io.out('');
-  io.out(`Not done and not checked: the server, the DNS record, the certificate, and whether your API answers there. "sell check" in step ${steps.length} is what shows that it works.`);
+  io.out(`Not done and not checked: the server, the DNS record, the certificate, and whether your API answers there. "sell check" in step ${steps.length} ${config.realFunds ? 'shows that buyers can pay it. It pays nothing, and no sale with real USDC has been shown to work' : 'is what shows that it works'}.`);
   return 0;
 }

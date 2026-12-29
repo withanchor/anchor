@@ -32,11 +32,12 @@ const doc = (name: string) => read(DOCS_DIR, `${name}.md`);
 const flat = (text: string) => text.replace(/\s+/g, ' ');
 
 /** The seller's pages, in the order the sidebar has them. */
-const PAGES = ['sell-setup', 'sell-deploy', 'sell-pricing', 'sell-redelivery', 'sell-refunds', 'sell-earnings', 'sell-mpp', 'sell-limits'];
+const PAGES = ['sell-setup', 'sell-deploy', 'sell-real-funds', 'sell-pricing', 'sell-redelivery', 'sell-refunds', 'sell-earnings', 'sell-mpp', 'sell-limits'];
 
 /** Where each command reads its options. */
 const SOURCES: Record<string, string[]> = {
-  'sell setup': ['sell.ts', 'sell-setup.ts'],
+  'sell setup': ['sell.ts', 'sell-setup.ts', 'sell-real.ts'],
+  'sell check': ['sell.ts'],
   'sell init': ['sell.ts'],
   'sell start': ['sell.ts'],
   'sell earnings': ['sell.ts'],
@@ -92,7 +93,7 @@ test('every command and option the seller pages name is one the command line has
     }
   }
   // An option named by itself on a seller page is an option of a command the page is about.
-  const all = source(['sell.ts', 'sell-setup.ts', 'refund.ts', 'receipt.ts', 'fetch.ts', 'send.ts', 'policy.ts', 'init.ts']);
+  const all = source(['sell.ts', 'sell-setup.ts', 'sell-real.ts', 'refund.ts', 'receipt.ts', 'fetch.ts', 'send.ts', 'policy.ts', 'init.ts']);
   for (const page of PAGES) {
     for (const [, option] of doc(page).matchAll(/`(--[a-z-]+)(?: [^`]*)?`/g)) {
       assert.ok(all.includes(`'${option}'`), `${page} names ${option}, which no command takes`);

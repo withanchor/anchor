@@ -36,7 +36,9 @@
  *
  * It asks for an address and never for a key, and a key typed or given
  * anywhere is refused, not repeated and not kept. Test networks only: nothing
- * here writes or starts a seller for real funds. Without a terminal it needs
+ * here writes or starts a seller for real funds. That is `sell setup
+ * --real-funds` (sell-real.ts), another command, which takes a seller made
+ * here as its start and shares the helpers this file exports. Without a terminal it needs
  * every answer as an option, for on a test network the same file can be
  * written by hand.
  *
@@ -119,6 +121,9 @@ Never asked about:
                              Base Sepolia and over MPP on Tempo Moderato
   --facilitator <name>       x402org, payai or coinbase. Default: ${BASE}'s, x402org
   --port <n>                 the port the proxy listens on. Default: ${DEFAULT_PORT}
+  --sale-webhook <VARIABLE>  the environment variable that holds the https address
+                             to send a message to for each sale the chain confirms,
+                             such as SALE_WEBHOOK_URL. Its name, never its value
   --seller <name>            another seller, kept beside the default one
   --config <file>            a seller's file of your own, named directly
 
@@ -130,6 +135,10 @@ To sell from a server of your own, over HTTPS:
                              the questions come first
   --deploy-to <folder>       where to write it. Default: anchor-seller-<domain>,
                              in this folder
+
+With --real-funds it is another command: it makes a second seller from one
+that works here, for real USDC on Base. "withanchor sell setup --real-funds
+--help" says what it does.
 
 A seller's file that is there already is never replaced: run again, this
 starts that seller and checks it, and asks nothing.
@@ -156,6 +165,7 @@ interface Options {
   x402Only: boolean;
   facilitator?: string;
   port?: number;
+  saleWebhook?: string;
   deploy?: Deploy;
 }
 
@@ -164,10 +174,15 @@ const LOOKS_LIKE_KEY = /^(0x)?[0-9a-fA-F]{64}$/;
 /** The same inside a longer text, or a key file's first line. */
 const HOLDS_A_KEY = /(?:^|[^0-9a-fA-F])(?:0x)?[0-9a-fA-F]{64}(?:[^0-9a-fA-F]|$)|-----BEGIN [A-Z ]*KEY-----/;
 
-function refuseKey(text: string): void {
+export function refuseKey(text: string): void {
   if (LOOKS_LIKE_KEY.test(text.trim())) {
     throw new Stop('that is a key, and this never asks for one: payments go to an address. Nothing was written and the key was not kept. If that key holds anything, treat it as seen and move what it holds');
   }
+}
+
+export function portFrom(value: string): number {
+  if (!/^\d{1,5}$/.test(value) || Number(value) < 1 || Number(value) > 65535) throw new Usage('--port must be a number from 1 to 65535');
+  return Number(value);
 }
 
 /** The options, without `--seller` and `--config`, which are left in `rest` for sell.ts to read as for every other command. */
@@ -177,7 +192,7 @@ export function sellSetupArgs(args: string[]): { options: Options; given: boolea
   let given = false;
   let domain: string | undefined;
   let to: string | undefined;
-  const one = (name: string, field: 'api' | 'method' | 'price' | 'payTo' | 'payToIs' | 'tempoPayTo' | 'refundTerms' | 'refundContact' | 'refundDays' | 'facilitator') => (value: string) => {
+  const one = (name: string, field: 'api' | 'method' | 'price' | 'payTo' | 'payToIs' | 'tempoPayTo' | 'refundTerms' | 'refundContact' | 'refundDays' | 'facilitator' | 'saleWebhook') => (value: string) => {
     if (options[field] !== undefined) throw new Usage(`${name} is given once`);
     options[field] = value;
   };
@@ -194,17 +209,15 @@ export function sellSetupArgs(args: string[]): { options: Options; given: boolea
     '--refund-contact': one('--refund-contact', 'refundContact'),
     '--refund-days': one('--refund-days', 'refundDays'),
     '--facilitator': one('--facilitator', 'facilitator'),
+    '--sale-webhook': one('--sale-webhook', 'saleWebhook'),
     '--network': (value) => {
       const known = [...Object.values(NETWORKS), ...Object.values(MPP_NETWORKS)].find((network) => network.name === value);
-      if (known?.realFunds) throw new Usage(`--network: ${known.name} has real funds, and this command is for test networks only`);
+      if (known?.realFunds) throw new Usage(`--network: ${known.name} has real funds, and this command is for test networks only. Once a seller works there, "sell setup --real-funds" makes one for real USDC on Base from it`);
       if (value === TEMPO) throw new Usage(`--network: a seller's file always sells over x402, and MPP on ${TEMPO} is beside it, never alone. Leave --network out to sell both ways`);
       if (value !== BASE) throw new Usage(`--network takes ${BASE}, which sells over x402 only. Left out, it is sold over x402 and over MPP`);
       options.x402Only = true;
     },
-    '--port': (value) => {
-      if (!/^\d{1,5}$/.test(value) || Number(value) < 1 || Number(value) > 65535) throw new Usage('--port must be a number from 1 to 65535');
-      options.port = Number(value);
-    },
+    '--port': (value) => void (options.port = portFrom(value)),
     '--deploy': (value) => {
       if (domain !== undefined) throw new Usage('--deploy is given once');
       domain = hostNameFrom(value);
@@ -265,7 +278,7 @@ function unanswered(options: Options): string[] {
 
 type Part = Record<string, unknown>;
 
-function problemWith(seller: Seller, part: Part): string | undefined {
+export function problemWith(seller: Seller, part: Part, env: SellIo['env'] = {}): string | undefined {
   const file = {
     version: 1,
     upstream: { url: 'http://127.0.0.1:8080' },
@@ -275,7 +288,7 @@ function problemWith(seller: Seller, part: Part): string | undefined {
     ...part,
   };
   try {
-    seller.parseSellerConfig(JSON.stringify(file), {});
+    seller.parseSellerConfig(JSON.stringify(file), env);
     return undefined;
   } catch (error) {
     if (!(error instanceof seller.SellerConfigError)) throw error;
@@ -291,11 +304,75 @@ function problemWith(seller: Seller, part: Part): string | undefined {
 }
 
 /** An answer that cannot be used, and why. At a terminal the question is asked again; from an option it ends the command. */
-class NotThis extends Error {}
+export class NotThis extends Error {}
 
-const orNot = (problem: string | undefined): void => {
+export const orNot = (problem: string | undefined): void => {
   if (problem !== undefined) throw new NotThis(problem);
 };
+
+/** The questions of one run: each asked again until its answer can be used, and none asked whose answer is an option. */
+export function asker(io: SellIo) {
+  /** The option's value, or the person's answer, held to `take`. An answer that cannot be used is asked for again, and an option that cannot be used ends it. */
+  return async <T>(name: string, given: string | undefined, question: string, fallback: string | undefined, take: (text: string) => T): Promise<T> => {
+    if (given !== undefined) {
+      try {
+        return take(given);
+      } catch (error) {
+        if (error instanceof NotThis) throw new Usage(`${name}: ${error.message}`);
+        throw error;
+      }
+    }
+    for (;;) {
+      const typed = (await io.line!(`${question}${fallback === undefined ? '' : ` [${fallback}]`}: `)).trim();
+      refuseKey(typed);
+      try {
+        return take(typed === '' && fallback !== undefined ? fallback : typed);
+      } catch (error) {
+        if (!(error instanceof NotThis)) throw error;
+        io.out(`  ${error.message}.`);
+      }
+    }
+  };
+}
+
+/** What takes an answer about refunds, and an address, as the parser takes them. */
+export const takes = (seller: Seller) => ({
+  address: (text: string): string => {
+    orNot(problemWith(seller, { payTo: text }));
+    return text;
+  },
+  terms: (text: string): string => {
+    orNot(problemWith(seller, { refunds: { terms: text, contact: 'mailto:a@example.com', windowDays: 7 } }));
+    return text;
+  },
+  contact: (text: string): string => {
+    const address = /^[^\s@:/]+@[^\s@:/]+$/.test(text) ? `mailto:${text}` : text;
+    orNot(problemWith(seller, { refunds: { terms: DEFAULT_TERMS, contact: address, windowDays: 7 } }));
+    return address;
+  },
+  days: (text: string): number => {
+    if (!/^\d{1,3}$/.test(text) || Number(text) > 365) throw new NotThis('that must be a whole number of days from 0 to 365');
+    return Number(text);
+  },
+});
+
+/**
+ * Holds the variable that names the sale webhook to what the parser and the
+ * proxy hold it to, before anything is asked. On its way to a server (`there`)
+ * its value is set there, and is not looked at.
+ */
+export function checkSaleWebhook(variable: string | undefined, seller: Seller, there: boolean, io: SellIo): void {
+  if (variable === undefined) return;
+  // Any value: what is looked at here is the name.
+  if (!/^[A-Z_][A-Z0-9_]*$/.test(variable)) throw new Usage('--sale-webhook takes the name of an environment variable, in capitals, such as SALE_WEBHOOK_URL, and not the address itself: whoever has that address can post there. Nothing was written');
+  const problem = problemWith(seller, { saleWebhookFromEnv: variable }, { [variable]: 'set' });
+  if (problem !== undefined) throw new Usage(`--sale-webhook: ${problem}`);
+  if (there) return;
+  const value = io.env[variable];
+  if (value === undefined || value === '') throw new Stop(`--sale-webhook names ${variable}, and it is not set in this terminal. Set it to the address the messages go to, and run this again. Nothing was written`);
+  const why = seller.saleWebhookProblem(value);
+  if (why !== undefined) throw new Stop(`the value of ${variable} cannot be the address of a webhook: ${why}. Nothing was written`);
+}
 
 // ---- The API
 
@@ -388,31 +465,8 @@ interface Answers {
 
 async function askAll(options: Options, seller: Seller, commands: SellCommands, io: SellIo): Promise<Answers> {
   const person = io.terminal && io.line !== undefined;
-  const type = async (question: string): Promise<string> => {
-    const answer = (await io.line!(question)).trim();
-    refuseKey(answer);
-    return answer;
-  };
-  /** The option's value, or the person's answer, held to `take`. An answer that cannot be used is asked for again, and an option that cannot be used ends it. */
-  const answer = async <T>(name: string, given: string | undefined, question: string, fallback: string | undefined, take: (text: string) => T): Promise<T> => {
-    if (given !== undefined) {
-      try {
-        return take(given);
-      } catch (error) {
-        if (error instanceof NotThis) throw new Usage(`${name}: ${error.message}`);
-        throw error;
-      }
-    }
-    for (;;) {
-      const typed = await type(`${question}${fallback === undefined ? '' : ` [${fallback}]`}: `);
-      try {
-        return take(typed === '' && fallback !== undefined ? fallback : typed);
-      } catch (error) {
-        if (!(error instanceof NotThis)) throw error;
-        io.out(`  ${error.message}.`);
-      }
-    }
-  };
+  const answer = asker(io);
+  const take = takes(seller);
 
   if (unanswered(options).length > 0) {
     io.out(`Put a price on an API of yours, and sell it${options.deploy ? ` at https://${options.deploy.domain}` : ''}. Test networks only: what buyers pay is test money.`);
@@ -476,10 +530,6 @@ async function askAll(options: Options, seller: Seller, commands: SellCommands, 
   });
 
   // Who is paid.
-  const addressFrom = (text: string): string => {
-    orNot(problemWith(seller, { payTo: text }));
-    return text;
-  };
   const payTo = await answer('--pay-to', options.payTo, 'The address payments go to (0x...). An address only, never a key', undefined, (text) => {
     if (text === '') {
       throw new Stop(
@@ -487,13 +537,13 @@ async function askAll(options: Options, seller: Seller, commands: SellCommands, 
           `"${commands.npx} setup" makes a test wallet at your own terminal and shows its address. Then run this again with that address`,
       );
     }
-    return addressFrom(text);
+    return take.address(text);
   });
   let tempoPayTo: string | undefined;
   if (!options.x402Only) {
     const onTempo = (text: string): string | undefined => {
       if (text === '' || text.toLowerCase() === NONE) return undefined;
-      return addressFrom(text);
+      return take.address(text);
     };
     if (options.tempoPayTo !== undefined) tempoPayTo = await answer('--tempo-pay-to', options.tempoPayTo, '', undefined, onTempo);
     else {
@@ -544,19 +594,9 @@ async function askAll(options: Options, seller: Seller, commands: SellCommands, 
     io.out('Buyers see your refund terms with every price and on every receipt.');
     if (tempoPayTo !== undefined) io.out('"sell refund" sends back an x402 sale. An MPP sale you pay back by hand, from a wallet of your own.');
   }
-  const terms = await answer('--refund-terms', options.refundTerms, 'Your refund terms, in a sentence', DEFAULT_TERMS, (text) => {
-    orNot(problemWith(seller, { refunds: { terms: text, contact: 'mailto:a@example.com', windowDays: 7 } }));
-    return text;
-  });
-  const contact = await answer('--refund-contact', options.refundContact, 'Where a buyer asks for one: an e-mail address, or an https: page', undefined, (text) => {
-    const address = /^[^\s@:/]+@[^\s@:/]+$/.test(text) ? `mailto:${text}` : text;
-    orNot(problemWith(seller, { refunds: { terms: DEFAULT_TERMS, contact: address, windowDays: 7 } }));
-    return address;
-  });
-  const windowDays = await answer('--refund-days', options.refundDays, 'How many days a buyer has to ask', DEFAULT_DAYS, (text) => {
-    if (!/^\d{1,3}$/.test(text) || Number(text) > 365) throw new NotThis('that must be a whole number of days from 0 to 365');
-    return Number(text);
-  });
+  const terms = await answer('--refund-terms', options.refundTerms, 'Your refund terms, in a sentence', DEFAULT_TERMS, take.terms);
+  const contact = await answer('--refund-contact', options.refundContact, 'Where a buyer asks for one: an e-mail address, or an https: page', undefined, take.contact);
+  const windowDays = await answer('--refund-days', options.refundDays, 'How many days a buyer has to ask', DEFAULT_DAYS, take.days);
   return { api, priced, methods, price, payTo, ...(tempoPayTo === undefined ? {} : { tempoPayTo }), refunds: { terms, contact, windowDays } };
 }
 
@@ -577,7 +617,20 @@ function exampleName(dir: string, path: string, text: string, toWrite: ReadonlyM
   }
 }
 
-const asText = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
+export const asText = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
+
+/** A sales ledger left here by an earlier seller belongs to its address for good, and the proxy would not open it for another. */
+export function ledgersUsable(path: string, config: SellerConfig, commands: SellCommands, io: SellIo): void {
+  const ledgers = commands.ledgers(path, config, io.env);
+  for (const [ledger, network, payTo] of [[ledgers.x402, config.network, config.payTo], ...(config.mpp && ledgers.mpp ? [[ledgers.mpp, config.mpp.network, config.mpp.payTo] as const] : [])] as const) {
+    if (!existsSync(ledger)) continue;
+    try {
+      SaleLedger.read(ledger, { network: { id: network.id, realFunds: network.realFunds }, payTo });
+    } catch (error) {
+      throw new Stop(`there is a sales ledger here already, ${ledger}, and this seller cannot use it (${plain((error as Error).message)}). ${network.realFunds ? 'Check it with "ledger check"' : 'Name a seller of its own with --seller <name>'}. Nothing was written`);
+    }
+  }
+}
 
 const NOW_THERE = 'Run this again to start that seller';
 
@@ -606,12 +659,13 @@ async function write(path: string, answers: Answers, options: Options, seller: S
     routes,
     refunds: answers.refunds,
     limits: seller.DEFAULT_LIMITS,
+    ...(options.saleWebhook === undefined ? {} : { saleWebhookFromEnv: options.saleWebhook }),
   };
   // Read as `sell start` will read it, before anything is written.
   let config: SellerConfig;
   try {
     // On its way to a server, a credential is set there and not here.
-    const standIns = options.deploy ? Object.fromEntries(seller.CDP_VARIABLES.map((name) => [name, 'set on the server'])) : {};
+    const standIns = options.deploy ? Object.fromEntries([...seller.CDP_VARIABLES, ...(options.saleWebhook === undefined ? [] : [options.saleWebhook])].map((name) => [name, 'set on the server'])) : {};
     config = seller.parseSellerConfig(JSON.stringify(file), { ...io.env, ...standIns });
   } catch (error) {
     if (error instanceof seller.SellerConfigError) throw new Stop(`${error.message}. Nothing was written`);
@@ -619,16 +673,7 @@ async function write(path: string, answers: Answers, options: Options, seller: S
   }
   const problem = options.deploy ? serverProblem(config) : undefined;
   if (problem !== undefined) throw new Stop(`${problem}. Nothing was written`);
-  // A sales ledger left here by an earlier seller belongs to its address for good, and the proxy would not open it for another.
-  const ledgers = commands.ledgers(path, config, io.env);
-  for (const [ledger, network, payTo] of [[ledgers.x402, config.network, config.payTo], ...(config.mpp && ledgers.mpp ? [[ledgers.mpp, config.mpp.network, config.mpp.payTo] as const] : [])] as const) {
-    if (!existsSync(ledger)) continue;
-    try {
-      SaleLedger.read(ledger, { network: { id: network.id, realFunds: network.realFunds }, payTo });
-    } catch (error) {
-      throw new Stop(`there is a sales ledger here already, ${ledger}, and this seller cannot use it (${plain((error as Error).message)}). Name a seller of its own with --seller <name>. Nothing was written`);
-    }
-  }
+  ledgersUsable(path, config, commands, io);
   if (options.deploy === undefined) await portFree(options.port ?? DEFAULT_PORT, 'Name another with --port <n>. Nothing was written', io);
 
   const wrote: string[] = [];
@@ -652,7 +697,7 @@ async function write(path: string, answers: Answers, options: Options, seller: S
   for (const name of wrote) io.out(`           ${join(dir, name)}, the example that buyers see`);
 }
 
-async function portFree(port: number, otherwise: string, io: SellIo): Promise<void> {
+export async function portFree(port: number, otherwise: string, io: SellIo): Promise<void> {
   if (io.sellerReach?.port !== undefined || port === 0) return;
   if (await portTaken(port)) throw new Stop(`something listens on port ${port} of this machine already. If it is this seller, it is selling: run "sell check". ${otherwise}`);
 }
@@ -660,10 +705,10 @@ async function portFree(port: number, otherwise: string, io: SellIo): Promise<vo
 // ---- What there is now
 
 /** The seller's address as this machine calls it. One that means "every interface" is listened on, and not called. */
-const callable = (url: string): string => url.replace('//0.0.0.0:', '//127.0.0.1:').replace('//[::]:', '//127.0.0.1:');
+export const callable = (url: string): string => url.replace('//0.0.0.0:', '//127.0.0.1:').replace('//[::]:', '//127.0.0.1:');
 
 /** What is for sale: one line for each URL, with the methods it is sold by. */
-function forSale(config: SellerConfig, url: string): string[] {
+export function forSale(config: SellerConfig, url: string): string[] {
   const { mpp } = config;
   const lines = new Map<string, string[]>();
   for (const route of config.routes) {
@@ -779,6 +824,7 @@ export async function runSellSetup(options: Options, given: boolean, named: Sell
       const unset = seller.CDP_VARIABLES.filter((name) => io.env[name] === undefined || io.env[name] === '');
       if (unset.length > 0) throw new Stop(`Coinbase's facilitator needs a CDP API key, from the environment only, and ${unset.join(' and ')} ${unset.length === 1 ? 'is' : 'are'} not set in this terminal. It is never written in a file: https://withanchor.dev/docs/facilitators/. Nothing was written`);
     }
+    checkSaleWebhook(options.saleWebhook, seller, deploy !== undefined, io);
     if (deploy === undefined) await portFree(options.port ?? DEFAULT_PORT, 'Name another with --port <n>. Nothing was written', io);
     let answers: Answers;
     try {
@@ -807,6 +853,24 @@ export async function runSellSetup(options: Options, given: boolean, named: Sell
   const notStarted = `${there ? 'Nothing was started' : 'The file is written, and is whole: run this again and it goes on from here'}`;
   if (config.listen.host === '127.0.0.1') await portFree(config.listen.port, `Or name another port in the file, under "listen". ${notStarted}`, io);
 
+  return sellAndCheck({ path, config, notStarted, isNew: !there, ending: (url, passed, said) => sayEnding(path, config, url, passed, seller, named, commands, said) }, commands, io);
+}
+
+/** What `sellAndCheck` starts, and what is said once it was checked. */
+export interface ToSell {
+  path: string;
+  config: SellerConfig;
+  /** Whether the seller's file was written by this run. */
+  isNew: boolean;
+  /** Said when the proxy does not start: what there is now. */
+  notStarted: string;
+  /** A public address of the seller, checked too when it is given. */
+  publicUrl?: string;
+  ending: (url: string, passed: boolean, io: SellIo) => void;
+}
+
+/** `sell start`, `sell check` against it, the ending, and selling until it is stopped. Exit 0 only when every check passed. */
+export async function sellAndCheck({ path, config, isNew, notStarted, publicUrl, ending }: ToSell, commands: SellCommands, io: SellIo): Promise<number> {
   // `sell start`, which hands over once it listens. From there Ctrl-C stops the proxy as it does for `sell start`.
   let passed = false;
   const running: SellIo = {
@@ -818,8 +882,13 @@ export async function runSellSetup(options: Options, given: boolean, named: Sell
       const checked = (async () => {
         const url = callable(up.url);
         io.out('');
-        passed = (await commands.check(path, url, said)) === 0;
-        sayEnding(path, config, url, passed, seller, named, commands, said);
+        let good = (await commands.check(path, url, said)) === 0;
+        if (publicUrl !== undefined) {
+          said.out('');
+          good = (await commands.check(path, publicUrl, said)) === 0 && good;
+        }
+        passed = good;
+        ending(url, passed, said);
       })().catch((error: unknown) => {
         // The proxy goes on: it is stopped by the person, and closed as `sell start` closes it.
         passed = false;
@@ -834,7 +903,7 @@ export async function runSellSetup(options: Options, given: boolean, named: Sell
     await commands.start(path, running);
   } catch (error) {
     if ((error as NodeJS.ErrnoException)?.code === 'EADDRINUSE') throw new Stop(`something else took port ${config.listen.port} as the proxy started. ${notStarted}`);
-    if (error instanceof Stop && !there) throw new Stop(`${error.message}. ${notStarted}`);
+    if (error instanceof Stop && isNew) throw new Stop(`${error.message}. ${notStarted}`);
     throw error;
   }
   return passed ? 0 : 1;

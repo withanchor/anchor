@@ -22,6 +22,7 @@
  *   withanchor ledger check <file>
  *   withanchor mcp [install <tool>]           the payment server, for an agent tool; or add it to one
  *   withanchor sell setup                     from an API to a seller that is running, in one run
+ *   withanchor sell setup --real-funds        a second seller from that one, for real USDC on Base
  *   withanchor sell init|start                put a price on an API, and run the proxy in front of it
  *   withanchor sell check                     whether the official x402 client can pay each priced route
  *   withanchor sell earnings|receipt          what the confirmed sales earned; a receipt for one sale
@@ -101,6 +102,9 @@ export const CLI_USAGE = `usage: withanchor <command> ...
   sell setup           from an API of yours to one that is on sale, in one run, on test networks.
                        Asks a few questions, starts the proxy, checks it and goes on selling;
                        --deploy <domain> writes the files for a server of yours instead
+  sell setup --real-funds
+                       a second seller from one that works there, for real USDC on Base. Shows
+                       what changes and has a person type the network's name. Pays nothing
   sell init            put a price on an API: a few questions, and a seller's configuration
   sell start           run the proxy in front of that API, asking buyers to pay
   sell check           whether the official x402 client can pay each priced route. Pays nothing

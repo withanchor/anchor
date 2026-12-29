@@ -4,7 +4,9 @@
  *
  *   sell setup   the questions, the file, `start` and `check` in one run, on
  *                test networks only (sell-setup.ts); with `--deploy <domain>`,
- *                the files for a server instead (sell-deploy.ts).
+ *                the files for a server instead (sell-deploy.ts). With
+ *                `--real-funds` it is another command (sell-real.ts): a second
+ *                seller, for real USDC on Base, from one that works there.
  *   sell init    writes the seller's configuration by asking plain
  *                questions. It takes the address payments go to; it never
  *                makes, asks for or keeps a key. With no address, it says how
@@ -46,8 +48,9 @@
  * reports each ledger apart and never adds one token to another, `receipt`
  * looks in both, and `refund` is for x402 sales only.
  *
- * `sell init` writes Base Sepolia, and never real funds: a seller on a
- * network with real funds writes `"realFunds": true` in the file by hand.
+ * `sell init` writes Base Sepolia, and never real funds. A file for real
+ * funds has `"realFunds": true` in it: `sell setup --real-funds` writes one
+ * with a person at a terminal, or the seller writes it by hand.
  * The facilitator is Base Sepolia's default, x402.org's, unless the seller
  * names Coinbase's (or PayAI's). Credentials are never asked for:
  * Coinbase's and the API's come from the environment where `sell start`
@@ -65,7 +68,8 @@ import type { PolicyIo } from './policy.ts';
 import { findSale, printReceipt, saleReceipt } from './receipt.ts';
 import { refundArgs, refundNeedsPerson, RefundUsage, runRefund, type RefundArgs } from './refund.ts';
 import { Stop, Usage } from './rule-terms.ts';
-import { namingOf, runSellSetup, SELL_SETUP_USAGE, sellSetupArgs } from './sell-setup.ts';
+import { realSellerFor, runSellReal, SELL_REAL_USAGE, sellRealArgs } from './sell-real.ts';
+import { namingOf, runSellSetup, SELL_SETUP_USAGE, sellSetupArgs, type SellCommands } from './sell-setup.ts';
 import type { SendIo } from './send.ts';
 import { profileProblem } from './settings.ts';
 import { cliVersion } from './version.ts';
@@ -183,6 +187,7 @@ export function sellerDir(name: string, env: Record<string, string | undefined>,
 
 const USAGE = `usage:
   sell setup    [option]... [--seller <name> | --config <file>]
+  sell setup    --real-funds [option]... [--seller <name> | --config <file>]
   sell init     [--seller <name> | --config <file>]
   sell start    [--seller <name> | --config <file>]
   sell check    [--url <address>] [--seller <name> | --config <file>]
@@ -196,6 +201,9 @@ setup does it all in one run, on test networks only: it asks, writes the
 seller's configuration, starts the proxy, checks it, and goes on selling
 until Ctrl-C. It sells over x402 and over MPP. With --deploy <domain> it writes
 the files for a server of yours instead. Its options: sell setup --help
+
+setup --real-funds makes a second seller from one that works there, for real
+USDC on Base. It needs a person at a terminal: sell setup --real-funds --help
 
 init asks a few plain questions and writes the seller's configuration: the
 API to put a price on, the address payments go to, the routes and their
@@ -300,6 +308,8 @@ function parse(args: string[], io: SellIo, takes?: string): { path: string; argu
 /** Run `withanchor sell ...`. Returns the exit code. */
 export async function runSell(args: string[], io: SellIo): Promise<number> {
   const [command, ...rest] = args;
+  /** `sell setup --real-funds` is a command of its own, with its own options. */
+  const real = command === 'setup' && rest.some((arg) => arg === '--real-funds' || arg.startsWith('--real-funds='));
   try {
     // `sell init --help` and the like explain every sell command, and do nothing else.
     if (command !== undefined && ['init', 'start', 'check', 'earnings', 'receipt', 'refund'].includes(command) && rest.some((arg) => arg === '--help' || arg === '-h')) {
@@ -308,16 +318,21 @@ export async function runSell(args: string[], io: SellIo): Promise<number> {
     }
     if (command === 'setup') {
       if (rest.some((arg) => arg === '--help' || arg === '-h')) {
-        io.out(SELL_SETUP_USAGE);
+        io.out(real ? SELL_REAL_USAGE : SELL_SETUP_USAGE);
         return 0;
       }
-      const { options, given, rest: named } = sellSetupArgs(rest);
-      const { path } = parse(named, io);
       const ledgers = (at: string, config: Parameters<typeof salesLedgerFor>[1] & { mpp?: Parameters<typeof mppSalesLedgerFor>[1] }, env: SellIo['env']) => ({
         x402: salesLedgerFor(at, config, env),
         ...(config.mpp ? { mpp: mppSalesLedgerFor(at, config.mpp, env) } : {}),
       });
-      return await runSellSetup(options, given, { path, naming: namingOf(named) }, { start, check, load: loadSeller, read: configForReading, ledgers, untilStopped, npx: npxCommand() }, io);
+      const commands: SellCommands = { start, check, load: loadSeller, read: configForReading, ledgers, untilStopped, npx: npxCommand() };
+      if (real) {
+        const { options, given, rest: named } = sellRealArgs(rest, publicAddress);
+        const test = { path: parse(named, io).path, naming: namingOf(named) };
+        return await runSellReal(options, given, test, realSellerFor(test, named, DEFAULT_SELLER), commands, io);
+      }
+      const { options, given, rest: named } = sellSetupArgs(rest);
+      return await runSellSetup(options, given, { path: parse(named, io).path, naming: namingOf(named) }, commands, io);
     }
     if (command === 'init') return await init(parse(rest, io).path, io);
     if (command === 'start') return await start(parse(rest, io).path, io);
@@ -363,7 +378,7 @@ export async function runSell(args: string[], io: SellIo): Promise<number> {
   } catch (error) {
     if (error instanceof Usage) {
       io.err(`sell${command === 'setup' ? ' setup' : ''}: ${error.message}`);
-      io.err(command === 'setup' ? SELL_SETUP_USAGE : USAGE);
+      io.err(real ? SELL_REAL_USAGE : command === 'setup' ? SELL_SETUP_USAGE : USAGE);
       return 2;
     }
     if (error instanceof Stop) {
@@ -446,7 +461,7 @@ async function init(path: string, io: SellIo): Promise<number> {
   writeFileSync(path, `${JSON.stringify(file, null, 2)}\n`, { flag: 'wx' });
 
   io.out(`Written: ${path}`);
-  io.out('It is for Base Sepolia, a test network. A seller with real funds writes "network" and "realFunds": true in the file by hand.');
+  io.out('It is for Base Sepolia, a test network. Once it works, "sell setup --real-funds" makes one for real USDC on Base from it.');
   if (facilitator === 'coinbase') {
     io.out('Coinbase\'s facilitator needs a CDP API key. Make a Secret API key at https://portal.cdp.coinbase.com/api-keys/secret, then set CDP_API_KEY_ID and CDP_API_KEY_SECRET in the terminal where you run sell start; they are never written in this file.');
     io.out('sell start checks the key with Coinbase before it takes any request. Step by step: https://withanchor.dev/docs/facilitators/');
@@ -521,8 +536,10 @@ async function configForReading(path: string) {
   const { CDP_VARIABLES, loadSellerConfig, SellerConfigError } = await loadSeller();
   const names: string[] = [...CDP_VARIABLES];
   try {
-    const named = (JSON.parse(readFileSync(path, 'utf8')) as { upstream?: { headersFromEnv?: unknown } } | null)?.upstream?.headersFromEnv;
+    const file = JSON.parse(readFileSync(path, 'utf8')) as { upstream?: { headersFromEnv?: unknown }; saleWebhookFromEnv?: unknown } | null;
+    const named = file?.upstream?.headersFromEnv;
     if (typeof named === 'object' && named !== null) for (const variable of Object.values(named)) if (typeof variable === 'string') names.push(variable);
+    if (typeof file?.saleWebhookFromEnv === 'string') names.push(file.saleWebhookFromEnv);
   } catch {
     // Not JSON: the loader says so.
   }
@@ -584,6 +601,20 @@ async function startedRefunds(ledger: string, sales: readonly { id: string; fact
   return started;
 }
 
+/** An address a seller answers at, as `--url` takes it. */
+function publicAddress(value: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Usage('--url must be an address such as https://api.example.com');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Usage('--url must start with http:// or https://');
+  if (parsed.username !== '' || parsed.password !== '') throw new Usage('--url must not carry a name or a password');
+  if (parsed.search !== '' || parsed.hash !== '') throw new Usage('--url is the address the seller answers at, with no query and no fragment');
+  return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+}
+
 /** `sell check`'s own option, taken out of the arguments: `--url <address>`. */
 function urlOption(args: string[]): { url?: string; others: string[] } {
   const others: string[] = [];
@@ -596,16 +627,7 @@ function urlOption(args: string[]): { url?: string; others: string[] } {
     const value = args[++i];
     if (value === undefined || value === '') throw new Usage('--url needs a value');
     if (url !== undefined) throw new Usage('--url is given once');
-    let parsed: URL;
-    try {
-      parsed = new URL(value);
-    } catch {
-      throw new Usage('--url must be an address such as https://api.example.com');
-    }
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Usage('--url must start with http:// or https://');
-    if (parsed.username !== '' || parsed.password !== '') throw new Usage('--url must not carry a name or a password');
-    if (parsed.search !== '' || parsed.hash !== '') throw new Usage('--url is the address the seller answers at, with no query and no fragment');
-    url = `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+    url = publicAddress(value);
   }
   return { ...(url === undefined ? {} : { url }), others };
 }
