@@ -3,9 +3,9 @@
  * code: every command it shows is one the CLI has, with options the command
  * takes; every tool id is one `mcp install` knows; every field and message
  * it tells the agent to look for is one the payment server gives; the
- * commands it keeps for the person are the ones that need a person; and its
- * part for real funds is the guide's (docs/mainnet.md), which a test of its
- * own follows.
+ * commands it keeps for the person are the ones that need a person, one of
+ * which is the hand-over; and its part for real funds is the guide's
+ * (docs/mainnet.md), which tests of their own follow.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,13 +15,14 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DIST, REPO, SITE, page } from './html.ts';
 import { claims } from '../src/data/claims.ts';
-import { decimalFromUnits } from '../../packages/core/src/amount.ts';
+import { installTag as INSTALL_TAG } from '../src/data/install.ts';
 import { CLI_USAGE } from '../../packages/cli/src/cli.ts';
 import { AGENT_TOOLS } from '../../packages/cli/src/mcp.ts';
 import { FAUCET_URL, INIT_NETWORK } from '../../packages/cli/src/init.ts';
+import { DEFAULT_RULE } from '../../packages/cli/src/rule-terms.ts';
+import { REAL_SIGNER_PORT } from '../../packages/cli/src/setup-real.ts';
 import { toolDefinitions } from '../../packages/mcp/src/tools.ts';
 import { DEFAULT_SIGNER_PORT, listen } from '../../packages/signer/src/http.ts';
-import { RULE_KEY_FILE } from '../../packages/signer/src/commands.ts';
 import { NETWORKS, networkNamed } from '../../packages/x402/src/networks.ts';
 
 const SOURCE = join(SITE, 'public', 'SKILL.md');
@@ -44,6 +45,7 @@ const commands = [
 /** Where each command's options are read, and how the command is named in CLI_USAGE. */
 const COMMANDS: Record<string, string> = {
   setup: 'packages/cli/src/setup.ts',
+  'setup --real-funds': 'packages/cli/src/setup-real.ts',
   init: 'packages/cli/src/init.ts',
   'policy create': 'packages/cli/src/policy.ts',
   policy: 'packages/cli/src/policy.ts',
@@ -85,7 +87,8 @@ test('every command SKILL.md shows is one the CLI has, with options it takes, an
       assert.match(CLI_USAGE, /^  --version /m);
       continue;
     }
-    const name = words[2] && /^[a-z]+$/.test(words[2]) ? `${words[1]} ${words[2]}` : words[1]!;
+    const real = command.startsWith('withanchor setup --real-funds');
+    const name = real ? 'setup --real-funds' : words[2] && /^[a-z]+$/.test(words[2]) ? `${words[1]} ${words[2]}` : words[1]!;
     assert.ok(name in COMMANDS, `"${command}": SKILL.md shows a command this test does not know, ${name}`);
     assert.match(CLI_USAGE, new RegExp(`^  ${name.split(' ')[0]}( |$)`, 'm'), `"${command}": the CLI has no "${name}"`);
     if (name === 'signer init') assert.ok(CLI_USAGE.includes('"withanchor signer init"'));
@@ -111,7 +114,7 @@ test('every mcp install command names a tool it knows, and the list of ids is th
 
 test('the commands SKILL.md keeps for the person are the ones that ask for a passphrase, and it never tells the agent to run them', () => {
   // Each of them refuses to go on without a terminal.
-  for (const path of ['packages/cli/src/init.ts', 'packages/cli/src/policy.ts', 'packages/cli/src/rule.ts', 'packages/cli/src/allow.ts', 'packages/cli/src/approve.ts', 'packages/cli/src/pause.ts', 'packages/signer/src/commands.ts']) {
+  for (const path of ['packages/cli/src/setup.ts', 'packages/cli/src/setup-real.ts', 'packages/cli/src/init.ts', 'packages/cli/src/policy.ts', 'packages/cli/src/rule.ts', 'packages/cli/src/allow.ts', 'packages/cli/src/approve.ts', 'packages/cli/src/pause.ts', 'packages/signer/src/commands.ts']) {
     assert.match(source(path), /terminal/, `${path} has no terminal check`);
   }
   const rule = skill.match(/2\. \*\*Never run the person's commands\.\*\*([\s\S]*?)\n\d\./)![1]!;
@@ -120,7 +123,7 @@ test('the commands SKILL.md keeps for the person are the ones that ask for a pas
   for (const file of ['`.env`', '`.anchor/`', 'keystore', '`*.ledger.jsonl`']) assert.ok(skill.includes(file), `the rules do not name ${file}`);
   // The person's commands are shown in Step 3, which says not to run them, and nowhere as something to run.
   const step3 = skill.slice(skill.indexOf('## Step 3'), skill.indexOf('## Step 4'));
-  assert.ok(step3.includes('Do not run them.'));
+  assert.ok(step3.replace(/\s+/g, ' ').includes('The person runs one command at their own terminal. Do not run it.'));
   const elsewhere = skill.slice(skill.indexOf('## Step 4'));
   for (const block of elsewhere.matchAll(BLOCK)) {
     for (const command of THE_PERSONS) assert.ok(!block[1]!.split('\n').some((line) => line.trim() === command || line.trim().startsWith(`${command} `)), `${command} is in a code block after Step 3`);
@@ -166,17 +169,20 @@ test('the facts in SKILL.md are those of the code: Node, the faucet, the network
   assert.ok(skill.includes('network Base Sepolia'));
   assert.ok(skill.includes(`http://127.0.0.1:${DEFAULT_SIGNER_PORT}/v1/info`));
 
-  // The first rule pays the test seller the hero pays, its price and no more.
-  const { url, payTo, price } = claims.testSeller;
-  const rule = commands.find((command) => command.startsWith('withanchor policy create '))!;
-  assert.match(rule, new RegExp(`--destination ${payTo}( |$)`));
-  assert.equal(decimalFromUnits(rule.match(/--max-per-payment (\d+)/)![1]!, networkNamed('base-sepolia').token.decimals), price);
-  assert.ok(skill.includes(`which charges ${price}\ntest USDC on Base Sepolia`) || skill.includes(`which charges ${price} test USDC`));
+  // The rule it tells the person about is the one setup offers, for each of two networks, and the agent says what "any seller" means.
+  const step3 = skill.slice(skill.indexOf('## Step 3'), skill.indexOf('### If the person asks')).replace(/\s+/g, ' ');
+  const days = DEFAULT_RULE.lasts.replace('d', '');
+  assert.ok(step3.includes(`${DEFAULT_RULE.perPayment} a payment and ${DEFAULT_RULE.total} in all, for ${days} days, **to any seller**`));
+  assert.match(source('packages/cli/src/setup.ts'), /terms: \{ \.\.\.DEFAULT_RULE, anySeller: true, destinations: \[\] \}/);
+  assert.ok(step3.includes('you can pay whatever address a paid URL names, up to the total, and that the rule does not check who is paid'));
+  assert.ok(step3.includes('so do not choose for them'));
+  // The last screen says no payment was made, in these words, and the page says to expect it.
+  assert.ok(step3.includes('`payment NOT MADE`') && source('packages/cli/src/setup.ts').includes('NOT MADE'));
+
+  // The first payment is to the test seller the hero pays, at its price, which that rule allows.
+  const { url, price } = claims.testSeller;
+  assert.equal(price, DEFAULT_RULE.perPayment);
   assert.ok(skill.includes(`\`url\` \`${url}\` and \`max_amount\` \`"${price}"\``));
-  // The amounts it explains are the ones in the command.
-  assert.equal(decimalFromUnits('10000', 6), '0.01');
-  assert.ok(rule.includes('--max-per-payment 10000') && skill.includes('10000 is 0.01 USDC'));
-  assert.ok(rule.includes('--max-total 50000') && skill.includes('50000 is 0.05 USDC'));
 });
 
 test("the signer check runs as written, and reads a signer's /v1/info", async () => {
@@ -212,56 +218,36 @@ test("the part for real funds is the guide's: its commands, its settings and its
   assert.ok(rule.includes('"If the person asks for real funds" in Step 3'));
   assert.ok(rule.includes('wait for their go-ahead before every payment'));
 
-  // The guide it follows, which packages/cli/test/mainnet-guide.test.ts runs as written.
+  // The guide it follows, which packages/cli/test/setup-real.test.ts and mainnet-guide.test.ts run as written.
   const guide = source('docs/mainnet.md').replace(/\r\n/g, '\n');
   assert.ok(part.includes('https://withanchor.dev/docs/mainnet/'));
   assert.ok(part.includes('https://github.com/withanchor/anchor/blob/main/docs/mainnet.md'));
   assert.ok(page('/docs/mainnet/').includes('https://github.com/withanchor/anchor/blob/main/docs/mainnet.md'));
-  assert.match(source('packages/cli/test/mainnet-guide.test.ts'), /mainnet\.md/);
-  assert.ok(guide.includes('nobody outside the project has audited it') && part.replace(/\s+/g, ' ').includes('nobody outside the project has audited'));
+  for (const path of ['packages/cli/test/mainnet-guide.test.ts', 'packages/cli/test/setup-real.test.ts']) assert.match(source(path), /mainnet\.md/);
+  assert.ok(guide.replace(/\s+/g, ' ').includes('nobody outside the project has audited it') && part.replace(/\s+/g, ' ').includes('nobody outside the project has audited'));
 
-  // Every line of its blocks is a line of the guide: the person's commands, the rule's options, the settings.
+  // Its one block is one command, the one the guide leads with, and the part says that it is not the agent's to run.
   const lines = [...part.matchAll(BLOCK)].flatMap((block) => block[1]!.split('\n')).map((line) => line.trim()).filter(Boolean);
-  const shown = lines.filter((line) => line.startsWith('withanchor'));
-  assert.deepEqual(shown.map((line) => line.split(' ').slice(1, 3).join(' ')), ['signer init', 'signer start']);
-  for (const line of shown) {
-    assert.ok(guide.includes(line.replace(/^withanchor /, 'npx @withanchor/cli ')), `the guide has no "${line}"`);
-    // And the part says, at each, that it is not the agent's to run.
-    const before = part.slice(0, part.indexOf(line));
-    const item = before.slice([...before.matchAll(/^\d\. /gm)].at(-1)!.index);
-    assert.ok(item.includes('Do not run it'), `"${line}" is shown without "Do not run it"`);
+  assert.deepEqual(lines, ['withanchor setup --real-funds']);
+  assert.ok(guide.includes(`\n${lines[0]!.replace(/^withanchor /, `npx @withanchor/cli${INSTALL_TAG} `)}\n`), `the guide has no "${lines[0]}"`);
+  const before = part.slice(0, part.indexOf(lines[0]!));
+  assert.ok(before.slice([...before.matchAll(/^\d\. /gm)].at(-1)!.index).replace(/\s+/g, ' ').includes('Do not run it'), 'the command is shown without "Do not run it"');
+  // What it says of the command: a wallet of its own, no default for a limit, the total and the passphrase typed again, no payment.
+  const real = source('packages/cli/src/setup-real.ts').replace(/\s+/g, ' ');
+  const told = part.replace(/\s+/g, ' ');
+  for (const [words, code] of [
+    ['it pays nothing', 'It makes no payment.'],
+    ['no limit has a default', 'Nothing about the rule has a default.'],
+    ["types the rule's total", "The rule's total is typed again before it is signed"],
+    ['and the passphrase once more from where they saved it', 'passphrase once more, from where you saved it'],
+  ] as const) {
+    assert.ok(told.includes(words), `the part does not say "${words}"`);
+    assert.ok(real.includes(code), `the command does not say "${code}"`);
   }
-  const folder = shown[0]!.match(/--dir (\S+)$/)![1]!;
-  assert.ok(shown[0]!.includes('--real-funds'));
-  assert.ok(shown[1]!.endsWith(`--dir ${folder}`), 'the signer is started on another folder than the one made');
-
-  const options = lines.find((line) => line.startsWith('--signing-key'))!;
-  const policy = source('packages/cli/src/policy.ts');
-  const pairs = [...options.matchAll(/(--[a-z-]+) (\S+)/g)];
-  assert.deepEqual(pairs.map((pair) => pair[1]), ['--signing-key', '--public-key', '--out']);
-  for (const [whole, option] of pairs) {
-    assert.ok(policy.includes(`'${option}'`), `policy create takes no ${option}`);
-    assert.ok(guide.includes(whole!), `the guide has no "${whole}"`);
-  }
-  assert.equal(pairs[0]![2], `${folder}/${RULE_KEY_FILE}`);
-
-  const settings = lines.filter((line) => /^[A-Z_]+=/.test(line));
-  assert.deepEqual(settings.map((line) => line.split('=')[0]), ['ANCHOR_NETWORK', 'POLICY_FILE', 'POLICY_PUBLIC_KEY_FILE', 'ANCHOR_SIGNER_URL']);
-  const config = source('packages/mcp/src/config.ts');
-  for (const line of settings) {
-    assert.ok(guide.includes(`\n${line}\n`), `the guide has no "${line}"`);
-    assert.ok(config.includes(line.split('=')[0]!), `the payment server reads no ${line.split('=')[0]}`);
-  }
-  assert.ok(settings.includes(`ANCHOR_SIGNER_URL=http://127.0.0.1:${DEFAULT_SIGNER_PORT}`));
-  assert.ok(part.includes(`both\n   listen on port ${DEFAULT_SIGNER_PORT}`) || part.includes(`both listen on port ${DEFAULT_SIGNER_PORT}`));
-  // The paths in the settings are where the rule's options wrote the rule and its key.
-  assert.ok(settings[1]!.endsWith(`/${pairs[2]![2]}`) && settings[2]!.endsWith(`/${pairs[1]![2]}`));
-  // Nothing else is in a block there: no whole rule command with a made-up address in it.
-  assert.equal(lines.length, shown.length + 1 + settings.length);
+  assert.ok(told.includes('`any` lets you pay whoever a paid URL names. That is theirs to choose, so do not suggest it.'));
 
   // The network: Base, the one with real funds that a recorded payment has proven, and its USDC.
-  const base = networkNamed(settings[0]!.split('=')[1]!);
-  assert.equal(base.name, 'base-mainnet');
+  const base = networkNamed('base-mainnet');
   assert.equal(base.realFunds, true);
   assert.deepEqual(Object.values(NETWORKS).filter((network) => network.realFunds && network.support === 'proven').map((network) => network.name), [base.name]);
   assert.ok(part.includes(`Base (\`${base.name}\`), the one network with real funds`));
@@ -281,9 +267,9 @@ test("the part for real funds is the guide's: its commands, its settings and its
 
   // Step 4: the agent only prints the entry. Writing it takes a person, who types the network's name.
   const step4 = skill.slice(end, skill.indexOf('## Step 5'));
-  const install = [...step4.matchAll(BLOCK)].flatMap((block) => block[1]!.split('\n')).map((line) => line.trim()).filter((line) => line.includes('.env.'));
-  assert.deepEqual(install, [`withanchor mcp install claude-code --env .env.${base.name} --print`]);
-  assert.ok(part.includes(`\`.env.${base.name}\``) && guide.includes(`--env .env.${base.name}`));
+  const install = [...step4.matchAll(BLOCK)].flatMap((block) => block[1]!.split('\n')).map((line) => line.trim()).filter((line) => line.includes(base.name));
+  assert.deepEqual(install, [`withanchor mcp install claude-code --profile ${base.name} --print`]);
+  assert.ok(guide.includes(`mcp install <tool> --profile ${base.name}`));
   const mcp = source('packages/cli/src/mcp.ts');
   assert.ok(step4.includes('a line that starts `REAL FUNDS`') && mcp.includes('`  REAL FUNDS: these settings name ${realFunds}.'));
   assert.ok(mcp.includes("Type the network's name, ${realFunds}, to write the entry: "));
@@ -294,6 +280,7 @@ test("the part for real funds is the guide's: its commands, its settings and its
 
   // Step 5: what a signer for real funds answers, and a go-ahead for each payment.
   const step5 = skill.slice(skill.indexOf('## Step 5'), skill.indexOf('## How to pay')).replace(/\s+/g, ' ');
+  assert.ok(step5.includes(`put port ${REAL_SIGNER_PORT} in place of ${DEFAULT_SIGNER_PORT}`));
   assert.ok(step5.includes(`must have \`"realFunds": true\` and list \`${base.id}\``));
   assert.match(source('packages/signer/src/signer.ts'), /realFunds: this\.parts\.realFunds/);
   assert.ok(step5.includes('only after they say yes to that payment, and ask again before the next one'));

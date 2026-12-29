@@ -53,64 +53,59 @@ withanchor --version
 ```
 
 Keep `@beta`: these steps are written for the beta, and without the tag npm
-installs an older version, which keeps its settings in the folder it is run
-in and has no `status`.
+installs an older version, which has no `setup`.
 
 If a global install is not allowed here, use `npx @withanchor/cli@beta` in
 place of `withanchor` in every command below.
 
 ## Step 3: hand over to the person
 
-The person runs these three commands at their own terminal, in any folder:
-the settings, the signed rule and the record of payments are kept in the
-person's own state folder, and every command finds them from wherever it is
-run. Do not run them. Show them to the person, explain each in a line, and
-wait until they say all three are done.
+The person runs one command at their own terminal. Do not run it. Show it to
+them, tell them what it will ask, and wait until they say it is done.
 
 ```
-withanchor init
+withanchor setup
 ```
 
-Makes a test wallet and a rule key, each sealed under a passphrase the
-person types, and keeps them in the person's own state folder, outside any
-project. Writes the payment server's settings there too, as the profile
-`test` (the file holds paths and no key). It prints the wallet's address
-and where to get free test USDC: https://faucet.circle.com,
-network Base Sepolia. The person needs some there before the first payment.
+It can be run in any folder: the wallet, the signed rules, the settings and
+the record of payments are kept in the person's own state folder, and every
+command finds them from wherever it is run. It makes a test wallet, the rules
+and the settings (which hold paths and no key), and starts the signer, which
+holds the wallet and signs only what the rules allow.
 
-```
-withanchor policy create --asset USDC --max-per-payment 10000 --max-total 50000 --destination 0x209693Bc6afc0C5328bA36FaF03C514EF312287C --expires-in 1d
-```
+If the command says that `setup` is unknown, the version installed is older
+than 0.2.0, which is the first that has it. Tell the person, and stop.
 
-Signs a spending rule with the rule key, and asks for its passphrase. The
-rule is written where the settings name it, beside them. Amounts are in USDC's smallest unit (six decimal places): 10000 is 0.01 USDC
-a payment, 50000 is 0.05 USDC in all. The rule pays only the addresses given
-with `--destination`, and lasts a day. A person may sign a rule that pays
-any seller instead, with `--any-seller`: that is theirs to choose, so do
-not suggest it or write it into a command for them unless they ask for it. The address above is the x402
-project's own test seller, https://x402.org/protected, which charges 0.01
-test USDC on Base Sepolia: it is there so that the first payment can be
-tried at once. The person chooses the limits and the recipients. To find a
-seller's address, run `withanchor quote` on its URL (it pays nothing) and
-give the person the line `pay to`. Running `withanchor policy` lists every
-option, including `--approve-above`, after a line that says the command is
-missing; that line is expected.
+Tell the person this before they run it:
 
-```
-withanchor signer
-```
+- **It shows two rules, one for each of two test networks**: 0.01 a payment
+  and 0.50 in all, for 7 days, **to any seller**. Enter takes them. Any seller
+  means that you can pay whatever address a paid URL names, up to the total,
+  and that the rule does not check who is paid. To name the sellers instead,
+  or to change a limit, they type `c`. The limits and the recipients are the
+  person's to choose, so do not choose for them. To find a seller's address,
+  run `withanchor quote` on its URL (it pays nothing) and give them the line
+  `pay to`.
+- **It asks for a new passphrase, twice.** They type it at their terminal, and
+  never to you. On Windows a second window asks for it, and that window must
+  stay open. Nobody can recover a lost passphrase.
+- **It asks which agent tool to add Anchor to.** They can press Enter for
+  none: you do that with them in Step 4.
+- **It waits for test money.** It asks one network's faucet itself. For the
+  other it shows the wallet's address and the page, https://faucet.circle.com,
+  network Base Sepolia. The person puts free test USDC on that address before
+  the first payment: the test seller in Step 5 is paid there.
 
-Starts the signer, which holds the wallet and signs only what the rule
-allows. It asks for the wallet's passphrase, and goes on running when the
-terminal is closed. On Windows it asks in a window of its own, which must stay
-open. It can be started in any folder.
+At the end it says `payment  NOT MADE`. That line is expected: the first
+payment is Step 5. If it stopped before the end, the person runs it again, and
+it goes on from there.
 
 ### If the person asks for real funds
 
-Everything above makes a test wallet, which pays with test money on Base
-Sepolia and nowhere else. A seller that charges real USDC is not paid by
-it. Follow this part instead of the three commands above, and only when the
-person says they want to pay with real funds.
+Everything above makes a test wallet, which pays with test money and nothing
+else. A seller that charges real USDC is not paid by it. Follow this part
+instead of the command above, and only when the person says they want to pay
+with real funds.
 
 Tell the person first that a payment with real funds is final, and that
 Anchor is early software nobody outside the project has audited. Point
@@ -130,50 +125,23 @@ person follows the guide themselves.
    lines `price`, `pay to` and `token`. The token must be USDC on Base,
    `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`.
 
-2. The person makes a wallet for real funds only, in a folder of its own.
-   Do not run it:
+2. The person sets up a wallet for real funds, at their own terminal. Do not
+   run it:
 
    ```
-   withanchor signer init --real-funds --dir ~/anchor-real-funds
+   withanchor setup --real-funds
    ```
 
-   It asks for two new passphrases, one for the rule key and one for the
-   wallet, and prints the wallet's address. The person sends that address a
-   little real USDC on Base, by hand. It must be a new wallet, never one
-   that holds their own money, and never more than they can afford to lose.
+   It makes a new wallet, a rule and a signer of its own, beside a test setup,
+   and it pays nothing. The person types every limit: no limit has a default.
+   It asks who may be paid: that is the address from `pay to`. The word
+   `any` lets you pay whoever a paid URL names. That is theirs to choose, so
+   do not suggest it. Then the person types the rule's total, a new passphrase
+   twice, and the passphrase once more from where they saved it.
 
-3. The person signs a rule for that seller, in the folder you are working
-   in. Do not run it. It is the `withanchor policy create` command above,
-   with the seller's `pay to` address after `--destination`, the limits the
-   person chooses, and these three options added at the end:
-
-   ```
-   --signing-key ~/anchor-real-funds/rule-key.sealed.json --public-key .anchor/public-key.pem --out .anchor/policy.json
-   ```
-
-   They name the rule key made in step 2 and where the rule and its public
-   key are written. Write the whole command out for the person, with the
-   address in it.
-
-4. The person starts the signer for that wallet, in a terminal of its own.
-   Do not run it. A test signer that is running must be stopped first,
-   with `withanchor signer stop`: both listen on port 4025.
-
-   ```
-   withanchor signer start --here --dir ~/anchor-real-funds
-   ```
-
-5. The person saves the payment server's settings as `.env.base-mainnet`,
-   in the folder you are working in. Give them these four lines, with the
-   whole path of that folder in place of `/whole/path/to/project`. The file
-   holds paths and no key, and it is the person's to write:
-
-   ```
-   ANCHOR_NETWORK=base-mainnet
-   POLICY_FILE=/whole/path/to/project/.anchor/policy.json
-   POLICY_PUBLIC_KEY_FILE=/whole/path/to/project/.anchor/public-key.pem
-   ANCHOR_SIGNER_URL=http://127.0.0.1:4025
-   ```
+3. The person sends a little real USDC, on Base, to the address the command
+   shows at its end. It must be this new wallet, never one that holds their
+   own money, and never more than they can afford to lose.
 
 Wait until the person says all of it is done. Then go on to Step 4 and
 Step 5; each says what changes with real funds.
@@ -195,20 +163,21 @@ withanchor mcp install claude-code --print
 Put your own id in place of `claude-code`. It prints which settings the
 entry would use and why: they should be the person's own, in their state
 folder. If it says no settings were found, the person has not run
-`withanchor init` yet. If it names a `.env` in this folder, the project has
+`withanchor setup` yet. If it names a `.env` in this folder, the project has
 settings of its own, and they come first: tell the person which file it
 named.
 
-When the person agrees, run the same command without `--print`. It adds one
+If the entry is there already, because the person chose your tool in `setup`,
+it says so, and there is nothing to change. When the person agrees, run the same command without `--print`. It adds one
 entry, named `anchor`, that starts the payment server with those settings.
 It holds a command and the settings file's path, and no key. Then tell the
 person to restart or reload you if your tool needs that to see new tools.
 
-With real funds, name the settings file the person wrote, so that the entry
-uses it and not the test profile:
+With real funds, name the settings that `setup --real-funds` made, so that the
+entry uses them and not the test profile:
 
 ```
-withanchor mcp install claude-code --env .env.base-mainnet --print
+withanchor mcp install claude-code --profile base-mainnet --print
 ```
 
 It prints a line that starts `REAL FUNDS`, and writes nothing. Do not run
@@ -237,8 +206,10 @@ You should now have three tools: `quote`, `pay` and `read`.
 4. Call `pay` only if the person asks you to. For the test seller that is
    `url` `https://x402.org/protected` and `max_amount` `"0.01"`.
 
-With real funds, the signer's answer in 1 must have `"realFunds": true` and
-list `eip155:8453`; if it does not, the test signer is the one running.
+With real funds, put port 4027 in place of 4025 in the command in 1: the
+signer for real funds has a port of its own. Its answer must have
+`"realFunds": true` and list `eip155:8453`. If it does not, stop and tell the
+person.
 Call `quote` with the URL the person named, never the test seller's. Tell
 the person the price, the recipient, and that it is real money. Call `pay`
 only after they say yes to that payment, and ask again before the next one.
@@ -303,8 +274,8 @@ only after they say yes to that payment, and ask again before the next one.
 
 | What you see | What to do |
 |---|---|
-| The payment server will not start, or your tool does not list `quote`, `pay` and `read` | Run `withanchor status`: it says which settings are used, which rule is in force and whether the signer is there. Ask the person whether `withanchor init` and `withanchor policy create` have been run, then run `withanchor mcp install` again |
-| "no settings were found" | The person has not run `withanchor init`. Show them the command and wait |
+| The payment server will not start, or your tool does not list `quote`, `pay` and `read` | Run `withanchor status`: it says which settings are used, which rule is in force and whether the signer is there. Ask the person whether `withanchor setup` has been run to its end, then run `withanchor mcp install` again |
+| "no settings were found" | The person has not run `withanchor setup`. Show them the command and wait |
 | "holds a wallet key" | A `.env` in this folder is not the payment server's. Do not open it. Add `--profile test` to the command, and tell the person |
 | "there is no signer to sign it" | The `note` says what to tell the person: to start the signer, at a terminal |
 | "is not on the allowed list" | The rule does not include this recipient. Tell the person what the `note` ends with; only they can add it |

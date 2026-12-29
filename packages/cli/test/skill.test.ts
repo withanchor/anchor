@@ -2,8 +2,9 @@
  * SKILL.md, the page an agent is given to set Anchor up, followed here from
  * an empty folder.
  *
- * Two parts are played. The person runs the three commands the page hands
- * to them, read from the page, in a folder of their own. Then the agent
+ * Two parts are played. The person runs the one command the page hands to
+ * them, `withanchor setup`, read from the page, in a folder of their own, and
+ * presses Enter at its rule and at its agent tool. Then the agent
  * runs every command the page gives to the agent, read from the page, in
  * another folder that is empty, and ends with a working quote from the
  * payment server its tool would start.
@@ -19,27 +20,29 @@
  * Real: the commands, the signer, the payment server as a process of its
  * own, the official MCP client. Stand-ins: the seller is local, with a fake
  * facilitator and a fake chain; the person's state folder is a made-up one;
- * `npm install -g` and `node --version` are not run.
+ * `npm install -g` and `node --version` are not run. `setup` is given a free
+ * port and one network, whose chain is at hand here. The bare command, for
+ * both networks, is run in packages/mcp/test/quickstart.test.ts.
  *
- * The page also has a part for real funds, which replaces the three
- * commands of the hand-over when the person asks for it. It is not followed
- * here: nothing in a test makes a wallet for real funds. What is held of it
- * is who runs what: every command in it is the person's, the one line it
- * gives the agent only prints, and the agent cannot write the entry that
- * would let it pay real funds. Its commands and facts are checked against
- * the guide and the code in site/test/skill.test.ts.
+ * The page also has a part for real funds, which replaces the command of the
+ * hand-over when the person asks for it. That command is run in
+ * setup-real.test.ts. What is held here is who runs what: the one command in
+ * it is the person's, the one line it gives the agent only prints, and the
+ * agent cannot write the entry that would let it pay real funds. Its facts
+ * are checked against the guide and the code in site/test/skill.test.ts.
  */
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { KEYSTORE_FILE, RULE_KEY_FILE, stateDir } from '@withanchor/signer';
+import { KEYSTORE_FILE, RULE_KEY_FILE, runSigner, signerControl, stateDir } from '@withanchor/signer';
 import { AGENT_TOOLS, cliVersion, profileDir, runCli, type CliIo } from '../src/index.ts';
-import { makeWorld, type World } from './world.ts';
+import { freePort } from './ports.ts';
+import { makeWorld, WALLET_PASSPHRASE, type World } from './world.ts';
 
 const REPO = join(import.meta.dirname, '..', '..', '..');
 const MAIN = join(import.meta.dirname, '..', 'src', 'main.ts');
@@ -78,10 +81,10 @@ const HAND_OVER = titled('Step 3');
 const REAL_FUNDS = titled(REAL_FUNDS_PART.slice(4));
 /** Every command line outside the hand-over and its part for real funds: the agent's. */
 const ALL_AGENTS_LINES = [...PAGE.entries()].filter(([, section]) => section !== HAND_OVER && section !== REAL_FUNDS).flatMap(([, section]) => section.commands);
-/** The settings file the part for real funds has the person write. An agent's line that names it is for real funds, and is not on the path followed here. */
-const REAL_FUNDS_SETTINGS = '.env.base-mainnet';
-const AGENTS_LINES = ALL_AGENTS_LINES.filter((line) => !line.includes(REAL_FUNDS_SETTINGS));
-const AGENTS_REAL_FUNDS_LINES = ALL_AGENTS_LINES.filter((line) => line.includes(REAL_FUNDS_SETTINGS));
+/** The profile `setup --real-funds` makes. An agent's line that names it is for real funds, and is not on the path followed here. */
+const REAL_FUNDS_PROFILE = 'base-mainnet';
+const AGENTS_LINES = ALL_AGENTS_LINES.filter((line) => !line.includes(REAL_FUNDS_PROFILE));
+const AGENTS_REAL_FUNDS_LINES = ALL_AGENTS_LINES.filter((line) => line.includes(REAL_FUNDS_PROFILE));
 
 /** Agent lines that are not run here, and why. Any other line that is not the command fails the test. */
 const NOT_RUN: { line: RegExp; why: string }[] = [
@@ -116,11 +119,7 @@ after(async () => {
 });
 
 test('the page keeps the commands that ask for a passphrase for the person, and gives the agent none of them', () => {
-  assert.deepEqual(
-    HAND_OVER.commands.map((line) => line.split(' ').slice(0, 3).join(' ').replace(/ --.*$/, '')),
-    ['withanchor init', 'withanchor policy create', 'withanchor signer'],
-    'the hand-over is init, the rule, the signer, in that order',
-  );
+  assert.deepEqual(HAND_OVER.commands, ['withanchor setup'], 'the hand-over is one command, with no option that answers for the person');
   assert.ok(AGENTS_LINES.length > 0);
   for (const line of AGENTS_LINES) {
     assert.ok(!THE_PERSONS.some((command) => command.test(line)), `the page has the agent run: ${line}`);
@@ -134,23 +133,25 @@ test('the page keeps the commands that ask for a passphrase for the person, and 
 });
 
 test('the part for real funds gives the agent nothing that signs, writes or pays: its commands are the person\'s, and the agent\'s one line only prints', async () => {
-  // In the part itself: the person's commands, the options of the person's `policy create`, and the lines of the settings file the person writes.
-  const persons = REAL_FUNDS.commands.filter((line) => THE_PERSONS.some((command) => command.test(line)));
-  assert.deepEqual(persons.map((line) => line.split(' ').slice(0, 3).join(' ')), ['withanchor signer init', 'withanchor signer start'], 'the person makes the wallet for real funds and starts its signer');
-  for (const line of REAL_FUNDS.commands) {
-    assert.ok(persons.includes(line) || /^--signing-key \S+ --public-key \S+ --out \S+$/.test(line) || /^[A-Z_]+=\S+$/.test(line), `the part for real funds has a line this test does not know: ${line}`);
-  }
-  const settings = REAL_FUNDS.commands.filter((line) => /^[A-Z_]+=/.test(line));
-  assert.ok(settings.includes('ANCHOR_NETWORK=base-mainnet'));
-  assert.ok(REAL_FUNDS.text.includes(`\`${REAL_FUNDS_SETTINGS}\``), 'the part names the settings file');
+  // In the part itself: one command, the person's, with no limit in it that they did not choose.
+  assert.deepEqual(REAL_FUNDS.commands, ['withanchor setup --real-funds']);
+  assert.ok(THE_PERSONS.some((command) => command.test(REAL_FUNDS.commands[0]!)), 'it is one the page keeps for the person');
+  const part = REAL_FUNDS.text.replace(/\s+/g, ' ');
+  assert.match(part, /Do not run it: ``` withanchor setup --real-funds/);
+  assert.match(part, /do not suggest one\./, 'the agent suggests no amount');
+  assert.match(part, /The word `any` lets you pay whoever a paid URL names\. That is theirs to choose, so do not suggest it\./);
 
   // Outside it, the agent has one line for real funds: the entry, shown and not written.
-  assert.deepEqual(AGENTS_REAL_FUNDS_LINES, [`withanchor mcp install claude-code --env ${REAL_FUNDS_SETTINGS} --print`]);
+  assert.deepEqual(AGENTS_REAL_FUNDS_LINES, [`withanchor mcp install claude-code --profile ${REAL_FUNDS_PROFILE} --print`]);
   const args = AGENTS_REAL_FUNDS_LINES[0]!.split(/\s+/).slice(1);
 
-  // The agent, in a folder where the person has written those settings as the page gives them. No terminal, and a question fails.
+  // The agent, on a computer where the person has those settings: the four `setup --real-funds` writes. No terminal, and a question fails.
   const folder = mkdtempSync(join(tmpdir(), 'cli-agent-real-'));
-  writeFileSync(join(folder, REAL_FUNDS_SETTINGS), `${settings.join('\n').replaceAll('/whole/path/to/project', folder.replaceAll('\\', '/'))}\n`);
+  const own = mkdtempSync(join(tmpdir(), 'cli-person-real-'));
+  const env = { LOCALAPPDATA: own, XDG_STATE_HOME: own };
+  const profile = profileDir(REAL_FUNDS_PROFILE, env);
+  mkdirSync(profile, { recursive: true });
+  writeFileSync(join(profile, 'settings.env'), ['ANCHOR_NETWORK=base-mainnet', `POLICY_FILE=${join(profile, 'policy.json')}`, `POLICY_PUBLIC_KEY_FILE=${join(profile, 'public-key.pem')}`, 'ANCHOR_SIGNER_URL=http://127.0.0.1:9', ''].join('\n'));
   const questions: string[] = [];
   const refuse = async (question: string) => {
     questions.push(question);
@@ -158,18 +159,19 @@ test('the part for real funds gives the agent nothing that signs, writes or pays
   };
   const out: string[] = [];
   const err: string[] = [];
-  const io: CliIo = { ...w.io, cwd: folder, terminal: false, secret: refuse, line: refuse, out: (text) => out.push(text), err: (text) => err.push(text), signer: async () => assert.fail('the agent started a signer') };
+  const io: CliIo = { ...w.io, env, cwd: folder, terminal: false, secret: refuse, line: refuse, out: (text) => out.push(text), err: (text) => err.push(text), signer: async () => assert.fail('the agent started a signer') };
 
   // The line as written prints the entry and the warning the page quotes, and writes nothing.
   assert.equal(await runCli(args, io), 0, [...out, ...err].join('\n'));
   assert.ok(out.some((line) => line.trim().startsWith('REAL FUNDS')), `--print says the settings are for real funds:\n${out.join('\n')}`);
-  assert.deepEqual(filesUnder(folder), [REAL_FUNDS_SETTINGS], '--print changed nothing');
+  assert.ok(out.join('\n').includes(join(profile, 'settings.env')), 'and names the settings of the real funds');
+  assert.deepEqual([filesUnder(folder), filesUnder(profile)], [[], ['settings.env']], '--print changed nothing');
 
   // The same line without --print, which the page keeps for the person: for the agent it writes nothing, and says why.
   out.length = 0;
   assert.notEqual(await runCli(args.filter((arg) => arg !== '--print'), io), 0, 'an agent wrote the entry for real funds');
   assert.match([...out, ...err].join('\n'), /Nothing was written\. Run this at a terminal/);
-  assert.deepEqual(filesUnder(folder), [REAL_FUNDS_SETTINGS], 'no entry was written');
+  assert.deepEqual([filesUnder(folder), filesUnder(profile)], [[], ['settings.env']], 'no entry was written');
   assert.deepEqual(questions, [], 'and the agent was not asked to type the network\'s name');
   // The page says so, in the words the command asks a person with.
   const step4 = titled('Step 4').text.replace(/\s+/g, ' ');
@@ -179,7 +181,7 @@ test('the part for real funds gives the agent nothing that signs, writes or pays
 
 test('the page says where things are now: the person\'s own state folder, found from any folder', () => {
   const flat = (text: string) => text.replace(/\s+/g, ' ');
-  // The person's commands are not tied to the folder the agent works in.
+  // The person's command is not tied to the folder the agent works in.
   assert.match(flat(HAND_OVER.text), /in any folder/);
   assert.doesNotMatch(flat(SKILL), /settings to `\.env` in this folder/);
   assert.doesNotMatch(flat(SKILL), /were run in this project folder/);
@@ -191,27 +193,49 @@ test('the page says where things are now: the person\'s own state folder, found 
   for (const tool of AGENT_TOOLS) assert.ok(SKILL.includes(`\`${tool.id}\``), `the page does not list ${tool.id}`);
 });
 
-test('followed from an empty folder, the page ends with a working quote, and the agent never meets a passphrase, a key file or a rule to sign', { timeout: 120_000 }, async () => {
-  // 1. The person, at their own terminal, in a folder of their own: the three lines of the hand-over, as written,
-  //    but for the address the rule pays, which is this test's seller.
+test('followed from an empty folder, the page ends with a working quote, and the agent never meets a passphrase, a key file or a rule to sign', { timeout: 120_000 }, async (t) => {
+  // 1. The person, at their own terminal, in a folder of their own: the one line of the hand-over, and the two answers
+  //    the page tells them about, Enter for the rule and Enter for no agent tool. Their signer goes on in this process.
   const persons = mkdtempSync(join(tmpdir(), 'cli-person-'));
-  const home = process.cwd();
-  process.chdir(persons);
-  try {
-    for (const line of HAND_OVER.commands) {
-      const args = line.split(/\s+/).slice(1).map((arg) => (/^0x[0-9a-fA-F]{40}$/.test(arg) ? seller : arg));
-      assert.equal(await runCli(args, { ...w.io, cwd: persons }), 0, `${line}\n${w.said.join('\n')}`);
-    }
-  } finally {
-    process.chdir(home);
-  }
-  assert.equal(w.signersStarted(), 1);
+  const port = await freePort();
+  const signerUrl = `http://127.0.0.1:${port}`;
+  delete w.io.env.ANCHOR_SIGNER_URL;
+  w.chain.balance = 20_000_000n;
+  const answers = ['', ''];
+  let typed = 0;
+  const passphrase = async () => {
+    typed += 1;
+    return WALLET_PASSPHRASE;
+  };
+  const line = async (question: string) => answers.shift() ?? assert.fail(`the page does not tell the person about: ${question}`);
+  let endSigner = () => {};
+  const person: CliIo = {
+    ...w.io,
+    cwd: persons,
+    line,
+    pause: async () => {},
+    signerProcess: {
+      platform: 'linux',
+      here: async () => assert.fail('a signer in this terminal'),
+      lasting: (given) => {
+        const ended = runSigner(given, { out: w.io.out, secret: passphrase, line, terminal: true, execArgv: ['--disable-sigusr1'], lasting: { window: false, leave: () => {} }, env: w.io.env, serving: () => new Promise<void>((stop) => (endSigner = stop)) });
+        return { ended, letGo: () => {}, end: () => endSigner() };
+      },
+    },
+  };
+  t.after(() => signerControl({ url: signerUrl }).stop().catch(() => {}));
+  const setup = HAND_OVER.commands[0]!.split(/\s+/).slice(1);
+  assert.equal(await runCli([...setup, '--network', 'base-sepolia', '--port', String(port)], person), 0, w.said.join('\n'));
+  assert.deepEqual([answers, typed], [[], 2], 'both questions were asked, and one passphrase was typed twice');
+  // The page: a last line that says no payment was made is expected.
+  assert.match(w.said.join('\n'), /payment {2}NOT MADE/);
+  assert.equal(w.chain.transfers, 0);
 
   // 2. From here on no sealed key is on the disk. The signer that is running holds the wallet; nothing else needs either.
   const keys = stateDir(w.io.env);
   const away = mkdtempSync(join(tmpdir(), 'cli-keys-away-'));
   for (const file of [KEYSTORE_FILE, RULE_KEY_FILE]) {
-    assert.ok(existsSync(join(keys, file)), `${file} was made by the person's init`);
+    assert.ok(existsSync(join(keys, file)), `${file} was made by the person's setup`);
     renameSync(join(keys, file), join(away, file));
   }
   const profile = profileDir('test', w.io.env);
@@ -243,7 +267,7 @@ test('followed from an empty folder, the page ends with a working quote, and the
   assert.deepEqual(entry.args.slice(2), ['mcp', '--env', join(profile, 'settings.env')], 'the entry names the settings by their whole path, so the tool can start it from any folder');
 
   // The signer answers what the page's check asks, and nothing secret is in it.
-  const info = (await (await fetch(`${w.io.env.ANCHOR_SIGNER_URL}/v1/info`)).json()) as Record<string, unknown>;
+  const info = (await (await fetch(`${signerUrl}/v1/info`)).json()) as Record<string, unknown>;
   assert.match(String(info.address), /^0x[0-9a-fA-F]{40}$/);
   // The wallet's address, its networks, the fingerprint of the rule's public key, and whether funds are real. No key.
   assert.deepEqual(Object.keys(info).sort(), ['address', 'networks', 'realFunds', 'ruleKey']);
@@ -254,7 +278,7 @@ test('followed from an empty folder, the page ends with a working quote, and the
     command: process.execPath,
     args: [MAIN, ...entry.args.slice(2)],
     cwd: agentFolder,
-    env: { LOCALAPPDATA: w.own, XDG_STATE_HOME: w.own, ANCHOR_SIGNER_URL: w.io.env.ANCHOR_SIGNER_URL!, RPC_URL: 'http://127.0.0.1:9', RECOVER_EVERY_SECONDS: '1' },
+    env: { LOCALAPPDATA: w.own, XDG_STATE_HOME: w.own, RPC_URL: 'http://127.0.0.1:9', RECOVER_EVERY_SECONDS: '1' },
     stderr: 'pipe',
   });
   let log = '';

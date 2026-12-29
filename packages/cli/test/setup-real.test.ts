@@ -243,6 +243,42 @@ test('a whole run: every limit is typed, then the total, a passphrase twice and 
   assert.equal(c.shop.asked.length, 1);
 });
 
+test('docs/mainnet.md, steps 1, 3 and 6: its command with the answers it shows, its price, and how it pauses and stops', SLOW, async () => {
+  const guide = readFileSync(join(import.meta.dirname, '..', '..', '..', 'docs', 'mainnet.md'), 'utf8').replace(/\r\n/g, '\n');
+  const step = (n: number) => guide.slice(guide.indexOf(`\n## ${n}. `), guide.indexOf(`\n## ${n + 1}. `));
+  const block = (n: number, language: string) => new RegExp(`\`\`\`${language}\\n([^]*?)\\n\`\`\``).exec(step(n))![1]!.split('\n');
+  const argsOf = (line: string) => line.replace(/^npx @withanchor\/cli(@beta)? /, '').split(/\s+/);
+
+  const c = await computer();
+  const shown = block(1, 'text');
+  // Each line is a question as it is asked, then its answer. 0xYourSeller is the reader's own.
+  const answers = shown.map((line) => /^(.*: )(\S+)$/.exec(line)!);
+  assert.deepEqual(block(1, 'bash').map(argsOf), [['setup', '--real-funds']]);
+  // Then Enter for the rule, its total, Enter for no tool, Enter for no price.
+  const ran = await c.setup([], [...answers.map(([, , answer]) => (answer === '0xYourSeller' ? seller : answer!)), '', '0.10', '', '']);
+  assert.equal(ran.code, 0, ran.screen);
+  assert.deepEqual(ran.questions.slice(0, answers.length), answers.map(([, question]) => question));
+  assert.deepEqual([c.rule().maxPerPayment, c.rule().maxTotal, c.rule().allowedDestinations], ['20000', '100000', [seller]]);
+  assert.equal(ran.typings.length, 3, 'a new passphrase twice, and once more');
+  assert.deepEqual(filesIn(c.funds), {}, 'nothing was paid');
+
+  const priced = await c.run(argsOf(block(3, 'bash')[0]!));
+  assert.equal(priced.code, 0, priced.screen);
+  for (const line of block(3, 'text')) {
+    const [before, after] = line.split('...');
+    assert.ok(priced.out.split('\n').some((said) => said.startsWith(before!) && said.endsWith(after ?? '')), `quote printed no line like: ${line}\n${priced.out}`);
+  }
+
+  // The guide has the command's own port. This run's signer has a free one.
+  assert.ok(step(6).includes('--port 4027'));
+  const [pause, stop] = block(6, 'bash').map(argsOf);
+  const paused = await c.run(pause!);
+  assert.equal(paused.code, 0, paused.screen);
+  const stopped = await c.run(stop!.map((arg) => (arg === '4027' ? String(c.port) : arg)));
+  assert.equal(stopped.code, 0, stopped.screen);
+  assert.equal(await portTaken(c.port), false);
+});
+
 test('Enter is no answer to a question about the rule, and what cannot be is said and asked again', SLOW, async () => {
   const c = await computer();
   const ran = await c.setup(['--tool', 'skip'], ['', '0', '1', '', '0.5', '5', '', '1m', '12h', '', '1', '0.25', '', '0xnobody', seller, '', '5', '']);

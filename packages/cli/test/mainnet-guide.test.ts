@@ -1,5 +1,8 @@
 /**
- * docs/mainnet.md, run as written: steps 1, 3, 4, 5, 7 and 8.
+ * The two guides to real funds. docs/mainnet-by-hand.md, run as written: steps
+ * 1, 3, 4 and 5. And of docs/mainnet.md, which leads with `setup --real-funds`:
+ * its price, its ledger check and the messages it quotes. Its own command and
+ * answers are run in setup-real.test.ts, where a person's computer is at hand.
  *
  * The commands are taken from the guide's code blocks, not retyped here, and
  * changed only where the run must stay on this machine: the folders are made
@@ -25,7 +28,9 @@ import { networkNamed } from '@withanchor/x402';
 import { FakeChain, FakeFacilitator, startSeller, type Seller } from '@withanchor/x402/testing';
 
 const REPO = join(import.meta.dirname, '..', '..', '..');
-const GUIDE = readFileSync(join(REPO, 'docs', 'mainnet.md'), 'utf8').replace(/\r\n/g, '\n');
+const read = (name: string) => readFileSync(join(REPO, 'docs', name), 'utf8').replace(/\r\n/g, '\n');
+const GUIDE = read('mainnet-by-hand.md');
+const LEADS = read('mainnet.md');
 
 const RULE_PASSPHRASE = 'made up for the rule key in this test';
 const WALLET_PASSPHRASE = 'made up for the wallet in this test';
@@ -41,12 +46,12 @@ before(async () => {
 });
 after(() => shop.close());
 
-/** A step's section of the guide, from its heading to the next. */
-function step(n: number): string {
-  const start = GUIDE.indexOf(`\n## ${n}. `);
+/** A step's section of a guide, from its heading to the next. */
+function step(n: number, guide = GUIDE): string {
+  const start = guide.indexOf(`\n## ${n}. `);
   assert.ok(start >= 0, `the guide has no step ${n}`);
-  const end = GUIDE.indexOf('\n## ', start + 1);
-  return GUIDE.slice(start, end < 0 ? undefined : end);
+  const end = guide.indexOf('\n## ', start + 1);
+  return guide.slice(start, end < 0 ? undefined : end);
 }
 
 /** The fenced blocks of a section with this language. */
@@ -56,7 +61,8 @@ function blocks(section: string, language: string): string[] {
 
 /** The one `npx @withanchor/cli` command in a section, as arguments, with the run's own places put in. */
 function command(section: string, swaps: Array<[string, string]> = []): { env: Record<string, string>; args: string[] } {
-  const lines = blocks(section, 'bash').map((block) => block.replace(/\\\n\s*/g, ' ').trim()).filter((line) => line.includes('npx @withanchor/cli '));
+  // While this version is a beta, docs/mainnet.md gives every command as the beta's.
+  const lines = blocks(section, 'bash').map((block) => block.replace(/\\\n\s*/g, ' ').replaceAll('@withanchor/cli@beta ', '@withanchor/cli ').trim()).filter((line) => line.includes('npx @withanchor/cli '));
   assert.equal(lines.length, 1, `expected one command in:\n${section}`);
   let line = lines[0]!;
   for (const [from, to] of [['~/anchor-real-funds', funds], ...swaps] as Array<[string, string]>) line = line.replaceAll(from, to);
@@ -147,6 +153,8 @@ test('step 4: the price and the recipient, read and nothing paid', async () => {
     .filter((line) => !line.startsWith('untested'))
     .join('\n');
   sees(run.said, adjusted, 'step 4');
+  // The guide that leads reads the price with the same command, and shows the same lines.
+  assert.deepEqual([command(step(3, LEADS)), blocks(step(3, LEADS), 'text')], [command(step(4)), blocks(step(4), 'text')]);
   payTo = run.said.find((line) => line.startsWith('pay to'))!.slice('pay to'.length).trim();
   assert.equal(payTo, sellerAddress);
 
@@ -207,20 +215,22 @@ function ledgerWith(state: 'completed' | 'unknown'): string {
   return path;
 }
 
-test('step 7: the ledger check reads as the guide says, and exit code 3 means a payment is still open', async () => {
-  const settled = ledgerWith('completed');
-  const { args } = command(step(7), [['base-mainnet.ledger.jsonl', settled]]);
+test('docs/mainnet.md, step 5: the ledger check reads as the guide says, and exit code 3 means a payment is still open', async () => {
+  const { args: shown } = command(step(5, LEADS));
+  assert.deepEqual(shown, ['ledger', 'check', '--profile', 'base-mainnet']);
+  // By its file here, and never by the profile: that would look for the ledger of whoever runs the tests.
+  const args = ['ledger', 'check', ledgerWith('completed')];
   const run = io();
   assert.equal(await runCli(args, run.io), 0, run.said.join('\n'));
-  assert.ok(step(7).includes('`needs recovery  none`'));
+  assert.ok(step(5, LEADS).includes('`needs recovery  none`'));
   assert.ok(run.said.some((line) => line.trim() === 'needs recovery  none'), run.said.join('\n'));
-  assert.ok(step(7).includes('Exit code 3'));
+  assert.ok(step(5, LEADS).includes('Exit code 3'));
   const open = io();
   assert.equal(await runCli(['ledger', 'check', ledgerWith('unknown')], open.io), 3, open.said.join('\n'));
 });
 
-test('step 8: what the guide quotes is what the software says', () => {
-  const section = step(8);
+test('docs/mainnet.md, step 7: what the guide quotes is what the software says', () => {
+  const section = step(7, LEADS);
   const sources = ['packages/mcp/src/ledgers.ts', 'packages/core/src/policy.ts', 'packages/mcp/src/responses.ts', 'packages/mcp/src/service.ts']
     .map((file) => readFileSync(join(REPO, file), 'utf8'))
     .join('\n')
@@ -234,4 +244,16 @@ test('step 8: what the guide quotes is what the software says', () => {
   assert.ok(section.includes('`incomplete: true`') && sources.includes('incomplete: true'));
   // An unknown payment is settled by the chain, never by paying again.
   assert.match(section, /\*\*Send nothing\.\*\*/);
+});
+
+test('docs/mainnet.md leads with the one command, says what can be lost and what was never done, and leads to the guide by hand', () => {
+  const flat = LEADS.replace(/\s+/g, ' ');
+  assert.match(blocks(LEADS, 'bash')[0]!.trim(), /^npx @withanchor\/cli(@beta)? setup --real-funds$/);
+  assert.match(flat, /What you can lose is everything the rules you sign allow, up to all the wallet holds\./);
+  assert.match(flat, /Several rules add up, and nothing limits their sum\./);
+  assert.match(flat, /Nobody has paid real money with a wallet this command made\./);
+  assert.ok(LEADS.includes('](mainnet-by-hand.md)') && GUIDE.includes('](mainnet.md)'), 'the two guides link each other');
+  // The guide each message of the command line points to, and where that guide says it: by hand, and on another network.
+  assert.match(LEADS, /^## By hand, and on other networks$/m);
+  assert.doesNotMatch(LEADS, /\.env\.mainnet/);
 });

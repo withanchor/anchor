@@ -1,47 +1,48 @@
 ---
 title: "Real funds"
-description: "The networks, and what changes where funds are real."
+description: "withanchor setup --real-funds, what limits a payment with real USDC, and the networks."
 ---
 
-Six networks with real funds are configured: Base, Arbitrum One, Optimism,
-Avalanche, Polygon and Ethereum. Where funds are real:
+Anchor, the open-source payments engine, pays with real USDC on Base. One
+command sets it up:
 
-- only the payment server pays, with a keystore made for real funds
-  (`signer init --real-funds`), which never signs on a test network;
-- what you can lose is all that the rules you signed allow, up to what the
-  wallet holds: from 0.2.0 no limit in the code stands behind them (see
-  [What limits real funds](/docs/caps/));
-- a network is used only once a real payment through the signer is recorded
-  on it, or with `ALLOW_UNTESTED_NETWORKS=1`. Base is the one recorded so far.
+```bash
+withanchor setup --real-funds
+```
 
 :::caution[Real money is final]
-Read the [Risks](/docs/limits/) first. [docs/mainnet.md](https://github.com/withanchor/anchor/blob/main/docs/mainnet.md) takes you from a new
-wallet to one payment, step by step; a test runs every step that needs no
-real money.
+Read the [Risks](/docs/limits/) first. **All that the rules you sign allow can
+be lost, up to all the wallet holds.** From 0.2.0 no limit in the code stands
+behind them, and nothing limits what several rules allow together: see
+[What limits real funds](/docs/caps/).
 :::
 
-## A wallet on Base in one run
+It makes a new wallet and a rule for Base, starts the signer, writes the
+settings, and adds Anchor to your agent tool if you want it to. **It makes no
+payment**, and nobody has paid real money with a wallet it made yet. It comes
+with 0.2.0.
 
-`withanchor setup --real-funds` makes a wallet and a rule for Base,
-starts the signer, writes the settings, and adds Anchor to your agent tool
-if you want it to. **It makes no payment.** It comes with 0.2.0, which is not
-published yet.
-
-You type every limit: none has a default. Then you type the rule's total, and
-your passphrase once more, from where you saved it. Only then is the address
-to fund shown, because nobody can recover the money without it.
+You type every limit: none has a default. Then you type the rule's total, a new
+passphrase twice, and the passphrase once more, from where you saved it. Only
+then is the address to fund shown, because nobody can recover the money without
+it.
 
 The signer it starts signs by itself whatever the rule allows, until you stop
 it. The wallet, its signer and its settings are apart from a test setup. Run
-it again to go on from where it stopped.
+the command again to go on from where it stopped.
+
+Next, [the guide](https://github.com/withanchor/anchor/blob/main/docs/mainnet.md)
+goes from this command to one payment: the questions, the money, the price, the
+payment and the record. With real funds only the payment server pays, for an
+agent tool: `withanchor fetch` and `@withanchor/fetch` pay on test networks
+only. A wallet made for real funds never signs on a test network.
 
 ## A rule for real funds
 
-**You type its total.** Before the passphrase, `withanchor policy create`
-shows both amounts in USDC and asks you to type the total. It suggests no
-answer, and a wrong one signs nothing. It takes a rule to be for real funds
-when your settings or `ANCHOR_NETWORK` name such a network, or when the
-wallet keystore beside the signing key was made with `--real-funds`.
+**You type its total.** Before the passphrase you are shown both amounts in
+USDC and asked to type the total. No answer is suggested, and a wrong one
+signs nothing. For another rule, add `--new-rule` to the command.
+`withanchor policy create` signs one by hand, and asks the same.
 
 **One rule has one total.** It is counted by the rule's id, over every
 network with real funds together: a rule with a total of 1 USDC pays 1 USDC
@@ -53,7 +54,9 @@ Both are from 0.2.0.
 
 ## Networks
 
-The network is a setting. [`packages/x402/src/networks.ts`](https://github.com/withanchor/anchor/blob/main/packages/x402/src/networks.ts) lists the seven the
+Six networks with real funds are configured: Base, Arbitrum One, Optimism,
+Avalanche, Polygon and Ethereum. `setup --real-funds` is for Base alone.
+Another one is used [by hand](https://github.com/withanchor/anchor/blob/main/docs/mainnet-by-hand.md). The network is a setting. [`packages/x402/src/networks.ts`](https://github.com/withanchor/anchor/blob/main/packages/x402/src/networks.ts) lists the seven the
 adapter pays on, and nothing in the environment can add one or change one:
 
 | Name | Chain ID | USDC contract | Signing domain | Funds | Use |
