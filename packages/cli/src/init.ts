@@ -341,3 +341,6 @@ export async function runInit(args: string[], io: InitIo): Promise<number> {
     throw error;
   }
 }
+
+/** What `init --help` prints (cli.ts). */
+export { USAGE as INIT_USAGE };

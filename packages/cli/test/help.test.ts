@@ -51,6 +51,46 @@ test('setup, rule and allow say what they take when asked, on standard output, a
   }
 });
 
+test('every other command says what it takes when asked, on standard output, and does nothing else', async () => {
+  // Each with what its usage begins with. Nothing is read, asked, started or sent: this io fails if it is.
+  const commands: Array<[string[], RegExp]> = [
+    [['init'], /^usage:\n {2}init /],
+    [['policy'], /^usage:\n {2}policy create /],
+    [['policy', 'create'], /^usage:\n {2}policy create /],
+    [['policy', 'show'], /^usage:\n {2}policy create /],
+    [['signer'], /^usage:\n {2}signer init /],
+    [['signer', 'init'], /^usage:\n {2}signer init /],
+    [['signer', 'stop'], /^usage: withanchor signer stop /],
+    [['quote'], /^usage: withanchor quote /],
+    [['fetch'], /^usage: withanchor fetch /],
+    [['send'], /^usage: withanchor send /],
+    [['approve'], /^usage: withanchor approve /],
+    [['status'], /^usage: withanchor status /],
+    [['wallet'], /^usage: withanchor wallet /],
+    [['receipt'], /^usage: withanchor receipt /],
+    [['alerts'], /^usage: withanchor alerts /],
+    [['pause'], /^usage: withanchor pause /],
+    [['resume'], /^usage: withanchor resume /],
+    [['ledger'], /^usage:\n {2}ledger check /],
+    [['ledger', 'check'], /^usage:\n {2}ledger check /],
+    [['mcp'], /^usage: withanchor mcp /],
+    [['mcp', 'install'], /^usage: withanchor mcp /],
+    [['sell'], /^usage:\n {2}sell setup /],
+  ];
+  for (const [command, begins] of commands) {
+    for (const asked of ['--help', '-h']) {
+      const at = io();
+      assert.equal(await runCli([...command, asked], at), 0, `${command.join(' ')} ${asked}: ${at.err_[0]}`);
+      assert.match(at.out_.join('\n'), begins, `${command.join(' ')} ${asked}`);
+      assert.deepEqual(at.err_, [], `${command.join(' ')} ${asked}`);
+    }
+  }
+  // Asked after other words too, as a person who got half-way types it.
+  const at = io();
+  assert.equal(await runCli(['fetch', 'https://seller.example/report', '--max', '0.01', '--help'], at), 0);
+  assert.match(at.out_.join('\n'), /^usage: withanchor fetch /);
+});
+
 test('--version prints the version of the package and succeeds', async () => {
   const at = io();
   assert.equal(await runCli(['--version'], at), 0);

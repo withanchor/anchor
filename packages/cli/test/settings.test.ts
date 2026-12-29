@@ -89,7 +89,9 @@ test('each of the four places is found, in that order', () => {
     assert.ok(error instanceof SettingsNotFound);
     assert.match(error.message, /\.env is not there/);
     assert.match(error.message, /settings\.env is not there either/);
-    assert.match(error.message, /init/);
+    // The first step is setup, which makes the wallet, the rule and these settings. Not init, which is one of its steps.
+    assert.match(error.message, /Run "npx @withanchor\/cli setup" first/);
+    assert.doesNotMatch(error.message, /cli init/);
     return true;
   });
 

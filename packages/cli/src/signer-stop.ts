@@ -67,3 +67,6 @@ export async function runSignerStop(args: string[], io: PauseIo): Promise<number
     return report(error, io, 'signer stop', USAGE);
   }
 }
+
+/** What `signer stop --help` prints (cli.ts). */
+export { USAGE as SIGNER_STOP_USAGE };

@@ -837,3 +837,6 @@ async function ending(io: PolicyIo, body: () => Promise<number>): Promise<number
     throw error;
   }
 }
+
+/** What `policy --help` prints (cli.ts). */
+export { USAGE as POLICY_USAGE };

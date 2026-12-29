@@ -47,7 +47,7 @@
  * a rule on disk is checked and how an agent tool is added.
  */
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, normalize, resolve } from 'node:path';
 import { isDeepStrictEqual, parseEnv } from 'node:util';
 import { decimalFromUnits, intentStatus, Ledger, NEEDS_RECOVERY, readPublicKey, unitsFromDecimal, type Payment, type Policy } from '@withanchor/core';
 import { assertPair, loadConfig, PairedLedger, protocolOf, SECOND_SETTINGS, type ServerConfig } from '@withanchor/mcp';
@@ -1034,7 +1034,8 @@ function showEnd({ io, place, options, standing, address, first, agent, did, pau
   io.out('');
   io.out('The files:');
   const file = (path: string, what: string) => {
-    if (existsSync(path)) io.out(`  ${path}\n      ${what}`);
+    // As this system writes a path: the settings keep theirs with forward slashes, and one list reads better in one way.
+    if (existsSync(path)) io.out(`  ${normalize(path)}\n      ${what}`);
   };
   const on = (at: RulePlace) => (second === undefined ? '' : ` on ${titleOf(at.network.name)}`);
   file(join(place.dir, KEYSTORE_FILE), 'your wallet, sealed under your passphrase');

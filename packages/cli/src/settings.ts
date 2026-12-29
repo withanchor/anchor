@@ -173,7 +173,7 @@ export function findSettings(named: { env?: string; profile?: string }, io: Sett
 
   if (named.env !== undefined) {
     const path = resolve(io.cwd, named.env);
-    if (!existsSync(path)) throw new SettingsNotFound(`${path} is not there. Run "npx @withanchor/cli init" first, or name another settings file with --env`);
+    if (!existsSync(path)) throw new SettingsNotFound(`${path} is not there. "npx @withanchor/cli init --env ${named.env}" writes settings there, or name another settings file with --env`);
     return found(path, 'env', 'it was named with --env', io);
   }
 
@@ -213,6 +213,6 @@ export function findSettings(named: { env?: string; profile?: string }, io: Sett
   if (existsSync(standard)) return found(standard, 'default', `${passedOver}, and this is the default profile, "${DEFAULT_PROFILE}"`, io, DEFAULT_PROFILE);
   if (how.lenient) return undefined;
   throw new SettingsNotFound(
-    `no settings were found: ${passedOver}, and ${standard} is not there either. Run "npx @withanchor/cli init" first, or name a settings file with --env or a profile with --profile`,
+    `no settings were found: ${passedOver}, and ${standard} is not there either. Run "npx @withanchor/cli setup" first: it makes a test wallet, a rule and these settings. Or name a settings file with --env or a profile with --profile`,
   );
 }

@@ -351,3 +351,6 @@ async function approve(args: string[], io: ApproveIo): Promise<number> {
   io.out(`               Ask for it again within ${lasting(seconds)}. That is a new payment: it is paid, once, and the approval is then used up.`);
   return 0;
 }
+
+/** What `approve --help` prints (cli.ts). */
+export { USAGE as APPROVE_USAGE };

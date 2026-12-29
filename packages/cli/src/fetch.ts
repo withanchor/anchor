@@ -240,3 +240,6 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
     report?.();
   }
 }
+
+/** What `fetch --help` prints (cli.ts). */
+export { USAGE as FETCH_USAGE };

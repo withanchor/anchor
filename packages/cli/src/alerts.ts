@@ -111,3 +111,6 @@ export async function runAlerts(args: string[], io: AlertsIo): Promise<number> {
   io.err(`alerts: the test alert did not arrive (${sent.why ?? 'no reason given'}). Check the URL in ANCHOR_ALERT_WEBHOOK`);
   return 1;
 }
+
+/** What `alerts --help` prints (cli.ts). */
+export { USAGE as ALERTS_USAGE };

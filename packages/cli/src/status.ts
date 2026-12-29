@@ -453,3 +453,6 @@ export async function runStatus(args: string[], io: StatusIo): Promise<number> {
   io.out(alertWebhook === undefined ? 'alerts     none. To be told of refusals, failures and spending: npx @withanchor/cli alerts' : `alerts     sent to the webhook at ${webhookAlerts({ url: alertWebhook, network: each[0].network }).destination}`);
   return 0;
 }
+
+/** What `status --help` prints (cli.ts). */
+export { USAGE as STATUS_USAGE };

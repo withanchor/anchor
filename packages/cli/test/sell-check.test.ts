@@ -176,6 +176,7 @@ test('sell check: a configuration with no priced route has nothing to check, and
   const missing = await run(at, ['sell', 'check', '--config', join(at.cwd, 'none.json')]);
   assert.equal(missing.code, 1);
   assert.match(missing.err, /^sell check: there is no seller configuration at /);
+  assert.match(missing.err, /sell setup" makes one/, 'it names the command that makes one');
 });
 
 test('sell check: --url is one plain http or https address', async () => {

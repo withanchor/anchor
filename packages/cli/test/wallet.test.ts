@@ -72,7 +72,7 @@ test('wallet is in the usage; with no settings it says to run init, and it takes
   assert.match(CLI_USAGE, /^ {2}wallet /m);
   const nowhere = await anchorWith({ cwd: mkdtempSync(join(tmpdir(), 'cli-empty-')) }, 'wallet');
   assert.equal(nowhere.code, 2);
-  assert.match(nowhere.err, /wallet: no settings were found: .*Run "npx @withanchor\/cli init"/);
+  assert.match(nowhere.err, /wallet: no settings were found: .*Run "npx @withanchor\/cli setup" first/);
   assert.equal(nowhere.out, '');
   for (const wrong of [['extra'], ['--no-such-option'], ['--wait', '0'], ['--wait', '100000'], ['--env']]) {
     const said = await anchor('wallet', ...wrong);

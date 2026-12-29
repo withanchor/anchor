@@ -680,3 +680,6 @@ export async function runSend(args: string[], io: SendIo): Promise<number> {
     recordLedgerSize(network, home);
   }
 }
+
+/** What `send --help` prints (cli.ts). */
+export { USAGE as SEND_USAGE };

@@ -31,25 +31,26 @@
  * `runCli` is given everything it touches, so that a test can stand in for
  * the person and for the terminal. `run.ts` gives it the real ones.
  */
-import { runAlerts } from './alerts.ts';
+import { SIGNER_USAGE } from '@withanchor/signer';
+import { ALERTS_USAGE, runAlerts } from './alerts.ts';
 import { runAllow } from './allow.ts';
-import { runApprove, type ApproveIo } from './approve.ts';
-import { runFetch, type FetchIo } from './fetch.ts';
-import { runInit, type InitIo } from './init.ts';
-import { runLedger } from './ledger.ts';
-import { runMcp, type McpIo } from './mcp.ts';
+import { APPROVE_USAGE, runApprove, type ApproveIo } from './approve.ts';
+import { FETCH_USAGE, runFetch, type FetchIo } from './fetch.ts';
+import { INIT_USAGE, runInit, type InitIo } from './init.ts';
+import { LEDGER_USAGE, runLedger } from './ledger.ts';
+import { MCP_USAGE, runMcp, type McpIo } from './mcp.ts';
 import { runRule } from './rule.ts';
 import { runSell, type SellIo } from './sell.ts';
-import { runPause, runResume } from './pause.ts';
-import { runPolicy } from './policy.ts';
-import { runQuote } from './quote.ts';
-import { runReceipt } from './receipt.ts';
-import { runSend, type SendIo } from './send.ts';
+import { PAUSE_USAGE, RESUME_USAGE, runPause, runResume } from './pause.ts';
+import { POLICY_USAGE, runPolicy } from './policy.ts';
+import { QUOTE_USAGE, runQuote } from './quote.ts';
+import { RECEIPT_USAGE, runReceipt } from './receipt.ts';
+import { runSend, SEND_USAGE, type SendIo } from './send.ts';
 import { runRealSetup } from './setup-real.ts';
 import { runSetup, type SetupIo } from './setup.ts';
-import { runSignerStop } from './signer-stop.ts';
-import { runStatus } from './status.ts';
-import { runWallet } from './wallet.ts';
+import { runSignerStop, SIGNER_STOP_USAGE } from './signer-stop.ts';
+import { runStatus, STATUS_USAGE } from './status.ts';
+import { runWallet, WALLET_USAGE } from './wallet.ts';
 import { cliVersion } from './version.ts';
 
 export { cliVersion };
@@ -115,6 +116,28 @@ export const CLI_USAGE = `usage: withanchor <command> ...
   --help               this list
   --version            the version of this command`;
 
+/** What a command takes, for `<command> --help`. Setup, rule, allow and sell answer that for themselves. */
+function usageOf(command: string | undefined, rest: string[]): string | undefined {
+  if (command === 'signer') return rest[0] === 'stop' ? SIGNER_STOP_USAGE : SIGNER_USAGE;
+  const usage: Record<string, string> = {
+    init: INIT_USAGE,
+    policy: POLICY_USAGE,
+    quote: QUOTE_USAGE,
+    fetch: FETCH_USAGE,
+    send: SEND_USAGE,
+    approve: APPROVE_USAGE,
+    status: STATUS_USAGE,
+    wallet: WALLET_USAGE,
+    receipt: RECEIPT_USAGE,
+    alerts: ALERTS_USAGE,
+    pause: PAUSE_USAGE,
+    resume: RESUME_USAGE,
+    ledger: LEDGER_USAGE,
+    mcp: MCP_USAGE,
+  };
+  return command !== undefined && Object.hasOwn(usage, command) ? usage[command] : undefined;
+}
+
 /** Run `withanchor <command> ...`. Returns the exit code. */
 export async function runCli(args: string[], io: CliIo): Promise<number> {
   const [command, ...rest] = args;
@@ -125,6 +148,14 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
   if (command === '--version') {
     io.out(cliVersion());
     return 0;
+  }
+  // Asked what a command takes: its usage, on standard output, and nothing is done.
+  if (rest.includes('--help') || rest.includes('-h')) {
+    const usage = usageOf(command, rest);
+    if (usage !== undefined) {
+      io.out(usage);
+      return 0;
+    }
   }
   if (command === 'setup') return rest.includes('--real-funds') ? runRealSetup(rest, io) : runSetup(rest, io);
   if (command === 'init') return runInit(rest, io);

@@ -457,3 +457,6 @@ async function install(args: string[], io: McpIo): Promise<number> {
   io.out(`  Restart ${tool.title.split(' (')[0]} and check that it lists the tools quote, pay and read. docs/agents/${tool.id}.md says how.`);
   return 0;
 }
+
+/** What `mcp --help` prints (cli.ts). */
+export { USAGE as MCP_USAGE };

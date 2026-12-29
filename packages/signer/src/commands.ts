@@ -721,3 +721,6 @@ export async function runSigner(args: string[], io: SignerIo): Promise<number> {
     return 1;
   }
 }
+
+/** What `signer --help` prints. */
+export { USAGE as SIGNER_USAGE };

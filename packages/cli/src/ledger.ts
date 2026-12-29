@@ -191,3 +191,6 @@ export function runLedger(args: string[], io: LedgerIo): number {
     throw error;
   }
 }
+
+/** What `ledger --help` prints (cli.ts). */
+export { USAGE as LEDGER_USAGE };

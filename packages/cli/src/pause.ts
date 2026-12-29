@@ -233,3 +233,6 @@ export async function runResume(args: string[], io: PauseIo): Promise<number> {
     return report(error, io, 'resume', RESUME_USAGE);
   }
 }
+
+/** What `pause --help` and `resume --help` print (cli.ts). */
+export { PAUSE_USAGE, RESUME_USAGE };

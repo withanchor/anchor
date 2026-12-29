@@ -134,3 +134,6 @@ export async function runQuote(args: string[], io: QuoteIo): Promise<number> {
   io.out('Nothing was paid.');
   return 0;
 }
+
+/** What `quote --help` prints (cli.ts). */
+export { USAGE as QUOTE_USAGE };

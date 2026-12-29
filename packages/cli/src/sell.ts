@@ -370,7 +370,7 @@ export async function runSell(args: string[], io: SellIo): Promise<number> {
       const naming = named < 0 ? '' : ` ${options.rest[named]} ${options.rest[named + 1]}`;
       return await runRefund(argument!, options, { config, ledger, sales, npx: npxCommand(), naming, seller: await loadSeller() }, io);
     }
-    if (command === '--help' || command === 'help' || command === undefined) {
+    if (command === '--help' || command === '-h' || command === 'help' || command === undefined) {
       (command === undefined ? io.err : io.out)(USAGE);
       return command === undefined ? 2 : 0;
     }
@@ -532,7 +532,7 @@ async function start(path: string, io: SellIo): Promise<number> {
  * stand-ins, and no value from the environment is read at all.
  */
 async function configForReading(path: string) {
-  if (!existsSync(path)) throw new Stop(`there is no seller configuration at ${path}. Name the seller with --seller, or its file with --config`);
+  if (!existsSync(path)) throw new Stop(`there is no seller configuration at ${path}. "${npxCommand()} sell setup" makes one. Or name the seller with --seller, or its file with --config`);
   const { CDP_VARIABLES, loadSellerConfig, SellerConfigError } = await loadSeller();
   const names: string[] = [...CDP_VARIABLES];
   try {

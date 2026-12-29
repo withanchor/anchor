@@ -150,7 +150,7 @@ test('with no settings it says to run init; beside a wallet key it does not star
   const missing = await anchor('send', friend, '0.01', '--env', 'nope.env');
   assert.equal(missing.code, 2);
   assert.match(missing.err, /nope\.env is not there/);
-  assert.match(missing.err, /Run "npx @withanchor\/cli init"/);
+  assert.match(missing.err, /"npx @withanchor\/cli init --env nope\.env" writes settings there/);
 
   // A made-up key, in a settings file of its own. The value is never printed.
   const key = generatePrivateKey();

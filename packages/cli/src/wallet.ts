@@ -473,3 +473,6 @@ export async function runWallet(args: string[], io: WalletIo): Promise<number> {
   }
   return code;
 }
+
+/** What `wallet --help` prints (cli.ts). */
+export { USAGE as WALLET_USAGE };

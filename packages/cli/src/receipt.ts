@@ -514,3 +514,6 @@ export async function runReceipt(args: string[], io: ReceiptIo): Promise<number>
   ]);
   return 0;
 }
+
+/** What `receipt --help` prints (cli.ts). */
+export { USAGE as RECEIPT_USAGE };
