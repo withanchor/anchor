@@ -56,9 +56,14 @@ export interface SignedPolicy {
   signature: string;
 }
 
-/** Keys sorted, so the same fields always give the same bytes. */
+/**
+ * Keys sorted, so the same fields always give the same bytes. They are put in
+ * order by their characters alone, which is one order on every computer. An
+ * order that follows the computer's language is not: Oromo puts "anySeller"
+ * after "asset", and a rule signed there would not check anywhere else.
+ */
 function sortedJson(fields: object): Buffer {
-  const sorted = Object.fromEntries(Object.entries(fields).sort(([a], [b]) => a.localeCompare(b)));
+  const sorted = Object.fromEntries(Object.entries(fields).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   return Buffer.from(JSON.stringify(sorted));
 }
 
