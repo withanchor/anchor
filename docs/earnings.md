@@ -12,7 +12,8 @@ moves earnings, never starts the signer and never signs a rule.
 Selling is in beta, and so is `send`: neither is in 0.1.0, which plain
 `npx @withanchor/cli` installs. Every command here is the beta's,
 `npx @withanchor/cli@beta`. Selling has been run on Base Sepolia, a test
-network, and not yet for real funds.
+network, and for real USDC in one worked example
+(https://withanchor.dev/docs/example-social/).
 
 ## 1. Know what is yours to move
 

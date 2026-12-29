@@ -434,14 +434,17 @@ test('the buyer gets no receipt for a payment its ledger does not hold, or for o
 
 const GUIDE = readFileSync(join(import.meta.dirname, '..', '..', '..', 'docs', 'earnings.md'), 'utf8').replace(/\r\n/g, '\n');
 
+/** The version of this repository: npm's `beta` tag while it is a pre-release, and no tag after that. */
+const GUIDE_RUN = `npx @withanchor/cli${(JSON.parse(readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8')) as { version: string }).version.includes('-') ? '@beta' : ''} `;
+
 test('the guide to moving earnings gives only Anchor\'s own commands, and moves funds only with send, named, through the signer', () => {
   const commands = [...GUIDE.matchAll(/```([a-z]*)\n([\s\S]*?)```/g)].flatMap((block) => block[2]!.split('\n').map((line) => line.trim()).filter(Boolean));
   assert.ok(commands.length >= 5);
-  const allowed = ['sell earnings', 'sell init', 'policy create', 'signer', 'send'];
+  const allowed = ['sell earnings', 'sell setup', 'policy create', 'signer', 'send'];
   for (const command of commands) {
-    // Selling is in beta, and so is send: the guide runs the beta's command line, which has both.
-    assert.ok(command.startsWith('npx @withanchor/cli@beta '), `not an Anchor command from the beta: ${command}`);
-    const rest = command.slice('npx @withanchor/cli@beta '.length);
+    // 0.1.0 has neither selling nor send: the guide runs this version's command line, which has both.
+    assert.ok(command.startsWith(GUIDE_RUN), `not an Anchor command of this version: ${command}`);
+    const rest = command.slice(GUIDE_RUN.length);
     assert.ok(allowed.some((name) => rest === name || rest.startsWith(`${name} `)), `not a command the guide may give: ${command}`);
     if (rest.startsWith('send ')) assert.match(rest, /--intent \S+/, 'a transfer is named, so that running it again sends nothing twice');
   }
