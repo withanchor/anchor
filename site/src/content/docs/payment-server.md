@@ -70,7 +70,7 @@ Settings, from the environment (`.env.example` lists them):
 
 | Variable | Meaning |
 |---|---|
-| `ANCHOR_NETWORK` | The network, by name: `base-sepolia` (the default), `tempo-moderato` (Tempo's test network, paid on over MPP), or one with real funds from the list under [Networks](/docs/mainnet/#networks). Anything else is refused at start |
+| `ANCHOR_NETWORK` | The network, by name: `base-sepolia` (the default), `tempo-moderato` (Tempo's test network, over MPP), or one with real funds from the list under [Networks](/docs/mainnet/#networks). Anything else is refused at start |
 | `ANCHOR_SIGNER_URL` | Where the signer listens. Default `http://127.0.0.1:4025`. Only `http://127.0.0.1:<port>` is accepted |
 | `POLICY_FILE` | The signed rule |
 | `POLICY_PUBLIC_KEY_FILE` | The developer's public key |
@@ -110,8 +110,8 @@ on. The ledger is the record; an alert that did not arrive changes nothing.
 
 It carries the payment's id and state, the price, the recipient, the reason,
 and the URL paid for without its query string. Never a key, a signature or
-what was bought. The webhook must be an `https` URL. The URL is usually a
-secret itself, so it is never logged or printed whole;
+what was bought. The webhook must be `https`, or `http` on this machine. The URL is usually
+a secret, so it is never logged or printed whole;
 `npx @withanchor/cli alerts` shows only its host, and
 `npx @withanchor/cli alerts test` sends one alert to try it.
 
