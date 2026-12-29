@@ -36,6 +36,30 @@ and is not counted. The report has:
 On Base the finalised block trails the newest by minutes, so a sale is
 listed as waiting for that long before it counts.
 
+## A message for each sale
+
+From version 0.2.0 the proxy can tell a webhook of yours about each sale the
+chain confirmed, on test networks and with real funds. By default it tells
+nobody. The address is kept in an environment variable, because whoever has it
+can post there, and `seller.json` holds the variable's name:
+
+```json
+"saleWebhookFromEnv": "SALE_WEBHOOK_URL"
+```
+
+`sell setup --sale-webhook SALE_WEBHOOK_URL` writes that line. The address
+must be `https`, or `http` on the same machine. The message is JSON. `text`
+and `content` hold one sentence, which Slack and Discord show, and the other
+fields hold the sale's id, the route as your file has it, the amount, the
+network, both addresses, the transaction, and whether the answer was
+delivered. What the buyer asked for, headers and credentials are never in it.
+
+**A message comes once or not at all, never twice.** It is sent after the sale
+is in the ledger, and tried once, for four seconds. If the webhook is down,
+or the proxy crashes just then, it is not sent again: a second one could look
+like a second sale. So count with `sell earnings`, which has every sale, and
+never by messages. A webhook that fails or hangs holds up no sale.
+
 ## One sale's receipt
 
 ```bash

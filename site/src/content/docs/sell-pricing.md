@@ -131,7 +131,7 @@ limit. A buyer that signs for 60 seconds must be able to pay, so
 |---|---|---|
 | `listen.host` | `127.0.0.1` | Where the proxy listens |
 | `listen.port` | 4021 | Its port |
-| `network` | `base-sepolia` | A test network. A network with real funds must also say `"realFunds": true`, and must be one Anchor has proven |
+| `network` | `base-sepolia` | A test network. [Real funds](/docs/sell-real-funds/) also need `"realFunds": true`, on a network Anchor has proven |
 | `facilitator.use` | `x402org` | On Base Sepolia. Where funds are real the default is `payai`, and `x402org` is refused. `coinbase` needs a CDP key in the environment. Another facilitator is named with `facilitator.url`, an `https:` address. See [Choosing a facilitator](/docs/facilitators/) |
 | `delivery` | `included` | When the answer is sent, as above |
 | `routes.flow` | `authorization` | Each priced route's order of work, as above |
@@ -148,7 +148,8 @@ limit. A buyer that signs for 60 seconds must be able to pay, so
 front server whose `X-Forwarded-For` is believed, `127.0.0.1` and `::1` by
 default. `upstream.headersFromEnv` maps a header the API needs to the name
 of an environment variable that holds it: the value is read where the proxy
-starts and is never in the file. `sell init` writes the limits out at their
+starts and is never in the file. `saleWebhookFromEnv` names the one for
+[a message for each sale](/docs/sell-earnings/#a-message-for-each-sale). `sell init` writes the limits out at their
 defaults, so you see what there is to change.
 
 A request refused by a rate limit, by the block list or for the size of

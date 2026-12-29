@@ -10,7 +10,8 @@ selling in that terminal until Ctrl-C.
 
 It comes with version 0.2.0; 0.2.0-beta.1 does not have it. Until then,
 [Sell an API](/docs/sell/) does the same step by step. It is for test
-networks only: what buyers pay is test money.
+networks only: what buyers pay is test money. Once it works, `--real-funds`
+makes [a second seller for real money](/docs/sell-real-funds/) from it.
 
 ```bash
 withanchor sell setup
@@ -125,6 +126,8 @@ and writes nothing.
   about: Base Sepolia's default is
   [x402.org's](/docs/facilitators/). Coinbase's needs its key in the
   environment, and it is written in no file.
+- `--sale-webhook <VARIABLE>` names the environment variable with the address
+  that is sent [a message for each sale](/docs/sell-earnings/#a-message-for-each-sale).
 
 ## The same file by hand
 

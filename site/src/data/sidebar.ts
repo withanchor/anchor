@@ -138,6 +138,10 @@ export const sidebar = [
         link: "/docs/sell-deploy/"
       },
       {
+        label: "Selling for real money",
+        link: "/docs/sell-real-funds/"
+      },
+      {
         label: "Prices and the order of work",
         link: "/docs/sell-pricing/"
       },

@@ -40,6 +40,26 @@ Not published yet: what 0.2.0 will hold.
   total could not be counted` instead of `the hard cap total could not be
   counted`.
 
+- **`withanchor sell setup --real-funds`: a seller for real USDC on Base, from
+  one that works on the test networks.** It reads the test seller's file and
+  never changes it, says what changes, and has a person at a terminal type the
+  address that is paid, look over each price and the refund terms, and type
+  `base-mainnet`. Then it writes a file of its own, `<name>-real-funds`,
+  starts the proxy and runs `sell check`, at your public address too with
+  `--url`. It pays nothing, and no option stands in for the person. Sales over
+  MPP are left out: real funds on Tempo are not supported. With `--deploy
+  <domain>` it writes the folder for a server, with the sales kept in `data`.
+  After a power cut a person has to remove the ledger's lock there: with real
+  funds no start takes one over.
+
+- **A message for each confirmed sale.** `saleWebhookFromEnv` in a seller's
+  file, or `sell setup --sale-webhook <VARIABLE>`, names the environment
+  variable with a webhook's address. The proxy sends it one message once the
+  chain has confirmed a sale at its finalised block and the ledger has it,
+  over x402 and MPP. Each is tried once: after a crash or a failure one may
+  not come, and none comes twice. A webhook that hangs or fails holds up no
+  sale. None by default.
+
 - **`withanchor setup --real-funds`: a wallet with real USDC on Base, set up
   in one run.** It makes a wallet and a rule, starts the signer, writes the
   settings, and adds Anchor to an agent tool if you type the network's name.

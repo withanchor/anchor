@@ -188,7 +188,20 @@ container's own numbering the proxy has the same id at each start, so that a
 lock left by a power cut would look like a running writer for ever. The
 ledgers and the MPP secret are made on the server, in the folder `data`, and
 are never copied there. It is for test networks only, and nobody has run it on
-a server yet: https://withanchor.dev/docs/sell-deploy/.
+a server yet: https://withanchor.dev/docs/sell-deploy/. With real funds it is
+written only by the command below, and then the state folder is inside `data`
+too, because the sales with real funds are kept there.
+
+**For real funds, from 0.2.0.** `sell setup --real-funds`
+(`packages/cli/src/sell-real.ts`) makes a second file, for `base-mainnet`, from
+a test seller's, in a folder beside it (`<name>-real-funds`). A person at a
+terminal types the receiving address, keeps or changes each price and the
+refund terms, and types the network's name; no option does any of it. `mpp` is
+left out, and `x402org` becomes `payai`. Every other field is carried over, and
+the new file is held against the test one before it is written: a field it does
+not know how to carry stops it. The test file is only read, and a file for real
+funds is never replaced. It pays nothing. Nobody has sold for real funds with
+it yet: https://withanchor.dev/docs/sell-real-funds/.
 
 **Where it lives.** By `DECISIONS-4.md` line 7, settings live in the
 per-user folder. A seller gets its own folder beside `payments/`:
@@ -285,6 +298,7 @@ real-funds ledger always goes to `funds/` (the rule the buyer side follows).
 | `refunds` | The seller's refund terms | Required: `sell init` asks and there is no default text. They appear in every 402 answer (in the route's description, and in an `anchor` extension an Anchor buyer reads, shaped as x402 version 2 extensions are: the terms, the delivery setting and the order of work under `info`, with a JSON Schema beside it in `schema`; PayAI refuses a payment whose extension has no `info`, found in step 4.6.8) and in every receipt. Anchor records refunds and never decides disputes (`DECISIONS-4.md` line 4). |
 | `limits` | Rate limits per source and per buyer address, the block list, and the front servers whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed | On by default, at the values above; `sell init` writes them out. A rate limit is turned off only by writing `false`. Blocked addresses are checked like `payTo`. §6, "Limits". |
 | `redelivery` | The paid answers the proxy keeps, to send again to a buyer that lost one: `keepHours` and `maxTotalBytes` | On by default: 24 hours and 1 GB (1000000000 bytes). `keepHours` is 1 to 168, or 0 to keep none. `maxTotalBytes` is never less than `upstream.maxResponseBytes`. The answers are on the proxy's disk, not encrypted. §5, "A lost answer, sent again". |
+| `saleWebhookFromEnv` | The name of the environment variable that holds the URL of a webhook. It is sent one message for each sale, over x402 or MPP, once the sale's `confirmed` line is in the ledger | None by default. The URL is `https:`, or `http:` on the same machine, and is never in the file, in the log or in an error. Each message is tried once, for 4 seconds, and nothing waits for it. That it was sent is not recorded, so a crash loses it and never repeats it. It holds the route as this file has it, the amount, both addresses and the transaction, and nothing of the request (`packages/seller/src/sale-webhook.ts`). |
 | `listing` | Name, description, domain, type, category and tags, for step 4.8 | Unused until 4.8. The type and category lists are fixed there; an excluded category is refused from the first version of this file (PLAN-4 rule 10). |
 
 **The facilitator setting.** Choosing one, for a seller, step by step:

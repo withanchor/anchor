@@ -8,7 +8,8 @@ listens on one machine. For buyers anywhere, it has to run on a server with
 HTTPS in front. `withanchor sell setup --deploy <domain>` writes the files for
 that. The server is yours: Anchor hosts nothing.
 
-It comes with version 0.2.0. It is for test networks only. **Nobody has run
+It comes with version 0.2.0. This page is about test networks; for real money
+the command is [another one](/docs/sell-real-funds/#on-a-server). **Nobody has run
 these files on a server yet**: see [what is tested](#what-is-tested).
 
 ```bash
