@@ -16,8 +16,8 @@ these files on a server yet**: see [what is tested](#what-is-tested).
 withanchor sell setup --deploy api.example.com
 ```
 
-If you have a seller already, made with [`sell setup`](/docs/sell-setup/) or
-[step by step](/docs/sell/), this asks nothing and copies its file. If not, it
+If you have a seller already, made with
+[`sell setup`](/docs/sell/) or [by hand](/docs/sell-by-hand/), this asks nothing and copies its file. If not, it
 asks what `sell setup` asks and writes that file first. Then it writes a
 folder, says what to do with it, and ends. It starts nothing and contacts
 nobody, your API included.

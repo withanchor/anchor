@@ -1,217 +1,157 @@
 ---
 title: "Sell an API"
-description: "Put a price on an API, take one paid request on a test network, and see the earnings and a receipt."
+description: "Put a price on an API you run with one command, take one paid request on a test network, and see the earnings and a receipt."
 ---
 
 import { Steps, Aside } from '@astrojs/starlight/components';
 
-Anchor's seller is a proxy in front of an HTTP API you already run. The API
-needs no change. A request to a priced route is asked to pay; a paid one
-reaches the API, and the sale is recorded. This page puts a price on a small
-sample API, pays it once as a buyer on the same machine, and shows the
-earnings and a receipt.
+Anchor, the open-source payments engine, sells an API through a proxy that
+stands in front of it. The API needs no change. A request to a priced address
+is asked to pay. A paid one reaches the API, and the sale is recorded.
 
-It runs on Base Sepolia, a test network, with test USDC. Nothing here moves
-real money. You need Node 22.18 or later and four terminals.
+`sell setup` makes that seller in one run. This page uses it on a small sample
+API, buys from it once, and shows the earnings and a receipt. All of it is on
+test networks, with test money. You need Node 22.18 or later.
 
 <Aside type="caution" title="Beta">
 Selling is in beta, in version 0.2.0-beta.1, on npm since 18 December
-2026. Every command on this page is `npx @withanchor/cli@beta`: plain
-`npx @withanchor/cli` installs 0.1.0, which has no `sell`. It has run on
-Base Sepolia, a test network. Selling for real funds has been tried:
-[an example](/docs/example-social/).
+2026. `sell setup` is new in 0.2.0: until that version is out, `@beta` does
+not have it. Anchor's seller has sold on Base Sepolia, and for real USDC in
+[an example](/docs/example-social/), with a file written by hand. `sell setup`
+itself has been tested on one machine only.
 </Aside>
 
 <Aside type="caution" title="Where your earnings go">
-Every payment goes from the buyer straight to the address you give
-`sell init`, on the chain. Anchor never holds it, and the proxy holds no key.
-Use the address of a wallet you hold, such as MetaMask, on Base Sepolia: not
-the test wallet the buyer makes in step 4, which is the one that pays.
-Wherever this page shows `0xYourAddress`, put that address. The commands
-refuse `0xYourAddress` itself.
+Every payment goes from the buyer straight to the address you give, on the
+chain. Anchor never holds it, and the proxy holds no key. Use the address of a
+wallet whose key you hold, such as MetaMask. Do not use the test wallet that
+pays in step 3. Wherever this page shows `0xYourAddress`, put your address.
+The command refuses `0xYourAddress` itself.
 </Aside>
-
-## The API
-
-Any HTTP API you run will do. To follow this page as written, use this
-small one, which stands in for yours: plain HTTP, no payments, nothing to
-install. Save it in an empty folder as `fact-api.mjs`:
-
-```js title="fact-api.mjs"
-import { createServer } from 'node:http';
-
-const facts = {
-  usdc: 'USDC has six decimal places, so 0.01 USDC is 10000 of its smallest unit.',
-  base: 'Base is an Ethereum layer-2 network; Base Sepolia is its test network.',
-  x402: 'x402 uses the HTTP status 402, "Payment Required", to ask for a payment before an answer.',
-};
-const port = Number(process.env.PORT ?? 4030);
-
-const server = createServer((req, res) => {
-  const url = new URL(req.url, 'http://localhost');
-  const send = (status, body) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
-  if (req.method === 'GET' && url.pathname === '/health') return send(200, { ok: true });
-  if (req.method === 'GET' && url.pathname === '/v1/fact') {
-    const topic = (url.searchParams.get('topic') ?? '').toLowerCase();
-    if (facts[topic]) return send(200, { topic, fact: facts[topic] });
-    return send(404, { error: 'unknown topic', topics: Object.keys(facts) });
-  }
-  send(404, { error: 'not found' });
-});
-server.listen(port, '127.0.0.1', () => console.log(`Fact API on http://127.0.0.1:${server.address().port}`));
-```
-
-## Sell it
 
 <Steps>
 
-1. **Start the API**, in the folder where you saved `fact-api.mjs`, and
-   leave it running:
+1. **Start an API.** If you have an HTTP API running, use it, and put its
+   address in step 2. To follow this page as written, use this small one. It
+   has no payments in it and nothing to install. Save it in an empty folder as
+   `fact-api.mjs`:
+
+   ```js title="fact-api.mjs"
+   import { createServer } from "node:http";
+
+   const facts = {
+     usdc: 'USDC has six decimal places, so 0.01 USDC is 10000 of its smallest unit.',
+     base: 'Base is an Ethereum layer-2 network; Base Sepolia is its test network.',
+     x402: 'x402 uses the HTTP status 402, "Payment Required", to ask for a payment before an answer.',
+   };
+   const port = Number(process.env.PORT ?? 4030);
+
+   const server = createServer((req, res) => {
+     const url = new URL(req.url, 'http://localhost');
+     const send = (status, body) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+     if (req.method === 'GET' && url.pathname === '/health') return send(200, { ok: true });
+     if (req.method === 'GET' && url.pathname === '/v1/fact') {
+       const topic = (url.searchParams.get('topic') ?? '').toLowerCase();
+       if (facts[topic]) return send(200, { topic, fact: facts[topic] });
+       return send(404, { error: 'unknown topic', topics: Object.keys(facts) });
+     }
+     send(404, { error: 'not found' });
+   });
+   server.listen(port, '127.0.0.1', () => console.log(`Fact API on http://127.0.0.1:${server.address().port}`));
+   ```
+
+   Start it there, and leave it running:
 
    ```bash
    node fact-api.mjs
    ```
 
-   It prints the address it listens on, `http://127.0.0.1:4030`. This page
-   sells one of its routes, `GET /v1/fact`, which answers a short fact about
-   a topic.
+   It prints its address, `http://127.0.0.1:4030`. This page sells one of its
+   addresses, `/v1/fact`, which answers a short fact about a topic.
 
-2. **In a second terminal, put a price on it.**
+2. **In a second terminal, put it on sale.**
 
    ```bash
-   npx @withanchor/cli@beta sell init
+   npx @withanchor/cli@beta sell setup
    ```
 
-   It asks plain questions. Answer them as below: each line is a question
-   as it is asked, then the answer. An empty answer takes the default in
-   brackets.
+   Answer as below. Each line is a question, then the answer. Where there is
+   no answer, press Enter: that takes what is in brackets.
 
    ```text
-   The address of the API, as the proxy reaches it [http://127.0.0.1:8080]: http://127.0.0.1:4030
+   The address of your API, such as http://127.0.0.1:8080: http://127.0.0.1:4030
+   A URL of it to charge for, such as http://127.0.0.1:4030/v1/search: http://127.0.0.1:4030/v1/fact
+   Another URL to charge for (Enter when there are no more):
+   get, post or both [both]: get
+   The price of one request in dollars, in USDC or in OUSD, such as 0.01: 0.01
    The address payments go to (0x...). An address only, never a key: 0xYourAddress
-   A route to put a price on, as METHOD /path (for example GET /v1/search, or GET /v1/reports/* for everything under it): GET /v1/fact
-   Its price in USDC, such as 0.01, or "free" to pass it through unpriced: 0.01
-   Another route, as METHOD /path (leave empty when done): GET /health
-   Its price in USDC, such as 0.01, or "free" to pass it through unpriced: free
-   Another route, as METHOD /path (leave empty when done):
-   Your refund terms, in a sentence buyers will see (for example: Refunded in full if the API fails after payment): Refunded in full if the API fails after payment.
-   Where a buyer asks for a refund (a mailto: or https: address): mailto:you@example.com
+   Your own wallet, or not? Type own or exchange [own]:
+   Your refund terms, in a sentence [Refunded in full if the API fails after payment.]:
+   Where a buyer asks for one: an e-mail address, or an https: page: you@example.com
    How many days a buyer has to ask [7]:
-   The facilitator: x402org (Base Sepolia's default, no account), coinbase (needs a CDP API key) or payai [x402org]:
    ```
 
-   That puts 0.01 USDC on `GET /v1/fact`, lets `GET /health` through free,
-   and answers every other path 404. Your refund terms are shown to every
-   buyer and on every receipt: put your own. `sell init` writes it all to
-   `seller.json` in your own state folder, not in the folder you run it in, for Base
-   Sepolia and x402.org's facilitator. It takes an address and never a key.
+   It writes the seller's file in your own state folder, starts the proxy and
+   checks it. Wait for `ON SALE, on test networks`, with the address a buyer
+   calls, `http://127.0.0.1:4021/v1/fact`. Leave it running: it sells until
+   you press Ctrl-C.
 
-   The facilitator checks each payment and settles it on the chain. On
-   Base Sepolia the default is x402.org's, run by Coinbase for test
-   networks; it needs no account. The others:
-   [Choosing a facilitator](/docs/facilitators/).
+   Your refund terms are shown to every buyer. Put your own.
+   [What sell setup asks and does](/docs/sell-setup/) explains each question.
 
-3. **Start the proxy, in the same terminal, and leave it running.**
+3. **In a third terminal, buy from it.** The buyer needs a test wallet with
+   test USDC on Base Sepolia. If you did the [Quickstart](/docs/quickstart/),
+   you have one. If not, do its first two steps now.
 
-   ```bash
-   npx @withanchor/cli@beta sell start
-   ```
-
-   It prints the address it listens on, `http://127.0.0.1:4021`, the routes
-   and their prices, its limits, and the file it records sales in. Wait for
-   `the facilitator (x402org) answered; priced routes are open`. While the
-   facilitator is not answering, a priced route answers 503 and nothing is
-   charged.
-
-4. **In a third terminal, make a buyer.** `init` makes a test wallet and a
-   key for signing rules, each sealed under a passphrase you type, and
-   prints the wallet's address. Put test USDC on it at
-   https://faucet.circle.com, network Base Sepolia; it needs no ETH. Then
-   sign a rule: 0.01 USDC a payment and 0.05 in all, for one day, to your
-   address and no other. It asks for the rule passphrase.
-
-   ```bash
-   npx @withanchor/cli@beta init
-   npx @withanchor/cli@beta policy create --asset USDC --max-per-payment 10000 --max-total 50000 --destination 0xYourAddress --expires-in 1d
-   ```
-
-   If you have made a wallet already with `npx @withanchor/cli@beta init`,
-   skip `init`.
-
-5. **In a fourth terminal, start the signer and leave it running.** It asks
-   for the wallet passphrase. It holds the wallet key; nothing else does.
-
-   ```bash
-   npx @withanchor/cli@beta signer
-   ```
-
-6. **Back in the third terminal, pay for one fact.** The single quotes keep
-   the `?` from your shell.
+   The single quotes keep the `?` from your shell.
 
    ```bash
    npx @withanchor/cli@beta fetch 'http://127.0.0.1:4021/v1/fact?topic=usdc' --max 0.01
    ```
 
-   It prints the fact. Standard error says it paid 0.01 USDC, to your
-   address. In the proxy's terminal: `GET /v1/fact 200 delivered`, then the
-   sale's id, which starts `sale_`.
+   It prints the fact. Then it says that it paid 0.01 USDC, to your address.
+   The proxy's terminal shows `GET /v1/fact 200 delivered`, then the sale's
+   id, which starts `sale_`.
 
-7. **Wait for the chain.** A sale counts only once the chain shows it at its
-   finalised block, which on Base Sepolia takes minutes, not seconds. In the
+4. **Wait for the chain.** A sale counts only once the chain shows it at its
+   finalised block. On Base Sepolia that takes minutes, not seconds. In the
    proxy's terminal, wait for the line with the sale's id and
-   `confirmed at the finalised block`. Until then the earnings list the sale
-   as waiting for the chain, and its receipt is not given yet.
+   `confirmed at the finalised block`.
 
-8. **See the earnings and the receipt.** Put the sale's id from that line in
-   place of `sale_YourSaleId`.
+5. **See the earnings and the receipt.** Put the sale's id in place of
+   `sale_YourSaleId`.
 
    ```bash
    npx @withanchor/cli@beta sell earnings
    npx @withanchor/cli@beta sell receipt sale_YourSaleId
    ```
 
-   `sell earnings` shows `total 1 sale 0.01 USDC`, by day and by route.
-   The receipt says who was paid, the buyer's address, what was bought, how
-   much, when, the transaction, whether it was delivered and refunded, and
-   your refund terms. Both only read the ledger, and run beside the proxy.
+   `sell earnings` shows what you earned, by day and by route. The receipt
+   says who paid, for what, how much, when, and the transaction.
 
 </Steps>
 
-## Where the earnings are
+## Where the money is
 
-- **On the chain, at your address.** The test USDC is there now: your
-  wallet shows it, and so does https://sepolia.basescan.org with your
-  address. Nothing needs to be withdrawn.
-- **In the sales ledger.** `sell start` printed its path, beside
-  `seller.json`. `sell earnings` counts only the sales the chain confirmed,
-  and lists the others apart. `npx @withanchor/cli@beta ledger check` with that
-  path checks the file.
-- **Moving them** to a safer wallet:
-  [`docs/earnings.md`](https://github.com/withanchor/anchor/blob/main/docs/earnings.md).
+It is at your address already. Nothing needs to be withdrawn. Your wallet
+shows it, and so does https://sepolia.basescan.org with your address.
+[Earnings and moving them](/docs/sell-earnings/) has the rest.
 
-## Your own API
+## After this
 
-From 0.2.0, [`sell setup`](/docs/sell-setup/) does steps 2 and 3 in one run.
-
-Run `sell init` again with `--seller <name>` for another seller beside this
-one, or edit `seller.json`. Give your API's address, your own routes and
-prices; a route such as `GET /v1/reports/*` covers every path under it.
-The proxy listens on `127.0.0.1` only: put it behind the HTTPS server you
-already have. To use Coinbase's facilitator, answer `coinbase` and set
-`CDP_API_KEY_ID` and `CDP_API_KEY_SECRET` in the terminal that runs
-`sell start`; they are never written in the file. Step by step:
-[Choosing a facilitator](/docs/facilitators/). `sell init` never writes a
-network with [real funds](/docs/sell-real-funds/). The design, every setting and its
-limits:
-[`docs/seller.md`](https://github.com/withanchor/anchor/blob/main/docs/seller.md).
+- **To sell again after a stop**, run `sell setup` again. It asks nothing.
+- **For buyers on other machines**, the proxy needs HTTPS in front of it:
+  [On a server of your own](/docs/sell-deploy/).
+- **For real money**, `sell setup --real-funds` makes a second seller from this
+  one: [Selling for real money](/docs/sell-real-funds/). Nobody has sold with
+  it yet.
+- **To do each step yourself**, or to edit the file: [Selling by
+  hand](/docs/sell-by-hand/).
 
 ## How this page is tested
 
 [`packages/cli/test/seller-quickstart.test.ts`](https://github.com/withanchor/anchor/blob/main/packages/cli/test/seller-quickstart.test.ts)
-runs this page's command lines and `sell init` answers in order, in a clean
-folder, through to one confirmed sale and its receipt. There, the test
-types the passphrases, saves `fact-api.mjs` from this page, runs this
-repository's command line in its own process, and fakes x402.org's
-facilitator and the chain. `0xYourAddress` is a made-up address and
-`sale_YourSaleId` the id the proxy printed; each command refuses them left
-in. No person has run these lines on Base Sepolia yet.
+runs this page's commands and answers in order, in a clean folder, through to
+one confirmed sale and its receipt. The test gives the answers, saves
+`fact-api.mjs` from this page, and fakes the facilitator, both chains and the
+buyer's wallet. No person has run these lines on the live test networks yet.

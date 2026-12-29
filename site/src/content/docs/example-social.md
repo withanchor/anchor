@@ -4,21 +4,20 @@ description: "A real seller: a TikTok data API sold per request at social.withan
 ---
 
 [social.withanchor.dev](https://social.withanchor.dev) is a real API sold
-with Anchor's seller. It wraps an existing data API, Monid's TikTok
+with the seller of Anchor, the open-source payments engine. It wraps an existing data API, Monid's TikTok
 endpoints, and charges 0.01 USDC for each lookup, paid over x402 by any
 buyer with a wallet: no account, no API key, no subscription. Since
 21 December 2026 it runs on Base, for real USDC: a paid request costs real
 money. Before that it ran on Base Sepolia, a test network.
 
-It is the [seller quickstart](/docs/sell/) with a real API behind it:
+It is [Selling by hand](/docs/sell-by-hand/) with a real API behind it:
 the same `sell start`, a different `seller.json`, and a server on the
 internet instead of your own machine.
 
 The code is public: [withanchor/anchor-social](https://github.com/withanchor/anchor-social), under the Apache License 2.0, as Anchor is.
 
 :::caution[Beta]
-Selling is in beta, in version 0.2.0-beta.1, on npm since 18 December
-2026. Plain `npx @withanchor/cli` installs 0.1.0, which has no `sell`.
+Selling is in beta: [Sell an API](/docs/sell/) says how to get it.
 :::
 
 ## What it sells

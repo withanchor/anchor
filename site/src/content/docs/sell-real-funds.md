@@ -15,8 +15,8 @@ for real money with it yet**: see [what is tested](#what-is-tested).
 withanchor sell setup --real-funds
 ```
 
-You need a seller first, made with [`sell setup`](/docs/sell-setup/) or
-[step by step](/docs/sell/), and one test purchase from it. There is no other
+You need a seller first, made with [`sell setup`](/docs/sell/) or
+[by hand](/docs/sell-by-hand/), and one test purchase from it. There is no other
 way in. For one with a name, add `--seller <name>`; for a file of your own,
 `--config <file>`.
 

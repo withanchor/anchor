@@ -8,17 +8,14 @@ import { Steps, Aside } from '@astrojs/starlight/components';
 A facilitator is the service that checks an x402 payment and puts it on the
 chain. The buyer's USDC goes from the buyer's address to yours, on the
 chain; the facilitator never holds it. What a facilitator says is a claim:
-Anchor counts a sale only once the chain shows it at its finalised block.
+Anchor, the open-source payments engine, counts a sale only once the chain shows it at its finalised block.
 
 Every seller uses exactly one facilitator. Nothing switches to another when
 it fails: while it is not answering, a priced route answers 503, nothing is
 charged and the API is not called. A payment handed to one facilitator is
 never handed to a second, which might pay it again.
 
-Selling is in beta (0.2.0-beta.1): the `sell` commands are
-`npx @withanchor/cli@beta sell ...`, and plain `npx @withanchor/cli` is
-0.1.0, which has no `sell`. See [Sell an API](/docs/sell/).
-The beta has been on npm since 18 December 2026, under the `beta` tag.
+Selling is in beta: [Sell an API](/docs/sell/) says how to get it.
 
 ## The three
 
@@ -74,8 +71,9 @@ which refuses any field named like one.
    read, such as a password manager. They are the key: anyone with both can
    use your account.
 
-2. **Choose Coinbase's facilitator.** In `sell init`, answer `coinbase` to
-   the facilitator question. Or, in an existing `seller.json`, write:
+2. **Choose Coinbase's facilitator.** In the `seller.json` that `sell setup`
+   made, write this line. `sell init` asks which facilitator: answer
+   `coinbase`.
 
    ```json
    "facilitator": { "use": "coinbase" }
@@ -115,7 +113,7 @@ which refuses any field named like one.
    does not, the proxy does not start, and says what to fix (below).
 
 5. **Take one paid request on Base Sepolia**, as in steps 4 to 8 of
-   [Sell an API](/docs/sell/), with this `seller.json`. Then the sale is in
+   [Selling by hand](/docs/sell-by-hand/), with this `seller.json`. Then the sale is in
    your ledger, and in Coinbase's records for the Bazaar.
 
 </Steps>

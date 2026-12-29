@@ -114,7 +114,7 @@ To be paid at another address, make a new seller with it, and keep the old
 one for its records:
 
 ```bash
-npx @withanchor/cli@beta sell init --seller safe
+npx @withanchor/cli@beta sell setup --seller safe
 ```
 
 Before you move anything, keep what you owe. A sale that was counted and

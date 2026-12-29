@@ -3,10 +3,10 @@ title: "Commands"
 description: "The repository scripts, the withanchor command, and the packages."
 ---
 
-From a clone of the repository
-(`git clone https://github.com/withanchor/anchor.git`). Needs Node 22.18 or
-newer. The `npm run` scripts on this page are the repository's, not the
-installed command's.
+The first commands are for a clone of the repository of Anchor, the open-source
+payments engine
+(`git clone https://github.com/withanchor/anchor.git`). They need Node 22.18 or
+newer.
 
 ```bash
 npm install
@@ -131,8 +131,8 @@ confirmed the payment or cannot show the refund, or the seller could not
 be reached or names no transaction. Ask again later.
 
 `withanchor sell` puts a price on an API you run: see
-[Sell an API](/docs/sell/), or from 0.2.0
-[`sell setup`](/docs/sell-setup/), and
+[Sell an API](/docs/sell/), what
+[`sell setup`](/docs/sell-setup/) asks, and
 [for real USDC](/docs/sell-real-funds/).
 
 Before a payment is signed, the wallet's balance is read from the chain. A

@@ -1,5 +1,5 @@
 ---
-title: "Everything in one run"
+title: "What sell setup asks and does"
 description: "withanchor sell setup: from an API you run to one that asks to be paid, on two test networks, with one command."
 ---
 
@@ -8,10 +8,11 @@ in front of it. `withanchor sell setup` makes that seller in one run: it asks
 a few questions, writes the file, starts the proxy, checks it, and goes on
 selling in that terminal until Ctrl-C.
 
-It comes with version 0.2.0; 0.2.0-beta.1 does not have it. Until then,
-[Sell an API](/docs/sell/) does the same step by step. It is for test
-networks only: what buyers pay is test money. Once it works, `--real-funds`
-makes [a second seller for real money](/docs/sell-real-funds/) from it.
+[Sell an API](/docs/sell/) runs it on a small sample API, with every answer.
+This page explains each question and the rest. It comes with version 0.2.0;
+0.2.0-beta.1 does not have it. It is for test networks only: what buyers pay
+is test money. Once it works, `--real-funds` makes
+[a second seller for real money](/docs/sell-real-funds/) from it.
 
 ```bash
 withanchor sell setup
@@ -131,7 +132,7 @@ and writes nothing.
 
 ## The same file by hand
 
-`sell init` writes a seller's file for x402. Two things are lines you add to
+[`sell init`](/docs/sell-by-hand/) writes a seller's file for x402. Two things are lines you add to
 its `seller.json` yourself. To sell over MPP as well, with an address that is
 yours on Tempo:
 

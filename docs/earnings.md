@@ -44,7 +44,7 @@ has already sold keeps its address. To be paid somewhere else, make a new
 seller with the new address, and keep the old one for its records:
 
 ```bash
-npx @withanchor/cli@beta sell init --seller safe
+npx @withanchor/cli@beta sell setup --seller safe
 ```
 
 `sell earnings --seller default` still reads what the old one sold.

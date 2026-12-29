@@ -1,0 +1,156 @@
+---
+title: "Selling by hand"
+description: "The steps sell setup does in one run, one command at a time: sell init, sell start, and a buyer made by hand."
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components';
+
+To sell an API with Anchor, the open-source payments engine, begin with
+[Sell an API](/docs/sell/): one command, `sell setup`, does it. This page has
+the same steps one at a time, for somebody who wants the parts. The seller it
+makes sells over x402 only.
+
+It runs on Base Sepolia, a test network, with test USDC. You need Node 22.18
+or later and four terminals. Wherever this page shows `0xYourAddress`, put the
+address of a wallet you hold, and not the test wallet that pays in step 4. The
+commands refuse `0xYourAddress` itself.
+
+<Steps>
+
+1. **Start the API.** This page uses the sample `fact-api.mjs` from
+   [Sell an API](/docs/sell/). Leave it running:
+
+   ```bash
+   node fact-api.mjs
+   ```
+
+2. **In a second terminal, put a price on it.**
+
+   ```bash
+   npx @withanchor/cli@beta sell init
+   ```
+
+   It asks plain questions. Answer them as below: each line is a question
+   as it is asked, then the answer. An empty answer takes the default in
+   brackets.
+
+   ```text
+   The address of the API, as the proxy reaches it [http://127.0.0.1:8080]: http://127.0.0.1:4030
+   The address payments go to (0x...). An address only, never a key: 0xYourAddress
+   A route to put a price on, as METHOD /path (for example GET /v1/search, or GET /v1/reports/* for everything under it): GET /v1/fact
+   Its price in USDC, such as 0.01, or "free" to pass it through unpriced: 0.01
+   Another route, as METHOD /path (leave empty when done): GET /health
+   Its price in USDC, such as 0.01, or "free" to pass it through unpriced: free
+   Another route, as METHOD /path (leave empty when done):
+   Your refund terms, in a sentence buyers will see (for example: Refunded in full if the API fails after payment): Refunded in full if the API fails after payment.
+   Where a buyer asks for a refund (a mailto: or https: address): mailto:you@example.com
+   How many days a buyer has to ask [7]:
+   The facilitator: x402org (Base Sepolia's default, no account), coinbase (needs a CDP API key) or payai [x402org]:
+   ```
+
+   That puts 0.01 USDC on `GET /v1/fact`, lets `GET /health` through free,
+   and answers every other path 404. Your refund terms are shown to every
+   buyer and on every receipt: put your own. `sell init` writes it all to
+   `seller.json` in your own state folder, not in the folder you run it in, for Base
+   Sepolia and x402.org's facilitator. It takes an address and never a key.
+   If `sell setup` made you a seller already, stop it and add `--seller by-hand` to each
+   `sell` command on this page: `sell init` never replaces a file.
+
+   The facilitator checks each payment and settles it on the chain. On
+   Base Sepolia the default is x402.org's, run by Coinbase for test
+   networks; it needs no account. The others:
+   [Choosing a facilitator](/docs/facilitators/).
+
+3. **Start the proxy, in the same terminal, and leave it running.**
+
+   ```bash
+   npx @withanchor/cli@beta sell start
+   ```
+
+   It prints the address it listens on, `http://127.0.0.1:4021`, the routes
+   and their prices, its limits, and the file it records sales in. Wait for
+   `the facilitator (x402org) answered; priced routes are open`. While the
+   facilitator is not answering, a priced route answers 503 and nothing is
+   charged.
+
+4. **In a third terminal, make a buyer.** If you ran `withanchor setup`, you
+   have one: skip this step and the next. `init` makes a test wallet and a key
+   for signing rules, each sealed under a passphrase you type, and prints the
+   wallet's address. Put test USDC on it at https://faucet.circle.com,
+   network Base Sepolia; it needs no ETH. Then sign a rule: 0.01 USDC a
+   payment and 0.05 in all, for one day, to your address and no other. It asks
+   for the rule passphrase.
+
+   ```bash
+   npx @withanchor/cli@beta init
+   npx @withanchor/cli@beta policy create --asset USDC --max-per-payment 10000 --max-total 50000 --destination 0xYourAddress --expires-in 1d
+   ```
+
+5. **In a fourth terminal, start the signer and leave it running.** It asks
+   for the wallet passphrase. It holds the wallet key; nothing else does.
+
+   ```bash
+   npx @withanchor/cli@beta signer
+   ```
+
+6. **Back in the third terminal, pay for one fact.** The single quotes keep
+   the `?` from your shell.
+
+   ```bash
+   npx @withanchor/cli@beta fetch 'http://127.0.0.1:4021/v1/fact?topic=usdc' --max 0.01
+   ```
+
+   It prints the fact. Standard error says it paid 0.01 USDC, to your
+   address. In the proxy's terminal: `GET /v1/fact 200 delivered`, then the
+   sale's id, which starts `sale_`.
+
+7. **Wait for the chain.** A sale counts only once the chain shows it at its
+   finalised block, which on Base Sepolia takes minutes, not seconds. In the
+   proxy's terminal, wait for the line with the sale's id and
+   `confirmed at the finalised block`. Until then the earnings list the sale
+   as waiting for the chain, and its receipt is not given yet.
+
+8. **See the earnings and the receipt.** Put the sale's id from that line in
+   place of `sale_YourSaleId`.
+
+   ```bash
+   npx @withanchor/cli@beta sell earnings
+   npx @withanchor/cli@beta sell receipt sale_YourSaleId
+   ```
+
+   `sell earnings` shows `total 1 sale 0.01 USDC`, by day and by route.
+   The receipt says who was paid, the buyer's address, what was bought, how
+   much, when, the transaction, whether it was delivered and refunded, and
+   your refund terms. Both only read the ledger, and run beside the proxy.
+
+</Steps>
+
+## Your own API
+
+Run `sell init` again with `--seller <name>` for another seller beside this
+one, or edit `seller.json`. Give your API's address, your own routes and
+prices; a route such as `GET /v1/reports/*` covers every path under it. The
+proxy listens on `127.0.0.1` only: put it behind the HTTPS server you already
+have.
+
+To use Coinbase's facilitator, answer `coinbase` and set `CDP_API_KEY_ID` and
+`CDP_API_KEY_SECRET` in the terminal that runs `sell start`; they are never
+written in the file. Step by step:
+[Choosing a facilitator](/docs/facilitators/). To sell over MPP as well, or to
+show buyers an example body, add lines to the file:
+[the same file by hand](/docs/sell-setup/#the-same-file-by-hand). `sell init`
+never writes a network with [real funds](/docs/sell-real-funds/).
+
+`npx @withanchor/cli@beta ledger check` with the path of the sales ledger,
+which `sell start` printed, checks that file. The design, every setting and
+its limits:
+[`docs/seller.md`](https://github.com/withanchor/anchor/blob/main/docs/seller.md).
+
+## How this page is tested
+
+[`packages/cli/test/seller-by-hand.test.ts`](https://github.com/withanchor/anchor/blob/main/packages/cli/test/seller-by-hand.test.ts)
+runs this page's command lines and `sell init` answers in order, in a clean
+folder, through to one confirmed sale and its receipt. There, the test
+types the passphrases, saves `fact-api.mjs` from [Sell an API](/docs/sell/),
+runs this repository's command line in its own process, and fakes x402.org's
+facilitator and the chain. No person has run these lines on Base Sepolia yet.
