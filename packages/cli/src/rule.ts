@@ -82,6 +82,10 @@ function startFrom(each: readonly NamedRule[], asked: GivenTerms): Terms {
 
 /** Run `withanchor rule ...`. Returns the exit code. */
 export async function runRule(args: string[], io: RuleIo): Promise<number> {
+  if (args.includes('--help') || args.includes('-h')) {
+    io.out(USAGE);
+    return 0;
+  }
   return ending('rule', USAGE, io.err, async () => {
     const { given, rest, named } = readOptions(args, ['--any-seller', '--accept-rule'], [...Object.keys(TERM_OPTIONS), '--network']);
     if (rest.length > 0) throw new Usage('unexpected argument');

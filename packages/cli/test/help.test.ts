@@ -40,6 +40,17 @@ test('--help, -h and help print the commands on standard output and succeed', as
   assert.match(CLI_USAGE, /npx @withanchor\/cli/, 'it says how to run it without installing it');
 });
 
+test('setup, rule and allow say what they take when asked, on standard output, and do nothing else', async () => {
+  for (const command of [['setup'], ['setup', '--real-funds'], ['rule'], ['allow']]) {
+    for (const asked of ['--help', '-h']) {
+      const at = io();
+      assert.equal(await runCli([...command, asked], at), 0, `${command.join(' ')} ${asked}`);
+      assert.ok(at.out_.join('\n').startsWith(`usage: withanchor ${command.join(' ')}`), at.out_.join('\n'));
+      assert.deepEqual(at.err_, []);
+    }
+  }
+});
+
 test('--version prints the version of the package and succeeds', async () => {
   const at = io();
   assert.equal(await runCli(['--version'], at), 0);

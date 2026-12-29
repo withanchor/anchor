@@ -781,6 +781,10 @@ export async function runSetup(args: string[], io: SetupIo): Promise<number> {
   try {
     const options = parse(args);
     // ---- 1. Checks. Nothing is asked or written before all of them.
+  if (args.includes('--help') || args.includes('-h')) {
+    io.out(USAGE);
+    return 0;
+  }
     if (!io.terminal || !io.line) {
       io.err('setup: this needs a person at a terminal. A passphrase is typed there, and is taken from nowhere else. Nothing was made');
       return 2;

@@ -93,6 +93,10 @@ function cannotTakeOne({ place, options, rule, counts }: NamedRule): string | un
 
 /** Run `withanchor allow ...`. Returns the exit code. */
 export async function runAllow(args: string[], io: AllowIo): Promise<number> {
+  if (args.includes('--help') || args.includes('-h')) {
+    io.out(USAGE);
+    return 0;
+  }
   return ending('allow', USAGE, io.err, async () => {
     const { given, rest, named } = readOptions(args, [], [...CALL_OPTIONS, '--network']);
     if (rest.length !== 1) throw new Usage(rest.length === 0 ? 'missing the URL' : `one URL at a time, got ${rest.length}`);

@@ -323,7 +323,7 @@ export async function runRealSetup(args: string[], io: SetupIo): Promise<number>
   let again = COMMAND;
   let port = REAL_SIGNER_PORT;
   try {
-    if (args.includes('--help')) {
+    if (args.includes('--help') || args.includes('-h')) {
       io.out(USAGE);
       return 0;
     }
