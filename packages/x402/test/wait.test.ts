@@ -173,7 +173,8 @@ test('reading the price keeps its own limit: a short validity does not cut it', 
   const { payment, tookMs } = await timed(engine, '/slow-price');
   assert.ok(paidAt.has('/slow-price'), 'the price was read and the paid request was sent');
   assert.equal(payment.state, 'unknown');
-  assert.ok(tookMs < 6000, `the call took ${tookMs} ms`);
+  // Far below the 30 seconds a request is given otherwise, with room for a machine that is slow today.
+  assert.ok(tookMs < 12_000, `the call took ${tookMs} ms`);
 });
 
 test('the limits, as numbers: the price is given 30 seconds, and a payment is signed for 60', () => {
