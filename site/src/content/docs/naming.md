@@ -3,7 +3,7 @@ title: "Names and publishing"
 description: "The name, the npm scope, and how the packages are released."
 ---
 
-Anchor is the product name. The npm scope `@withanchor` and the GitHub
+Anchor, the open-source payments engine, is the product name. The npm scope `@withanchor` and the GitHub
 organisation `withanchor` are registered ([`DECISIONS.md`](https://github.com/withanchor/anchor/blob/main/DECISIONS.md)), and the name has
 not been cleared by a trademark search. The command is `withanchor`, shipped
 in `@withanchor/cli`: run it with `npx @withanchor/cli <command>`, or

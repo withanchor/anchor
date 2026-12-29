@@ -9,8 +9,8 @@ the networks with real funds have their own:
 
 | | Test network | Networks with real funds |
 |---|---|---|
-| Wallet | A test keystore, in the signer. It never signs where funds are real | A keystore made with `signer init --real-funds`. It signs where funds are real and nowhere else |
-| Ledger | `LEDGER_PATH`, default `mcp.ledger.jsonl` | always `<network name>.ledger.jsonl`, for example `arbitrum-one.ledger.jsonl`, in one fixed folder: the root of the repository when the server runs from a clone, and your own state folder when it was installed from npm (`%LOCALAPPDATA%Anchorunds` on Windows, `~/.local/state/anchor/funds` elsewhere) |
+| Wallet | A test keystore, in the signer. It never signs where funds are real | A keystore made with `setup --real-funds` or `signer init --real-funds`. It signs where funds are real and nowhere else |
+| Ledger | `LEDGER_PATH`, default `mcp.ledger.jsonl` | always `<network name>.ledger.jsonl`, for example `arbitrum-one.ledger.jsonl`, in one fixed folder: the root of the repository when the server runs from a clone, and your own state folder when it was installed from npm (`%LOCALAPPDATA%\Anchor\funds` on Windows, `~/.local/state/anchor/funds` elsewhere) |
 | Lock | none | `real-funds.lock` in the same place, there only while a server counts the total |
 | Registry | none | `real-funds.registry/` in the same place: one record for each ledger, so that a missing ledger is not taken for an empty one |
 

@@ -1,6 +1,6 @@
 # Security
 
-Anchor, the open-source payments engine, is early software, version 0.1.0.
+Anchor, the open-source payments engine, is early software.
 It has not been audited or reviewed by anyone outside the project. Do not put
 it in charge of money you are not prepared to lose. From 0.2.0 the only limit
 on an amount is the rule the developer signs, where funds are real too: there
@@ -29,7 +29,7 @@ When you report:
 - Use a test network and a test wallet. Do not show a problem by moving
   anyone's real funds, including your own.
 - **Never send a private key, a passphrase, a keystore, an env file or a
-  ledger from a wallet that holds real funds.** We will not ask for one. If
+  ledger from a wallet that holds real funds.** I will not ask for one. If
   a report needs a ledger, make one with test funds, or send the output of
   `npx @withanchor/cli ledger check <file>`.
 
@@ -84,7 +84,7 @@ Anchor behaves when one of them misbehaves is ours.
 
 ## What happens then
 
-This is a small project and promises no response time. We will say that the
-report arrived, and tell you what we decide. A fix is written with a test
+This is a small project and promises no response time. I will say that the
+report arrived, and tell you what I decide. A fix is written with a test
 that fails without it, released as a patch version, and named in
 `CHANGELOG.md`, with your name if you want it there.

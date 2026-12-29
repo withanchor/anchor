@@ -3,11 +3,12 @@ title: "From plain code"
 description: "Pay for a URL from a script with @withanchor/fetch, no MCP needed."
 ---
 
-`@withanchor/fetch` is the same thing without the protocol, for a script or a
-service that has no MCP client in it:
+`@withanchor/fetch` is Anchor, the open-source payments engine, for a script or a
+service of your own. [`withanchor setup`](/docs/quickstart/) makes the wallet,
+the rule and the settings it uses:
 
 ```ts
-import { openAnchor, PaymentError } from '@withanchor/fetch';
+import { openAnchor, PaymentError } from "@withanchor/fetch";
 
 const anchor = await openAnchor(); // the payment server's settings, from the environment
 try {

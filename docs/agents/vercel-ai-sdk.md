@@ -38,8 +38,8 @@ try {
 ```
 
 `your-provider/your-model` is whichever model you use with the SDK. Before it
-runs: `npx @withanchor/cli@beta init`, a signed rule, the signer
-running in a terminal of its own, and the local seller (`npm run seller` in a
+runs: `npx @withanchor/cli@beta setup`, once, with its signer still
+running, and the local seller (`npm run seller` in a
 copy of this repository).
 
 The SDK's documentation describes its stdio transport as for local

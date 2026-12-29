@@ -28,7 +28,7 @@ description: "The payment server, GET and POST, what was paid for, and what is n
   that made them. Tested offline only, and not through the signer.
 - **Without a hash from the seller, the transaction hash may never be
   recorded on Base mainnet through the public endpoint.**
-  `https://mainnet.base.org` refused every `eth_getLogs` call we made,
+  `https://mainnet.base.org` refused every `eth_getLogs` call I made,
   whatever its size, while answering the other reads. When the seller
   reported a hash, it is confirmed from its receipt and no logs are needed.
   When it reported none, as after a timeout, only a log search can find the
@@ -90,5 +90,5 @@ description: "The payment server, GET and POST, what was paid for, and what is n
 ## Not built
 
 - **No HTTP API, hosted service or dashboard.**
-- **One real adapter.** x402, and a mock provider for the tests and the demo.
-- **One release.** Version 0.1.0; see [Names and publishing](/docs/naming/).
+- **Two adapters.** x402, and [MPP](/docs/mpp/), which is for a test network
+  only. A mock provider is there for the tests and the demo.

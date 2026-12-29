@@ -3,26 +3,33 @@ title: "Spending rules"
 description: "Writing and signing a rule: who may be paid, how much, and until when. A rule may list its sellers or allow any."
 ---
 
-A spending rule says who may be paid (the addresses it lists, or
+Anchor, the open-source payments engine, pays only inside a rule you sign. A
+rule says who may be paid (the addresses it lists, or
 [any seller](#any-seller)), how much a payment, how much in all,
 and until when; it may also hold back payments above an amount until a
 person approves each one ([Approval above a set amount](/docs/approval/)).
-The developer signs it at a terminal, with a key sealed under a passphrase
+You sign it at a terminal, with a key sealed under a passphrase
 that no part of the payment path holds. Whatever makes the payments holds
-only the public key, so it can check a rule and cannot write one. The agent
-cannot read, make, change or widen a rule: no tool takes one, and the
-signer checks every payment against the rule's signature again.
+only the public key, so it can check a rule and cannot write one. No tool of
+the agent's takes a rule.
 
-## Sign a rule
+**It is the only limit**, from 0.2.0. All that your rules allow can be lost,
+up to all the wallet holds, and nothing limits what several allow together:
+[What limits real funds](/docs/caps/).
+
+`withanchor setup` signs your first rules, and
+[`withanchor rule` and `withanchor allow`](/docs/change-rule/) change them on
+a test network. Below is the same by hand.
+
+## Sign a rule by hand
 
 ```bash
 withanchor policy create --asset USDC --max-per-payment 10000 --max-total 50000 --destination 0x209693Bc6afc0C5328bA36FaF03C514EF312287C --expires-in 1h
 withanchor policy show --decimals 6
 ```
 
-The address is the one the x402 test seller at https://x402.org/protected is
-paid at, as in the [Quickstart](/docs/quickstart/). For another seller, put
-the address that `withanchor quote <its URL>` shows as `pay to`.
+The address is the x402 test seller's, https://x402.org/protected. For
+another, put the address that `withanchor quote <its URL>` shows as `pay to`.
 
 Amounts are whole numbers of the asset's smallest unit: USDC has six decimal
 places, so `10000` is 0.01 USDC.
@@ -45,11 +52,9 @@ the fingerprint of the key it obeys when it starts. A rule is of use only if
 the two are the same, so compare them.
 
 A signing key in plain text is refused. An earlier version of this command
-wrote one, as `.anchor/signing-key.pem`, and whoever can read that file can
-sign a rule. Seal it under a passphrase with
-`withanchor policy seal-key --from .anchor/signing-key.pem`. That leaves the
-plain file where it is; delete it yourself once the sealed key has signed a
-rule.
+wrote one, as `.anchor/signing-key.pem`. Seal it with
+`withanchor policy seal-key --from .anchor/signing-key.pem`, and delete the
+plain file yourself once the sealed key has signed a rule.
 
 `create` does not write over a rule that is there. Over a rule still in
 force it needs `--replace`; over one that has expired it asks, and goes on
@@ -63,14 +68,8 @@ restarted from a keystore made with the new key.
 Each new rule for the same id gets the next version number, and once a
 version has been used for a payment every older one is refused. `show` prints
 the limits, the recipients and the expiry, and checks the signature when it
-is given the public key. It has no option that takes the signing key and
-needs nobody at a terminal. No command prints the key or the passphrase, and
-the loader a server uses
-(`loadPolicyForStart`) refuses a private key handed to it in place of the
-public one.
-
-On a test network, [`withanchor rule` and `withanchor allow`](/docs/change-rule/)
-sign the next rule and add one seller.
+is given the public key. It takes no signing key and needs nobody at a
+terminal. No command prints the key or the passphrase.
 
 ## Any seller
 
@@ -83,8 +82,9 @@ withanchor policy create --asset USDC --max-per-payment 10000 --max-total 50000 
 
 With `--any-seller` no `--destination` is needed: an agent can pay
 whatever address a paid URL names. `create` says so in one sentence before
-it asks for the passphrase. There is no default: such a rule is made only
-when you ask for it by name, on a test network and with real funds alike.
+it asks for the passphrase. `setup` offers such a rule on the test networks,
+and shows it before you press Enter. With real funds, and here, it is made
+only when you ask for it by name.
 
 **What still limits it:** the most for one payment, the most in all, the
 end date, the amount above which you approve each payment, and the

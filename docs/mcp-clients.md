@@ -12,9 +12,9 @@ What a client has to be told is one command:
 node --env-file=/path/to/project/.env /path/to/anchor/packages/mcp/src/main.ts
 ```
 
-- `/path/to/project/.env` is your settings file. `npx @withanchor/cli@beta init`
-  keeps it in your own state folder (`mcp install --print` names it), or in
-  the project with `init --env .env`. It holds whole paths, so the server
+- `/path/to/project/.env` is your settings file. `npx @withanchor/cli@beta setup`
+  keeps it in your own state folder (`mcp install --print` names it). `init`
+  makes one in the project, with `--env .env`. It holds whole paths, so the server
   finds its rule and its ledger whatever folder the client starts it in.
 - `/path/to/anchor` is where this repository is.
 
@@ -35,11 +35,10 @@ runs 0.1.0. `npx @withanchor/cli@beta mcp install <tool>` writes this entry
 into one agent tool's configuration, and `--print` shows it without writing it:
 [docs/agents/](agents/README.md) has one page for each tool.
 
-Before the server can pay, three things are done by a person at a terminal,
-and none of them by the client: `npx @withanchor/cli@beta init`,
-`npx @withanchor/cli@beta policy create ...`, and
-`npx @withanchor/cli@beta signer`,
-which is left running. Without a signer the server still starts and `quote`
+Before the server can pay, a person runs `npx @withanchor/cli@beta setup`
+once, at a terminal, and never the client. It makes a test wallet, signs the
+rules and starts the signer, which must be running for every payment. Without
+a signer the server still starts and `quote`
 still works; `pay` answers `not_paid` and says why.
 
 ## A client configured with a JSON file

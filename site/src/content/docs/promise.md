@@ -3,7 +3,7 @@ title: "Where the promise stops"
 description: "What \"never pays twice\" does not cover."
 ---
 
-This is a prototype. This page and the ones after it are everything we know
+Anchor, the open-source payments engine, is a prototype. This page and the ones after it are everything I know
 it does not do, or has not been shown to do, starting with the promise on the
 [Overview](/docs/).
 

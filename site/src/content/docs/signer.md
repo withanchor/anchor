@@ -3,8 +3,8 @@ title: "The signer"
 description: "What it protects against and what it does not."
 ---
 
-A rule is worth something only if whatever pays cannot sign without it.
-So the wallet key is not in the payment server, and not in any file or
+In Anchor, the open-source payments engine, whatever pays cannot sign by
+itself. The wallet key is not in the payment server, and not in any file or
 variable an agent can read.
 
 `@withanchor/signer` is a separate process that holds the wallet key. The
@@ -12,6 +12,8 @@ payment server holds none. For each x402 payment it sends the signer six
 values (from, to, amount, the two times and the nonce) and the signed rule,
 and is given a signature or a refusal with the reason.
 [A payment on Tempo](#a-payment-on-tempo) is a second request, with eight.
+
+`withanchor setup` makes the wallet and starts the signer. By hand:
 
 ```bash
 withanchor signer init     # once: makes a wallet, seals it, and seals the rule's public key with it
@@ -109,8 +111,7 @@ The request holds eight values: from, to, the amount, the memo, the nonce,
 the two times, and which of two forms the transaction takes. In one the
 seller pays the network fee; in the other the wallet does, in the token.
 
-The checks are the ones above, and the journal line is on disk before the
-key is used. Three things differ:
+The checks are the ones above. Three things differ:
 
 - **It signs one transaction and builds it itself:** one transfer of the
   listed token to the recipient, with the gas values of its own network

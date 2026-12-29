@@ -3,8 +3,8 @@ title: "The payment server"
 description: "The MCP server: its three tools, how it starts, and its settings."
 ---
 
-`@withanchor/mcp` is a prototype server for MCP clients. An agent connected to
-it gets three tools and nothing else:
+`@withanchor/mcp` is the server of Anchor, the open-source payments engine, for
+MCP clients. An agent connected to it gets three tools:
 
 | Tool | Input | What it does |
 |---|---|---|

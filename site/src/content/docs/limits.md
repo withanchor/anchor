@@ -7,7 +7,7 @@ Anchor, the open-source payments engine, moves money. Read this before you put
 money behind it. Each point is stated plainly because it is true today; the
 [limits pages](https://withanchor.dev/docs/promise/) of the docs have the details.
 
-- **Early software.** This is version 0.1.0. Nobody outside the project has
+- **Early software.** Nobody outside the project has
   audited or reviewed it.
 - **You hold your own keys and funds.** The authors never hold your funds
   and cannot reverse, refund or recover a payment, or a key you lose.

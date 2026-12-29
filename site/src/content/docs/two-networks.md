@@ -3,13 +3,15 @@ title: "Two test networks"
 description: "One payment server on Base Sepolia and Tempo Moderato: setting both up, adding the second later, and two ledgers that belong together."
 ---
 
-One payment server can pay on both of Anchor's test networks: over x402 on
+Anchor, the open-source payments engine, can pay on two test networks from one
+payment server: over x402 on
 Base Sepolia and over MPP on Tempo Moderato. The wallet's address, the signer
 and the settings file are one. The rule, the ledger and the money are each
 network's own. One purchase is paid from one of the two wallets, never from
 both, and a purchase that failed on one is not tried on the other. This is
 for test networks only.
 
+`withanchor setup` sets up both: see the [Quickstart](/docs/quickstart/).
 `withanchor setup --network base-sepolia` sets up that network only, and
 `--network tempo-moderato` the other.
 

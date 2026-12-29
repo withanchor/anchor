@@ -4,7 +4,8 @@ description: "From version 0.2.0 the rules you sign are the only limit. What you
 ---
 
 **What you can lose is everything the rules you signed allow, up to all the
-wallet holds.** From version 0.2.0 nothing in Anchor's code limits an amount.
+wallet holds.** From version 0.2.0 nothing in the code of
+Anchor, the open-source payments engine, limits an amount.
 A bug, a rule signed too large, or an agent talked into paying the wrong
 address can cost you that much, and a payment on a chain cannot be taken
 back. Keep no more in the wallet than you can lose.

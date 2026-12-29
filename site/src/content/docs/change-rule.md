@@ -3,8 +3,9 @@ title: "Changing a rule"
 description: "Sign another rule or allow one seller more, what each does to the total, and how a running server takes it up."
 ---
 
-Two commands do this on a test network, each at a terminal, with the rule's
-passphrase. Both show what is left of the rule in force before you sign.
+Anchor, the open-source payments engine, pays only inside rules you sign.
+`withanchor setup` signs your first. Two commands change them on a test
+network, each at a terminal, with the rule's passphrase. Both show what is left of the rule in force before you sign.
 
 ```bash
 withanchor rule
@@ -40,5 +41,5 @@ until it is right; the server does not go on under the old rule, because you
 may have been narrowing it. A payment under way keeps the rule it was
 decided under. A new public key is read only when the server starts.
 
-Where funds are real, sign with `policy create`, as
-[Real funds](/docs/mainnet/) shows.
+Where funds are real, `rule` and `allow` do not work. Sign the next rule with
+`withanchor setup --real-funds --new-rule`: see [Real funds](/docs/mainnet/).

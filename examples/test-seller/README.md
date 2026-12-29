@@ -77,8 +77,8 @@ Node 22.18 or newer, from the root of the repository, after `npm ci`.
    npx @withanchor/cli@beta quote http://127.0.0.1:4021/hello --network tempo-moderato
    ```
 
-4. Buy it, with a test wallet and a rule that allow it (`withanchor init`,
-   then a rule that names the address above or may pay any seller):
+4. Buy it, with the test wallet and the rules that `withanchor setup`
+   makes, which may pay any seller:
 
    ```bash
    npx @withanchor/cli@beta fetch http://127.0.0.1:4021/hello --max 0.01

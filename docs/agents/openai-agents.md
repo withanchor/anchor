@@ -35,8 +35,8 @@ try {
 }
 ```
 
-Before it runs: `npx @withanchor/cli@beta init`, a signed rule,
-the signer running in a terminal of its own, and the local seller
+Before it runs: `npx @withanchor/cli@beta setup`, once, with its
+signer still running, and the local seller
 (`npm run seller` in a copy of this repository). The agent needs a model
 key of its own, in the SDK's usual setting; Anchor needs none.
 

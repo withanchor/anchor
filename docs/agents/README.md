@@ -21,7 +21,7 @@ passphrase or token: the entry runs `npx -y @withanchor/cli@<version> mcp --env 
 and the settings stay in their file. The settings are found as every
 command finds them: `--env`, `--profile`, a `.env` with `POLICY_FILE` in the
 folder the command is run in, then the profile `test` in your own state
-folder, where `withanchor init` writes them. `--print` says which file it
+folder, where `withanchor setup` writes them. `--print` says which file it
 found and why. A tool that is not listed, or a file in
 another place, takes the same entry: `--print` shows it, and `--file` names
 the file.
@@ -65,8 +65,8 @@ CLI's page named a successor. Each page says what was read and when.
 
 A tool is verified by a person who has it, at a terminal, on a test network:
 
-1. With `npx @withanchor/cli@beta init` done, a signed rule that allows the
-   local seller's address, and `npx @withanchor/cli@beta signer` running:
+1. With `npx @withanchor/cli@beta setup` done and its rules taken, which
+   allow any seller, and the signer it started still running:
    `npx @withanchor/cli@beta mcp install <tool>`, in a project.
 2. Start the local seller: `npm run seller` in a copy of this repository.
 3. In the tool, check that `anchor` lists the tools `quote`, `pay` and
