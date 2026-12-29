@@ -35,7 +35,7 @@ test('selling is marked Beta: in the sidebar, on the page, and in its Markdown',
   assert.ok(link, 'the sidebar has no link to /docs/sell/');
   assert.match(text(link), /Sell an API\s*Beta/, 'the sidebar does not mark the page Beta');
   assert.ok(text(html).includes(`Selling is in beta, in version ${VERSION}`), 'the page names another version');
-  assert.match(dist(markdownPath('docs/sell')), /npx @withanchor\/cli@beta sell setup/);
+  assert.match(dist(markdownPath('docs/sell')), /npx @withanchor\/cli(@beta)? sell setup/);
   // The small API the page shows is whole in its copy, its first line too.
   assert.match(dist(markdownPath('docs/sell')), /```js title="fact-api\.mjs"\n +import \{ createServer \} from "node:http";\n/);
 });

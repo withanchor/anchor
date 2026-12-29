@@ -34,7 +34,8 @@ import { buyerOn, freePort, LONG, PAY_TO, shop, until } from './sell-setup-world
 const REPO = join(import.meta.dirname, '..', '..', '..');
 const PAGE = readFileSync(join(REPO, 'site', 'src', 'content', 'docs', 'sell.mdx'), 'utf8').replace(/\r\n/g, '\n');
 const FLAT = PAGE.replace(/\s+/g, ' ');
-const RUN = 'npx @withanchor/cli@beta ';
+/** The version of this repository: npm's `beta` tag while it is a pre-release, and no tag after that. */
+const RUN = `npx @withanchor/cli${(JSON.parse(readFileSync(join(REPO, 'packages', 'cli', 'package.json'), 'utf8')) as { version: string }).version.includes('-') ? '@beta' : ''} `;
 const YOUR_ADDRESS = '0xYourAddress';
 const YOUR_SALE = 'sale_YourSaleId';
 
@@ -84,7 +85,7 @@ test('the page leads with the one command, says what is beta, and gives one way 
   assert.match(FLAT, /Nobody has sold with it yet/, 'nobody has sold for real money with sell setup');
   assert.match(FLAT, /\[Quickstart\]\(\/docs\/quickstart\/\)/, 'where the buyer comes from');
   assert.ok(PAGE.includes('/docs/sell-by-hand/'), 'the parts are on a page of their own');
-  assert.doesNotMatch(PAGE, /policy create|cli@beta init|cli@beta signer|sell init|sell start/, 'the parts are not on this one');
+  assert.doesNotMatch(PAGE, /policy create|cli(@beta)? init|cli(@beta)? signer|sell init|sell start/, 'the parts are not on this one');
 });
 
 test('run as written, the page ends in one sale confirmed by the chain, and a receipt for it', { timeout: LONG }, async () => {

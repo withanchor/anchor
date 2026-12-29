@@ -73,8 +73,8 @@ const PAGE = read('site', 'src', 'content', 'docs', 'sell-by-hand.mdx');
 const API_PAGE = read('site', 'src', 'content', 'docs', 'sell.mdx');
 const home = process.cwd();
 
-/** Selling is in beta: the page runs the beta's command line, which is this repository's version. */
-const RUN = 'npx @withanchor/cli@beta ';
+/** The version of this repository: npm's `beta` tag while it is a pre-release, and no tag after that. */
+const RUN = `npx @withanchor/cli${(JSON.parse(read('packages', 'cli', 'package.json')) as { version: string }).version.includes('-') ? '@beta' : ''} `;
 const YOUR_ADDRESS = '0xYourAddress';
 const YOUR_SALE = 'sale_YourSaleId';
 const NET = networkNamed('base-sepolia');

@@ -98,7 +98,7 @@ test('run as written on an empty computer, the page ends in one payment to its s
   assert.equal(payment!.state, 'completed');
   assert.equal(payment!.request.destination.toLowerCase(), PAY_TO.toLowerCase());
   assert.equal(payment!.submissions, 1);
-  assert.equal(intentStatus([payment!], payment!.request.intentId).completed?.id, payment!.id);
+  assert.equal(intentStatus([payment!], payment!.request.intentId!).completed?.id, payment!.id);
 
   // "What setup makes" names these files, and each is where its table says.
   const rows = [...read('setup.md').matchAll(/^\| [^|]+ \| ([^|]+) \|/gm)].map((row) => row[1]!);

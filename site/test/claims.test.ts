@@ -358,14 +358,14 @@ test("the example page's seller.json is a file the seller takes, and says what t
 
 test('the example page links the live site, gives a price command that runs as written, says what paying takes, and links the code only once it is public', () => {
   assert.ok(hrefs(examplePage).includes(example.url), 'the page does not link the live site');
-  const quote = exampleArticle.match(/npx @withanchor\/cli@beta quote '([^']+)' --network (\S+)/);
+  const quote = exampleArticle.match(/npx @withanchor\/cli(?:@beta)? quote '([^']+)' --network (\S+)/);
   assert.ok(quote, 'the page has no quote command');
   assert.ok(quote![1]!.startsWith(`${example.url}/v1/`), quote![1]);
   assert.equal(quote![2], example.network);
   assert.match(CLI_USAGE, /quote <url> \[--network <name>\]/);
   // Where funds are real the fetch wrapper refuses, so the page gives no fetch command for the live site,
   // and it says what limits what the payment server pays.
-  assert.doesNotMatch(exampleArticle, /cli@beta fetch/);
+  assert.doesNotMatch(exampleArticle, /cli(@beta)? fetch/);
   assert.match(readFileSync(join(REPO, 'packages', 'fetch', 'src', 'index.ts'), 'utf8'), /if \(network\.realFunds\) \{\s+throw new ConfigError\(`on \$\{network\.name\} funds are real, and real funds are paid by the payment server only/);
   assert.ok(exampleArticle.includes('fetch pays on test networks only'));
   assert.ok(exampleArticle.includes('The rule you sign is the only limit on what it pays, from 0.2.0.'));
