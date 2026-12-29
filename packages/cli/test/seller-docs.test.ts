@@ -58,8 +58,9 @@ function commands(text: string): string[] {
   const blocks = [...text.matchAll(/```[a-z]*\n([\s\S]*?)```/g)].flatMap((match) => match[1]!.replace(/\\\n\s*/g, ' ').split('\n'));
   return [...spans, ...blocks]
     .map((line) => line.trim().replace(/\s+#.*$/, ''))
-    .map((line) => /^(?:npx @withanchor\/cli@beta|withanchor) (.+)$/.exec(line)?.[1])
-    .filter((line): line is string => line !== undefined);
+    .map((line) => /^(?:npx @withanchor\/cli(?:@beta)?|withanchor) (.+)$/.exec(line)?.[1])
+    // `npx @withanchor/cli <command>` says how a command is run, and is none.
+    .filter((line): line is string => line !== undefined && line !== '<command>');
 }
 
 test("the seller's pages are in the sidebar, in a group of their own, and each says what Anchor is", async () => {

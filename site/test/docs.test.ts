@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { DIST, REPO, SITE, page, hrefs, text } from './html.ts';
 import { pages } from '../scripts/links.ts';
 import { sidebar } from '../src/data/sidebar.ts';
+import { NEW_GROUP, NEW_IN, NEW_PAGES } from '../src/data/whats-new.ts';
 import { markdownPath, plainBody } from '../src/data/docs-markdown.ts';
 
 const ORIGIN = 'https://withanchor.dev';
@@ -29,14 +30,34 @@ test('every docs page is in the sidebar once, in a group, and the sidebar names 
   assert.ok(BUILT.length >= 30, `only ${BUILT.length} docs pages`);
 });
 
-test('selling is marked Beta: in the sidebar, on the page, and in its Markdown', () => {
-  const html = page('/docs/sell/');
-  const link = /<a href="\/docs\/sell\/"[^>]*>([\s\S]*?)<\/a>/.exec(html)?.[1];
-  assert.ok(link, 'the sidebar has no link to /docs/sell/');
-  assert.match(text(link), /Sell an API\s*Beta/, 'the sidebar does not mark the page Beta');
-  assert.ok(text(html).includes(`Selling is in beta, in version ${VERSION}`), 'the page names another version');
-  assert.match(dist(markdownPath('docs/sell')), /npx @withanchor\/cli(@beta)? sell setup/);
-  // The small API the page shows is whole in its copy, its first line too.
+test('nothing in the docs is marked as a beta', () => {
+  for (const path of BUILT) {
+    assert.doesNotMatch(text(page(path)), /\bbetas?\b/i, `${path} says beta`);
+    assert.doesNotMatch(dist(markdownPath(idOf(path))), /@beta\b/, `${path} installs a beta`);
+  }
+});
+
+test('what is new in this version is tagged New: in the sidebar, on its page, and at a new section of an older page', () => {
+  // The tags are this minor version's. When the packages go on to the next one, empty the lists in whats-new.ts and take the section tags out.
+  assert.equal(NEW_IN.split('.').slice(0, 2).join('.'), VERSION.split('.').slice(0, 2).join('.'), `the docs tag what is new in ${NEW_IN}, and the packages are at ${VERSION}`);
+  const inGroup = sidebar.find((group) => group.label === NEW_GROUP)!.items.map((item) => item.link as string);
+  for (const path of NEW_PAGES) assert.ok(LINKS.includes(path) && !inGroup.includes(path), `${path} is no page outside the group`);
+  const nav = /<nav\b[^>]*aria-label="Main"[\s\S]*?<\/nav>/.exec(page('/docs/'))![0];
+  assert.match(text(nav), new RegExp(`${NEW_GROUP} ?New`), 'the group is not tagged');
+  for (const path of BUILT) {
+    const link = new RegExp(`<a href="${path}"[^>]*>([\\s\\S]*?)</a>`).exec(nav)?.[1];
+    assert.ok(link, `the sidebar has no link to ${path}`);
+    assert.equal(/New$/.test(text(link)), NEW_PAGES.includes(path), `${path} in the sidebar: ${text(link)}`);
+    const tools = page(path).split('class="page-tools"')[0]!;
+    assert.equal(tools.includes(`class="new-tag" data-astro-cid`) || />New in [\d.]+<\/span>/.test(tools), NEW_PAGES.includes(path) || inGroup.includes(path), `${path}: the tag by its title`);
+    for (const [, version] of page(path).matchAll(/class="new-tag"[^>]*>New in ([\d.]+)</g)) assert.equal(version, NEW_IN, path);
+  }
+  // A section's tag is in bold in the page's Markdown.
+  assert.match(dist(markdownPath('docs/rules')), new RegExp(`## Any seller\\n\\n\\*\\*New in ${NEW_IN.replaceAll('.', '\\.')}\\*\\*\\n`));
+});
+
+test('the selling page gives its command, and its small API whole in the Markdown', () => {
+  assert.match(dist(markdownPath('docs/sell')), /npx @withanchor\/cli sell setup/);
   assert.match(dist(markdownPath('docs/sell')), /```js title="fact-api\.mjs"\n +import \{ createServer \} from "node:http";\n/);
 });
 

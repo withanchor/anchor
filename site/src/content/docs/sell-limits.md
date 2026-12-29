@@ -4,7 +4,7 @@ description: "What selling with Anchor has not been shown to do, what it rests o
 ---
 
 Anchor, the open-source payments engine, is early software, and selling is
-in beta. This page is what a seller should know before trusting the proxy
+its newest part. This page is what a seller should know before trusting the proxy
 that [Sell an API](/docs/sell/) starts. The buyer's side has pages of its
 own, from [Risks](/docs/limits/) on.
 

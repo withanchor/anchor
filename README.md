@@ -61,22 +61,21 @@ went through. I ran 200 payments through injected crashes and lost answers:
 One command and a few questions, on a test network, with test money:
 
 ```bash
-npm install -g @withanchor/cli@beta
-withanchor setup                                         # a test wallet, your rules, the signer, your agent tool
+npm install -g @withanchor/cli
+withanchor setup                                                # a test wallet, your rules, the signer, your agent tool
 
-withanchor quote https://x402.org/protected              # what it costs and who is paid. Pays nothing
-withanchor fetch https://x402.org/protected --max 0.01   # pay for it, inside the rule
+withanchor quote https://test.withanchor.dev/hello              # what it costs and who is paid. Pays nothing
+withanchor fetch https://test.withanchor.dev/hello --max 0.01   # pay for it, inside the rule
 ```
 
 `setup` shows you each rule before you agree to it. Enter takes 0.01 a payment
 and 0.50 in all, for 7 days, to any seller. You type one new passphrase, twice.
+It fetches test money by itself, on Tempo's test network, and ends with your
+first payment, to Anchor's own test seller.
 
-Before you pay, put test USDC on the address `setup` shows, at
-https://faucet.circle.com (network Base Sepolia, which this seller is paid on).
-For a seller called with POST, add `--data '<the request body>'` to both.
-
-`setup` is new in 0.2.0. Until that version is out, `@beta` installs
-0.2.0-beta.1, which does not have it.
+Many other test sellers are paid in test USDC on Base Sepolia: put some on the
+address `setup` shows, at https://faucet.circle.com. For a seller called with
+POST, add `--data '<the request body>'` to both commands.
 
 [The full quickstart](https://withanchor.dev/docs/quickstart/) ·
 [upgrading from an earlier version](https://withanchor.dev/docs/setup/#upgrading)
@@ -101,11 +100,11 @@ Early software, not audited.
   network only: [the MPP adapter](https://withanchor.dev/docs/mpp/).
 - **Real funds:** from 0.2.0, [the rule you sign](https://withanchor.dev/docs/caps/)
   is the only limit. All that your rules allow can be lost, up to all the
-  wallet holds. Up to 0.2.0-beta.1 the code also stops at 0.10 USDC a payment
-  and 2.00 in total. `withanchor setup --real-funds` makes a wallet for Base,
+  wallet holds. Earlier versions also stopped at 0.10 USDC a payment and 2.00
+  in total. `withanchor setup --real-funds` makes a wallet for Base,
   and no payment has been made with one yet:
   [real funds](https://withanchor.dev/docs/mainnet/).
-- **Selling an API** is in beta: `npx @withanchor/cli@beta sell setup` puts a
+- **Selling an API** is new in 0.2.0: `npx @withanchor/cli sell setup` puts a
   price on an API you run ([Sell an API](https://withanchor.dev/docs/sell/)).
   Anchor's seller has sold on Base Sepolia, and for real USDC in the example
   below.

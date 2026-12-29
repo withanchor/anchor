@@ -9,8 +9,7 @@ a few questions, writes the file, starts the proxy, checks it, and goes on
 selling in that terminal until Ctrl-C.
 
 [Sell an API](/docs/sell/) runs it on a small sample API, with every answer.
-This page explains each question and the rest. It comes with version 0.2.0;
-0.2.0-beta.1 does not have it. It is for test networks only: what buyers pay
+This page explains each question and the rest. It is for test networks only: what buyers pay
 is test money. Once it works, `--real-funds` makes
 [a second seller for real money](/docs/sell-real-funds/) from it.
 

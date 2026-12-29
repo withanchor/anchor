@@ -17,7 +17,7 @@ money behind it. Each point is stated plainly because it is true today; the
   to all the wallet holds. The rule you sign is the only limit: its most for
   one payment and its total. This is early software, and a bug, or a rule
   signed too large, can cost you that much. Keep no more in the wallet than
-  you can lose. Versions 0.1.0 and the 0.2.0 betas also stopped at 0.10 USDC
+  you can lose. Earlier versions also stopped at 0.10 USDC
   a payment and 2.00 USDC in all.
 - **What the signer protects against, and what it does not.** It stops an
   agent from paying outside the rule you signed: another recipient, a larger

@@ -5,8 +5,9 @@ Anchor, the open-source payments engine. It is sold for test money only:
 nothing here costs or earns real money, and it does not start on a network
 that has any.
 
-It is not running anywhere yet. This folder is the program, its tests and
-the files a server needs; putting it on a server is a step of its own, below.
+It runs at https://test.withanchor.dev, and `withanchor setup` makes its first
+payment there. This folder is the program, its tests and the files a server
+needs; how it is put on one is below.
 
 ## What it sells
 
@@ -73,15 +74,15 @@ Node 22.18 or newer, from the root of the repository, after `npm ci`.
 3. In a second terminal, read the price, which pays nothing:
 
    ```bash
-   npx @withanchor/cli@beta quote http://127.0.0.1:4021/hello
-   npx @withanchor/cli@beta quote http://127.0.0.1:4021/hello --network tempo-moderato
+   npx @withanchor/cli quote http://127.0.0.1:4021/hello
+   npx @withanchor/cli quote http://127.0.0.1:4021/hello --network tempo-moderato
    ```
 
 4. Buy it, with the test wallet and the rules that `withanchor setup`
    makes, which may pay any seller:
 
    ```bash
-   npx @withanchor/cli@beta fetch http://127.0.0.1:4021/hello --max 0.01
+   npx @withanchor/cli fetch http://127.0.0.1:4021/hello --max 0.01
    ```
 
    It prints the line. Over MPP, the same command with the settings for
@@ -92,10 +93,10 @@ The tests are offline and run with the rest: `npm test`, or alone with
 
 ## Putting it on a server
 
-Nothing here has been run on a server. These are the steps for the owner,
-for a server that already has Docker and an HTTPS front (Traefik, as for the
-site). `test-seller.example` stands for the host name, which is not chosen
-yet and is in no file but the front's route.
+It has run at https://test.withanchor.dev since 29 December 2026. These are
+the steps, for a server that already has Docker and an HTTPS front (Traefik,
+as for the site). `test-seller.example` stands for the host name, and is in no
+file but the front's route.
 
 Decide first:
 
@@ -153,8 +154,8 @@ Check afterwards, from your own machine:
    for the network fee, paid to the second address.
 
    ```bash
-   npx @withanchor/cli@beta quote https://test-seller.example/hello
-   npx @withanchor/cli@beta quote https://test-seller.example/hello --network tempo-moderato
+   npx @withanchor/cli quote https://test-seller.example/hello
+   npx @withanchor/cli quote https://test-seller.example/hello --network tempo-moderato
    ```
 
 8. The seller's own check of itself, run in the container:
@@ -167,8 +168,8 @@ Check afterwards, from your own machine:
    above; the second is run with the settings for Tempo.
 
    ```bash
-   npx @withanchor/cli@beta fetch https://test-seller.example/hello --max 0.01
-   npx @withanchor/cli@beta fetch https://test-seller.example/hello --max 0.01 --profile YourTempoProfile
+   npx @withanchor/cli fetch https://test-seller.example/hello --max 0.01
+   npx @withanchor/cli fetch https://test-seller.example/hello --max 0.01 --profile YourTempoProfile
    ```
 
 10. The two sales are in the ledgers, each confirmed once its chain shows it

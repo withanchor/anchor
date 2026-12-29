@@ -32,9 +32,11 @@ Then it waits up to 15 minutes for test money. It asks Tempo's faucet itself.
 For Base Sepolia it names the page, https://faucet.circle.com. Money on either
 network ends the wait. Ctrl-C ends it too, and changes nothing else.
 
-Anchor has no test seller online yet, so it ends without a payment. Give it
-something to buy with `--pay-url <url>`: it pays that once, and never more
-than 0.01.
+Last, it makes one payment, of never more than 0.01, to Anchor's own test
+seller, https://test.withanchor.dev/hello. `--pay-url <url>` names something
+else to buy. The payment is made once, however often you run `setup`. If the
+money or the seller's answer does not come, the setup is done all the same,
+and the last screen gives the command that pays later.
 
 A script, a pipe or an agent cannot run it: the passphrase is typed by a
 person, at a terminal.
@@ -89,7 +91,7 @@ changes nothing, and shows the last screen again.
 
 Nothing is converted. Your wallet, your rules, your settings and your ledgers
 are used as they are, and what was bought is not paid again. This was checked
-from 0.1.0 and from 0.2.0-beta.1, for settings with one network.
+from 0.1.0 and from the last pre-release of 0.2.0, for settings with one network.
 
 1. Stop the signer that is running: `withanchor signer stop`, or Ctrl-C in the
    terminal where it runs.

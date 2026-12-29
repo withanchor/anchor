@@ -63,7 +63,7 @@ What an approval is, and is not:
   never sent to a person: `approve` says an approval would not get it paid.
 - **Without the body in it.** The approval holds the body's hash. The body
   is written to no file and no log, and is shown at the terminal only.
-- **Not for an older version.** Version 0.1.0 and the 0.2.0 betas refuse an
+- **Not for an older version.** Versions before 0.2.0 refuse an
   approval for a POST: they pay nothing on it. An approval for a GET is what
   it always was, and every version takes it.
 - **Checked twice.** The engine checks it, and the signer checks it again

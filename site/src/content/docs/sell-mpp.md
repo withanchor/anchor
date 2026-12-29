@@ -4,15 +4,14 @@ description: "One more field in the seller's file, and every priced route is als
 ---
 
 Anchor, the open-source payments engine, sells an API over x402. With one
-more field in the file that [Sell an API](/docs/sell/) makes (from 0.2.0,
-[`sell setup`](/docs/sell-setup/) writes it), the same proxy also sells
+more field in the file that [Sell an API](/docs/sell/) makes
+([`sell setup`](/docs/sell-setup/) writes it), the same proxy also sells
 every priced route over MPP: a charge on Tempo, in OUSD.
 
 **It is for a test network only.** The one Tempo network Anchor knows is
 `tempo-moderato`, where OUSD is worth nothing. No Tempo network with real
-funds is on the list, and a file that names one is refused. This is in the
-beta since 0.2.0-beta.1: 0.2.0-beta.0 does not have it. The buyer's side is
-[the MPP adapter](/docs/mpp/).
+funds is on the list, and a file that names one is refused. The buyer's side
+is [the MPP adapter](/docs/mpp/).
 
 ## The field
 

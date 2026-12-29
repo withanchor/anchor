@@ -58,6 +58,18 @@
   background-color: var(--sl-color-gray-6);
 }
 
+/* "New in 0.2.0": on a page about something new, and under the heading of a new section (src/data/whats-new.ts). */
+.new-tag {
+  display: inline-block;
+  padding: 0.15rem 0.6rem;
+  border-radius: 999px;
+  background: var(--sl-color-accent-low);
+  /* Ink on the pale green in the light theme, paper on the dark green in the dark one. */
+  color: var(--sl-color-white);
+  font-size: var(--sl-text-xs);
+  font-weight: 600;
+}
+
 /* Cards lift a little under the pointer, and their border takes the green. */
 .sl-link-card {
   transition: transform 120ms ease, border-color 120ms ease;

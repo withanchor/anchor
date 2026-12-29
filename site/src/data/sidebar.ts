@@ -1,12 +1,7 @@
-/**
- * The docs' sidebar: the pages in reading order, in groups: start,
- * understand, use (paying, then selling, then real funds), the parts by
- * hand, then trust and the reference.
- * astro.config.mjs gives it to Starlight, and /llms.txt and /llms-full.txt
- * list the pages in the same order. A test checks that every docs page is in
- * it once and that it names no other.
- */
-export const sidebar = [
+import { NEW_BADGE, NEW_GROUP, NEW_PAGES } from './whats-new.ts';
+
+/** The pages, in groups. */
+const pages = [
   {
     label: "Start here",
     items: [
@@ -32,9 +27,7 @@ export const sidebar = [
       },
       {
         label: "Sell an API",
-        link: "/docs/sell/",
-        // Selling is in beta (0.2.0-beta.1, `npx @withanchor/cli@beta`).
-        badge: { text: "Beta", variant: "caution" }
+        link: "/docs/sell/"
       },
       {
         label: "Example: a paid social-data API",
@@ -274,3 +267,18 @@ export const sidebar = [
     ]
   }
 ] as const;
+
+/**
+ * The docs' sidebar: the pages in reading order, in groups: start,
+ * understand, use (paying, then selling, then real funds), the parts by
+ * hand, then trust and the reference.
+ * astro.config.mjs gives it to Starlight, and /llms.txt and /llms-full.txt
+ * list the pages in the same order. A test checks that every docs page is in
+ * it once and that it names no other.
+ */
+export const sidebar = pages.map(({ label, items }) => ({
+  label,
+  // What is new in this release has a tag (whats-new.ts).
+  ...(label === NEW_GROUP ? { badge: NEW_BADGE } : {}),
+  items: items.map((item) => ({ ...item, ...(NEW_PAGES.includes(item.link) ? { badge: NEW_BADGE } : {}) })),
+}));

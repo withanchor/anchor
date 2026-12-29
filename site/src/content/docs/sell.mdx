@@ -13,10 +13,8 @@ is asked to pay. A paid one reaches the API, and the sale is recorded.
 API, buys from it once, and shows the earnings and a receipt. All of it is on
 test networks, with test money. You need Node 22.18 or later.
 
-<Aside type="caution" title="Beta">
-Selling is in beta, in version 0.2.0-beta.1, on npm since 18 December
-2026. `sell setup` is new in 0.2.0: until that version is out, `@beta` does
-not have it. Anchor's seller has sold on Base Sepolia, and for real USDC in
+<Aside type="note" title="What it has sold">
+Anchor's seller has sold on Base Sepolia, and for real USDC in
 [an example](/docs/example-social/), with a file written by hand. `sell setup`
 itself has been tested on one machine only.
 </Aside>
@@ -72,7 +70,7 @@ The command refuses `0xYourAddress` itself.
 2. **In a second terminal, put it on sale.**
 
    ```bash
-   npx @withanchor/cli@beta sell setup
+   npx @withanchor/cli sell setup
    ```
 
    Answer as below. Each line is a question, then the answer. Where there is
@@ -106,7 +104,7 @@ The command refuses `0xYourAddress` itself.
    The single quotes keep the `?` from your shell.
 
    ```bash
-   npx @withanchor/cli@beta fetch 'http://127.0.0.1:4021/v1/fact?topic=usdc' --max 0.01
+   npx @withanchor/cli fetch 'http://127.0.0.1:4021/v1/fact?topic=usdc' --max 0.01
    ```
 
    It prints the fact. Then it says that it paid 0.01 USDC, to your address.
@@ -122,8 +120,8 @@ The command refuses `0xYourAddress` itself.
    `sale_YourSaleId`.
 
    ```bash
-   npx @withanchor/cli@beta sell earnings
-   npx @withanchor/cli@beta sell receipt sale_YourSaleId
+   npx @withanchor/cli sell earnings
+   npx @withanchor/cli sell receipt sale_YourSaleId
    ```
 
    `sell earnings` shows what you earned, by day and by route. The receipt

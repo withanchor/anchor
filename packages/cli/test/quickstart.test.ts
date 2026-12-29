@@ -42,7 +42,7 @@ import { parseEnv } from 'node:util';
 import { Ledger } from '@withanchor/core';
 import { KEYSTORE_FILE, stateDir } from '@withanchor/signer';
 import { networkNamed } from '@withanchor/x402';
-import { cliVersion, FAUCET_URL, INIT_LEDGER, profileDir, runCli } from '../src/index.ts';
+import { cliVersion, FAUCET_URL, INIT_LEDGER, profileDir, runCli, TEST_SELLER_URL } from '../src/index.ts';
 import { DEFAULT_RULE } from '../src/rule-terms.ts';
 import { makeWorld, RULE_PASSPHRASE, WALLET_PASSPHRASE, type World } from './world.ts';
 
@@ -177,7 +177,7 @@ describe("the README's quickstart, and the docs' quickstart page", () => {
     assert.equal(LINES[1], 'withanchor setup', 'and set up with one command, with nothing after it');
     // The seller quote asks about is the one fetch pays, at the most a payment that setup's own rule allows.
     const [, , url, , max] = LINES[3]!.split(/\s+/);
-    assert.equal(url, 'https://x402.org/protected');
+    assert.equal(url, TEST_SELLER_URL, 'the seller setup pays first too');
     assert.equal(LINES[2], `withanchor quote ${url}`);
     assert.equal(max, DEFAULT_RULE.perPayment);
     // The docs show the same lines, and then check the ledger.
@@ -188,7 +188,7 @@ describe("the README's quickstart, and the docs' quickstart page", () => {
     for (const text of [section(README, 'Quickstart', 'README.md'), PAGE]) {
       assert.doesNotMatch(text, /withanchor (init|policy create|signer)\b/, 'one way to begin');
       assert.ok(text.includes(FAUCET_URL), 'the faucet is named');
-      assert.match(text.replace(/\s+/g, ' '), /Base Sepolia/, 'and the network this seller is paid on');
+      assert.match(text.replace(/\s+/g, ' '), /test money[^.]* by itself, on Tempo/, 'and what comes without it');
     }
   });
 });

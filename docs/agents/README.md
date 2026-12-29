@@ -5,14 +5,12 @@ local (stdio) server. Every tool is given the same entry: a command that
 starts the server with your settings file, and nothing else.
 
 ```bash
-npx @withanchor/cli@beta mcp install <tool> --print   # shows the change, makes none
-npx @withanchor/cli@beta mcp install <tool>           # makes it
+npx @withanchor/cli mcp install <tool> --print   # shows the change, makes none
+npx @withanchor/cli mcp install <tool>           # makes it
 ```
 
-These pages are written for 0.2.0-beta.1, which npm has under its `beta`
-tag. Plain `npx @withanchor/cli` runs 0.1.0: its `mcp install` writes an
-entry for 0.1.0, and looks for the settings only in a `.env` in the folder it
-is run in.
+These pages are written for 0.2.0. An entry names the version it starts, so
+after an upgrade run `mcp install` again.
 
 `mcp install` writes one entry, named `anchor`, into the tool's own
 configuration file. It never replaces an `anchor` entry that differs unless
@@ -65,9 +63,9 @@ CLI's page named a successor. Each page says what was read and when.
 
 A tool is verified by a person who has it, at a terminal, on a test network:
 
-1. With `npx @withanchor/cli@beta setup` done and its rules taken, which
+1. With `npx @withanchor/cli setup` done and its rules taken, which
    allow any seller, and the signer it started still running:
-   `npx @withanchor/cli@beta mcp install <tool>`, in a project.
+   `npx @withanchor/cli mcp install <tool>`, in a project.
 2. Start the local seller: `npm run seller` in a copy of this repository.
 3. In the tool, check that `anchor` lists the tools `quote`, `pay` and
    `read` (each page says where), then ask for the payment its page gives.

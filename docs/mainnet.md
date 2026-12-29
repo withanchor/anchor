@@ -8,7 +8,7 @@ project has audited it, and a mistake here costs real money. Read
 **What you can lose is everything the rules you sign allow, up to all the
 wallet holds.** Nothing in Anchor limits an amount: from version 0.2.0 the
 rule you sign is the only limit. Several rules add up, and nothing limits
-their sum. Versions 0.1.0 and the 0.2.0 betas also stop at 0.10 USDC a payment
+their sum. Earlier versions also stopped at 0.10 USDC a payment
 and 2.00 USDC in all, whatever a rule says. See
 [What limits real funds](https://withanchor.dev/docs/caps/).
 
@@ -22,11 +22,10 @@ same signer and payment server, set up [by hand](mainnet-by-hand.md).
 At a terminal, once:
 
 ```bash
-npx @withanchor/cli@beta setup --real-funds
+npx @withanchor/cli setup --real-funds
 ```
 
-It comes with version 0.2.0: until that is out, `@beta` does not have it. It
-makes a new wallet for real USDC on Base, a rule, and a signer that goes on
+It makes a new wallet for real USDC on Base, a rule, and a signer that goes on
 running. **It pays nothing.** It is apart from a test setup, and neither
 touches the other.
 
@@ -76,12 +75,12 @@ Send USDC, on Base, to the address on the last screen.
 - **No more than you can lose**, and a small amount first. Never use a wallet
   that holds your own money.
 
-`npx @withanchor/cli@beta wallet --profile base-mainnet` shows what it holds.
+`npx @withanchor/cli wallet --profile base-mainnet` shows what it holds.
 
 ## 3. Read the price
 
 ```bash
-npx @withanchor/cli@beta quote https://seller.example/report --network base-mainnet
+npx @withanchor/cli quote https://seller.example/report --network base-mainnet
 ```
 
 Use the seller's URL. Nothing is paid, signed or written. You should see:
@@ -102,7 +101,7 @@ and the price.
 With real funds only the payment server pays, for an agent tool. `fetch` and
 code of your own pay on test networks only. Restart the tool you chose in
 step 1, and ask it for the price, then for the payment. To add a tool later:
-`npx @withanchor/cli@beta mcp install <tool> --profile base-mainnet`.
+`npx @withanchor/cli mcp install <tool> --profile base-mainnet`.
 
 Without an agent, the example client in a copy of this repository does it.
 Give it the whole path of `settings.env` from the last screen:
@@ -126,7 +125,7 @@ The answer of `pay` has a `state`:
 ## 5. Read the ledger and check it
 
 ```bash
-npx @withanchor/cli@beta ledger check --profile base-mainnet
+npx @withanchor/cli ledger check --profile base-mainnet
 ```
 
 You should see each payment and its state, `needs recovery  none`, and the
@@ -138,8 +137,8 @@ The signer signs by itself whatever the rule allows, until you stop it or
 restart the computer.
 
 ```bash
-npx @withanchor/cli@beta pause --profile base-mainnet
-npx @withanchor/cli@beta signer stop --port 4027
+npx @withanchor/cli pause --profile base-mainnet
+npx @withanchor/cli signer stop --port 4027
 ```
 
 `pause` stops every payment at once. The last screen has the line that lifts
@@ -160,7 +159,7 @@ it, and the one that starts the signer after a restart.
 - **A rule is refused.** The server does not start, or `pay` is refused with
   the reason: for example "policy has expired", a recipient the rule does
   not name, or an amount above its limit. Nothing was signed and no money
-  moved. Sign a new rule with `npx @withanchor/cli@beta setup --real-funds --new-rule`.
+  moved. Sign a new rule with `npx @withanchor/cli setup --real-funds --new-rule`.
 - **A response was cut off.** `pay` answered with `incomplete: true`. The
   payment is as its state says; only the delivery was cut. What arrived is
   kept on this machine, and `pay` says where. Do not pay again to see the
@@ -177,8 +176,8 @@ you allow it.
 To use the key of a wallet you hold already, run these two, with one folder:
 
 ```bash
-npx @withanchor/cli@beta signer init --real-funds --import --dir <folder>
-npx @withanchor/cli@beta setup --real-funds --dir <folder>
+npx @withanchor/cli signer init --real-funds --import --dir <folder>
+npx @withanchor/cli setup --real-funds --dir <folder>
 ```
 
 ## What a test checks

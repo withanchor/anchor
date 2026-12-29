@@ -10,16 +10,11 @@ in `@withanchor/cli`: run it with `npx @withanchor/cli <command>`, or
 installed, as `withanchor <command>`. It is not `anchor`, which is an
 unrelated package on npm and another project's command.
 
-The six packages are published on npm at 0.1.0, together, in this order:
-`@withanchor/core`, `x402`, `signer`, `mcp`, `fetch` and `cli`. The command
-needs `@withanchor/cli` and everything it imports.
-
-Selling is in beta. Version 0.2.0-beta.0 added a seventh package,
-`@withanchor/seller`, and version 0.2.0-beta.1 an eighth,
-`@withanchor/mpp`. The beta is published under npm's `beta` tag, all eight
-together, in this order: `core`, `x402`, `mpp`, `signer`, `mcp`, `fetch`,
-`seller` and `cli`. `npx @withanchor/cli@beta <command>` runs it;
-`npx @withanchor/cli` still installs 0.1.0, which has no `sell`.
+The eight packages are published on npm at one version, all eight together,
+in this order: `core`, `x402`, `mpp`, `signer`, `mcp`, `fetch`, `seller` and
+`cli`, each under `@withanchor/`. The command needs `@withanchor/cli` and
+everything it imports. Version 0.1.0 had six: `seller` and `mpp` are new in
+0.2.0.
 
 In this repository every package stays marked `private`, so nothing can be
 published from `packages/` by accident, and the packages there are

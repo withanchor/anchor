@@ -11,7 +11,7 @@ address can cost you that much, and a payment on a chain cannot be taken
 back. Keep no more in the wallet than you can lose.
 
 :::caution[Earlier versions were different]
-0.1.0 and the 0.2.0 betas also stopped at 0.10 USDC a payment and 2.00 USDC
+Earlier versions also stopped at 0.10 USDC a payment and 2.00 USDC
 in all, whatever a rule said. From 0.2.0 that is gone. A rule you signed for
 more than that, and that has not ended, is now good for all it says.
 :::
@@ -68,6 +68,8 @@ was started before the upgrade keeps its old limits until you stop it and
 start it again.
 
 ## One total for a rule
+
+<span class="new-tag">New in 0.2.0</span>
 
 Each network with real funds has a ledger of its own, because a ledger
 belongs to one network. A rule's total is still counted across all of them:

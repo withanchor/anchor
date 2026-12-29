@@ -31,9 +31,11 @@ recovery.
 `signer`, `quote`, `fetch`, `send`, `approve`, `status`, `wallet`, `receipt`, `alerts`, `pause`,
 `resume`, `ledger`, `mcp` and `sell`; `withanchor --help` lists them. It is
 the one command of `@withanchor/cli`, so
-`npx @withanchor/cli <command>` runs it. `npm run withanchor --` is the same
-thing, and so are the older
-`npm run policy --`, `npm run signer --` and `npm run ledger --`.
+`npx @withanchor/cli <command>` runs it, and in a clone
+`npm run withanchor --` does.
+
+New in 0.2.0: all of them but `init`, `policy`, `signer`, `quote`, `fetch`,
+`approve`, `ledger` and `mcp`.
 
 [Two test networks](/docs/two-networks/#commands) says which commands take
 `--network`.

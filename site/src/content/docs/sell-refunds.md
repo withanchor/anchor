@@ -10,7 +10,7 @@ the chain shows it. The seller is the one [Sell an API](/docs/sell/) sets
 up.
 
 ```bash
-npx @withanchor/cli@beta sell refund sale_YourSaleId
+npx @withanchor/cli sell refund sale_YourSaleId
 ```
 
 A sale is named by its id or by its transaction, as `sell earnings` and
@@ -45,14 +45,13 @@ signer holds, with every check `send` has. So it needs what `send` needs:
   that amount, one hour, with `--replace` when a rule is in force. Signing
   it replaces the rule those settings have. To leave your everyday rule as
   it is, give refunds a profile of their own, made with
-  `npx @withanchor/cli@beta init --profile refunds`.
+  `npx @withanchor/cli init --profile refunds`.
 - **The payment ledger to itself.** A payment server on the same settings
   holds the ledger while it runs: stop it, refund, and start it again.
 
 Where funds are real, [the rule is the only limit](/docs/caps/) on a refund,
 as on any transfer: it must list the buyer and allow the whole amount in one
-payment. The betas also stop at 0.10 USDC a transfer; above that, use
-`--sent`, below.
+payment. A refund you sent another way is recorded with `--sent`, below.
 
 ## It is sent once
 

@@ -40,6 +40,8 @@ somewhere else.
 
 ## Topping up the wallet
 
+<span class="new-tag">New in 0.2.0</span>
+
 `withanchor wallet` answers one question first: does the wallet need a
 refill, yes or no, with what it holds. Below that are the wallet's address
 in full, the network, the token and its contract, and where test money
@@ -88,6 +90,8 @@ the commands stop and ask you to name the settings. `withanchor status`
 says in its first line which settings it used.
 
 ## More than one set of settings
+
+<span class="new-tag">New in 0.2.0</span>
 
 `withanchor init --profile <name>` makes another profile, with a rule and a
 ledger of its own, for a test network. It is used only when a command names

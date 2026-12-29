@@ -32,7 +32,7 @@ import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { generatePrivateKey } from 'viem/accounts';
 import { checkSaleLedger, unitsFromDecimal, type Sale } from '@withanchor/core';
-import { runCli, type CliIo } from '@withanchor/cli';
+import { runCli, TEST_SELLER_URL, type CliIo } from '@withanchor/cli';
 import { MPP_NETWORKS, selfPaidFeeCeiling } from '@withanchor/mpp';
 import { parseSellerConfig } from '@withanchor/seller';
 import { NETWORKS } from '@withanchor/x402';
@@ -554,7 +554,9 @@ test('nothing in the folder names a server, a domain of the owner\'s, a key or a
     // An IP address that is not this machine's own, "every interface", or one kept for documentation.
     const addresses = (text.match(/\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/g) ?? []).filter((address) => !/^(127\.0\.0\.1|0\.0\.0\.0)$/.test(address));
     assert.deepEqual(addresses, [], `${file} names an address`);
-    assert.doesNotMatch(text, /withanchor\.dev/, `${file} names the project's domain`);
+    // The README says where Anchor's own runs, which every `withanchor setup` names too. No other file does.
+    const named = file === 'README.md' ? text.replaceAll(new URL(TEST_SELLER_URL).host, '') : text;
+    assert.doesNotMatch(named, /withanchor\.dev/, `${file} names the project's domain`);
     assert.doesNotMatch(text, /0x[0-9a-fA-F]{40}/, `${file} holds an address or a key`);
     assert.doesNotMatch(text, /ssh |root@/, `${file} says how to reach a server`);
   }
@@ -577,5 +579,6 @@ test('the README says how to run it, how to put it on a server, and what to chec
   assert.match(deploy, /quote https:\/\/test-seller\.example\/hello --network tempo-moderato/);
   assert.match(deploy, /sell check --config \/data\/seller\.json --url https:\/\/test-seller\.example/);
   assert.match(deploy, /fetch https:\/\/test-seller\.example\/hello --max 0\.01/);
-  assert.match(readme, /not running anywhere/i, 'it does not say the seller is live');
+  assert.ok(readme.includes(`It runs at ${new URL(TEST_SELLER_URL).origin}, `), 'where it is');
+  assert.equal(new URL(TEST_SELLER_URL).pathname, '/hello', 'setup buys a route this sells');
 });

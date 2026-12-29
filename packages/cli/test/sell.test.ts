@@ -377,7 +377,7 @@ test('each sell command explains itself with --help, and does nothing else', asy
   }
 });
 
-test('while selling is in beta, what sell prints says to run the beta: plain npx installs a release without sell', async () => {
+test('what sell prints runs this version again: from a beta, the beta, since plain npx installs the last release', async () => {
   assert.equal(npxCommand('0.2.0-beta.0'), 'npx @withanchor/cli@beta');
   assert.equal(npxCommand('0.2.0'), 'npx @withanchor/cli');
   const at = place();

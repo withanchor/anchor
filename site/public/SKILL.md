@@ -48,14 +48,13 @@ missing, tell the person and stop.
 ## Step 2: install the command
 
 ```
-npm install -g @withanchor/cli@beta
+npm install -g @withanchor/cli
 withanchor --version
 ```
 
-Keep `@beta`: these steps are written for the beta, and without the tag npm
-installs an older version, which has no `setup`.
+These steps are written for 0.2.0 or later: an older version has no `setup`.
 
-If a global install is not allowed here, use `npx @withanchor/cli@beta` in
+If a global install is not allowed here, use `npx @withanchor/cli` in
 place of `withanchor` in every command below.
 
 ## Step 3: hand over to the person
@@ -91,14 +90,15 @@ Tell the person this before they run it:
   stay open. Nobody can recover a lost passphrase.
 - **It asks which agent tool to add Anchor to.** They can press Enter for
   none: you do that with them in Step 4.
-- **It waits for test money.** It asks one network's faucet itself. For the
-  other it shows the wallet's address and the page, https://faucet.circle.com,
-  network Base Sepolia. The person puts free test USDC on that address before
-  the first payment: the test seller in Step 5 is paid there.
+- **It gets test money and makes one payment with it**, of 0.01 at most, to
+  Anchor's own test seller. It asks one network's faucet itself. For the other
+  it shows the wallet's address and the page, https://faucet.circle.com,
+  network Base Sepolia. Free test USDC from there is needed only for sellers
+  that are paid on that network.
 
-At the end it says `payment  NOT MADE`. That line is expected: the first
-payment is Step 5. If it stopped before the end, the person runs it again, and
-it goes on from there.
+At the end it says `paid`, and what the test seller answered. If it says
+`payment  NOT MADE`, the setup is done all the same: go on to Step 4. If it
+stopped before the end, the person runs it again, and it goes on from there.
 
 ### If the person asks for real funds
 
@@ -198,13 +198,13 @@ You should now have three tools: `quote`, `pay` and `read`.
    node -e "fetch('http://127.0.0.1:4025/v1/info').then(r => r.text()).then(console.log, () => console.log('no signer is answering on port 4025'))"
    ```
 
-2. Call `quote` with the URL `https://x402.org/protected`, or a paid URL the
-   person names. It pays nothing.
+2. Call `quote` with the URL `https://test.withanchor.dev/hello`, or a paid URL
+   the person names. It pays nothing.
 3. Tell the person the price and the recipient, and whether the rule allows
    them. Under a rule that pays any seller it allows every recipient, so
    say who would be paid: the rule no longer checks that for you.
 4. Call `pay` only if the person asks you to. For the test seller that is
-   `url` `https://x402.org/protected` and `max_amount` `"0.01"`.
+   `url` `https://test.withanchor.dev/hello` and `max_amount` `"0.01"`.
 
 With real funds, put port 4027 in place of 4025 in the command in 1: the
 signer for real funds has a port of its own. Its answer must have

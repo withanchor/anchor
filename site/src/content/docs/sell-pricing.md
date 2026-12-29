@@ -5,8 +5,8 @@ description: "The seller's settings file: routes and prices, when the API is cal
 
 Anchor, the open-source payments engine, sells an API from one settings
 file. [Sell an API](/docs/sell/) makes that file with `sell setup` and starts
-the proxy. This page is what the file may say. Selling is in beta, so the
-command is `npx @withanchor/cli@beta sell start`.
+the proxy. This page is what the file may say.
+`npx @withanchor/cli sell start` starts the proxy on it again.
 
 The file is `seller.json`, in your own state folder under
 `selling/default/`. `--seller` names another seller kept beside it, and

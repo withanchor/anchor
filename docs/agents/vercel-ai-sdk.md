@@ -18,7 +18,7 @@ import { StdioMCPTransport } from '@ai-sdk/mcp/mcp-stdio';
 const anchor = await createMCPClient({
   transport: new StdioMCPTransport({
     command: 'npx',
-    args: ['-y', '@withanchor/cli@0.2.0-beta.1', 'mcp', '--env', '/path/to/settings.env'],
+    args: ['-y', '@withanchor/cli@0.2.0', 'mcp', '--env', '/path/to/settings.env'],
   }),
 });
 
@@ -38,7 +38,7 @@ try {
 ```
 
 `your-provider/your-model` is whichever model you use with the SDK. Before it
-runs: `npx @withanchor/cli@beta setup`, once, with its signer still
+runs: `npx @withanchor/cli setup`, once, with its signer still
 running, and the local seller (`npm run seller` in a
 copy of this repository).
 

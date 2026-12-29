@@ -6,6 +6,8 @@ description: "withanchor setup --real-funds, what limits a payment with real USD
 Anchor, the open-source payments engine, pays with real USDC on Base. One
 command sets it up:
 
+<span class="new-tag">New in 0.2.0</span>
+
 ```bash
 withanchor setup --real-funds
 ```

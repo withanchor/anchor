@@ -19,7 +19,7 @@ import { callTool, toolDefinitions } from './tools.ts';
 /** Protocol revisions this server answers to, newest first. Its tools behave the same in all of them. */
 export const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'] as const;
 /** The version is this package's, in package.json: a test holds the two together. */
-export const SERVER_INFO = { name: 'anchor-payments', version: '0.2.0-beta.1' } as const;
+export const SERVER_INFO = { name: 'anchor-payments', version: '0.2.0' } as const;
 
 /** How a server pays, and what binds it, for the first sentence of what a client is told. */
 const PAYS_FOR = {

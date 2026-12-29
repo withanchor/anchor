@@ -12,7 +12,7 @@ import { openAnchor, PaymentError } from "@withanchor/fetch";
 
 const anchor = await openAnchor(); // the payment server's settings, from the environment
 try {
-  const response = await anchor.fetch('https://x402.org/protected', { maxAmount: '0.01' });
+  const response = await anchor.fetch('https://test.withanchor.dev/hello', { maxAmount: '0.01' });
   console.log(await response.text());
   console.log(response.payment); // absent when the URL asked for nothing
 } catch (error) {

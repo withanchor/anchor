@@ -42,6 +42,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { checkSaleLedger, type Sale } from '@withanchor/core';
 import { createRefundFile, refundTransferName, removeRefundFile, type RefundFile } from '@withanchor/seller';
 import { CLI_USAGE } from '../src/index.ts';
+import { npxCommand } from '../src/sell.ts';
 import { makeRefundWorld, PRICE, TESTNET, type RefundWorld } from './refund-world.ts';
 import { RULE_PASSPHRASE, WALLET_PASSPHRASE } from './world.ts';
 
@@ -237,7 +238,7 @@ test('no rule for the buyer: nothing is sent, and the policy create line it prin
 
   // The exact line: this address, this amount, one hour. These settings have a rule in force, which is replaced only when told to.
   const line = stopped.err.split('\n').find((each) => each.includes('policy create'))!.trim();
-  assert.equal(line, `npx @withanchor/cli@beta policy create --asset USDC --max-per-payment ${PRICE} --max-total ${PRICE} --destination ${buyerAddress} --expires-in 1h --id refund-${sale.id} --replace`);
+  assert.equal(line, `${npxCommand()} policy create --asset USDC --max-per-payment ${PRICE} --max-total ${PRICE} --destination ${buyerAddress} --expires-in 1h --id refund-${sale.id} --replace`);
   assert.match(stopped.err, /give refunds a profile of their own/);
   // A rule that lists the buyer and allows less than the refund is not enough either, and nothing is recorded for it.
   assert.equal((await w.sell(['policy', 'create', '--asset', 'USDC', '--max-per-payment', '9999', '--max-total', '9999', '--destination', buyerAddress, '--expires-in', '1h', '--replace'])).code, 0);
@@ -248,7 +249,7 @@ test('no rule for the buyer: nothing is sent, and the policy create line it prin
   assert.deepEqual(state(), before);
 
   // Run as printed, by the person, at their terminal.
-  const signed = await w.sell(line.slice('npx @withanchor/cli@beta '.length).split(' '));
+  const signed = await w.sell(line.slice(`${npxCommand()} `.length).split(' '));
   assert.equal(signed.code, 0, signed.all);
 
   const sent = await w.sell(['sell', 'refund', sale.id], ['refund']);

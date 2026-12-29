@@ -8,8 +8,8 @@ Anchor, the open-source payments engine, sells an API through a proxy.
 networks and makes a second one from it, which buyers pay with real USDC on
 Base.
 
-It comes with version 0.2.0; 0.2.0-beta.1 does not have it. **Nobody has sold
-for real money with it yet**: see [what is tested](#what-is-tested).
+**Nobody has sold for real money with it
+yet**: see [what is tested](#what-is-tested).
 
 ```bash
 withanchor sell setup --real-funds

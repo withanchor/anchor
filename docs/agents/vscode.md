@@ -4,11 +4,11 @@ Status: **documented**. Written from [the tool's documentation](https://code.vis
 
 ## Add the server
 
-First, once, at a terminal: `npx @withanchor/cli@beta setup` (the main README's Quickstart). It offers to add Anchor to this tool itself. To do it afterwards, in the project:
+First, once, at a terminal: `npx @withanchor/cli setup` (the main README's Quickstart). It offers to add Anchor to this tool itself. To do it afterwards, in the project:
 
 ```bash
-npx @withanchor/cli@beta mcp install vscode --print   # shows the change, makes none
-npx @withanchor/cli@beta mcp install vscode           # makes it
+npx @withanchor/cli mcp install vscode --print   # shows the change, makes none
+npx @withanchor/cli mcp install vscode           # makes it
 ```
 
 It writes this entry, with the whole path of your settings file in place of `/path/to/settings.env`. That is the file `setup` made in your own state folder, unless the folder has a `.env` with `POLICY_FILE` or `--env` names another; `--print` says which it found:
@@ -21,7 +21,7 @@ It writes this entry, with the whole path of your settings file in place of `/pa
       "command": "npx",
       "args": [
         "-y",
-        "@withanchor/cli@0.2.0-beta.1",
+        "@withanchor/cli@0.2.0",
         "mcp",
         "--env",
         "/path/to/settings.env"

@@ -4,9 +4,11 @@ Every release of Anchor, the open-source payments engine. Versions follow
 [Semantic Versioning](https://semver.org/); before 1.0.0, a minor version may
 change behaviour.
 
-## Unreleased
+## 0.2.0 (unreleased)
 
-Not published yet: what 0.2.0 will hold.
+What 0.2.0 has beside what its two betas had. The betas' own entries are
+below; [the release notes](docs/releases/0.2.0.md) tell all of it to whoever
+comes from 0.1.0.
 
 - **The hard caps are gone: where funds are real, the rules you sign are the
   only limit.** 0.1.0 and the betas stopped at 0.10 USDC a payment and 2.00
@@ -89,9 +91,11 @@ Not published yet: what 0.2.0 will hold.
   are kept, an earlier version's keystore with two passphrases included, and
   the first payment is never made twice, whichever of the two ledgers has
   it. Money on either network is enough for it: the command asks Tempo's
-  faucet itself, and names the page for Base Sepolia. Anchor has no
-  test seller online yet, so for now the payment needs `--pay-url`; without
-  it, setup is done all the same and says that nothing was paid.
+  faucet itself, and names the page for Base Sepolia. The payment goes to
+  Anchor's own test seller, https://test.withanchor.dev, or to what
+  `--pay-url` names; when it cannot be made, setup is done all the same and
+  says that nothing was paid. The screen ends with how things stand, below
+  the files and the commands.
   `withanchor init` and the other commands are as they were.
   On Windows the signer's own window says the rules in a few lines, so that
   the question for the passphrase is in sight when the window opens. The

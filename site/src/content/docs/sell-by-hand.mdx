@@ -27,7 +27,7 @@ commands refuse `0xYourAddress` itself.
 2. **In a second terminal, put a price on it.**
 
    ```bash
-   npx @withanchor/cli@beta sell init
+   npx @withanchor/cli sell init
    ```
 
    It asks plain questions. Answer them as below: each line is a question
@@ -64,7 +64,7 @@ commands refuse `0xYourAddress` itself.
 3. **Start the proxy, in the same terminal, and leave it running.**
 
    ```bash
-   npx @withanchor/cli@beta sell start
+   npx @withanchor/cli sell start
    ```
 
    It prints the address it listens on, `http://127.0.0.1:4021`, the routes
@@ -82,22 +82,22 @@ commands refuse `0xYourAddress` itself.
    for the rule passphrase.
 
    ```bash
-   npx @withanchor/cli@beta init
-   npx @withanchor/cli@beta policy create --asset USDC --max-per-payment 10000 --max-total 50000 --destination 0xYourAddress --expires-in 1d
+   npx @withanchor/cli init
+   npx @withanchor/cli policy create --asset USDC --max-per-payment 10000 --max-total 50000 --destination 0xYourAddress --expires-in 1d
    ```
 
 5. **In a fourth terminal, start the signer and leave it running.** It asks
    for the wallet passphrase. It holds the wallet key; nothing else does.
 
    ```bash
-   npx @withanchor/cli@beta signer
+   npx @withanchor/cli signer
    ```
 
 6. **Back in the third terminal, pay for one fact.** The single quotes keep
    the `?` from your shell.
 
    ```bash
-   npx @withanchor/cli@beta fetch 'http://127.0.0.1:4021/v1/fact?topic=usdc' --max 0.01
+   npx @withanchor/cli fetch 'http://127.0.0.1:4021/v1/fact?topic=usdc' --max 0.01
    ```
 
    It prints the fact. Standard error says it paid 0.01 USDC, to your
@@ -114,8 +114,8 @@ commands refuse `0xYourAddress` itself.
    place of `sale_YourSaleId`.
 
    ```bash
-   npx @withanchor/cli@beta sell earnings
-   npx @withanchor/cli@beta sell receipt sale_YourSaleId
+   npx @withanchor/cli sell earnings
+   npx @withanchor/cli sell receipt sale_YourSaleId
    ```
 
    `sell earnings` shows `total 1 sale 0.01 USDC`, by day and by route.
@@ -141,7 +141,7 @@ show buyers an example body, add lines to the file:
 [the same file by hand](/docs/sell-setup/#the-same-file-by-hand). `sell init`
 never writes a network with [real funds](/docs/sell-real-funds/).
 
-`npx @withanchor/cli@beta ledger check` with the path of the sales ledger,
+`npx @withanchor/cli ledger check` with the path of the sales ledger,
 which `sell start` printed, checks that file. The design, every setting and
 its limits:
 [`docs/seller.md`](https://github.com/withanchor/anchor/blob/main/docs/seller.md).

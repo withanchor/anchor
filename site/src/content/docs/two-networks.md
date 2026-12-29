@@ -85,8 +85,8 @@ each names the other. A program with settings for one network then refuses to
 pay from either: it could pay a second time for what the other ledger holds.
 Three things cannot be stopped from inside, so they are yours to keep:
 
-- **Never start an older version of Anchor on these ledgers**, 0.1.0 and the
-  0.2.0 betas included. It does not look for the `.pair` file.
+- **Never start an older version of Anchor on these ledgers**, one from
+  before 0.2.0. It does not look for the `.pair` file.
 - **Never point settings for one network at one of them** in a place where
   its `.pair` file is not beside it.
 - **Move or copy both ledgers, each with its `.pair` file**, and keep them as

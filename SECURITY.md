@@ -4,7 +4,7 @@ Anchor, the open-source payments engine, is early software.
 It has not been audited or reviewed by anyone outside the project. Do not put
 it in charge of money you are not prepared to lose. From 0.2.0 the only limit
 on an amount is the rule the developer signs, where funds are real too: there
-is none in the code. Version 0.1.0 and the 0.2.0 betas also stop at 0.10 USDC
+is none in the code. Earlier versions also stopped at 0.10 USDC
 a payment and 2.00 USDC in all.
 
 ## Supported versions
@@ -12,8 +12,7 @@ a payment and 2.00 USDC in all.
 Only the latest release gets fixes. A fix is released as a new patch
 version; older versions are not patched.
 
-The seller is in beta, as 0.2.0-beta.1 under npm's `beta` tag. A problem
-in it is reported the same way, and its fix is released as the next beta.
+A problem in the seller is reported the same way as any other.
 
 ## How to report
 

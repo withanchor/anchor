@@ -14,7 +14,7 @@
  * 4. Run the quickstart's command lines, read from the docs, through the
  *    installed `runCli`, with the installed signer, in a clean folder.
  * 5. Run the installed `withanchor ledger check` on the ledger it left.
- * 6. Selling, which is in beta: the installed `sell init` answers its
+ * 6. Selling: the installed `sell init` answers its
  *    questions and writes a seller's file, and the installed command, as a
  *    process, explains `sell init` and `sell start`.
  *
@@ -229,7 +229,7 @@ export async function installCheck(origin: 'tarballs' | 'registry' = 'tarballs')
     log(`withanchor ledger check${args.length ? ' <the ledger>' : ''}: ${check.stdout.trim().split('\n').at(-1)}`);
   }
 
-  // 6. Selling (in beta), through what was installed: `sell init` writes a seller's file from its answers, and the command explains `sell init` and `sell start`.
+  // 6. Selling, through what was installed: `sell init` writes a seller's file from its answers, and the command explains `sell init` and `sell start`.
   const answers: [RegExp, string][] = [
     [/^The address of the API/, 'http://127.0.0.1:4030'],
     [/^The address payments go to/, payTo],

@@ -176,13 +176,13 @@ test('the facts in SKILL.md are those of the code: Node, the faucet, the network
   assert.match(source('packages/cli/src/setup.ts'), /terms: \{ \.\.\.DEFAULT_RULE, anySeller: true, destinations: \[\] \}/);
   assert.ok(step3.includes('you can pay whatever address a paid URL names, up to the total, and that the rule does not check who is paid'));
   assert.ok(step3.includes('so do not choose for them'));
-  // The last screen says no payment was made, in these words, and the page says to expect it.
+  // The last screen says when no payment was made, in these words.
   assert.ok(step3.includes('`payment NOT MADE`') && source('packages/cli/src/setup.ts').includes('NOT MADE'));
 
-  // The first payment is to the test seller the hero pays, at its price, which that rule allows.
+  // The first payment is to the test seller the landing page pays, for no more than that rule allows, which covers its price.
   const { url, price } = claims.testSeller;
-  assert.equal(price, DEFAULT_RULE.perPayment);
-  assert.ok(skill.includes(`\`url\` \`${url}\` and \`max_amount\` \`"${price}"\``));
+  assert.ok(Number(price) <= Number(DEFAULT_RULE.perPayment));
+  assert.ok(skill.includes(`\`url\` \`${url}\` and \`max_amount\` \`"${DEFAULT_RULE.perPayment}"\``));
 });
 
 test("the signer check runs as written, and reads a signer's /v1/info", async () => {

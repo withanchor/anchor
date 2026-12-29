@@ -111,8 +111,8 @@ export function packageMissing(error: unknown, name: string): boolean {
 }
 
 /**
- * How a person runs this command again, in what it prints: while selling is
- * in beta, `npx @withanchor/cli@beta`. Plain `npx @withanchor/cli` installs
+ * How a person runs this command again, in what it prints: from a beta,
+ * `npx @withanchor/cli@beta`. Plain `npx @withanchor/cli` installs
  * the latest release that is not a beta, which may have no `sell` at all.
  */
 export function npxCommand(version: string = cliVersion()): string {
@@ -128,7 +128,7 @@ async function loadSeller() {
   try {
     return await import('@withanchor/seller');
   } catch (error) {
-    if (packageMissing(error, '@withanchor/seller')) throw new Stop('the seller, @withanchor/seller, is not installed beside this command line. Selling is in beta: run "npx @withanchor/cli@beta sell ..."');
+    if (packageMissing(error, '@withanchor/seller')) throw new Stop(`the seller, @withanchor/seller, is not installed beside this command line. Run it with "${npxCommand()} sell ..."`);
     throw error;
   }
 }

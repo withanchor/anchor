@@ -13,10 +13,8 @@ real money with a wallet that `setup --real-funds` made, or sold for real
 money with `sell setup --real-funds`. [Real funds](/docs/mainnet/) and
 [Selling for real money](/docs/sell-real-funds/) say so too.
 
-**Selling an API** is in beta: see [Sell an API](/docs/sell/). Anchor's seller
-has sold on Base Sepolia, and for real USDC in
-[a worked example](/docs/example-social/). It has been on npm since
-18 December 2026.
+**[Selling an API](/docs/sell/)** is new in 0.2.0. Anchor's seller has sold on
+Base Sepolia, and for real USDC in [a worked example](/docs/example-social/).
 
 The tests run offline: the x402 adapter is tested against the official x402
 seller SDK with a fake facilitator and a fake chain. Every live experiment
@@ -37,7 +35,6 @@ payment and 2.00 in all: one payment of 0.005 USDC on Base mainnet before the se
 existed, and one through the payment server and the signer on 7 December
 2026 ([its record](https://github.com/withanchor/anchor/blob/main/docs/evidence/base-mainnet.json)). [`NOTES.md`](https://github.com/withanchor/anchor/blob/main/NOTES.md) is the notebook of all of it.
 
-A second protocol, MPP, is in the beta since 0.2.0-beta.1 and is for a test
-network only: [the MPP adapter](/docs/mpp/) has paid five times on Tempo's
+A second protocol, MPP, is new in 0.2.0 and is for a test network only: [the MPP adapter](/docs/mpp/) has paid five times on Tempo's
 test network, on 25 December 2026, and nothing over MPP can be paid with
 real funds.

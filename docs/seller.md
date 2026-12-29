@@ -129,9 +129,8 @@ authentication page before building the Coinbase switch.
   `viem`. The commands (`withanchor sell init`, `sell start`, later
   `earnings`, `receipt`, `refund`, `publish`, `check`) live in
   `@withanchor/cli` and call it, as does `sell setup` (0.2.0), which asks,
-  writes the file, starts the proxy and checks it in one run. Released as a
-  beta in 0.2.0-beta.0, under npm's `beta` tag:
-  `npx @withanchor/cli@beta sell init`. Selling has been run on Base
+  writes the file, starts the proxy and checks it in one run. Selling is new in
+  0.2.0. It has been run on Base
   Sepolia, and with real funds once, in a worked example
   (`docs/evidence/social-sales.json`).
 
@@ -755,7 +754,7 @@ made by a person. Anchor never decides who is owed one. The design is
 `docs/refunds.md`.
 
 ```bash
-npx @withanchor/cli@beta sell refund <sale>
+npx @withanchor/cli sell refund <sale>
 ```
 
 `<sale>` is the sale's id or its transaction, as `sell earnings` and `sell
@@ -812,20 +811,19 @@ rule allows the refund, the command stops before anything is recorded and
 prints the exact line to run: this address, this amount, one hour.
 
 ```bash
-npx @withanchor/cli@beta policy create --asset USDC --max-per-payment 10000 --max-total 10000 --destination <the buyer's address> --expires-in 1h --id refund-<sale id>
+npx @withanchor/cli policy create --asset USDC --max-per-payment 10000 --max-total 10000 --destination <the buyer's address> --expires-in 1h --id refund-<sale id>
 ```
 
 Signing it replaces the rule those settings have. To leave your everyday
 rule as it is, give refunds a profile of their own (`npx
-@withanchor/cli@beta init --profile refunds`) and run both commands with
+@withanchor/cli init --profile refunds`) and run both commands with
 `--profile refunds`. There is no rule that means "any buyer": the signer
 cannot see your sales, so it could not check that.
 
 **The rule is the limit.** Where funds are real, a refund needs a rule that
 lists the buyer's address and allows the whole amount in one payment, and it
-counts towards that rule's total as any transfer does. Until 0.2.0 is out,
-the beta also stops at 0.10 USDC a transfer and 2.00 USDC in all: with it, a
-sale that received more cannot be refunded with this command.
+counts towards that rule's total as any transfer does. No limit in the
+code stands beside it.
 
 **Stop a payment server on the same ledger first**, as for any `send`: a
 ledger has one writer. Where funds are real, every profile on a network
@@ -838,7 +836,7 @@ you may not want to sign a rule for the amount. Then pay the buyer back yourself
 record it:
 
 ```bash
-npx @withanchor/cli@beta sell refund <sale> --sent <transaction>
+npx @withanchor/cli sell refund <sale> --sent <transaction>
 ```
 
 It sends nothing. It writes the refund file only when the chain, at its
@@ -850,7 +848,7 @@ refund is your word, which is why this too asks you to type `refund`.
 **Giving up a refund that was started.**
 
 ```bash
-npx @withanchor/cli@beta sell refund <sale> --cancel
+npx @withanchor/cli sell refund <sale> --cancel
 ```
 
 It removes the refund file, so that a refund that was started and not made
@@ -864,7 +862,7 @@ that transaction is not the refund. It asks you to type `cancel`.
 an older Anchor does not know: `refund_sent` or `refunded` on a refused or
 cancelled sale in a sales ledger, and `refund` in a buyer's ledger. **An
 older version stops with an error on such a ledger; it does not misread
-it.** The 0.2.0-beta.0 payment server will not start on a ledger in which a
+it.** An older payment server will not start on a ledger in which a
 newer command has recorded a refund. Upgrade every program that opens a
 ledger (the proxy, the payment server, the command line) before the first
 refund is recorded.
@@ -873,8 +871,8 @@ refund is recorded.
 on Anchor finds out in one of three ways, and in each it reads the chain
 itself before it records anything: its payment server, when it asks again
 for an answer that did not arrive and is told `refunded`; `npx
-@withanchor/cli@beta receipt <payment> --ask-seller`, which asks your proxy
-for the sale's status only; and `npx @withanchor/cli@beta receipt <payment>
+@withanchor/cli receipt <payment> --ask-seller`, which asks your proxy
+for the sale's status only; and `npx @withanchor/cli receipt <payment>
 --refund <transaction>`, for a transaction you tell them. Its receipt then
 says who sent the refund: the address that was paid, or another. A refund
 made by `sell refund` comes from the signer's wallet, which is usually not

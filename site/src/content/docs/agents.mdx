@@ -22,8 +22,8 @@ which. Pick your tool:
   <TabItem label="Claude Code">
 
 ```bash
-npx @withanchor/cli@beta mcp install claude-code --print   # shows the change, makes none
-npx @withanchor/cli@beta mcp install claude-code           # makes it
+npx @withanchor/cli mcp install claude-code --print   # shows the change, makes none
+npx @withanchor/cli mcp install claude-code           # makes it
 ```
 
 **Verified:** a real session listed the tools and made a test payment. [The Claude Code page](https://github.com/withanchor/anchor/blob/main/docs/agents/claude-code.md) has the entry, where the file is, and a test payment to ask for.
@@ -32,8 +32,8 @@ npx @withanchor/cli@beta mcp install claude-code           # makes it
   <TabItem label="Codex">
 
 ```bash
-npx @withanchor/cli@beta mcp install codex --print   # shows the change, makes none
-npx @withanchor/cli@beta mcp install codex           # makes it
+npx @withanchor/cli mcp install codex --print   # shows the change, makes none
+npx @withanchor/cli mcp install codex           # makes it
 ```
 
 Written from the tool's documentation, not yet run. [The Codex page](https://github.com/withanchor/anchor/blob/main/docs/agents/codex.md) has the entry, where the file is, and a test payment to ask for.
@@ -42,8 +42,8 @@ Written from the tool's documentation, not yet run. [The Codex page](https://git
   <TabItem label="Cursor">
 
 ```bash
-npx @withanchor/cli@beta mcp install cursor --print   # shows the change, makes none
-npx @withanchor/cli@beta mcp install cursor           # makes it
+npx @withanchor/cli mcp install cursor --print   # shows the change, makes none
+npx @withanchor/cli mcp install cursor           # makes it
 ```
 
 Written from the tool's documentation, not yet run. [The Cursor page](https://github.com/withanchor/anchor/blob/main/docs/agents/cursor.md) has the entry, where the file is, and a test payment to ask for.
@@ -52,8 +52,8 @@ Written from the tool's documentation, not yet run. [The Cursor page](https://gi
   <TabItem label="VS Code">
 
 ```bash
-npx @withanchor/cli@beta mcp install vscode --print   # shows the change, makes none
-npx @withanchor/cli@beta mcp install vscode           # makes it
+npx @withanchor/cli mcp install vscode --print   # shows the change, makes none
+npx @withanchor/cli mcp install vscode           # makes it
 ```
 
 Written from the tool's documentation, not yet run. [The VS Code page](https://github.com/withanchor/anchor/blob/main/docs/agents/vscode.md) has the entry, where the file is, and a test payment to ask for.
@@ -62,8 +62,8 @@ Written from the tool's documentation, not yet run. [The VS Code page](https://g
   <TabItem label="Gemini CLI">
 
 ```bash
-npx @withanchor/cli@beta mcp install gemini-cli --print   # shows the change, makes none
-npx @withanchor/cli@beta mcp install gemini-cli           # makes it
+npx @withanchor/cli mcp install gemini-cli --print   # shows the change, makes none
+npx @withanchor/cli mcp install gemini-cli           # makes it
 ```
 
 Written from the tool's documentation, not yet run. [The Gemini CLI page](https://github.com/withanchor/anchor/blob/main/docs/agents/gemini-cli.md) has the entry, where the file is, and a test payment to ask for.
@@ -72,8 +72,8 @@ Written from the tool's documentation, not yet run. [The Gemini CLI page](https:
   <TabItem label="Windsurf">
 
 ```bash
-npx @withanchor/cli@beta mcp install windsurf --print   # shows the change, makes none
-npx @withanchor/cli@beta mcp install windsurf           # makes it
+npx @withanchor/cli mcp install windsurf --print   # shows the change, makes none
+npx @withanchor/cli mcp install windsurf           # makes it
 ```
 
 Written from the tool's documentation, not yet run. [The Windsurf page](https://github.com/withanchor/anchor/blob/main/docs/agents/windsurf.md) has the entry, where the file is, and a test payment to ask for.
@@ -82,11 +82,10 @@ Written from the tool's documentation, not yet run. [The Windsurf page](https://
 </Tabs>
 
 <Aside type="note" title="What the entry runs">
-`npx -y @withanchor/cli@0.2.0-beta.1 mcp --env` followed by the whole path
+`npx -y @withanchor/cli@0.2.0 mcp --env` followed by the whole path
 of the settings file. That works in the folder of the settings file whatever
-folder the tool starts it in. `@beta` is that version: plain
-`npx @withanchor/cli` runs 0.1.0, which writes an entry for 0.1.0 and looks
-for the settings only in a `.env` in the folder it is run in.
+folder the tool starts it in. The entry names its version, so an upgrade
+reaches your tool when you run `mcp install` again.
 </Aside>
 
 ## Every tool

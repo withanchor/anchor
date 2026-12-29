@@ -73,6 +73,8 @@ terminal. No command prints the key or the passphrase.
 
 ## Any seller
 
+<span class="new-tag">New in 0.2.0</span>
+
 A rule lists the addresses that may be paid. It may say instead that any
 seller may be paid:
 

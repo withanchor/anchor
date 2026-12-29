@@ -19,7 +19,7 @@ const adapter = new MCPAdapter({
     anchor: {
       transport: 'stdio',
       command: 'npx',
-      args: ['-y', '@withanchor/cli@0.2.0-beta.1', 'mcp', '--env', '/path/to/settings.env'],
+      args: ['-y', '@withanchor/cli@0.2.0', 'mcp', '--env', '/path/to/settings.env'],
     },
   },
 });
@@ -37,7 +37,7 @@ try {
 The adapter was called `MultiServerMCPClient` before, with an `mcpServers`
 key; the page, as read, keeps that name as an alias.
 
-Before it runs: `npx @withanchor/cli@beta setup`, once, with its signer still
+Before it runs: `npx @withanchor/cli setup`, once, with its signer still
 running, and the local seller
 (`npm run seller` in a copy of this repository). Code that does not use MCP
 can pay with the fetch wrapper instead: see https://withanchor.dev/docs/from-code/.

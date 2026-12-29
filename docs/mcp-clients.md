@@ -12,7 +12,7 @@ What a client has to be told is one command:
 node --env-file=/path/to/project/.env /path/to/anchor/packages/mcp/src/main.ts
 ```
 
-- `/path/to/project/.env` is your settings file. `npx @withanchor/cli@beta setup`
+- `/path/to/project/.env` is your settings file. `npx @withanchor/cli setup`
   keeps it in your own state folder (`mcp install --print` names it). `init`
   makes one in the project, with `--env .env`. It holds whole paths, so the server
   finds its rule and its ledger whatever folder the client starts it in.
@@ -25,17 +25,16 @@ The same server is started by the command line tool, which needs no copy of
 this repository:
 
 ```
-npx -y @withanchor/cli@0.2.0-beta.1 mcp --env /path/to/project/.env
+npx -y @withanchor/cli@0.2.0 mcp --env /path/to/project/.env
 ```
 
 It works in the folder the settings file is in, whatever folder the client
 starts it in, so the ledger and the paid responses stay beside the settings.
-That version is the beta, under npm's `beta` tag; plain `npx @withanchor/cli`
-runs 0.1.0. `npx @withanchor/cli@beta mcp install <tool>` writes this entry
+`npx @withanchor/cli mcp install <tool>` writes this entry
 into one agent tool's configuration, and `--print` shows it without writing it:
 [docs/agents/](agents/README.md) has one page for each tool.
 
-Before the server can pay, a person runs `npx @withanchor/cli@beta setup`
+Before the server can pay, a person runs `npx @withanchor/cli setup`
 once, at a terminal, and never the client. It makes a test wallet, signs the
 rules and starts the signer, which must be running for every payment. Without
 a signer the server still starts and `quote`

@@ -12,7 +12,7 @@ writes, and two commands that read it. The seller is the one
 ## What was earned
 
 ```bash
-npx @withanchor/cli@beta sell earnings
+npx @withanchor/cli sell earnings
 ```
 
 Earnings are the sales the chain confirmed at its finalised block, at the
@@ -38,7 +38,7 @@ listed as waiting for that long before it counts.
 
 ## A message for each sale
 
-From version 0.2.0 the proxy can tell a webhook of yours about each sale the
+The proxy can tell a webhook of yours about each sale the
 chain confirmed, on test networks and with real funds. By default it tells
 nobody. The address is kept in an environment variable, because whoever has it
 can post there, and `seller.json` holds the variable's name:
@@ -63,7 +63,7 @@ never by messages. A webhook that fails or hangs holds up no sale.
 ## One sale's receipt
 
 ```bash
-npx @withanchor/cli@beta sell receipt sale_YourSaleId
+npx @withanchor/cli sell receipt sale_YourSaleId
 ```
 
 A sale is named by its id or by its transaction. The receipt says who was
@@ -114,7 +114,7 @@ To be paid at another address, make a new seller with it, and keep the old
 one for its records:
 
 ```bash
-npx @withanchor/cli@beta sell setup --seller safe
+npx @withanchor/cli sell setup --seller safe
 ```
 
 Before you move anything, keep what you owe. A sale that was counted and

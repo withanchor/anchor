@@ -6,16 +6,16 @@ description: "One command to set up, then one payment on a test network, with te
 import { Steps, Aside, LinkCard, CardGrid } from '@astrojs/starlight/components';
 
 Anchor, the open-source payments engine, pays for things that charge per use,
-inside a rule you sign. This page sets it up and makes one payment, on a test
+inside a rule you sign. This page sets it up and pays for something, on a test
 network, with test money. You need Node 22.18 or later and a terminal.
 
-The seller is https://x402.org/protected, the x402 project's own test page.
-It charges 0.01 test USDC on Base Sepolia.
+The seller is https://test.withanchor.dev/hello, Anchor's own test seller. It
+sells one line of text for 0.005 of test money.
 
 <Aside type="tip" title="withanchor, not anchor">
 The command is `withanchor`, not `anchor`: that name on npm belongs to an
 unrelated package. If you would rather not install it,
-`npx @withanchor/cli@beta` in place of `withanchor` runs the same command.
+`npx @withanchor/cli` in place of `withanchor` runs the same command.
 </Aside>
 
 <Steps>
@@ -23,12 +23,9 @@ unrelated package. If you would rather not install it,
 1. **Install, and set up.**
 
    ```bash
-   npm install -g @withanchor/cli@beta
+   npm install -g @withanchor/cli
    withanchor setup
    ```
-
-   `setup` is new in 0.2.0. Until that version is out, `@beta` installs
-   0.2.0-beta.1, which does not have it.
 
    `setup` asks up to three questions and one passphrase:
 
@@ -42,29 +39,24 @@ unrelated package. If you would rather not install it,
    - **Your agent tool.** Type its number, then Enter to add Anchor to it. Or
      Enter for none now.
 
-   Then it shows your wallet's address and waits for test money. The last
-   screen says how everything stands. It says `payment  NOT MADE`: Anchor has
-   no test seller of its own online yet, and you pay another one in step 3.
+   Then it fetches test money for the wallet by itself, on Tempo Moderato, and
+   makes your first payment, to the test seller. The last lines say how
+   everything stands: look for `paid`, and what the seller answered. If the
+   line says `payment  NOT MADE`, the setup is still done, and it gives the
+   command that pays later.
 
-2. **Put test USDC on Base Sepolia.** Open https://faucet.circle.com, choose
-   Base Sepolia and USDC, and paste the wallet's address. It needs no ETH.
-
-   `setup` also fills the wallet on Tempo Moderato, the second test network,
-   by itself. That money cannot pay this seller. `withanchor wallet` shows
-   what you hold on both.
-
-3. **See the price, then pay.**
+2. **See a price, then pay it yourself.**
 
    ```bash
-   withanchor quote https://x402.org/protected
-   withanchor fetch https://x402.org/protected --max 0.01
+   withanchor quote https://test.withanchor.dev/hello
+   withanchor fetch https://test.withanchor.dev/hello --max 0.01
    ```
 
    `quote` prints the price, who would be paid and the network. It pays
    nothing. `fetch` prints the page it paid for. Then it says what was paid,
    to whom, and where the answer is kept.
 
-4. **Check the record.**
+3. **Check the record.**
 
    ```bash
    withanchor ledger check
@@ -76,11 +68,18 @@ If something stopped part-way, run `withanchor setup` again. It keeps what is
 there and goes on. [What setup makes](/docs/setup/) has every file, every
 option, and what to do after a restart or an upgrade.
 
+## Pay sellers on Base Sepolia too
+
+Many test sellers are paid in test USDC on Base Sepolia, the other network
+`setup` prepared. Open https://faucet.circle.com, choose Base Sepolia and
+USDC, and paste your wallet's address. It needs no ETH. `withanchor wallet`
+shows the address and what you hold on both networks.
+
 ## Have an agent pay instead
 
 If you picked your agent tool in step 1, restart it. It now lists three tools:
-`quote`, `pay` and `read`. Ask it to quote https://x402.org/protected, then to
-pay for it.
+`quote`, `pay` and `read`. Ask it to quote
+https://test.withanchor.dev/hello, then to pay for it.
 
 To add a tool later, run `withanchor mcp install claude-code` from any folder,
 with your tool's id in place of `claude-code`: [Agents](/docs/agents/) lists

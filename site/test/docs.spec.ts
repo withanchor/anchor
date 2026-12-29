@@ -19,7 +19,7 @@ test('Copy page puts the page\'s Markdown on the clipboard, and says so', async 
   const served = await (await page.request.get('/docs/quickstart.md')).text();
   expect(copied).toBe(served);
   expect(copied.startsWith('# Quickstart\n')).toBe(true);
-  expect(copied).toContain('withanchor fetch https://x402.org/protected --max 0.01');
+  expect(copied).toContain('withanchor fetch https://test.withanchor.dev/hello --max 0.01');
   await expect(button).toHaveText('Copy page', { timeout: 4000 });
 });
 

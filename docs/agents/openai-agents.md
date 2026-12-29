@@ -17,7 +17,7 @@ import { Agent, MCPServerStdio, run } from '@openai/agents';
 const anchor = new MCPServerStdio({
   name: 'anchor',
   command: 'npx',
-  args: ['-y', '@withanchor/cli@0.2.0-beta.1', 'mcp', '--env', '/path/to/settings.env'],
+  args: ['-y', '@withanchor/cli@0.2.0', 'mcp', '--env', '/path/to/settings.env'],
 });
 
 await anchor.connect();
@@ -35,7 +35,7 @@ try {
 }
 ```
 
-Before it runs: `npx @withanchor/cli@beta setup`, once, with its
+Before it runs: `npx @withanchor/cli setup`, once, with its
 signer still running, and the local seller
 (`npm run seller` in a copy of this repository). The agent needs a model
 key of its own, in the SDK's usual setting; Anchor needs none.

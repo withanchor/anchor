@@ -36,6 +36,8 @@ minutes](/docs/signer-limits/).
 
 ## Stopping every payment
 
+<span class="new-tag">New in 0.2.0</span>
+
 ```bash
 withanchor pause      # the signer signs nothing from now on. Needs no passphrase
 withanchor resume     # lets it sign again. Asks for the rule passphrase, at a terminal

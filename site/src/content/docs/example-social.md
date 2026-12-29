@@ -16,9 +16,7 @@ internet instead of your own machine.
 
 The code is public: [withanchor/anchor-social](https://github.com/withanchor/anchor-social), under the Apache License 2.0, as Anchor is.
 
-:::caution[Beta]
-Selling is in beta: [Sell an API](/docs/sell/) says how to get it.
-:::
+To sell an API of your own, begin with [Sell an API](/docs/sell/).
 
 ## What it sells
 
@@ -40,7 +38,7 @@ curl -i 'https://social.withanchor.dev/v1/tiktok/profile?handle=tiktok'
 To read the price with Anchor, paying nothing:
 
 ```bash
-npx @withanchor/cli@beta quote 'https://social.withanchor.dev/v1/tiktok/profile?handle=tiktok' --network base-mainnet
+npx @withanchor/cli quote 'https://social.withanchor.dev/v1/tiktok/profile?handle=tiktok' --network base-mainnet
 ```
 
 Paying it takes Anchor's setup for [real funds](/docs/mainnet/): a wallet

@@ -73,14 +73,14 @@ function startSampleApi(): Promise<{ process: ChildProcess; url: string }> {
   });
 }
 
-test('the page leads with the one command, says what is beta, and gives one way to begin', () => {
+test('the page leads with the one command, says what it has sold, and gives one way to begin', () => {
   assert.deepEqual(
     LINES.map((line) => (line.startsWith(RUN) ? words(line.slice(RUN.length)).filter((word) => /^[a-z]+$/.test(word)).join(' ') : line)),
     ['node fact-api.mjs', 'sell setup', 'fetch', 'sell earnings', 'sell receipt'],
   );
   assert.equal(API.length, 1, 'the page shows fact-api.mjs, once');
   assert.equal(ANSWERS.length, 1, 'the page shows what sell setup asks, in one text block');
-  assert.match(PAGE, /title="Beta"/);
+  assert.match(FLAT, /Anchor's seller has sold on Base Sepolia/);
   assert.match(FLAT, /for real USDC in \[an example\]\(\/docs\/example-social\/\), with a file written by hand/);
   assert.match(FLAT, /Nobody has sold with it yet/, 'nobody has sold for real money with sell setup');
   assert.match(FLAT, /\[Quickstart\]\(\/docs\/quickstart\/\)/, 'where the buyer comes from');

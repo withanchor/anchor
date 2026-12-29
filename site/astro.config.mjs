@@ -46,7 +46,7 @@ export default defineConfig({
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/withanchor/anchor' }],
       customCss: ['./src/styles/fonts.css', './src/styles/tokens.css', './src/styles/starlight.css'],
       // The pages in reading order, in groups (src/data/sidebar.ts).
-      sidebar: sidebar.map(({ label, items }) => ({ label, items: items.map((item) => ({ ...item })) })),
+      sidebar,
 
       // No search index for now: Pagefind would add a script to every page.
       pagefind: false,

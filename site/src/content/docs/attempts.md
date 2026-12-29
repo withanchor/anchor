@@ -27,6 +27,8 @@ first to record its payment and sends nothing.
 
 ## A POST
 
+<span class="new-tag">New in 0.2.0</span>
+
 `Engine.payIntent` also pays for a POST: `method: 'POST'`, with `body` as
 the exact bytes to send, at most 65,536, and `contentType`, which is
 `application/json` unless given. The body is part of what is bought: the

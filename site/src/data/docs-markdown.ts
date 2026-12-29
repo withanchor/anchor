@@ -35,6 +35,11 @@ export function plainBody(body: string): string {
     const bare = line.trim();
     if (/^import .* from '[^']+';$/.test(bare)) continue;
     if (/^<\/?(Steps|Tabs|CardGrid)\b[^>]*>$/.test(bare) || bare === '</TabItem>') continue;
+    const tag = /^<span class="new-tag">([^<]+)<\/span>$/.exec(bare);
+    if (tag) {
+      out.push(`**${tag[1]}**`);
+      continue;
+    }
     const tab = /^<TabItem\b[^>]*>$/.exec(bare);
     if (tab) {
       out.push(`**${attribute(bare, 'label')}**`);
