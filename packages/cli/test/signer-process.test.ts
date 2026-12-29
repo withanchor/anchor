@@ -19,6 +19,7 @@ import { afterEach, before, test } from 'node:test';
 import { LIMITS_ANSWER, LIMITS_FILE, portTaken, runSigner, signerControl, stateDir, type SignerIo } from '@withanchor/signer';
 import { CLI_USAGE, runCli, type CliIo } from '../src/index.ts';
 import { runSignerProcess, signerCommand, windowCommand, type SignerProcessIo, type Started } from '../src/signer-process.ts';
+import { freePort as nextPort } from './ports.ts';
 
 const PASSPHRASE = 'made up for this test, twice over';
 const MAIN = join(import.meta.dirname, '..', 'src', 'main.ts');
@@ -51,10 +52,7 @@ afterEach(async () => {
 });
 
 async function freePort(): Promise<number> {
-  const server = createServer().listen(0, '127.0.0.1');
-  await new Promise((resolve) => server.once('listening', resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((resolve) => server.close(resolve));
+  const port = await nextPort();
   running.push(port);
   return port;
 }

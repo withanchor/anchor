@@ -23,6 +23,7 @@ import { Interrupted, JOURNAL_FILE, KEYSTORE_FILE, LOG_FILE, openKeystore, openR
 import { networkNamed } from '@withanchor/x402';
 import { FIRST_PAYMENT, IGNORE_LINES, runCli, TEST_SELLER_URL, type CliIo } from '../src/index.ts';
 import type { Started } from '../src/signer-process.ts';
+import { freePort as nextPort } from './ports.ts';
 import { makeWorld, type World } from './world.ts';
 
 /** One network. A setup for both, which a bare `setup` makes, is tested where both networks' chains are: packages/mcp/test/setup-both.test.ts and setup-add.test.ts. */
@@ -45,10 +46,7 @@ after(() => w.close());
 
 const ports: number[] = [];
 async function freePort(): Promise<number> {
-  const server = createServer().listen(0, '127.0.0.1');
-  await new Promise((resolve) => server.once('listening', resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((resolve) => server.close(resolve));
+  const port = await nextPort();
   ports.push(port);
   return port;
 }

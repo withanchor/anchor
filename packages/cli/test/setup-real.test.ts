@@ -12,8 +12,6 @@
  */
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { afterEach, test } from 'node:test';
@@ -25,6 +23,7 @@ import { Interrupted, KEYSTORE_FILE, LIMITS_FILE, LOG_FILE, openKeystore, passph
 import { networkNamed } from '@withanchor/x402';
 import { runCli, type CliIo } from '../src/index.ts';
 import type { Started } from '../src/signer-process.ts';
+import { freePort as nextPort } from './ports.ts';
 
 const SLOW = { timeout: 240_000 };
 const ONE = 'heron lantern otter gravel, made up';
@@ -35,10 +34,7 @@ const PRICED = 'https://seller.example/report';
 
 const ports: number[] = [];
 async function freePort(): Promise<number> {
-  const server = createServer().listen(0, '127.0.0.1');
-  await new Promise((resolve) => server.once('listening', resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((resolve) => server.close(resolve));
+  const port = await nextPort();
   ports.push(port);
   return port;
 }
