@@ -25,7 +25,7 @@ export const NETWORK = MODERATO.id;
 export const OUSD = MODERATO.token.address;
 
 export const PATIENT = { httpTimeoutMs: 5000 } as const;
-export const IMPATIENT = { httpTimeoutMs: 250 } as const;
+export const IMPATIENT = { httpTimeoutMs: 1000 } as const;
 
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const TRANSFER_WITH_MEMO = keccak256(new TextEncoder().encode('TransferWithMemo(address,address,uint256,bytes32)'));

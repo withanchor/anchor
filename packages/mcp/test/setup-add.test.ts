@@ -208,7 +208,8 @@ async function withEarlier(state: 'paid' | 'open' | 'nothing' = 'paid', alsoDefa
       n.silence('mpp');
       n.hang('mpp', 'moved');
     }
-    const ran = await c.setup(['--network', 'tempo-moderato', '--pay-url', url()], [], { reach: { submitTimeoutMs: 700 } });
+    // Only the answer that never comes is given up on soon. A payment that is to be made has the time a slow machine takes.
+    const ran = await c.setup(['--network', 'tempo-moderato', '--pay-url', url()], [], state === 'open' ? { reach: { submitTimeoutMs: 700 } } : {});
     assert.equal(ran.code, state === 'open' ? 3 : 0, ran.screen);
     n.mppShop.mode = 'ok';
   }

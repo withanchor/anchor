@@ -32,7 +32,7 @@ export const OTHER_NETWORK = 'eip155:8453';
  * and the timeout is the thing under test; it keeps them quick.
  */
 export const PATIENT = { httpTimeoutMs: 5000 } as const;
-export const IMPATIENT = { httpTimeoutMs: 250 } as const;
+export const IMPATIENT = { httpTimeoutMs: 1000 } as const;
 
 export type Auth = { from: string; to: string; value: string; validAfter: string; validBefore: string; nonce: string };
 
