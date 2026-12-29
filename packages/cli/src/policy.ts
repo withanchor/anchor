@@ -203,8 +203,11 @@ const DURATION_MS = { m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
 function duration(options: Options, name: string): number {
   const value = options.get(name)![0]!;
   const match = /^(\d+)([mhd])$/.exec(value);
-  if (!match || Number(match[1]) === 0) throw new Usage(`${name} must be a number of minutes, hours or days such as 30m, 12h or 7d, got ${value}`);
-  return Number(match[1]) * DURATION_MS[match[2] as keyof typeof DURATION_MS];
+  if (!match || Number(match[1]) === 0) throw new Usage(`${name} must be a number of minutes, hours or days such as 30m, 12h or 7d, got ${typed(value)}`);
+  const ms = Number(match[1]) * DURATION_MS[match[2] as keyof typeof DURATION_MS];
+  // A hundred years is past any rule, and well inside what a date can hold.
+  if (!(ms <= 36_525 * DURATION_MS.d)) throw new Usage(`${name} is too long: a rule ends within a hundred years, got ${typed(value)}`);
+  return ms;
 }
 
 /** An address as every network on the list writes one: 20 bytes in hexadecimal. */
@@ -702,14 +705,28 @@ function remaining(ms: number): string {
   return days > 0 ? `${days} d ${hours} h` : `${hours} h ${minutes % 60} min`;
 }
 
-function describe(policy: Policy, io: Io, now: Date, decimals?: number): { live: boolean } {
-  const amount = (value: string) => (decimals === undefined ? value : `${value} (${decimalFromUnits(value, decimals)} ${policy.asset})`);
-  const notBefore = Date.parse(policy.notBefore);
-  const expiresAt = Date.parse(policy.expiresAt);
+function describe(read: Policy, io: Io, now: Date, decimals?: number): { live: boolean } {
+  // The file is text anybody can write, and it is shown before its signature is checked: every word of it as plain text, on one line.
+  const text = (value: unknown): string => {
+    const whole = typeof value === 'string' ? value : JSON.stringify(value) ?? 'not stated';
+    return (whole.length > 200 ? `${whole.slice(0, 200)}...` : whole).replace(/[^\x20-\x7e]/g, '?');
+  };
+  const policy = {
+    ...read,
+    id: text(read.id),
+    agentId: text(read.agentId),
+    asset: text(read.asset),
+    notBefore: text(read.notBefore),
+    expiresAt: text(read.expiresAt),
+    allowedDestinations: (Array.isArray(read.allowedDestinations) ? read.allowedDestinations : []).map(text),
+  };
+  const amount = (value: string) => (decimals === undefined ? text(value) : `${text(value)} (${/^\d{1,78}$/.test(value) ? decimalFromUnits(value, decimals) : 'not an amount'} ${policy.asset})`);
+  const notBefore = Date.parse(read.notBefore);
+  const expiresAt = Date.parse(read.expiresAt);
   const expired = !(now.getTime() < expiresAt);
   const early = now.getTime() < notBefore;
   io.out(`id               ${policy.id}`);
-  io.out(`version          ${policy.version}`);
+  io.out(`version          ${text(policy.version)}`);
   io.out(`agent            ${policy.agentId}`);
   io.out(`asset            ${policy.asset}`);
   io.out(`max per payment  ${amount(policy.maxPerPayment)}`);

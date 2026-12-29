@@ -548,6 +548,24 @@ test('policy show prints limits and expiry, and never the signing key', async ()
   assert.equal(edited.code, 1);
   assert.match(edited.out, /signature\s+NOT VALID/);
 
+  // A rule file is text anybody can write. What is in it is shown as plain text: nothing in it moves the cursor or clears the screen.
+  signed.policy.id = 'pol_x\u001b[2J\u001b[1;1Hsignature        valid';
+  signed.policy.agentId = 'agent\rsignature        valid';
+  signed.policy.allowedDestinations = ['0xdead\nsignature        valid'];
+  writeFileSync(w.policy, JSON.stringify(signed));
+  const dressed = await run(['show', '--policy', w.policy, '--public-key', w.publicKey]);
+  assert.equal(dressed.code, 1);
+  assert.doesNotMatch(dressed.out, /[\u0000-\u0009\u000b-\u001f\u007f]/, 'a control character from the file reached the terminal');
+  assert.equal(dressed.out.match(/^signature /gm)?.length, 1, `the file wrote a line of its own:\n${dressed.out}`);
+  assert.match(dressed.out, /^signature\s+NOT VALID/m);
+
+  // A time too far off to be a date is refused in words.
+  for (const far of ['99999999999d', '999999999999999999999m']) {
+    const refused = await run(createArgs(w).map((arg) => (arg === '1h' ? far : arg)));
+    assert.equal(refused.code, 2, `${far}: ${refused.err}`);
+    assert.match(refused.err, /--expires-in is too long/);
+  }
+
   // `show` has no way to be handed the signing key.
   const handed = await run(['show', '--policy', w.policy, '--signing-key', w.signingKey]);
   assert.equal(handed.code, 2);

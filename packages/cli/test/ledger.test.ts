@@ -11,6 +11,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Ledger, SaleLedger, type PaymentRequest, type SaleRequest } from '@withanchor/core';
+import { MPP_NETWORKS } from '@withanchor/mpp';
+import { NETWORKS } from '@withanchor/x402';
 import { runLedger } from '../src/ledger.ts';
 
 const NET = { id: 'test:one', realFunds: false };
@@ -84,6 +86,66 @@ test('ledger check: --network must be the one the ledger is bound to', () => {
   const other = run(['check', path, '--network=test:two']);
   assert.equal(other.code, 1);
   assert.match(other.err, /belongs to the network test:one, not test:two/);
+});
+
+/** Settings that name two test networks, as `setup` leaves them, and a ledger for each. `open`: the second one has a payment that needs recovery. */
+function twoNetworks(open = false) {
+  const dir = mkdtempSync(join(tmpdir(), 'ledger-check-two-'));
+  const paths = { first: join(dir, 'anchor.ledger.jsonl'), second: join(dir, 'tempo-moderato.ledger.jsonl') };
+  const pay = (ledger: Ledger, id: string, last: 'completed' | 'submitting') => {
+    ledger.create(id, request(`k-${id}`));
+    ledger.transition(id, 'authorized', 'reported');
+    ledger.transition(id, 'submitting', 'reported', { provider: 'mock' });
+    if (last === 'completed') ledger.transition(id, 'completed', 'verified');
+  };
+  const first = new Ledger(paths.first, NETWORKS['base-sepolia']!);
+  first.close();
+  const second = new Ledger(paths.second, MPP_NETWORKS['tempo-moderato']!);
+  pay(second, 'on-tempo', 'completed');
+  if (open) pay(second, 'sent-on-tempo', 'submitting');
+  second.close();
+  const settings = join(dir, 'settings.env');
+  writeFileSync(
+    settings,
+    [
+      'ANCHOR_NETWORK=base-sepolia', `POLICY_FILE=${join(dir, 'policy.json')}`, `POLICY_PUBLIC_KEY_FILE=${join(dir, 'public-key.pem')}`, `LEDGER_PATH=${paths.first}`,
+      'ANCHOR_SECOND_NETWORK=tempo-moderato', `ANCHOR_SECOND_POLICY_FILE=${join(dir, 'tempo-moderato.policy.json')}`, `ANCHOR_SECOND_LEDGER_PATH=${paths.second}`, '',
+    ].join('\n'),
+  );
+  const check = (...more: string[]) => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = runLedger(['check', '--env', settings, ...more], { out: (line) => out.push(line), err: (line) => err.push(line), cwd: dir, env: {} });
+    return { code, out: out.join('\n'), err: err.join('\n') };
+  };
+  return { paths, check };
+}
+
+test('ledger check: settings that name two networks have two ledgers, and both are checked', () => {
+  const two = twoNetworks();
+  const both = two.check();
+  assert.equal(both.code, 0, both.err);
+  assert.ok(both.out.includes(`ledger ${two.paths.first}`) && both.out.includes(`ledger ${two.paths.second}`), `one of the two was not checked:\n${both.out}`);
+  assert.match(both.out, /payments\s+1: 1 completed/, 'the payment made on the second network is not shown');
+  assert.equal(both.out.match(/^clean$/gm)?.length, 2);
+
+  // One of them, by the network's name.
+  const one = two.check('--network', 'tempo-moderato');
+  assert.equal(one.code, 0, one.err);
+  assert.ok(one.out.includes(two.paths.second) && !one.out.includes(two.paths.first), one.out);
+  const other = two.check('--network=base-sepolia');
+  assert.ok(other.out.includes(two.paths.first) && !other.out.includes(two.paths.second), other.out);
+  const none = two.check('--network', 'base-mainnet');
+  assert.equal(none.code, 2);
+  assert.match(none.err, /these settings name base-sepolia and tempo-moderato, and not base-mainnet/);
+});
+
+test('ledger check: a payment that needs recovery on the second network is not passed over', () => {
+  const two = twoNetworks(true);
+  const both = two.check();
+  assert.equal(both.code, 3, `${both.out}\n${both.err}`);
+  assert.match(both.out, /payment sent-on-tempo: submitting since /);
+  assert.match(both.err, /NOT SETTLED: 1 payment needs recovery/);
 });
 
 test('ledger check: a file that is not there exits 1, and bad input exits 2 with the usage', () => {

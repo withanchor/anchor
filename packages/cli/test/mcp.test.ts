@@ -7,7 +7,7 @@
  * one, and project files go in a made-up project.
  */
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -238,6 +238,97 @@ test('a Codex file keeps its other tables, and its own anchor table is replaced 
   assert.equal(await run(['mcp', 'install', 'codex'], w.io), 0);
   assert.equal(readFileSync(file, 'utf8'), text);
   assert.equal(w.asked.length, asked);
+});
+
+test('a Codex file that names the anchor server in another way is never given a second one', async () => {
+  // Each of these is the same table to Codex. A second [mcp_servers.anchor] beside it is a file Codex cannot read.
+  const forms = [
+    "[mcp_servers.'anchor']\ncommand = \"old\"\n",
+    '[ mcp_servers . anchor ]\ncommand = "old"\n',
+    'mcp_servers.anchor = { command = "old" }\n',
+    'mcp_servers.anchor.command = "old"\n',
+    '[mcp_servers]\nanchor = { command = "old" }\n',
+    '[mcp_servers]\nother = { command = "x" }\n"anchor".command = "old"\n',
+  ];
+  for (const form of forms) {
+    const w = world({ terminal: true, answer: 'replace' });
+    const file = expectedFile('codex', w);
+    mkdirSync(join(w.home, '.codex'), { recursive: true });
+    writeFileSync(file, `model = "some-model"\n\n${form}`);
+    const code = await run(['mcp', 'install', 'codex'], w.io);
+    const text = readFileSync(file, 'utf8');
+    const named = text.split('\n').filter((line) => /anchor/.test(line) && /mcp_servers|^\s*["']?anchor/.test(line)).length;
+    assert.ok(named === 1, `the server is named ${named} times after:\n${form}\n---\n${text}`);
+    if (code !== 0) {
+      assert.equal(text, `model = "some-model"\n\n${form}`, 'a file it refused was changed');
+      assert.match(w.err.join('\n'), /left as it is\. Add the entry by hand: run this again with --print/);
+    } else {
+      assert.match(text, /command = "npx"/);
+      assert.doesNotMatch(text, /command = "old"/);
+    }
+  }
+  // A name that only looks like it is another server, and is left alone.
+  const w = world();
+  const file = expectedFile('codex', w);
+  mkdirSync(join(w.home, '.codex'), { recursive: true });
+  writeFileSync(file, '[mcp_servers.anchor-old]\ncommand = "old"\n\n[other]\nanchor = 1\n');
+  assert.equal(await run(['mcp', 'install', 'codex'], w.io), 0, w.err.join('\n'));
+  assert.match(readFileSync(file, 'utf8'), /\[mcp_servers\.anchor-old\]\ncommand = "old"\n\n\[other\]\nanchor = 1\n\n\[mcp_servers\.anchor\]\ncommand = "npx"/);
+});
+
+test('a configuration file keeps what it is: a link stays a link, and the mode, the line ends and a byte-order mark stay', async (t) => {
+  // A link, as a dotfiles folder makes one: the file it points at is written, and the link is still a link.
+  const w = world();
+  const file = expectedFile('claude-code', w);
+  const real = join(mkdtempSync(join(tmpdir(), 'mcp-install-dotfiles-')), 'claude.json');
+  writeFileSync(real, '{\n  "theirs": true\n}\n');
+  let linked = true;
+  try {
+    mkdirSync(join(file, '..'), { recursive: true });
+    symlinkSync(real, file);
+  } catch {
+    linked = false; // links need a right this account does not have, on Windows
+    t.diagnostic('no link could be made here: that part is not checked');
+  }
+  if (linked) {
+    assert.equal(await run(['mcp', 'install', 'claude-code'], w.io), 0, w.err.join('\n'));
+    assert.ok(lstatSync(file).isSymbolicLink(), 'the link was replaced by a file');
+    const written = JSON.parse(readFileSync(real, 'utf8')) as { theirs: boolean; mcpServers: Record<string, unknown> };
+    assert.equal(written.theirs, true);
+    assert.ok(written.mcpServers.anchor);
+    assert.deepEqual(readdirSync(join(real, '..')), ['claude.json'], 'something was left beside the file');
+  }
+
+  // The mode: a file only its owner can read stays one.
+  if (process.platform !== 'win32') {
+    const p = world();
+    const own = expectedFile('claude-code', p);
+    mkdirSync(join(own, '..'), { recursive: true });
+    writeFileSync(own, '{}\n');
+    chmodSync(own, 0o600);
+    assert.equal(await run(['mcp', 'install', 'claude-code'], p.io), 0, p.err.join('\n'));
+    assert.equal(statSync(own).mode & 0o777, 0o600);
+  }
+
+  // A byte-order mark and Windows line ends, as an editor on Windows leaves them: the file is still JSON, and keeps both.
+  const b = world();
+  const marked = expectedFile('cursor', b);
+  mkdirSync(join(marked, '..'), { recursive: true });
+  writeFileSync(marked, '\uFEFF{\r\n  "mcpServers": {\r\n    "other": { "command": "x" }\r\n  }\r\n}\r\n');
+  assert.equal(await run(['mcp', 'install', 'cursor'], b.io), 0, b.err.join('\n'));
+  const after = readFileSync(marked, 'utf8');
+  assert.ok(after.startsWith('\uFEFF{\r\n'), 'the byte-order mark is gone');
+  assert.doesNotMatch(after, /[^\r]\n/, 'a line ends without its carriage return');
+  const parsed = JSON.parse(after.slice(1)) as { mcpServers: Record<string, unknown> };
+  assert.deepEqual(Object.keys(parsed.mcpServers), ['other', 'anchor']);
+});
+
+test('on Windows the tools\' files are under the user profile, whatever HOME a shell has set', async () => {
+  const w = world({ platform: 'win32' });
+  w.io.env = { ...w.io.env, HOME: '/c/Users/someone-else' };
+  assert.equal(await run(['mcp', 'install', 'codex', '--print'], w.io), 0, w.err.join('\n'));
+  assert.ok(w.out.join('\n').includes(w.home), w.out.join('\n'));
+  assert.doesNotMatch(w.out.join('\n'), /someone-else/);
 });
 
 test('a file that is not plain JSON is left as it is, and the entry is shown to add by hand', async () => {

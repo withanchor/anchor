@@ -25,6 +25,7 @@ import { readFileSync } from 'node:fs';
 import { checkLedger, checkSaleLedger, type LedgerCheck, type SaleLedgerCheck } from '@withanchor/core';
 import { ConfigError, loadConfig } from '@withanchor/mcp';
 import type { Io } from './policy.ts';
+import { networksOf } from './networks.ts';
 import { findSettings, SettingsNotFound, SettingsRefused } from './settings.ts';
 
 /** What the command needs to find the settings when no file is named. Without these, a file must be. */
@@ -40,8 +41,10 @@ const USAGE = `usage:
 Reads the ledger and changes nothing. With no file, the ledger the payment
 server's settings name: the settings file named with --env, the profile named
 with --profile, ./.env if it is the server's settings, then your default
-profile, "test". With --network, the ledger must be bound to that network
-(for Base Sepolia: eip155:84532).
+profile, "test". Settings that name two networks have a ledger for each, and
+both are checked; --network <name> checks the one of that network. With a
+file, --network says which network the ledger must be bound to (for Base
+Sepolia: eip155:84532).
 
 A seller's sales ledger (sales.ledger.jsonl, beside the seller's
 configuration) is named as a file, and checked by its own rules: the file
@@ -85,14 +88,20 @@ function parse(args: string[]): { file?: string; network?: string; env?: string;
   return { ...(files.length === 1 ? { file: files[0]! } : {}), network, ...named };
 }
 
-/** The ledger the settings name, and the network they bind it to. */
-function ledgerOf(named: { env?: string; profile?: string }, io: LedgerIo): { file: string; network: string } {
+/** The ledgers the settings name, one for each network, and the network each is bound to. `asked`: what `--network` was given. */
+function ledgersOf(named: { env?: string; profile?: string }, asked: string | undefined, io: LedgerIo): Array<{ file: string; network: string }> {
   if (io.cwd === undefined || io.env === undefined) throw new Usage('missing the ledger file');
   try {
     const found = findSettings(named, { cwd: io.cwd, env: io.env });
-    const config = loadConfig(found.settings);
+    const each = networksOf(loadConfig(found.settings));
     // The server reads a path that is not whole from the folder its settings are in. So does this.
-    return { file: isAbsolute(config.ledgerPath) ? config.ledgerPath : resolve(found.folder, config.ledgerPath), network: config.network.id };
+    const ledger = ({ ledgerPath, network }: (typeof each)[number], bound = network.id) => ({ file: isAbsolute(ledgerPath) ? ledgerPath : resolve(found.folder, ledgerPath), network: bound });
+    if (asked === undefined) return each.map((config) => ledger(config));
+    const meant = each.find(({ network }) => network.name === asked || network.id === asked);
+    if (meant !== undefined) return [ledger(meant)];
+    // One network and another id: the ledger is checked against the id that was given, as it always was, and the check says so.
+    if (each.length === 1) return [ledger(each[0], asked)];
+    throw new Usage(`these settings name ${each.map(({ network }) => network.name).join(' and ')}, and not ${asked.slice(0, 40).replace(/[^\x20-\x7e]/g, '?')}`);
   } catch (error) {
     if (error instanceof SettingsNotFound || error instanceof SettingsRefused || error instanceof ConfigError) throw new Usage(error.message);
     throw error;
@@ -180,8 +189,14 @@ export function runLedger(args: string[], io: LedgerIo): number {
       if (isSalesLedger(parsed.file)) return reportSales(checkSaleLedger(parsed.file, parsed.network === undefined ? {} : { network: parsed.network }), io);
       return report(checkLedger(parsed.file, { network: parsed.network }), io);
     }
-    const settled = ledgerOf(parsed, io);
-    return report(checkLedger(settled.file, { network: parsed.network ?? settled.network }), io);
+    // Each network's ledger, one after the other. What the command ends with is the worst of them: a finding, then a payment to recover.
+    let worst = 0;
+    for (const [index, { file, network }] of ledgersOf(parsed, parsed.network, io).entries()) {
+      if (index > 0) io.out('');
+      const code = report(checkLedger(file, { network }), io);
+      if (code === 1 || (code === 3 && worst === 0)) worst = code;
+    }
+    return worst;
   } catch (error) {
     if (error instanceof Usage) {
       io.err(`ledger: ${error.message}`);

@@ -32,7 +32,7 @@
  * formats change: docs/agents/ says, for each tool, whether a real session
  * has been seen to use the entry.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, posix, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -300,9 +300,24 @@ export function codexTable(command: { command: string; args: string[] }): string
 /** The lines of the `anchor` table in a Codex file, with its sub-tables, or undefined. */
 function codexTableIn(text: string): { start: number; end: number; body: string } | undefined {
   const lines = text.split('\n');
-  const header = new RegExp(`^\\s*\\[\\s*mcp_servers\\.(?:${SERVER_NAME}|"${SERVER_NAME}")\\s*\\]\\s*(#.*)?$`);
-  const sub = new RegExp(`^\\s*\\[\\s*mcp_servers\\.(?:${SERVER_NAME}|"${SERVER_NAME}")\\.`);
+  // The name as TOML lets it be written: bare, or in either kind of quotes, with space around the dot.
+  const name = `(?:${SERVER_NAME}|"${SERVER_NAME}"|'${SERVER_NAME}')`;
+  const header = new RegExp(`^\\s*\\[\\s*mcp_servers\\s*\\.\\s*${name}\\s*\\]\\s*(#.*)?$`);
+  const sub = new RegExp(`^\\s*\\[\\s*mcp_servers\\s*\\.\\s*${name}\\s*\\.`);
   const start = lines.findIndex((line) => header.test(line.replace(/\r$/, '')));
+  // The same server written as a key and not as a table of its own: an inline table, or dotted keys, at the top or under
+  // [mcp_servers]. A table added beside one of those names the server twice, and the tool then reads neither.
+  const keyed = new RegExp(`^\\s*mcp_servers\\s*\\.\\s*${name}\\s*[.=]`);
+  const keyedInTable = new RegExp(`^\\s*${name}\\s*[.=]`);
+  let table = '';
+  for (const raw of lines) {
+    const line = raw.replace(/\r$/, '');
+    const opened = /^\s*\[\s*([^\]]*?)\s*\]/.exec(line);
+    if (opened) table = opened[1]!.replace(/\s+/g, '');
+    else if ((table === '' && keyed.test(line)) || (table === 'mcp_servers' && keyedInTable.test(line))) {
+      throw new Stop(`the file names a "${SERVER_NAME}" server as a key (an inline table or dotted keys), which this command does not rewrite, so it is left as it is. Add the entry by hand: run this again with --print to see it`);
+    }
+  }
   if (start < 0) return undefined;
   let end = start + 1;
   while (end < lines.length && !(/^\s*\[/.test(lines[end]!) && !sub.test(lines[end]!))) end++;
@@ -334,9 +349,12 @@ export function changeFor(tool: AgentTool, before: string | undefined, command: 
   }
 
   let config: Record<string, unknown> = {};
+  // What an editor on Windows leaves, and JSON does not mind: a byte-order mark at the start, and its line ends. Both are kept.
+  const mark = before?.startsWith('\uFEFF') ? '\uFEFF' : '';
+  const lineEnd = before?.includes('\r\n') ? '\r\n' : '\n';
   if (before !== undefined && before.trim() !== '') {
     try {
-      const parsed = JSON.parse(before) as unknown;
+      const parsed = JSON.parse(before.slice(mark.length)) as unknown;
       if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('not an object');
       config = parsed as Record<string, unknown>;
     } catch {
@@ -354,7 +372,7 @@ export function changeFor(tool: AgentTool, before: string | undefined, command: 
   servers[SERVER_NAME] = entry;
   const wrapper = tool.format === 'opencode' ? { mcp: { servers: { [SERVER_NAME]: entry } } } : { mcpServers: { [SERVER_NAME]: entry } };
   return {
-    after: existing === 'same' && before !== undefined ? before : `${JSON.stringify(config, null, 2)}\n`,
+    after: existing === 'same' && before !== undefined ? before : `${mark}${JSON.stringify(config, null, 2)}\n`.replaceAll('\n', lineEnd),
     existing,
     shown: `${JSON.stringify(wrapper, null, 2)}\n`,
   };
@@ -382,7 +400,8 @@ export function planEntry(id: string, named: { env?: string; profile?: string },
   const realFunds = namesRealFunds(settings.file);
   const platform = io.platform ?? process.platform;
   const path = platform === 'win32' ? win32 : posix;
-  const home = io.env.HOME || io.env.USERPROFILE || homedir();
+  // On Windows a tool keeps its files under the user profile. HOME there is a shell's own (Git Bash sets one), and can be another folder.
+  const home = (platform === 'win32' ? io.env.USERPROFILE || io.env.HOME : io.env.HOME || io.env.USERPROFILE) || homedir();
   const file = how.file ? (isAbsolute(how.file) ? how.file : resolve(io.cwd, how.file)) : tool.file({ home, project: resolve(io.cwd), env: io.env, path, platform });
   const command = serverCommand(settings.path, how.local === true);
   const before = existsSync(file) ? readFileSync(file, 'utf8') : undefined;
@@ -447,10 +466,18 @@ async function install(args: string[], io: McpIo): Promise<number> {
   }
 
   mkdirSync(dirname(file), { recursive: true });
+  // A file that is a link (a dotfiles folder makes them) is written where it points, so the link stays one. A file that was there keeps who may read it.
+  const target = existsSync(file) ? realpathSync(file) : file;
+  const mode = existsSync(target) ? statSync(target).mode : undefined;
   // Written whole and then moved into place, so that a tool reading it never sees half a file.
-  const temporary = `${file}.anchor-${process.pid}.tmp`;
-  writeFileSync(temporary, change.after);
-  renameSync(temporary, file);
+  const temporary = `${target}.anchor-${process.pid}.tmp`;
+  try {
+    writeFileSync(temporary, change.after, mode === undefined ? {} : { mode });
+    renameSync(temporary, target);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw new Stop(`${file} could not be written (${(error as NodeJS.ErrnoException).code ?? 'error'}). It is as it was`);
+  }
   io.out(file);
   io.out(`  settings: ${settings.path}`);
   io.out(`  ${change.existing === 'none' ? 'added' : 'replaced'} the "${SERVER_NAME}" entry: ${[command.command, ...command.args].join(' ')}`);
