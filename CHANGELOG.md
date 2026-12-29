@@ -4,7 +4,7 @@ Every release of Anchor, the open-source payments engine. Versions follow
 [Semantic Versioning](https://semver.org/); before 1.0.0, a minor version may
 change behaviour.
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-29)
 
 What 0.2.0 has beside what its two betas had. The betas' own entries are
 below; [the release notes](docs/releases/0.2.0.md) tell all of it to whoever
