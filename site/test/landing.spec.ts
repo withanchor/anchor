@@ -15,7 +15,7 @@ async function open(page: Page): Promise<void> {
 test.describe('the hero code tabs', () => {
   test('a click shows one panel and hides the other', async ({ page }) => {
     await open(page);
-    const cli = page.getByRole('tab', { name: 'terminal' });
+    const cli = page.getByRole('tab', { name: 'Terminal' });
     const ts = page.getByRole('tab', { name: 'TypeScript' });
     await expect(cli).toHaveAttribute('aria-selected', 'true');
     await expect(page.locator('#panel-cli')).toBeVisible();
@@ -31,7 +31,7 @@ test.describe('the hero code tabs', () => {
 
   test('the arrow keys move between the tabs, and only the chosen tab is in the tab order', async ({ page }) => {
     await open(page);
-    const cli = page.getByRole('tab', { name: 'terminal' });
+    const cli = page.getByRole('tab', { name: 'Terminal' });
     const ts = page.getByRole('tab', { name: 'TypeScript' });
     await cli.focus();
     await page.keyboard.press('ArrowRight');
@@ -99,8 +99,8 @@ test.describe('the FAQ', () => {
   test('the first answer is open on load and the others are closed', async ({ page }) => {
     await open(page);
     const buttons = page.locator('#faq button[aria-controls]');
-    await expect(buttons).toHaveCount(6);
-    for (let i = 0; i < 6; i++) {
+    await expect(buttons).toHaveCount(8);
+    for (let i = 0; i < 8; i++) {
       const open = i === 0;
       await expect(buttons.nth(i)).toHaveAttribute('aria-expanded', String(open));
       await expect(buttons.nth(i)).toHaveAttribute('aria-controls', `faq-a${i}`);
@@ -140,7 +140,7 @@ test.describe('without JavaScript', () => {
     await page.goto('/');
     await expect(page.locator('#panel-cli')).toBeVisible();
     await expect(page.locator('#panel-ts')).toBeVisible();
-    for (let i = 0; i < 6; i++) await expect(page.locator(`#faq-a${i}`)).toBeVisible();
+    for (let i = 0; i < 8; i++) await expect(page.locator(`#faq-a${i}`)).toBeVisible();
     // Controls that could not work are not shown.
     await expect(page.getByRole('tablist')).toBeHidden();
     await expect(page.locator('[data-copy]').first()).toBeHidden();
@@ -175,7 +175,7 @@ test.describe('at 390px wide', () => {
 
     await menu.click();
     await expect(menu).toHaveAttribute('aria-expanded', 'true');
-    for (const name of ['How it works', 'Benchmark', 'FAQ', 'GitHub', 'Read the docs']) await expect(links.getByRole('link', { name })).toBeVisible();
+    for (const name of ['How it works', 'Benchmark', 'Sell', 'FAQ', 'GitHub', 'Read the docs']) await expect(links.getByRole('link', { name })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(links).toBeHidden();
     await expect(menu).toBeFocused();
@@ -223,7 +223,7 @@ test.describe('at 390px wide', () => {
 test('every link and button shows where the focus is', async ({ page }) => {
   await open(page);
   const unmarked: string[] = [];
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 80; i++) {
     await page.keyboard.press('Tab');
     const focus = await page.evaluate(() => {
       const el = document.activeElement as HTMLElement | null;
@@ -259,4 +259,31 @@ test('with reduced motion, nothing moves', async ({ page }) => {
     }).length,
   );
   expect(moving).toBe(0);
+});
+
+test('the payment played at the top: killed after the money was sent, it is found again and paid once', async ({ page }) => {
+  // With reduced motion it waits for the reader, so nothing happens before the button is pressed.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page);
+  const run = page.locator('[data-run]');
+  await run.scrollIntoViewIfNeeded();
+  await run.getByRole('button', { name: 'Kill it' }).click();
+  await expect(run.locator('[data-run-said]')).toHaveText('The chain has the payment. Bought once, paid once.', { timeout: 20_000 });
+  await expect(run.locator('[data-run-ledger] li').last()).toContainText('completed');
+  const states = await run.locator('[data-run-ledger] li span:last-child').allTextContents();
+  expect(states.slice(-6)).toEqual(['created', 'authorized', 'submitting', 'process killed', 'unknown', 'completed']);
+  await expect(run.locator('[data-run-paid]')).toHaveText('1');
+  await expect(run.locator('[data-run-kills]')).toHaveText('1');
+  await expect(run.locator('.run__twice dd')).toHaveText('0');
+});
+
+test("the price slid along the rule's scale moves the answer", async ({ page }) => {
+  await open(page);
+  const scale = page.locator('[data-scale]');
+  const price = scale.getByRole('slider');
+  for (const [value, at, amount] of [['5', 'pays', '0.005'], ['6', 'asks', '0.006'], ['10', 'asks', '0.010'], ['11', 'refuses', '0.011']] as const) {
+    await price.fill(value);
+    await expect(scale).toHaveAttribute('data-at', at);
+    await expect(scale.locator('[data-scale-amount]')).toHaveText(amount);
+  }
 });

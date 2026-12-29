@@ -1,108 +1,176 @@
 ---
 import { claims } from '../../data/claims.ts';
+import { RETRYING_PAYER } from '../../data/benchmark-marks.ts';
 
 const { purchases, anchorPaidTwice, retryingPaidTwice } = claims.benchmark;
+
+/**
+ * Every purchase of the benchmark as a mark, in the order they were made.
+ * The two payers met the same fault at the same place, so a mark on one side
+ * can be held against the mark in the same place on the other.
+ */
+const ACROSS = 20;
+const STEP = 20;
+const cell = (i: number) => ({ x: (i % ACROSS) * STEP, y: Math.floor(i / ACROSS) * STEP });
+const anchorMarks = '1'.repeat(purchases);
+const height = (purchases / ACROSS) * STEP - 6;
+const width = ACROSS * STEP - 6;
+const neverPaid = [...RETRYING_PAYER].filter((mark) => mark === '0').length;
+const payers = [
+  { who: 'Anchor', marks: anchorMarks, twice: anchorPaidTwice, claim: 'anchor-paid-twice', label: `All ${purchases} purchases paid once.` },
+  { who: 'A payer that retries', marks: RETRYING_PAYER, twice: retryingPaidTwice, claim: 'retrying-paid-twice', label: `${retryingPaidTwice} purchases paid twice, ${neverPaid} never paid, and the rest paid once.` },
+];
 ---
-<section id="benchmark" class="on-ink" aria-labelledby="benchmark-title">
-  <div class="wrap bench">
-    <div class="bench__text">
-      <p class="bench__kicker mono">Tested where payments break</p>
-      <h2 id="benchmark-title" class="h2 h2--big bench__title">It never pays twice.</h2>
-      <p class="lead">Most payers retry after a timeout and pay twice. Anchor asks the chain what happened first.</p>
-      <a class="text-link" href="/docs/benchmark/" data-link="method">Method and limits →</a>
+<section id="benchmark" class="section on-ink bench" aria-labelledby="benchmark-title">
+  <div class="wrap">
+    <h2 id="benchmark-title" class="h2 h2--big">It never pays twice.</h2>
+    <p class="lead bench__lead">Two payers made the same <span data-claim="purchases">{purchases}</span> purchases, while processes were killed mid-payment, answers were lost and sellers crashed. Each mark is one purchase.</p>
+    <div class="bench__payers">
+      {payers.map((payer) => (
+        <figure class="bench__payer">
+          <figcaption class="bench__who">
+            <span class="bench__name">{payer.who}</span>
+            <span class="bench__count"><strong class:list={['bench__number', { 'bench__number--bad': payer.twice > 0 }]} data-claim={payer.claim}>{payer.twice}</strong> paid twice</span>
+          </figcaption>
+          <svg class="bench__marks" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={payer.label}>
+            {[...payer.marks].map((mark, i) => {
+              const { x, y } = cell(i);
+              return mark === '2' ? (
+                <><rect class="twice" x={x} y={y} width="9" height="9" rx="1.5" /><rect class="twice" x={x + 5} y={y + 5} width="9" height="9" rx="1.5" /></>
+              ) : (
+                <rect class={mark === '0' ? 'never' : 'once'} x={mark === '0' ? x + 0.75 : x} y={mark === '0' ? y + 0.75 : y} width={mark === '0' ? 12.5 : 14} height={mark === '0' ? 12.5 : 14} rx="2" />
+              );
+            })}
+          </svg>
+        </figure>
+      ))}
     </div>
-    <div class="bench__figures">
-      <div class="bench__cards">
-        <div class="bench__card bench__card--anchor">
-          <p class="bench__who">Anchor</p>
-          <p class="bench__number" data-claim="anchor-paid-twice">{anchorPaidTwice}</p>
-          <p class="bench__what">paid twice</p>
-        </div>
-        <div class="bench__card">
-          <p class="bench__who bench__who--other">Retrying payer</p>
-          <p class="bench__number bench__number--other" data-claim="retrying-paid-twice">{retryingPaidTwice}</p>
-          <p class="bench__what">paid twice</p>
-        </div>
-      </div>
-      <p class="bench__note">Out of <span data-claim="purchases">{purchases}</span> purchases each, under injected crashes and lost answers. Faults were placed where they do damage.</p>
+    <ul class="bench__key">
+      <li><span class="bench__swatch bench__swatch--once" aria-hidden="true"></span>Paid once</li>
+      <li><span class="bench__swatch bench__swatch--twice" aria-hidden="true"></span>Paid twice</li>
+      <li><span class="bench__swatch bench__swatch--never" aria-hidden="true"></span>Recorded as paid, never was</li>
+    </ul>
+    <div class="bench__why">
+      <p>Anchor writes a payment down before it sends it. After a crash it reads that line, asks the chain what happened, and sends nothing until it knows.</p>
+      <p>The faults are placed where they do the most damage, so this is what a crash costs and not how often one comes. The chain in this run is a stand-in. The crashes are real. <a href="/docs/benchmark/" data-link="method">Method and limits</a></p>
     </div>
   </div>
 </section>
 
 <style>
   .bench {
-    padding-block: 96px;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 56px;
-    align-items: center;
+    background: var(--deep);
+    color: #fff;
   }
-  .bench__text {
-    flex: 1 1 380px;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 18px;
+  .bench .bench__lead {
+    margin-top: 36px;
+    color: #cfe5da;
   }
-  .bench__kicker {
-    margin: 0;
-    font-size: 14px;
-    color: var(--green);
-  }
-  .bench__title {
-    line-height: 1.04;
-  }
-  .bench__figures {
-    flex: 1 1 460px;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-  }
-  .bench__cards {
+  .bench__payers {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 16px;
+    gap: 48px clamp(40px, 7vw, 112px);
+    margin-top: clamp(40px, 5vw, 72px);
   }
-  .bench__card {
-    border: 1px solid var(--line-dark);
-    border-radius: var(--radius-lg);
-    padding: 24px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .bench__card--anchor {
-    border-color: var(--green);
-  }
-  .bench__card p {
+  .bench__payer {
     margin: 0;
   }
   .bench__who {
-    font-size: 16px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 20px;
+  }
+  .bench__name {
+    font-size: clamp(20px, 2vw, 26px);
     font-weight: 600;
   }
-  .bench__who--other {
-    color: var(--on-ink-2);
+  .bench__count {
+    white-space: nowrap;
+    font-size: 17px;
+    color: #cfe5da;
   }
   .bench__number {
-    font-size: 88px;
-    font-weight: 600;
-    letter-spacing: -0.04em;
-    line-height: 1;
+    margin-right: 6px;
+    font-family: var(--font-display);
+    font-stretch: 112%;
+    font-size: clamp(44px, 5vw, 72px);
+    font-weight: 800;
+    line-height: 0.8;
+    letter-spacing: -0.03em;
     color: var(--green);
   }
-  .bench__number--other {
-    color: var(--on-ink-2);
+  .bench__number--bad {
+    color: #ff6a4d;
   }
-  .bench__what {
-    font-size: 15px;
-    color: var(--on-ink-2);
+  .bench__marks {
+    display: block;
+    width: 100%;
+    height: auto;
   }
-  .bench__note {
-    margin: 0;
-    font-size: 14px;
+  .once {
+    fill: var(--green);
+  }
+  .twice {
+    fill: var(--alarm);
+    stroke: var(--deep);
+    stroke-width: 1;
+  }
+  .never {
+    fill: none;
+    stroke: #7fa593;
+    stroke-width: 1.5;
+  }
+  .bench__key {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 28px;
+    margin: 28px 0 0;
+    padding: 0;
+    list-style: none;
+    font-size: 16px;
+    color: #cfe5da;
+  }
+  .bench__key li {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .bench__swatch {
+    box-sizing: border-box;
+    width: 16px;
+    height: 16px;
+    border-radius: 3px;
+  }
+  .bench__swatch--once {
+    background: var(--green);
+  }
+  .bench__swatch--twice {
+    background: var(--alarm);
+  }
+  .bench__swatch--never {
+    border: 2px solid #7fa593;
+  }
+  .bench__why {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px clamp(40px, 7vw, 112px);
+    margin-top: clamp(40px, 5vw, 64px);
+    font-size: 18px;
     line-height: 1.5;
-    color: var(--on-ink-3);
+    color: #cfe5da;
+  }
+  .bench__why p {
+    margin: 0;
+  }
+  .bench__why p:first-child {
+    color: #fff;
+  }
+  @media (max-width: 760px) {
+    .bench__payers,
+    .bench__why {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 </style>

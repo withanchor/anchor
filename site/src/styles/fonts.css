@@ -1,6 +1,7 @@
 /*
  * Fonts, served from this site. Each @font-face comes from @fontsource and
  * uses font-display: swap. Nothing is requested from a font CDN.
+ * Archivo is one file with a width axis: the headings are set wide.
  */
 @import '@fontsource/space-grotesk/400.css';
 @import '@fontsource/space-grotesk/500.css';
@@ -8,3 +9,4 @@
 @import '@fontsource/space-grotesk/700.css';
 @import '@fontsource/jetbrains-mono/400.css';
 @import '@fontsource/jetbrains-mono/500.css';
+@import '@fontsource-variable/archivo/wdth.css';

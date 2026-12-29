@@ -12,12 +12,14 @@ import { join } from 'node:path';
 import { REPO, SITE, page, text, claimed, hrefs } from './html.ts';
 import { claims } from '../src/data/claims.ts';
 import { policyExample } from '../src/data/examples.ts';
+import { RETRYING_PAYER } from '../src/data/benchmark-marks.ts';
 import { decimalFromUnits } from '../../packages/core/src/amount.ts';
 import type { Policy } from '../../packages/core/src/policy.ts';
+import { TRANSITIONS } from '../../packages/core/src/state.ts';
 import { CLI_USAGE } from '../../packages/cli/src/cli.ts';
-import { FAUCET_URL } from '../../packages/cli/src/init.ts';
 import { AGENT_TOOLS } from '../../packages/cli/src/mcp.ts';
 import { DEFAULT_RULE } from '../../packages/cli/src/rule-terms.ts';
+import { TEST_SELLER_URL } from '../../packages/cli/src/setup.ts';
 import { toolDefinitions } from '../../packages/mcp/src/tools.ts';
 import { DEFAULT_LIMITS, DEFAULT_UPSTREAM_LIMITS, FACILITATORS, parseSellerConfig, SellerConfigError, WALLET_VARIABLES } from '../../packages/seller/src/config.ts';
 import { defaultFacilitatorFor } from '../../packages/x402/src/transfer.ts';
@@ -42,6 +44,69 @@ test('the benchmark numbers are those of bench/results.json, seed 1, and the pag
   assert.deepEqual(claimed(html, 'anchor-paid-twice'), [String(claims.benchmark.anchorPaidTwice)]);
   assert.deepEqual(claimed(html, 'retrying-paid-twice'), [String(claims.benchmark.retryingPaidTwice)]);
   assert.deepEqual(claimed(html, 'purchases'), [String(claims.benchmark.purchases)]);
+});
+
+test("each mark on the page is that purchase in the benchmark's schedule", () => {
+  const results = json('bench/results.json') as { schedule: string[] | { fault: string }[]; byFault: { fault: string; payments: number; naive: { duplicates: number; recordedPaidNothingOnChain: number } }[] };
+  // Every purchase that met one fault ended the same way, so the fault says how each ended.
+  const ended = new Map(results.byFault.map(({ fault, payments, naive }) => {
+    assert.ok([0, payments].includes(naive.duplicates) && [0, payments].includes(naive.recordedPaidNothingOnChain), `${fault}: not all of its purchases ended the same way`);
+    return [fault, naive.duplicates > 0 ? '2' : naive.recordedPaidNothingOnChain > 0 ? '0' : '1'];
+  }));
+  const marks = results.schedule.map((entry) => ended.get(typeof entry === 'string' ? entry : entry.fault)).join('');
+  assert.equal(marks.length, claims.benchmark.purchases);
+  assert.equal(RETRYING_PAYER, marks);
+  assert.equal([...RETRYING_PAYER].filter((mark) => mark === '2').length, claims.benchmark.retryingPaidTwice);
+  // What a screen reader is told of the drawing.
+  const never = [...RETRYING_PAYER].filter((mark) => mark === '0').length;
+  assert.ok(html.includes(`aria-label="${claims.benchmark.retryingPaidTwice} purchases paid twice, ${never} never paid, and the rest paid once."`));
+  assert.ok(html.includes(`aria-label="All ${claims.benchmark.purchases} purchases paid once."`));
+});
+
+test("the payment that is played at the top goes the way the engine's payments go, and keeps to the rule setup offers", () => {
+  const script = readFileSync(join(SITE, 'src', 'scripts', 'run.ts'), 'utf8');
+  const written = [...script.matchAll(/write\(what, '([a-z ]+)'/g)].map((match) => match[1]!);
+  assert.deepEqual(written, ['created', 'rejected', 'authorized', 'submitting', 'process killed', 'unknown', 'submitted', 'completed']);
+  // Each payment it plays: refused, killed and found again, and one that nothing happened to.
+  const goes = (...states: string[]) => {
+    for (const [i, state] of states.slice(1).entries()) assert.ok((TRANSITIONS as Record<string, readonly string[]>)[states[i]!]!.includes(state), `${states[i]} to ${state} is not a transition`);
+  };
+  goes('created', 'rejected');
+  goes('created', 'authorized', 'submitting', 'unknown', 'completed');
+  goes('created', 'authorized', 'submitting', 'submitted', 'completed');
+  assert.equal(Number(/const MOST = (\d+);/.exec(script)![1]) / 1000, Number(DEFAULT_RULE.perPayment));
+  assert.ok(script.includes(`your rule allows ${DEFAULT_RULE.perPayment} a payment`));
+  const prices = [...script.matchAll(/price: (\d+) \}/g)].map((match) => Number(match[1]));
+  assert.ok(prices.some((price) => price > 10) && prices.some((price) => price <= 10), 'one is refused and others are paid');
+  assert.ok(text(html).includes('A drawing of what the engine does, with its own states. No money moves on this page.'));
+});
+
+test("the scale's answers are the example rule's", () => {
+  const amount = (key: string) => Number(decimalFromUnits(String(policyExample.lines.find((line) => line.key === key)!.value), USDC.decimals));
+  const [asks, most] = [amount('approveAbove'), amount('maxPerPayment')];
+  const zone = (id: string) => text(html.match(new RegExp(`data-zone="${id}"[\\s\\S]*?</li>`))![0].replace(/^[^>]*>/, ''));
+  assert.equal(zone('pays'), `Pays by itself Up to ${asks} USDC`.replace(' Up', 'Up'));
+  assert.ok(zone('asks').endsWith(`Above ${asks}, up to ${most}`));
+  assert.ok(zone('refuses').endsWith(`Anything above ${most}`));
+  // The script that moves the answer has the same two marks, in thousandths.
+  const script = readFileSync(join(SITE, 'src', 'scripts', 'landing.ts'), 'utf8');
+  assert.match(script, new RegExp(`<= ${asks * 1000} \\? 'pays'`));
+  assert.match(script, new RegExp(`<= ${most * 1000} \\? 'asks'`));
+});
+
+test("what the page says setup gives is what setup offers", () => {
+  const page = text(html);
+  assert.ok(page.includes(`Press Enter for ${DEFAULT_RULE.perPayment} a payment and ${DEFAULT_RULE.total} in all, for a week.`));
+  assert.equal(DEFAULT_RULE.lasts, '7d');
+  assert.ok(page.includes(`Claude Code, Codex, Cursor, Gemini CLI and ${['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven'][AGENT_TOOLS.length - 4]} more.`));
+  // One address on two test networks, and the wallet for real funds is another one with no amount suggested.
+  assert.deepEqual([...claims.testSeller.networks], ['base-sepolia', 'tempo-moderato']);
+  assert.equal(claims.testSeller.url, TEST_SELLER_URL, "the page's commands pay the seller setup pays");
+  assert.match(CLI_USAGE, /setup --real-funds/);
+});
+
+test('the page calls nothing a beta', () => {
+  assert.doesNotMatch(text(html), /\bbeta\b/i);
 });
 
 test('the page says that the rule is the only limit on real funds, and promises no cap', () => {
@@ -83,7 +148,7 @@ test("every command in the hero's terminal tab runs as written: a command the CL
   const terminal = text(html.match(/id="panel-cli"[\s\S]*?<pre[^>]*>([\s\S]*?)<\/pre>/)![1]!.replace(/\n/g, '\u0000')).split('\u0000');
   // A command, without the "$ " prompt and without a trailing "# comment".
   const commands = terminal.filter((line) => line.startsWith('$ ')).map((line) => line.slice(2).replace(/\s+#.*$/, '').trim());
-  assert.equal(commands.length, 5);
+  assert.equal(commands.length, 4);
   const { url, price } = claims.testSeller;
   // The first is the install, at the version the page is written for, and the second is the one command that sets everything up.
   assert.equal(commands[0], `npm install -g @withanchor/cli${INSTALL_TAG}`);
@@ -100,21 +165,14 @@ test("every command in the hero's terminal tab runs as written: a command the CL
   }
   const line = (start: string) => commands.find((command) => command.startsWith(start))!;
 
-  // The rule setup offers, taken with Enter, allows the seller's price a payment, and any seller.
-  assert.equal(DEFAULT_RULE.perPayment, price, 'the rule setup offers does not allow the seller\'s price');
+  // The rule setup offers, taken with Enter, allows the seller's price, and any seller.
+  assert.ok(Number(price) <= Number(DEFAULT_RULE.perPayment), 'the rule setup offers does not allow the seller\'s price');
   assert.match(readFileSync(join(REPO, 'packages', 'cli', 'src', 'setup.ts'), 'utf8'), /terms: \{ \.\.\.DEFAULT_RULE, anySeller: true, destinations: \[\] \}/);
-  // The seller is paid on Base Sepolia, one of the networks setup sets up, and the card says where its test money comes from.
-  assert.equal(claims.testSeller.network, 'base-sepolia');
-  assert.ok(terminal.some((text) => text.includes(`${new URL(FAUCET_URL).host} (Base Sepolia)`)), 'the card does not say where test USDC comes from');
 
   // quote and fetch ask for the seller's URL; fetch allows its price.
   assert.equal(line('withanchor quote '), `withanchor quote ${url}`);
-  assert.equal(line('withanchor fetch '), `withanchor fetch ${url} --max ${price}`);
+  assert.equal(line('withanchor fetch '), `withanchor fetch ${url} --max ${DEFAULT_RULE.perPayment}`);
   assert.match(CLI_USAGE, /fetch <url> --max <amount>/);
-
-  // mcp install names a tool it knows.
-  const tool = line('withanchor mcp install ').split(' ')[3]!;
-  assert.ok(AGENT_TOOLS.some((known) => known.id === tool), `mcp install has no tool "${tool}"`);
 });
 
 test('the TypeScript example typechecks against @withanchor/fetch', () => {
@@ -178,70 +236,48 @@ test('the policy.json example is a rule as policy create writes it, and its note
 /** The seller section, by its heading's section. */
 const sellSection = html.match(/<section id="sell"[\s\S]*?<\/section>/)?.[0] ?? '';
 
-test("the seller section's commands are the beta's, as the seller quickstart and the release notes give them, and the CLI has each", () => {
-  const { version, firstBeta, tag, commands } = claims.selling;
+test("the seller section's commands are ones the CLI has, and the docs about selling give each", () => {
+  const { commands } = claims.selling;
   assert.ok(sellSection, 'the page has no section with id="sell"');
-  // The beta is the version the packages are at, and the release notes put it under that tag.
-  const cli = json('packages/cli/package.json') as { version: string };
-  assert.equal(cli.version, version);
-  const release = readFileSync(join(REPO, 'docs', 'releases', `${version}.md`), 'utf8');
-  assert.ok(release.includes(`published under npm's \`${tag}\` tag`), `the release notes do not put ${version} under the ${tag} tag`);
-
   const terminal = text(sellSection.match(/<pre[^>]*>([\s\S]*?)<\/pre>/)![1]!.replace(/\n/g, '\u0000')).split('\u0000');
   const shown = terminal.filter((line) => line.startsWith('$ ')).map((line) => line.slice(2).replace(/\s+#.*$/, '').trim());
   assert.deepEqual(shown, commands.map((command) => `npx @withanchor/cli${INSTALL_TAG} ${command}`));
-  const quickstart = readFileSync(join(SITE, 'src', 'content', 'docs', 'sell.mdx'), 'utf8');
+  const pages = ['sell.mdx', 'sell-real-funds.md'].map((name) => readFileSync(join(SITE, 'src', 'content', 'docs', name), 'utf8')).join('\n').replace(/\r\n/g, '\n');
   for (const [i, command] of commands.entries()) {
-    assert.match(CLI_USAGE, new RegExp(`^  ${command}( |$)`, 'm'), `the CLI has no "${command}"`);
-    assert.ok(quickstart.includes(shown[i]!), `the seller quickstart does not give "${shown[i]}"`);
+    assert.match(CLI_USAGE, new RegExp(`^  ${command.replace(' --real-funds', '')}( |$)`, 'm'), `the CLI has no "${command}"`);
+    assert.ok(pages.includes(shown[i]!) || pages.includes(`\nwithanchor ${command}\n`), `the docs about selling do not give "${command}"`);
   }
-  // The section is labelled a beta, with its version.
-  assert.deepEqual(claimed(html, 'selling-beta'), [`Beta · ${version}`]);
-  // The changelog dates this beta, and selling has been on npm since the day it dates the first beta, as the docs say too.
-  const datedIn = (release: string) => readFileSync(join(REPO, 'CHANGELOG.md'), 'utf8').match(new RegExp(`^## ${release.replaceAll('.', '\\.')} \\((\\d{4}-\\d{2}-\\d{2})\\), beta\\r?$`, 'm'));
-  assert.ok(datedIn(version), `CHANGELOG.md does not date ${version}`);
-  const dated = datedIn(firstBeta);
-  assert.ok(dated, `CHANGELOG.md does not date ${firstBeta}`);
-  assert.ok(dated[1]! <= datedIn(version)![1]!, 'the first beta is not dated after this one');
-  const { since } = claims.selling;
-  assert.equal(new Date(`${dated[1]}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }), since);
-  assert.deepEqual(claimed(html, 'selling-since'), [since]);
-  assert.ok(text(sellSection).includes(`On npm since ${since}, under the ${tag} tag.`));
-  assert.doesNotMatch(text(sellSection), /On npm around/);
-  assert.ok(quickstart.replace(/\s+/g, ' ').includes(`on npm since ${since}`), 'the seller quickstart gives another day');
 });
 
-test('selling has run on Base Sepolia in the sales docs/evidence records, and for real funds only in the worked example', () => {
+test('the answers that were paid for and never came are those of bench/seller-results.json, seed 1', () => {
+  const results = json('bench/seller-results.json');
+  const { purchases, officialNeverDelivered, anchorNeverDelivered } = claims.selling.benchmark;
+  assert.equal(results.seed, '1');
+  assert.equal(results.purchases, purchases);
+  assert.equal(results.sellers.official.paidNeverDelivered, officialNeverDelivered);
+  assert.equal(results.sellers.anchor.paidNeverDelivered, anchorNeverDelivered);
+  assert.deepEqual(claimed(html, 'official-never-delivered'), [String(officialNeverDelivered)]);
+  assert.deepEqual(claimed(html, 'anchor-never-delivered'), [String(anchorNeverDelivered)]);
+  assert.ok(text(sellSection).includes(`of ${purchases} buyers paid the standard x402 seller and never got their answer, when answers were lost and sellers crashed.`));
+});
+
+test('selling has run on the test network in the sales docs/evidence records, and for real funds only in the worked example', () => {
   const evidence = json('docs/evidence/sales.json') as { network: { name: string; realFunds: boolean }; runs: { status: string; buyer: string }[] };
   assert.equal(evidence.network.name, 'base-sepolia');
   assert.equal(evidence.network.realFunds, false);
-  assert.equal(claims.selling.network, 'Base Sepolia');
   const done = evidence.runs.filter((run) => run.status === 'done');
-  assert.equal(done.length, claims.selling.liveSales);
+  assert.equal(done.length, 2);
   assert.match(done[0]!.buyer, /^the official x402 client/);
   assert.match(done[1]!.buyer, /^Anchor's own buyer/);
   // No record of a sale anywhere else: sales.json, and the worked example's social-sales.json. The two records
-  // named mpp- are of payments over MPP on Tempo's test network, which this section is not about: this
-  // page says nothing of them, and the docs pages about MPP are held to them by packages/cli/test/mpp-docs.test.ts.
+  // named mpp- are of payments over MPP on Tempo's test network, to which packages/cli/test/mpp-docs.test.ts holds the docs.
   const others = readdirSync(join(REPO, 'docs', 'evidence')).filter((name) => /sale|sell/i.test(name));
   assert.deepEqual(others.sort(), ['mpp-mppx-seller.json', 'mpp-sale.json', 'sales.json', 'social-sales.json']);
-  assert.doesNotMatch(text(sellSection), /MPP|Tempo|OUSD/);
-  // The beta's release notes are dated after the example sold for real funds, and say it did, once.
-  const release = readFileSync(join(REPO, 'docs', 'releases', `${claims.selling.version}.md`), 'utf8').replace(/\s+/g, ' ');
-  assert.doesNotMatch(release, /has not been tried/);
-  assert.ok(release.includes('Selling for real funds has been tried in a worked example, a paid social-data API: one sale of 0.01 USDC on Base on 16 December 2026'));
-  assert.ok(release.includes('docs/evidence/social-sales.json'));
-
-  assert.deepEqual(claimed(html, 'selling-network'), [claims.selling.network]);
-  assert.deepEqual(claimed(html, 'selling-sales'), [String(claims.selling.liveSales)]);
-  const section = text(sellSection);
-  assert.ok(section.includes(`Runs on ${claims.selling.network}, a test network, today`));
-  assert.ok(section.includes('paid by the official x402 client and by Anchor\'s own buyer'));
-  assert.doesNotMatch(section, /has not been tried/);
-  assert.ok(section.includes('Selling for real funds has been tried in a worked example, a paid social-data API'));
-  // The example has sold for real funds since the day its evidence gives.
-  assert.deepEqual(claimed(html, 'example-live-since'), [claims.socialExample.liveSince]);
-  assert.ok(section.includes(`Since ${claims.socialExample.liveSince} that example sells for real USDC on ${claims.socialExample.realFundsNetwork}.`));
+  // The example has sold for real funds since the day its evidence gives, and it is the one that has.
+  const { liveSince, realFundsNetwork } = claims.socialExample;
+  assert.deepEqual(claimed(html, 'example-live-since'), [liveSince]);
+  assert.ok(text(sellSection).includes(`since ${liveSince}, a social-data API sells for real USDC on ${realFundsNetwork} through Anchor.`));
+  assert.ok(text(html).includes(`One API does, since ${liveSince}. The one-command setup is new in this version`));
 });
 
 test("what the seller section says a seller gets is what the seller's code does", () => {
@@ -260,8 +296,9 @@ test("what the seller section says a seller gets is what the seller's code does"
   // A ledger the chain checks, earnings and receipts.
   assert.match(CLI_USAGE, /^ {2}sell earnings +what the sales the chain confirmed earned, by day and by route$/m);
   assert.match(CLI_USAGE, /^ {2}sell receipt /m);
-  assert.ok(section.includes('counts once the chain shows it at its finalised block'));
-  assert.ok(section.includes('By day and by route, and a receipt for each sale.'));
+  assert.ok(section.includes('what you earned, as the chain confirmed it'));
+  assert.ok(section.includes('A message to your webhook, earnings by day and by route, and a receipt for each sale.'));
+  assert.match(readFileSync(join(REPO, 'packages', 'cli', 'src', 'sell-setup.ts'), 'utf8'), /'--sale-webhook'/);
 
   // Limits on by default: a file that names none gets rate limits and time and size limits.
   assert.deepEqual(config.limits, DEFAULT_LIMITS);
@@ -278,10 +315,7 @@ test("what the seller section says a seller gets is what the seller's code does"
   assert.equal(config.facilitator.use, defaultFacilitator);
   assert.equal(defaultFacilitatorFor({ realFunds: false }), defaultFacilitator);
   assert.deepEqual(claimed(html, 'facilitator'), [facilitators.x402org, facilitators.payai, facilitators.coinbase]);
-  assert.ok(section.includes(`${facilitators[defaultFacilitator]} by default on ${claims.selling.network}, needing no account`));
-
-  // "What's coming" no longer has selling as only next.
-  assert.match(html, /class="coming__when[^"]*"[^>]*>now, in beta<\/p>\s*<h3 class="coming__title[^"]*"[^>]*>Sell with Anchor<\/h3>/, "What's coming does not show selling as in beta");
+  assert.ok(section.includes(`${facilitators[defaultFacilitator]} by default for test money, needing no account, and ${facilitators[defaultFacilitatorFor({ realFunds: true })]} for real money`));
 });
 
 /** The worked example's sales, as docs/evidence records them. */
@@ -399,7 +433,6 @@ test('the example page shows each sale docs/evidence records, with its block and
 });
 
 test('the seller section, the quickstart and the README point at the example', () => {
-  assert.deepEqual(claimed(html, 'example-real-sales'), [String(example.realFundsSales)]);
   assert.deepEqual(claimed(html, 'example-real-network'), [example.realFundsNetwork]);
   assert.ok(hrefs(sellSection).includes(example.page), 'the seller section does not link the example');
   assert.ok(hrefs(page('/docs/sell/')).includes(example.page), 'the seller quickstart does not link the example');
@@ -412,17 +445,13 @@ test('the seller section, the quickstart and the README point at the example', (
   assert.ok(examples!.includes(`${example.price} USDC a request`));
 });
 
-test('the second protocol is MPP, in beta, on the one Tempo network the adapter lists, which is a test network', () => {
-  const { mpp, selling } = claims;
+test('the second protocol is MPP, on the one Tempo network the adapter lists, which is a test network', () => {
+  const { mpp } = claims;
   // The network: one, and its money is not real. A Tempo network with real funds on the list makes this sentence false.
   const networks = Object.values(MPP_NETWORKS);
   assert.deepEqual(networks.map((network) => network.name), [mpp.networkName]);
   assert.ok(networks.every((network) => !network.realFunds && network.support === 'test'), 'an MPP network with real funds is listed, and the page says a test network');
   assert.equal(networks[0]!.token.label, mpp.token);
-  // The beta it came in: that version's notes say the package is new, and the first beta's do not name it.
-  const notes = (version: string) => readFileSync(join(REPO, 'docs', 'releases', `${version}.md`), 'utf8');
-  assert.match(notes(mpp.since), /`@withanchor\/mpp` is new on npm with this beta/);
-  assert.doesNotMatch(notes(selling.firstBeta), /@withanchor\/mpp/);
   // To pay and to sell: Anchor's buyer has paid Anchor's seller over MPP, once, on that network, in that token.
   const sale = json('docs/evidence/mpp-sale.json') as { network: { name: string; realFunds: boolean; token: string }; result: string };
   assert.equal(sale.network.name, mpp.networkName);
@@ -431,11 +460,12 @@ test('the second protocol is MPP, in beta, on the one Tempo network the adapter 
   assert.match(sale.result, /^Done once\./);
   // What the page says, once, and where it sends the reader: the two docs pages exist.
   assert.deepEqual(claimed(html, 'mpp'), [`MPP on ${mpp.network}, a test network, to pay and to sell`]);
-  assert.deepEqual(claimed(html, 'mpp-beta'), [`Beta · ${mpp.since}`]);
   for (const href of [mpp.page, mpp.sellPage]) {
     assert.ok(hrefs(html).includes(href), `the page links ${href}`);
     assert.match(page(href), /<h1\b/);
   }
-  // MPP is named nowhere on the page as a way to pay with real money.
-  for (const match of text(html).matchAll(/[^.]*\bMPP\b[^.]*/g)) assert.match(match[0], /test network|The MPP adapter|Selling over MPP/, match[0]);
+  // Every part of the page that names MPP says it is on a test network, but the one about what is not built.
+  const parts = html.split('<section').slice(1).filter((part) => /\bMPP\b/.test(text(`<section${part}`)));
+  assert.ok(parts.length >= 3);
+  for (const part of parts) assert.match(text(`<section${part}`), /test network|What's coming/);
 });

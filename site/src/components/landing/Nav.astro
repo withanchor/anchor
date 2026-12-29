@@ -1,7 +1,13 @@
 ---
 import Wordmark from './Wordmark.astro';
+
+interface Props {
+  /** On the landing page's green, where the name's green full stop would not be seen. */
+  onGreen?: boolean;
+}
+const { onGreen = false } = Astro.props;
 ---
-<header class="wrap nav" data-nav>
+<header class:list={['wrap nav', { 'nav--green': onGreen }]} data-nav>
   <a href="/" class="nav__home" aria-label="Anchor, home"><Wordmark /></a>
   <button type="button" class="nav__toggle" data-nav-toggle aria-label="Menu" aria-expanded="false" aria-controls="nav-links">
     <svg class="nav__icon nav__icon--open" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"></path></svg>
@@ -10,6 +16,7 @@ import Wordmark from './Wordmark.astro';
   <nav aria-label="Main" class="nav__links" id="nav-links">
     <a href="/#how">How it works</a>
     <a href="/#benchmark">Benchmark</a>
+    <a href="/#sell">Sell</a>
     <a href="/#faq">FAQ</a>
     <a href="https://github.com/withanchor/anchor">GitHub</a>
     <a href="/docs/" class="nav__docs">Read the docs</a>
@@ -58,6 +65,10 @@ import Wordmark from './Wordmark.astro';
   }
   .nav__links .nav__docs:hover {
     color: var(--green);
+  }
+  .nav--green {
+    --line: rgb(14 17 22 / 28%);
+    --green-text: #fff;
   }
   /* The menu button is for a phone, and only where the script that works it has run. */
   .nav__toggle {

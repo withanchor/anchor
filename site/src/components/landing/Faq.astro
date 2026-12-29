@@ -5,18 +5,27 @@
  * is expanded, which is then true.
  */
 const items = [
-  { q: 'Do I need crypto to try it?', a: 'No. The quickstart runs on a test network with free test money.' },
+  { q: 'Do I need crypto to try it?', a: 'No. Setup runs on test networks with free test money, and makes your first payment with it.' },
   { q: 'Who holds my money?', a: 'You do. The wallet and its key stay on your machine. Anchor never holds funds.' },
-  { q: 'What can my agent buy?', a: 'Any service that accepts x402. Today that is mostly search, live data and model inference.' },
+  { q: 'What can my agent buy?', a: 'Anything sold over x402, for test or real USDC. Today that is mostly search, live data and model inference. It can also buy over MPP, a second protocol, on a test network.' },
   { q: 'Is it free?', a: 'Yes. Open source under Apache 2.0, with no fee. You pay only what the service charges.' },
   { q: 'What if it crashes mid-payment?', a: 'The payment was logged before it was sent. On restart, Anchor asks the chain and never sends again on a guess.' },
+  {
+    q: 'How do I stop it?',
+    a: 'Run withanchor pause, and nothing more is signed until you type your passphrase to lift it. Every rule also ends by itself, on the day you chose.',
+  },
+  {
+    q: 'Can I use real money?',
+    a: 'Yes, USDC on Base. withanchor setup --real-funds makes a separate wallet for it and suggests no amounts: you type each limit yourself.',
+  },
   {
     q: 'Is it safe for large amounts?',
     a: 'Not yet. It is early and not audited, and nothing in the code limits an amount: the rule you sign does. All that your rules allow can be lost, up to all the wallet holds. Keep only what you can lose in it.',
   },
 ];
 ---
-<section id="faq" class="wrap faq" aria-labelledby="faq-title">
+<section id="faq" class="faq" aria-labelledby="faq-title">
+  <div class="wrap section faq__inner">
   <h2 id="faq-title" class="h2 faq__title">Frequently asked questions</h2>
   <div class="faq__list" data-accordion>
     {items.map((item, i) => (
@@ -33,27 +42,29 @@ const items = [
       </div>
     ))}
   </div>
+  </div>
 </section>
 
 <style>
   .faq {
-    padding-top: 72px;
-    padding-bottom: 112px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 36px;
+    background: var(--foam);
   }
-  .faq__title {
-    text-align: center;
+  .faq__inner {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+    gap: 36px clamp(40px, 6vw, 88px);
+    align-items: start;
+  }
+  @media (max-width: 860px) {
+    .faq__inner {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
   .faq__list {
-    width: 100%;
-    max-width: 820px;
-    border-top: 1px solid var(--line);
+    border-top: 2px solid var(--ink);
   }
   .faq__item {
-    border-bottom: 1px solid var(--line);
+    border-bottom: 1px solid #b9c9c0;
   }
   .faq__q {
     margin: 0;

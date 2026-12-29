@@ -20,49 +20,37 @@ export const claims = {
   /** The tools the payment server gives an agent. */
   mcpTools: ['quote', 'pay', 'read'],
   /**
-   * The paid URL the hero's commands use, so that they run as written: the
-   * x402 project's own demo, on Base Sepolia, for test USDC. Read with
-   * `withanchor quote` on 2026-12-08: 0.01 USDC to this address. If the
-   * seller moves or changes its price, the hero's commands stop working and
-   * this must change with it.
+   * The paid URL the page's commands use, so that they run as written:
+   * Anchor's own test seller (examples/test-seller), which sells one short
+   * answer for test money, over x402 on Base Sepolia and over MPP on Tempo
+   * Moderato. Read with `withanchor quote` on 2026-12-29. `setup` pays it
+   * too. If it moves or changes its price, this must change with it.
    */
   testSeller: {
-    url: 'https://x402.org/protected',
-    payTo: '0x209693Bc6afc0C5328bA36FaF03C514EF312287C',
-    price: '0.01',
-    network: 'base-sepolia',
+    url: 'https://test.withanchor.dev/hello',
+    price: '0.005',
+    networks: ['base-sepolia', 'tempo-moderato'],
   },
   /**
-   * Selling, as the seller section states it. The beta is the version in
-   * packages/cli/package.json and docs/releases, under npm's `beta` tag.
-   * The commands on the card take their tag from src/data/install.ts.
-   * Selling has been there since the day CHANGELOG.md dates its first beta
-   * (`firstBeta`, `since`), and
-   * the commands are those of the seller quickstart. The live sales are
-   * those docs/evidence/sales.json records, on a test network only.
+   * Selling, as the seller section states it. The commands are those of the
+   * docs pages about selling. That Anchor's seller has sold on the test
+   * network is docs/evidence/sales.json.
    */
   selling: {
-    version: '0.2.0-beta.1',
-    firstBeta: '0.2.0-beta.0',
-    tag: 'beta',
-    since: '18 December 2026',
-    commands: ['sell setup', 'sell earnings'],
-    network: 'Base Sepolia',
-    liveSales: 2,
+    commands: ['sell setup', 'sell setup --real-funds', 'sell earnings'],
+    /** bench/seller-results.json, seed 1: buyers who paid and never got the answer. */
+    benchmark: { purchases: 200, officialNeverDelivered: 80, anchorNeverDelivered: 0 },
     facilitators: { x402org: 'x402.org', payai: 'PayAI', coinbase: 'Coinbase' },
     defaultFacilitator: 'x402org',
   },
   /**
-   * The second protocol, MPP, as "Where it stands today" states it: in the
-   * beta since the version whose release notes name `@withanchor/mpp` as
-   * new (`since`), to pay and to sell, on the one Tempo network
-   * packages/mpp lists, which is a test network. Anchor's buyer has paid
+   * The second protocol, MPP, as "Where it stands today" states it: to pay
+   * and to sell, on the one Tempo network packages/mpp lists, which is a test network. Anchor's buyer has paid
    * Anchor's seller over it once, as docs/evidence/mpp-sale.json records,
    * in test OUSD. If a Tempo network with real funds is ever listed, the
    * sentence on the page must change with it.
    */
   mpp: {
-    since: '0.2.0-beta.1',
     network: 'Tempo Moderato',
     networkName: 'tempo-moderato',
     token: 'OUSD',

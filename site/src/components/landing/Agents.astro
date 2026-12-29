@@ -1,74 +1,103 @@
 ---
 import { claims } from '../../data/claims.ts';
+
+const uses: Record<string, string> = {
+  quote: 'asks what something costs',
+  pay: 'buys it, inside your rule',
+  read: 'reads what it bought',
+};
 ---
-<section class="wrap agents" aria-labelledby="agents-title">
+<section class="section wrap agents" aria-labelledby="agents-title">
   <div class="agents__text">
     <h2 id="agents-title" class="h2">Works with the agent you already use</h2>
-    <p class="lead">Anchor speaks MCP. Plain code gets a fetch wrapper.</p>
-    <ul class="agents__tools mono" aria-label="The payment server's tools">
-      {claims.mcpTools.map((tool) => <li data-claim="mcp-tool">{tool}</li>)}
-    </ul>
+    <p class="lead">Your agent gets three tools over MCP. Your own code gets a <code class="mono">fetch</code> that can pay.</p>
+    <dl class="agents__tools">
+      {claims.mcpTools.map((tool) => (
+        <div>
+          <dt class="mono" data-claim="mcp-tool">{tool}</dt>
+          <dd>{uses[tool]}</dd>
+        </div>
+      ))}
+    </dl>
   </div>
-  <div class="code-card agents__card">
-    <div class="code-card__bar">your agent</div>
-    <div class="agents__transcript">
-      <p class="agents__ask">"Get today's pool data and summarise it."</p>
-      <p class="agents__step mono">quote → 0.005 USDC, recipient on the allowed list</p>
-      <p class="agents__step mono">pay → inside the rule, signed, sent once</p>
-      <p class="agents__step agents__step--done mono">completed · content saved · ledger updated</p>
-    </div>
+  <div class="agents__chat" role="group" aria-label="An example conversation">
+    <p class="agents__you">Get today's pool data and compare it with the full market report.</p>
+    <p class="agents__reply">Pool data costs 0.005 USDC. That is inside your rule, so I bought it.</p>
+    <p class="agents__receipt"><span>Paid once, answer saved</span><strong>0.005 USDC</strong></p>
+    <p class="agents__reply">The report costs 0.008. You asked to approve anything above 0.005, so it waits for you at your terminal.</p>
+    <p class="agents__receipt agents__receipt--waits"><span>Waiting for your yes</span><strong>0.008 USDC</strong></p>
   </div>
 </section>
 
 <style>
   .agents {
-    padding-top: 96px;
-    padding-bottom: 72px;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 56px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 56px clamp(40px, 7vw, 112px);
     align-items: center;
   }
   .agents__text {
-    flex: 1 1 380px;
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
+    display: grid;
+    gap: 24px;
   }
   .agents__tools {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-    font-size: 15px;
-  }
-  .agents__tools li {
-    background: var(--ink);
-    color: var(--paper);
-    border-radius: var(--radius-sm);
-    padding: 8px 14px;
-  }
-  .agents__card {
-    flex: 1 1 460px;
-  }
-  .agents__transcript {
-    padding: 22px 24px;
-    display: flex;
-    flex-direction: column;
+    display: grid;
     gap: 14px;
-    font-size: 16px;
-    line-height: 1.5;
+    margin: 12px 0 0;
   }
-  .agents__transcript p {
+  .agents__tools div {
+    display: grid;
+    grid-template-columns: 5.5em 1fr;
+    align-items: baseline;
+    font-size: 18px;
+  }
+  .agents__tools dt {
+    font-weight: 500;
+    color: var(--green-text);
+  }
+  .agents__tools dd {
+    margin: 0;
+    color: var(--text-2);
+  }
+  .agents__chat {
+    display: grid;
+    gap: 14px;
+    font-size: 18px;
+    line-height: 1.45;
+  }
+  .agents__chat p {
     margin: 0;
   }
-  .agents__step {
-    font-size: 14px;
-    color: var(--on-ink-3);
+  .agents__you {
+    justify-self: end;
+    max-width: 22em;
+    padding: 16px 20px;
+    border-radius: 20px 20px 4px 20px;
+    background: var(--ink);
+    color: #fff;
   }
-  .agents__step--done {
-    color: var(--green);
+  .agents__reply {
+    max-width: 24em;
+    margin-top: 10px !important;
+  }
+  .agents__receipt {
+    display: flex;
+    justify-content: space-between;
+    gap: 20px;
+    padding: 16px 20px;
+    border-radius: 12px;
+    background: var(--green);
+  }
+  .agents__receipt--waits {
+    background: var(--amber);
+  }
+  .agents__receipt strong {
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  @media (max-width: 860px) {
+    .agents {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 </style>

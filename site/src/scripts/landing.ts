@@ -111,6 +111,23 @@ function setUpAccordion(root: HTMLElement): void {
   open(buttons[0]);
 }
 
+/** The rule's scale: a price, and what the example rule says to it. Its limits are those of src/data/examples.ts, in thousandths. */
+function setUpScale(root: HTMLElement): void {
+  const price = root.querySelector<HTMLInputElement>('[data-scale-price]');
+  const amount = root.querySelector<HTMLElement>('[data-scale-amount]');
+  if (!price || !amount) return;
+  const show = () => {
+    const asked = Number(price.value);
+    const at = asked <= 5 ? 'pays' : asked <= 10 ? 'asks' : 'refuses';
+    root.dataset.at = at;
+    amount.textContent = (asked / 1000).toFixed(3);
+    price.setAttribute('aria-valuetext', `${amount.textContent} USDC: ${root.querySelector(`[data-zone="${at}"] h3`)?.textContent}`);
+  };
+  price.addEventListener('input', show);
+  show();
+}
+
+document.querySelectorAll<HTMLElement>('[data-scale]').forEach(setUpScale);
 document.querySelectorAll<HTMLElement>('[data-tabs]').forEach(setUpTabs);
 document.querySelectorAll<HTMLButtonElement>('[data-copy]').forEach(setUpCopy);
 document.querySelectorAll<HTMLElement>('[data-accordion]').forEach(setUpAccordion);

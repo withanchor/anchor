@@ -13,9 +13,9 @@ const html = page('/');
 /** The sections, in the order the design gives them, by their heading. */
 const SECTIONS = [
   'Payments for AI agents',
-  'Let your agent pay. Keep control of the money.',
-  'A rule is a small file you sign',
-  'How a payment happens',
+  'Watch a payment survive a crash',
+  'One command sets it all up',
+  "You sign the limits. Your agent can't change them.",
   'It never pays twice.',
   'Works with the agent you already use',
   'Put a price on your API',
@@ -46,8 +46,8 @@ test('the page has the navigation, a main and the footer', () => {
   assert.match(html, /<nav\b[^>]*aria-label="Main"/);
   assert.equal(html.match(/<main\b/g)?.length, 1);
   assert.match(html, /<footer\b/);
-  for (const href of ['/#how', '/#benchmark', '/#faq']) assert.ok(hrefs(html).includes(href), `the navigation links to ${href}`);
-  for (const id of ['how', 'benchmark', 'faq']) assert.match(html, new RegExp(`\\bid="${id}"`));
+  for (const href of ['/#how', '/#benchmark', '/#sell', '/#faq']) assert.ok(hrefs(html).includes(href), `the navigation links to ${href}`);
+  for (const id of ['how', 'benchmark', 'sell', 'faq']) assert.match(html, new RegExp(`\\bid="${id}"`));
 });
 
 test('the styles are in stylesheets, not in style attributes', () => {
@@ -80,7 +80,7 @@ test('every font face is served from the site with font-display: swap', () => {
     assert.match(face, /font-display:\s*swap/, face.slice(0, 120));
     families.add(face.match(/font-family:\s*['"]?([^;'"]+)/)![1]!);
   }
-  assert.ok(families.has('Space Grotesk') && families.has('JetBrains Mono'), [...families].join(', '));
+  assert.ok(families.has('Space Grotesk') && families.has('JetBrains Mono') && families.has('Archivo Variable'), [...families].join(', '));
 });
 
 test('no analytics, tracker or cookie', () => {
@@ -89,7 +89,7 @@ test('no analytics, tracker or cookie', () => {
     assert.doesNotMatch(built, /google-analytics|googletagmanager|gtag\(|plausible|segment\.com|hotjar|mixpanel|posthog|clarity\.ms/i);
     assert.doesNotMatch(built, /document\.cookie/);
   }
-  assert.doesNotMatch(readFileSync(join(SITE, 'src', 'scripts', 'landing.ts'), 'utf8'), /cookie|localStorage|fetch\(/);
+  for (const script of ['landing.ts', 'run.ts']) assert.doesNotMatch(readFileSync(join(SITE, 'src', 'scripts', script), 'utf8'), /cookie|localStorage|fetch\(/, script);
 });
 
 test('the copy buttons copy the commands the page shows', () => {
@@ -103,7 +103,7 @@ test('the copy buttons copy the commands the page shows', () => {
 });
 
 test('the hero shows the version as text, not as an image from another site', () => {
-  const badge = html.match(/data-badge="version"[^>]*>v(\d+\.\d+\.\d+[^<]*)</);
+  const badge = html.match(/data-badge="version"[^>]*>(\d+\.\d+\.\d+[^<]*)</);
   assert.ok(badge, 'no version badge');
   const cli = JSON.parse(readFileSync(join(SITE, '..', 'packages', 'cli', 'package.json'), 'utf8')) as { version: string };
   // The tests build offline, so the version is the one in package.json.

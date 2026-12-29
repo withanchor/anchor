@@ -6,7 +6,7 @@
  * the same check. With --online it also asks every outside address, and
  * quotes the test seller the hero, the quickstart and SKILL.md pay, with
  * this repository's own command, to see that it still charges what
- * src/data/claims.ts says, to the address it says. That quote pays nothing.
+ * src/data/claims.ts says, on both test networks. That quote pays nothing.
  */
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -44,14 +44,13 @@ if (online) {
     }
   }
 
-  const { url, payTo, price } = claims.testSeller;
+  const { url, price, networks } = claims.testSeller;
   const quote = spawnSync(process.execPath, [join(REPO, 'packages', 'cli', 'src', 'main.ts'), 'quote', url], { encoding: 'utf8', timeout: 60000 });
   const said = `${quote.stdout}${quote.stderr}`;
-  const pricedAt = /^price\s+([0-9.]+) USDC/m.exec(said)?.[1];
-  const paidTo = /^pay to\s+(0x[0-9a-fA-F]{40})/m.exec(said)?.[1];
-  const same = quote.status === 0 && pricedAt === price && paidTo?.toLowerCase() === payTo.toLowerCase();
+  // Over MPP the wallet pays the network fee too, so the price for the seller is on a line of its own.
+  const same = quote.status === 0 && networks.every((name) => said.includes(name)) && said.includes(`${price} USDC (`) && said.includes(`${price} OUSD to the seller`);
   if (!same) failed++;
-  console.log(same ? `ok    the test seller still charges ${price} USDC to ${payTo}` : `CHANGED  the test seller: ${said.trim()}\n      claims.ts says ${price} USDC to ${payTo}: change it, the hero, the quickstart, the README and SKILL.md together`);
+  console.log(same ? `ok    the test seller still charges ${price}, on ${networks.join(' and ')}` : `CHANGED  the test seller: ${said.trim()}\n      claims.ts says ${price}, on ${networks.join(' and ')}: change it, the hero, the quickstart, the README and SKILL.md together`);
 }
 
 process.exit(failed === 0 ? 0 : 1);

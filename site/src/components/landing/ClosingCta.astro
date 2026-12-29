@@ -2,79 +2,64 @@
 import CopyButton from './CopyButton.astro';
 import { installTag } from '../../data/install.ts';
 ---
-<section class="on-ink" aria-labelledby="closing-title">
-  <div class="wrap closing">
+<section class="section on-green closing" aria-labelledby="closing-title">
+  <div class="wrap">
     <h2 id="closing-title" class="h2 h2--big closing__title">Make your first payment in minutes</h2>
-    <p class="lead closing__lead">Install it, then run withanchor setup. Test money, no account, no card.</p>
+    <p class="closing__lead">Install it, then run <code class="mono">withanchor setup</code>. Test money, no account, no card.</p>
     <div class="closing__actions">
       <div class="closing__install">
-        <code class="mono closing__command"><span class="closing__prompt" aria-hidden="true">$</span> <span id="install-command">npm i -g @withanchor/cli{installTag}</span></code>
+        <code class="mono closing__command"><span id="install-command">npm i -g @withanchor/cli{installTag}</span></code>
         <CopyButton target="install-command" label="Copy the install command" showText={false} />
       </div>
       <a class="button button--outline" href="/docs/quickstart/" data-link="quickstart">Read the quickstart</a>
-      <a class="button button--outline" href="https://github.com/withanchor/anchor/subscription" data-link="watch">Watch on GitHub</a>
+      <a class="text-link" href="https://github.com/withanchor/anchor">Read the code on GitHub</a>
     </div>
   </div>
 </section>
 
 <style>
-  .closing {
-    padding-top: 104px;
-    padding-bottom: 72px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 24px;
-    text-align: center;
-  }
   .closing__title {
-    max-width: 760px;
-    line-height: 1.05;
+    max-width: 9.5em;
   }
   .closing__lead {
-    max-width: 560px;
-    line-height: 1.5;
+    margin: 32px 0 0;
+    font-size: clamp(19px, 1.9vw, 24px);
+    font-weight: 500;
+    line-height: 1.4;
+  }
+  .closing__lead code {
+    font-size: 0.9em;
   }
   .closing__actions {
     display: flex;
     flex-wrap: wrap;
-    justify-content: center;
-    gap: 12px;
+    align-items: center;
+    gap: 16px 24px;
+    margin-top: 36px;
   }
   .closing__install {
-    display: inline-flex;
+    display: flex;
     align-items: center;
-    gap: 6px;
-    background: var(--paper);
-    color: var(--ink);
-    padding: 0 6px 0 20px;
-    border-radius: var(--radius-sm);
-    box-sizing: border-box;
-    max-width: 100%;
+    gap: 12px;
+    min-width: 0;
+    padding: 8px 8px 8px 20px;
+    border-radius: var(--radius-md);
+    background: #fff;
   }
   .closing__command {
-    font-size: 16px;
-    padding-block: 14px;
-    white-space: nowrap;
-    overflow-x: auto;
     min-width: 0;
-  }
-  .closing__prompt {
-    color: var(--green-text);
+    overflow-x: auto;
+    white-space: nowrap;
+    font-size: 16px;
   }
   .closing__install :global(.copy) {
-    height: 36px;
-    min-width: 44px;
-    min-height: 44px;
-    background: transparent;
+    background: var(--ink);
   }
   .closing__install :global(.copy svg) {
-    stroke: var(--ink);
+    stroke: #fff;
   }
-  .closing__install :global(.copy:hover) {
-    background: var(--green);
-  }
-  .closing__install :global(.copy:focus-visible) {
-    outline-color: var(--green-text);
+  .closing .button {
+    min-height: 60px;
+    border-radius: var(--radius-md);
   }
 </style>

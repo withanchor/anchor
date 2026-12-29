@@ -1,0 +1,386 @@
+---
+/**
+ * A payment, run in front of the reader, with a button that kills it at the
+ * worst moment: after the money was sent and before anyone was told. The
+ * states are the engine's own (packages/core/src/state.ts) and the order is
+ * its order. scripts/run.ts plays it; it is a drawing, and pays nothing.
+ * As built, and without JavaScript, it shows one crash from start to end.
+ */
+const steps = [
+  { name: 'Price', what: 'the seller asks' },
+  { name: 'Rule', what: 'yours says yes or no' },
+  { name: 'Written down', what: 'before anything moves' },
+  { name: 'Sent', what: 'signed once' },
+  { name: 'Confirmed', what: 'by the chain' },
+];
+const example = [
+  { state: 'created' },
+  { state: 'authorized' },
+  { state: 'submitting' },
+  { state: 'process killed', kind: 'dead' },
+  { state: 'unknown' },
+  { state: 'completed', kind: 'done' },
+];
+---
+<section class="wrap run" aria-labelledby="run-title" data-run>
+  <h2 id="run-title" class="visually-hidden">Watch a payment survive a crash</h2>
+  <div class="run__panel">
+    <div class="run__top">
+      <p class="run__buying">Your agent is buying <strong data-run-item>pool data</strong> for <strong><span data-run-price>0.005</span> USDC</strong></p>
+      <button type="button" class="run__pause" data-run-pause>Pause</button>
+    </div>
+
+    <ol class="run__steps" data-run-steps data-at="4">
+      {steps.map((step) => (
+        <li class="run__step">
+          <span class="run__stop" aria-hidden="true"></span>
+          <span class="run__name">{step.name}</span>
+          <span class="run__what">{step.what}</span>
+        </li>
+      ))}
+    </ol>
+
+    <div class="run__lower">
+      <div class="run__ledger">
+        <p class="run__label">The ledger, on your disk</p>
+        <ol class="run__lines mono" data-run-ledger>
+          {example.map((line) => <li data-kind={line.kind}><span>pool data</span><span>{line.state}</span></li>)}
+        </ol>
+      </div>
+      <div class="run__stop-side">
+        <button type="button" class="run__kill" data-run-kill><span>Kill it</span></button>
+        <p class="run__said" data-run-said aria-live="polite">Kill the process just after the money is sent. That is when other payers pay twice.</p>
+      </div>
+      <dl class="run__counts">
+        <div><dt>Bought</dt><dd data-run-paid>1</dd></div>
+        <div><dt>Crashes</dt><dd data-run-kills>1</dd></div>
+        <div class="run__twice"><dt>Paid twice</dt><dd>0</dd></div>
+      </dl>
+    </div>
+  </div>
+  <p class="run__note">A drawing of what the engine does, with its own states. No money moves on this page. <a href="/docs/benchmark/">The real crashes are in the benchmark</a>.</p>
+</section>
+
+<style>
+  .run {
+    position: relative;
+    margin-top: clamp(-240px, -19vw, -150px);
+  }
+  .run__panel {
+    border-radius: 24px;
+    background: var(--ink);
+    color: #fff;
+    overflow: hidden;
+    transition: background-color 160ms ease;
+  }
+  .run[data-is='dead'] .run__panel {
+    background: #3a0d05;
+  }
+  .run__top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 24px 36px 0;
+  }
+  .run__buying {
+    margin: 0;
+    font-size: clamp(18px, 2vw, 24px);
+    color: var(--on-ink-2);
+  }
+  .run__buying strong {
+    font-weight: 600;
+    color: #fff;
+  }
+  .run__pause {
+    min-width: 84px;
+    height: 44px;
+    border: 1px solid var(--on-ink-4);
+    border-radius: 999px;
+    background: transparent;
+    color: #fff;
+    font: 500 15px var(--font-sans);
+    cursor: pointer;
+  }
+  .run__steps {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    margin: 0;
+    padding: 36px 36px 40px;
+    list-style: none;
+  }
+  .run__step {
+    position: relative;
+    display: grid;
+    gap: 4px;
+    padding-top: 42px;
+  }
+  .run__stop {
+    position: absolute;
+    z-index: 1;
+    top: 0;
+    left: 0;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background: var(--line-dark);
+    transition: background-color 180ms ease, box-shadow 180ms ease;
+  }
+  /* The line from each stop to the next one. */
+  .run__step:not(:last-child)::before,
+  .run__step:not(:last-child)::after {
+    content: '';
+    position: absolute;
+    top: 9px;
+    left: 13px;
+    width: 100%;
+    height: 8px;
+    background: var(--line-dark);
+  }
+  .run__step:not(:last-child)::after {
+    background: var(--green);
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform 320ms ease-out;
+  }
+  .run__name {
+    font-size: clamp(17px, 1.7vw, 21px);
+    font-weight: 600;
+  }
+  .run__what {
+    font-size: 15px;
+    color: var(--on-ink-3);
+  }
+  .run__lower {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) auto;
+    border-top: 1px solid var(--line-dark);
+  }
+  .run[data-is='dead'] .run__lower,
+  .run[data-is='dead'] .run__counts,
+  .run[data-is='dead'] .run__stop-side,
+  .run[data-is='dead'] .run__ledger {
+    border-color: #6b1c0d;
+  }
+  .run__ledger {
+    padding: 28px 36px 32px;
+    border-right: 1px solid var(--line-dark);
+  }
+  .run__label {
+    margin: 0 0 14px;
+    font-size: 16px;
+    color: var(--on-ink-3);
+  }
+  .run__lines {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    height: 168px;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    list-style: none;
+    font-size: 15px;
+    line-height: 28px;
+  }
+  .run__lines :global(li) {
+    flex: none;
+    display: grid;
+    grid-template-columns: 11em 1fr;
+    color: var(--on-ink-2);
+    white-space: nowrap;
+  }
+  .run__lines :global(li span:first-child) {
+    color: var(--on-ink-3);
+  }
+  .run__lines :global(li[data-kind='done'] span:last-child) {
+    color: var(--green);
+  }
+  .run__lines :global(li[data-kind='dead'] span:last-child) {
+    color: #ff8a70;
+  }
+  .run__lines :global(li[data-kind='no'] span:last-child) {
+    color: var(--amber);
+  }
+  .run__stop-side {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    padding: 28px 32px;
+  }
+  /* An emergency stop: a red mushroom button that goes down when it is pressed. */
+  .run__kill {
+    flex: none;
+    width: 116px;
+    height: 116px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--alarm);
+    box-shadow: 0 10px 0 #a82710, 0 10px 0 9px var(--amber);
+    color: var(--ink);
+    font: 700 22px/1 var(--font-sans);
+    cursor: pointer;
+    transform: translateY(-5px);
+    transition: transform 90ms ease, box-shadow 90ms ease;
+  }
+  .run__kill:hover {
+    background: #ff6145;
+  }
+  .run__kill:active,
+  .run__kill[aria-disabled='true'] {
+    transform: translateY(3px);
+    box-shadow: 0 2px 0 #a82710, 0 2px 0 9px var(--amber);
+  }
+  .run__kill:focus-visible {
+    outline: 3px solid #fff;
+    outline-offset: 14px;
+  }
+  .run__said {
+    margin: 0;
+    font-size: 16px;
+    line-height: 1.4;
+    color: var(--on-ink-2);
+  }
+  .run__counts {
+    display: grid;
+    align-content: center;
+    gap: 6px;
+    margin: 0;
+    padding: 28px 36px;
+    border-left: 1px solid var(--line-dark);
+  }
+  .run__counts div {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 28px;
+    font-size: 16px;
+    color: var(--on-ink-3);
+  }
+  .run__counts dd {
+    margin: 0;
+    min-width: 1.4em;
+    text-align: right;
+    font-size: 26px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: #fff;
+  }
+  .run__twice dd {
+    color: var(--green);
+  }
+  .run__note {
+    margin: 16px 0 0;
+    font-size: 15px;
+    line-height: 1.5;
+    color: var(--text-3);
+  }
+  html:not(.js) .run__kill,
+  html:not(.js) .run__pause,
+  html:not(.js) .run__said {
+    display: none;
+  }
+
+  @media (max-width: 1040px) {
+    .run__lower {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+    .run__counts {
+      grid-column: 1 / -1;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 40px;
+      border: 0;
+      border-top: 1px solid var(--line-dark);
+      padding-block: 18px;
+    }
+    .run__counts div {
+      gap: 12px;
+    }
+  }
+  @media (max-width: 760px) {
+    .run__panel {
+      margin-inline: -8px;
+      border-radius: 18px;
+    }
+    .run__top,
+    .run__steps,
+    .run__ledger,
+    .run__stop-side,
+    .run__counts {
+      padding-inline: 20px;
+    }
+    /* The line runs down the page, with the names beside it. */
+    .run__steps {
+      grid-template-columns: 1fr;
+      padding-block: 24px 28px;
+    }
+    .run__step {
+      min-height: 46px;
+      padding: 0 0 0 42px;
+      grid-template-columns: 7.2em 1fr;
+      align-items: baseline;
+      align-content: start;
+    }
+    .run__step:not(:last-child)::before,
+    .run__step:not(:last-child)::after {
+      top: 13px;
+      left: 9px;
+      width: 8px;
+      height: 100%;
+    }
+    .run__step:not(:last-child)::after {
+      transform: scaleY(0);
+      transform-origin: top;
+    }
+    .run__lower {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .run__stop-side {
+      order: -1;
+      border-bottom: 1px solid var(--line-dark);
+    }
+    .run__kill {
+      width: 96px;
+      height: 96px;
+      font-size: 19px;
+      margin-left: 9px;
+    }
+    .run__ledger {
+      border: 0;
+    }
+    .run__lines :global(li) {
+      grid-template-columns: 9.5em 1fr;
+    }
+  }
+
+  /* How far the payment has come: the stops up to `data-at` are lit. */
+  .run__steps:not([data-at='-1']) .run__step:nth-child(1) .run__stop,
+  .run__steps:is([data-at='1'], [data-at='2'], [data-at='3'], [data-at='4']) .run__step:nth-child(2) .run__stop,
+  .run__steps:is([data-at='2'], [data-at='3'], [data-at='4']) .run__step:nth-child(3) .run__stop,
+  .run__steps:is([data-at='3'], [data-at='4']) .run__step:nth-child(4) .run__stop,
+  .run__steps[data-at='4'] .run__step:nth-child(5) .run__stop {
+    background: var(--green);
+  }
+  .run__steps:is([data-at='1'], [data-at='2'], [data-at='3'], [data-at='4']) .run__step:nth-child(1)::after,
+  .run__steps:is([data-at='2'], [data-at='3'], [data-at='4']) .run__step:nth-child(2)::after,
+  .run__steps:is([data-at='3'], [data-at='4']) .run__step:nth-child(3)::after,
+  .run__steps[data-at='4'] .run__step:nth-child(4)::after {
+    transform: none;
+  }
+  .run[data-is='refused'] .run__step:nth-child(2) .run__stop {
+    background: var(--amber);
+  }
+  .run[data-is='dead'] .run__step:nth-child(4) .run__stop {
+    background: var(--alarm);
+    box-shadow: 0 0 0 8px rgb(255 75 43 / 30%);
+  }
+  .run[data-is='asking'] .run__step:nth-child(4) .run__stop {
+    background: var(--amber);
+  }
+</style>
+
+<script>
+  import '../../scripts/run.ts';
+</script>

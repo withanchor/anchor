@@ -11,7 +11,7 @@ const rows: { label: string; anchor: Mark; hosted: Mark }[] = [
   { label: 'Dashboard', anchor: false, hosted: true },
 ];
 ---
-<section class="wrap compare" aria-labelledby="compare-title">
+<section class="section wrap compare" aria-labelledby="compare-title">
   <div class="compare__text">
     <h2 id="compare-title" class="h2">Open source, on your machine</h2>
     <p class="lead">Read the code, hold the keys, depend on nobody.</p>
@@ -53,7 +53,6 @@ const rows: { label: string; anchor: Mark; hosted: Mark }[] = [
 
 <style>
   .compare {
-    padding-block: 72px;
     display: flex;
     flex-wrap: wrap;
     gap: 56px;
@@ -68,8 +67,6 @@ const rows: { label: string; anchor: Mark; hosted: Mark }[] = [
   .compare__box {
     flex: 1 1 520px;
     min-width: 0;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
     overflow-x: auto;
   }
   .compare__table {
@@ -92,7 +89,7 @@ const rows: { label: string; anchor: Mark; hosted: Mark }[] = [
   /* The first column is as wide as the other two together, as in the design. */
   .compare__table tr > :first-child {
     width: 50%;
-    padding: 16px 20px;
+    padding: 16px 20px 16px 0;
     text-align: left;
   }
   .compare__table tbody tr > * {

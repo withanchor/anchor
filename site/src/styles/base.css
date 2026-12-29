@@ -8,7 +8,7 @@ html {
 body {
   margin: 0;
   font-family: var(--font-sans);
-  background: var(--paper);
+  background: #fff;
   color: var(--ink);
 }
 a {

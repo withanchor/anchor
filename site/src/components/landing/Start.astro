@@ -1,0 +1,154 @@
+---
+import { claims } from '../../data/claims.ts';
+import { installTag } from '../../data/install.ts';
+
+/**
+ * The code on the card, as HTML. Comments and keywords get a class. Every
+ * line runs as written: the seller is Anchor's own, on test networks
+ * (src/data/claims.ts), and its price is within the rule `setup` offers.
+ */
+const { url } = claims.testSeller;
+const cli = [
+  `<span class="t-comment"># once. It asks a few questions, then does the rest</span>`,
+  `<span class="t-key">$</span> npm install -g @withanchor/cli${installTag}`,
+  `<span class="t-key">$</span> withanchor setup`,
+  ``,
+  `<span class="t-comment"># see a price, then pay it, with test money</span>`,
+  `<span class="t-key">$</span> withanchor quote ${url}`,
+  `<span class="t-key">$</span> withanchor fetch ${url} --max 0.01`,
+].join('\n');
+
+const ts = [
+  `<span class="t-comment">// npm install @withanchor/fetch${installTag}</span>`,
+  `<span class="t-key">import</span> { openAnchor } <span class="t-key">from</span> '@withanchor/fetch';`,
+  ``,
+  `<span class="t-key">const</span> anchor = <span class="t-key">await</span> openAnchor();`,
+  ``,
+  `<span class="t-comment">// pays only if the URL asks, and never above maxAmount</span>`,
+  `<span class="t-key">const</span> res = <span class="t-key">await</span> anchor.fetch('${url}', {`,
+  `  maxAmount: '0.01',`,
+  `});`,
+  ``,
+  `console.log(res.payment?.state, <span class="t-key">await</span> res.text());`,
+  `<span class="t-key">await</span> anchor.close();`,
+].join('\n');
+
+const makes = [
+  { name: 'A wallet', text: 'Its key is sealed on your computer, under a passphrase only you type.' },
+  { name: 'A rule for spending', text: 'Press Enter for 0.01 a payment and 0.50 in all, for a week. Or set your own.' },
+  { name: 'Free test money', text: 'On two test networks, at one address.' },
+  { name: 'Your agent, connected', text: 'Claude Code, Codex, Cursor, Gemini CLI and six more.' },
+];
+---
+<section class="section wrap start" id="start" aria-labelledby="start-title">
+  <h2 id="start-title" class="h2 start__title">One command sets it all up</h2>
+  <div class="start__grid">
+    <div class="code-card" data-tabs>
+      <div class="start__tabs" role="tablist" aria-label="Example">
+        <button type="button" class="start__tab" role="tab" id="tab-cli" aria-controls="panel-cli" aria-selected="true" tabindex="0" data-action="showCli">Terminal</button>
+        <button type="button" class="start__tab" role="tab" id="tab-ts" aria-controls="panel-ts" aria-selected="false" tabindex="-1" data-action="showTs">TypeScript</button>
+      </div>
+      <div class="start__panels">
+        <div class="code-card__body start__panel" role="tabpanel" id="panel-cli" aria-labelledby="tab-cli" tabindex="0" data-show-when="isCli" data-active>
+          <pre class="code" set:html={cli} />
+        </div>
+        <div class="code-card__body start__panel" role="tabpanel" id="panel-ts" aria-labelledby="tab-ts" tabindex="0" data-show-when="isTs">
+          <pre class="code" set:html={ts} />
+        </div>
+      </div>
+    </div>
+    <dl class="start__makes">
+      {makes.map((item) => (
+        <div>
+          <dt>{item.name}</dt>
+          <dd>{item.text}</dd>
+        </div>
+      ))}
+    </dl>
+  </div>
+  <p class="start__real">Ready for real money? <code class="mono">withanchor setup --real-funds</code> makes a separate wallet for USDC on Base, and has you type every limit yourself. <a href="/docs/mainnet/" data-link="mainnet">Read this first</a>.</p>
+</section>
+
+<style>
+  .start__grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+    gap: 40px 72px;
+    margin-top: clamp(32px, 4vw, 56px);
+  }
+  .start__tabs {
+    display: flex;
+    gap: 4px;
+    padding: 10px 14px 0;
+    border-bottom: 1px solid var(--line-dark);
+  }
+  .start__tab {
+    min-height: 46px;
+    padding: 0 14px;
+    border: 0;
+    border-bottom: 3px solid transparent;
+    background: transparent;
+    color: var(--on-ink-3);
+    font: 500 16px var(--font-sans);
+    cursor: pointer;
+  }
+  .start__tab[aria-selected='true'] {
+    color: #fff;
+    border-bottom-color: var(--green);
+  }
+  .start__panels {
+    display: grid;
+  }
+  /* Both panels take the same cell, so that the card keeps its height. */
+  :global(html.js) .start__panel {
+    grid-area: 1 / 1;
+  }
+  :global(html.js) .start__panel[hidden],
+  :global(html.js) .start__panel:not([data-active]) {
+    display: block;
+    visibility: hidden;
+  }
+  .start__panel:focus-visible {
+    outline-color: var(--green);
+    outline-offset: -4px;
+  }
+  :global(html:not(.js)) .start__tabs {
+    display: none;
+  }
+  .start__makes {
+    display: grid;
+    align-content: space-between;
+    gap: 22px;
+    margin: 0;
+  }
+  .start__makes dt {
+    font-size: 21px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  .start__makes dd {
+    margin: 4px 0 0;
+    font-size: 17px;
+    line-height: 1.45;
+    color: var(--text-2);
+  }
+  .start__real {
+    margin: 40px 0 0;
+    max-width: 48em;
+    font-size: 17px;
+    line-height: 1.6;
+    color: var(--text-2);
+  }
+  .start__real code {
+    font-size: 15px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: var(--foam);
+    color: var(--ink);
+  }
+  @media (max-width: 900px) {
+    .start__grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

@@ -8,6 +8,12 @@
   --green: #19c37d;
   /* The green for text on paper: #19C37D is too light to read there. */
   --green-text: #0b7a4b;
+  /* The landing page's own: the dark behind the benchmark, a pale panel, and the red that only ever means a crash or money lost. */
+  --deep: #052a1c;
+  --foam: #ecf4ef;
+  --alarm: #ff4b2b;
+  --alarm-text: #c22a0e; /* the red for text on white */
+  --amber: #ffc53d;
 
   /* Greys on paper */
   --text-2: #3a3f47; /* body text */
@@ -23,9 +29,10 @@
   --line-dark: #262b33; /* borders and rules */
 
   --font-sans: 'Space Grotesk', system-ui, sans-serif;
+  --font-display: 'Archivo Variable', 'Space Grotesk', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
 
-  --page-width: 1120px;
+  --page-width: 1200px;
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 14px;
