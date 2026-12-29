@@ -3,7 +3,7 @@ title: "Paid responses"
 description: "Where the content a payment bought is kept, and what pay says about it."
 ---
 
-**What was paid for is kept.** The whole paid response is written to disk as
+Anchor, the open-source payments engine, keeps **what was paid for**. The whole paid response is written to disk as
 it arrives, before `pay` answers, at `.anchor/responses/<payment
 reference>.<ext>`: beside the settings on a test network (in your state
 folder for a profile, in the project for a project's own settings file),

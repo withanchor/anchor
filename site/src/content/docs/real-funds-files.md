@@ -3,6 +3,7 @@ title: "Real funds have their own files"
 description: "The wallet, ledger, lock and registry kept apart from the test network."
 ---
 
+Anchor, the open-source payments engine, keeps test money and real money apart.
 The test network's files must not be able to start a server where funds are
 real, and a key that holds real funds must never sit in a test process. So
 the networks with real funds have their own:

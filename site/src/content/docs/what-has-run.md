@@ -3,6 +3,8 @@ title: "What has been run"
 description: "How few live payments are behind this so far, and on what."
 ---
 
+How far Anchor, the open-source payments engine, has been tried.
+
 - **A few dozen live payments so far.** The experiments under [Live runs](/docs/live-runs/) have been run once or twice by hand, and the chaos harness has
   interrupted 35 payments at random with no duplicate and none lost (see
   [`NOTES.md`](https://github.com/withanchor/anchor/blob/main/NOTES.md)). All of it was one payment at a time, through one facilitator

@@ -3,7 +3,8 @@ title: "Benchmark"
 description: "Does it pay twice? 200 payments under injected faults, Anchor against a retrying payer."
 ---
 
-Everything on this page runs from a clone of the repository
+This is how Anchor, the open-source payments engine, was measured. Everything
+here runs from a clone of the repository
 (`git clone https://github.com/withanchor/anchor.git`, then `npm install`).
 
 `npm run bench` gives two payers the same 200 payments to make: Anchor's,

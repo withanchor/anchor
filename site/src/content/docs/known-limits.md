@@ -3,6 +3,8 @@ title: "Other limits"
 description: "The payment server, GET and POST, what was paid for, and what is not built."
 ---
 
+The rest of what Anchor, the open-source payments engine, does not do.
+
 ## The payment server
 
 - **An agent whose `pay` call dies learns nothing.** If the server is killed

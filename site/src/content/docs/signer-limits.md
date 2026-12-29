@@ -3,6 +3,8 @@ title: "The signer, the rule and the machine"
 description: "What the signer and the rule do not protect against."
 ---
 
+What the signer of Anchor, the open-source payments engine, does not protect:
+
 - **The signer and the agent share an account.** The payment server holds no
   wallet key; the signer does, sealed, and checks every request itself. That
   holds from the moment a person starts the signer until it stops, provided
