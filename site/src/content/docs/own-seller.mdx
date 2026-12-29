@@ -1,12 +1,16 @@
 ---
 title: "With a seller of your own"
-description: "Run the seller on your machine too, from a clone of the repository, and pay it on a test network."
+description: "Each step of setup by hand, against a seller on your own machine, from a clone of the repository."
 ---
 
 import { Steps, Aside } from '@astrojs/starlight/components';
 
-This runs the seller on your machine too, so it takes three terminals, all
-in one folder: a fresh clone of the repository
+To set up Anchor, the open-source payments engine, run `withanchor setup`: the
+[Quickstart](/docs/quickstart/) is the place to begin. This page is for a developer who wants to see each part
+by itself. It does by hand what `setup` does, for one network, and pays a
+seller that runs on your machine too.
+
+It takes three terminals, all in one folder: a fresh clone of the repository
 (`git clone https://github.com/withanchor/anchor.git`), where `npm install`
 comes first. Outside a clone, `npm run seller` is not there.
 

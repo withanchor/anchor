@@ -1,18 +1,18 @@
 ---
 import { claims } from '../../data/claims.ts';
+import { installTag } from '../../data/install.ts';
 
 /**
  * The section for sellers. Selling is a beta: its commands are the beta's
- * (`npx @withanchor/cli@beta`), and Anchor's own runs of it are on a test
+ * (`npx @withanchor/cli@beta`, src/data/install.ts), and Anchor's own runs of it are on a test
  * network; the worked example sells for real funds. The
  * site's tests check each fact here against the code, the release notes and
  * docs/evidence/sales.json (src/data/claims.ts).
  */
 const { selling, socialExample: example } = claims;
-const cli = `npx @withanchor/cli@${selling.tag}`;
+const cli = `npx @withanchor/cli${installTag}`;
 const notes: Record<string, string> = {
-  'sell init': 'a few questions: your API, your address, prices',
-  'sell start': 'the proxy: a priced route asks each request to pay',
+  'sell setup': 'a few questions, then it sells, on test networks',
   'sell earnings': 'what the sales the chain confirmed earned',
 };
 const terminal = [

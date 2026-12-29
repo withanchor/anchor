@@ -67,6 +67,6 @@ test('while this is a beta, a page that installs the command installs the beta, 
     // And the page says which version the tag installs, or that it is the beta.
     assert.ok(text.includes(cliVersion()) || /\bthe beta\b/.test(text), `${page} does not say what @beta installs`);
   }
-  assert.deepEqual(installing.sort(), ['README.md', 'site/public/SKILL.md', 'site/src/content/docs/quickstart.mdx'], 'the pages that install the command');
+  assert.deepEqual(installing.sort(), ['README.md', 'packages/cli/README.md', 'site/public/SKILL.md', 'site/src/content/docs/quickstart.mdx'], 'the pages that install the command');
   assert.deepEqual(wrong, [], 'a plain install gives 0.1.0, which is not the version these pages describe: write @withanchor/cli@beta');
 });

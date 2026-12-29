@@ -1,16 +1,16 @@
 ---
 title: "Quickstart"
-description: "One payment on a test network, with test money."
+description: "One command to set up, then one payment on a test network, with test money."
 ---
 
 import { Steps, Aside, LinkCard, CardGrid } from '@astrojs/starlight/components';
 
-One payment on a test network, with test money and no real funds. It takes
-a few minutes and two terminals. You need Node 22.18 or later.
+Anchor, the open-source payments engine, pays for things that charge per use,
+inside a rule you sign. This page sets it up and makes one payment, on a test
+network, with test money. You need Node 22.18 or later and a terminal.
 
-The seller is https://x402.org/protected, the x402 project's own test page
-on Base Sepolia. It charges 0.01 test USDC. Run everything in one folder: an
-empty one of your own is fine.
+The seller is https://x402.org/protected, the x402 project's own test page.
+It charges 0.01 test USDC on Base Sepolia.
 
 <Aside type="tip" title="withanchor, not anchor">
 The command is `withanchor`, not `anchor`: that name on npm belongs to an
@@ -20,57 +20,51 @@ unrelated package. If you would rather not install it,
 
 <Steps>
 
-1. **Install, and make a test wallet.**
+1. **Install, and set up.**
 
    ```bash
    npm install -g @withanchor/cli@beta
-   withanchor init
+   withanchor setup
    ```
 
-   `@beta` installs 0.2.0-beta.1, the version this page is written for.
-   Without it npm installs 0.1.0, which keeps its settings in the folder you
-   run it in.
+   `setup` is new in 0.2.0. Until that version is out, `@beta` installs
+   0.2.0-beta.1, which does not have it.
 
-   `init` makes a test wallet and a key for signing rules, each sealed under a
-   passphrase you type, and keeps them in your own state folder, outside this
-   one. It writes the payment server's settings there too (paths, no key), as
-   the profile `test`, so every command finds them from any folder. In a git
-   project it adds ignore lines to `.gitignore`. It prints the wallet's address: put
-   test USDC on it at https://faucet.circle.com, network Base Sepolia. The
-   wallet needs no ETH. `withanchor wallet --wait` shows the address again
-   and says when the money has arrived. [What `init` makes](/docs/init/) has
-   the details.
+   `setup` asks up to three questions and one passphrase:
 
-2. **Sign a rule.** Amounts are in USDC's smallest unit, six decimal places:
-   this one allows 0.01 USDC a payment and 0.05 in all, for one day, to the
-   address the test seller is paid at and no other. It asks for the rule
-   passphrase.
+   - **The rules.** It shows a spending rule for each of two test networks:
+     0.01 a payment and 0.50 in all, for 7 days, to any seller. Enter takes
+     them, `c` changes them.
+   - **A passphrase, new, typed twice.** It protects your wallet and the key
+     that signs your rules. On Windows a second window asks for it: leave that
+     window open. Save the passphrase in a password manager. Nobody can
+     recover it.
+   - **Your agent tool.** Type its number, then Enter to add Anchor to it. Or
+     Enter for none now.
 
-   ```bash
-   withanchor policy create --asset USDC --max-per-payment 10000 --max-total 50000 --destination 0x209693Bc6afc0C5328bA36FaF03C514EF312287C --expires-in 1d
-   ```
+   Then it shows your wallet's address and waits for test money. The last
+   screen says how everything stands. It says `payment  NOT MADE`: Anchor has
+   no test seller of its own online yet, and you pay another one in step 3.
 
-3. **Start the signer, in a second terminal, and leave it running.** It asks
-   for the wallet passphrase. It holds the wallet key; nothing else does.
+2. **Put test USDC on Base Sepolia.** Open https://faucet.circle.com, choose
+   Base Sepolia and USDC, and paste the wallet's address. It needs no ETH.
 
-   ```bash
-   withanchor signer
-   ```
+   `setup` also fills the wallet on Tempo Moderato, the second test network,
+   by itself. That money cannot pay this seller. `withanchor wallet` shows
+   what you hold on both.
 
-4. **Back in the first terminal, see the price, then pay.**
+3. **See the price, then pay.**
 
    ```bash
    withanchor quote https://x402.org/protected
    withanchor fetch https://x402.org/protected --max 0.01
    ```
 
-   `quote` prints the price, who would be paid and the network, and pays
-   nothing. If the address it shows is not the one in your rule, the seller has
-   changed: sign a rule for the address it shows. `fetch` prints the page it
-   paid for. Standard error says what was paid, to whom, and where the whole
-   response is kept: beside the ledger, in your state folder.
+   `quote` prints the price, who would be paid and the network. It pays
+   nothing. `fetch` prints the page it paid for. Then it says what was paid,
+   to whom, and where the answer is kept.
 
-5. **Check the record.**
+4. **Check the record.**
 
    ```bash
    withanchor ledger check
@@ -78,15 +72,22 @@ unrelated package. If you would rather not install it,
 
 </Steps>
 
+If something stopped part-way, run `withanchor setup` again. It keeps what is
+there and goes on. [What setup makes](/docs/setup/) has every file, every
+option, and what to do after a restart or an upgrade.
+
 ## Have an agent pay instead
 
-Add the payment server to your agent tool, from any folder:
-`withanchor mcp install claude-code --print` shows what it would change, and
-without `--print` it makes the change. Put your tool's id in place of
-`claude-code`: [Agents](/docs/agents/) lists them. An agent can also set
-itself up from https://withanchor.dev/SKILL.md.
+If you picked your agent tool in step 1, restart it. It now lists three tools:
+`quote`, `pay` and `read`. Ask it to quote https://x402.org/protected, then to
+pay for it.
+
+To add a tool later, run `withanchor mcp install claude-code` from any folder,
+with your tool's id in place of `claude-code`: [Agents](/docs/agents/) lists
+them. An agent can also guide you through all of this, from
+https://withanchor.dev/SKILL.md.
 
 <CardGrid>
   <LinkCard title="Give it to your agent" description="One command for each agent tool." href="/docs/agents/" />
-  <LinkCard title="With a seller of your own" description="Run the seller on your machine too, from a clone." href="/docs/own-seller/" />
+  <LinkCard title="Sell an API" description="Put a price on an API you run, with one command." href="/docs/sell/" />
 </CardGrid>

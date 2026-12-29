@@ -1,13 +1,14 @@
 ---
 import CopyButton from './CopyButton.astro';
+import { installTag } from '../../data/install.ts';
 ---
 <section class="on-ink" aria-labelledby="closing-title">
   <div class="wrap closing">
     <h2 id="closing-title" class="h2 h2--big closing__title">Make your first payment in minutes</h2>
-    <p class="lead closing__lead">On a test network, with test money. No account, no card, nothing to sign up for.</p>
+    <p class="lead closing__lead">Install it, then run withanchor setup. Test money, no account, no card.</p>
     <div class="closing__actions">
       <div class="closing__install">
-        <code class="mono closing__command"><span class="closing__prompt" aria-hidden="true">$</span> <span id="install-command">npm i -g @withanchor/cli@beta</span></code>
+        <code class="mono closing__command"><span class="closing__prompt" aria-hidden="true">$</span> <span id="install-command">npm i -g @withanchor/cli{installTag}</span></code>
         <CopyButton target="install-command" label="Copy the install command" showText={false} />
       </div>
       <a class="button button--outline" href="/docs/quickstart/" data-link="quickstart">Read the quickstart</a>

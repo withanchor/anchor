@@ -35,6 +35,7 @@ export const claims = {
   /**
    * Selling, as the seller section states it. The beta is the version in
    * packages/cli/package.json and docs/releases, under npm's `beta` tag.
+   * The commands on the card take their tag from src/data/install.ts.
    * Selling has been there since the day CHANGELOG.md dates its first beta
    * (`firstBeta`, `since`), and
    * the commands are those of the seller quickstart. The live sales are
@@ -45,7 +46,7 @@ export const claims = {
     firstBeta: '0.2.0-beta.0',
     tag: 'beta',
     since: '18 December 2026',
-    commands: ['sell init', 'sell start', 'sell earnings'],
+    commands: ['sell setup', 'sell earnings'],
     network: 'Base Sepolia',
     liveSales: 2,
     facilitators: { x402org: 'x402.org', payai: 'PayAI', coinbase: 'Coinbase' },

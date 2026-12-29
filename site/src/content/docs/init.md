@@ -3,6 +3,11 @@ title: "What withanchor init makes"
 description: "The test wallet, the rule key and the settings that init makes, and where each is kept."
 ---
 
+`withanchor setup` sets up Anchor, the open-source payments engine, in one run:
+begin with the [Quickstart](/docs/quickstart/). `init` is its first part by itself,
+for somebody who wants each step in their own hands. A rule
+([Spending rules](/docs/rules/)) and [the signer](/docs/signer/) come after it.
+
 Run it at a terminal, in any folder. It makes what a first payment on a test
 network needs, keeps all of it in your own state folder
 (`%LOCALAPPDATA%\Anchor` on Windows, `$XDG_STATE_HOME/anchor` or
@@ -32,38 +37,6 @@ typed at a terminal and comes from nowhere else.
 A second run changes nothing and asks nothing. A keystore and a settings
 file that are already there are kept. `--dir` puts the signer's files
 somewhere else.
-
-## Everything in one run
-
-`withanchor setup` does what `init` does and the rest of the way to a first
-test payment: the rules, the signer, your agent tool, test money, and one
-payment of 0.01 at most. It is for test networks; with `--real-funds` it is
-[another command](/docs/mainnet/#a-wallet-on-base-in-one-run), which pays
-nothing. You type one new passphrase, twice, into the signer; `--two-passphrases` keeps one for each key.
-
-```bash
-withanchor setup
-```
-
-It sets up two test networks, Base Sepolia and Tempo Moderato. The wallet's
-address, the signer, the settings file and the entry in your agent tool are
-one. The rule, the ledger and the money are each network's own. One purchase
-is paid from one of the two wallets, never from both.
-
-It shows both rules first, and what they allow together. Enter takes them,
-`c` changes the terms, once for both. Every other
-question has an option as well: `withanchor setup` with a wrong one lists
-them. Run it again whenever it stopped. What is there is kept, and the first
-payment is made once. For another rule later, or one seller more, there are
-[`withanchor rule` and `withanchor allow`](/docs/change-rule/).
-
-Anchor has no test seller online yet. Give the payment something to buy with
-`--pay-url <url>`, or leave it out: the rest is set up, and nothing is paid.
-Money on either network is enough. The command asks Tempo's faucet itself;
-for Base Sepolia it names the page.
-
-For one network only, or to add the second one later, see
-[two test networks](/docs/two-networks/).
 
 ## Topping up the wallet
 
@@ -108,7 +81,7 @@ them. `--wait` ends when either has money.
 3. `.env` in the folder the command is run in, if it has `POLICY_FILE`;
 4. the profile `test` in your state folder.
 
-So after `init`, every command works from any folder, and a project that has
+So after `setup` or `init`, every command works from any folder, and a project that has
 settings of its own uses those. A `.env` that holds a wallet key, as the one
 for this repository's example scripts does, is never the payment server's:
 the commands stop and ask you to name the settings. `withanchor status`

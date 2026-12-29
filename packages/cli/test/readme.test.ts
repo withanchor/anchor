@@ -77,7 +77,7 @@ test("the README's benchmark figures are the ones in bench/results.json, seed 1"
   const n = results.payments;
   assert.deepEqual(row('**Anchor**'), [String(anchor.duplicates), String(anchor.paidNotRecorded), `${anchor.intentsCompleted} of ${n}`]);
   assert.deepEqual(row('Retrying payer'), [String(naive.duplicates), String(naive.paidNotRecorded), `${naive.intentsCompleted} of ${n}`]);
-  assert.match(README, new RegExp(`We ran ${n} payments`));
+  assert.match(README, new RegExp(`I ran ${n} payments`));
 });
 
 test('the docs lead with the promise, before any section', () => {

@@ -47,7 +47,7 @@ account, no hosted service.
 ## It never pays twice
 
 When a payment times out, most payers retry, and pay twice if the first one
-went through. We ran 200 payments through injected crashes and lost answers:
+went through. I ran 200 payments through injected crashes and lost answers:
 
 | | Paid twice | Paid with no record | Paid exactly once |
 |---|---|---|---|
@@ -58,32 +58,28 @@ went through. We ran 200 payments through injected crashes and lost answers:
 
 ## Quickstart
 
-On a test network, with test money. Two terminals, a few minutes.
+One command and a few questions, on a test network, with test money:
 
 ```bash
 npm install -g @withanchor/cli@beta
-
-withanchor init     # a test wallet, a rule key and settings, in your own state folder
-# a rule: 0.01 USDC a payment, 0.05 in all, for one day, to the test seller below
-withanchor policy create --asset USDC --max-per-payment 10000 --max-total 50000 --destination 0x209693Bc6afc0C5328bA36FaF03C514EF312287C --expires-in 1d
-withanchor signer   # leave it running in a second terminal
+withanchor setup                                         # a test wallet, your rules, the signer, your agent tool
 
 withanchor quote https://x402.org/protected              # what it costs and who is paid. Pays nothing
 withanchor fetch https://x402.org/protected --max 0.01   # pay for it, inside the rule
 ```
 
-Before you pay, put test USDC on the address `init` prints, at
-https://faucet.circle.com (network Base Sepolia). Each of `init`,
-`policy create` and `signer` asks for a passphrase you choose.
-`quote` and `fetch` send a GET. For a seller that is called with POST, add
-`--data '<the request body>'` to both.
+`setup` shows you each rule before you agree to it. Enter takes 0.01 a payment
+and 0.50 in all, for 7 days, to any seller. You type one new passphrase, twice.
 
-`@beta` installs 0.2.0-beta.1, the version this quickstart is written for.
-Without it npm installs 0.1.0, which keeps its settings in the folder you
-run it in.
+Before you pay, put test USDC on the address `setup` shows, at
+https://faucet.circle.com (network Base Sepolia, which this seller is paid on).
+For a seller called with POST, add `--data '<the request body>'` to both.
 
-Every step, what you should see, and a seller of your own:
-[the full quickstart](https://withanchor.dev/docs/quickstart/).
+`setup` is new in 0.2.0. Until that version is out, `@beta` installs
+0.2.0-beta.1, which does not have it.
+
+[The full quickstart](https://withanchor.dev/docs/quickstart/) ·
+[upgrading from an earlier version](https://withanchor.dev/docs/setup/#upgrading)
 
 ## Give it to your agent
 
@@ -93,25 +89,29 @@ Paste this into Claude Code, Codex, Cursor, Gemini CLI or another agent tool:
 set up https://withanchor.dev/SKILL.md
 ```
 
-Or add the payment server yourself, from any folder:
-`withanchor mcp install claude-code`, with your tool's id in place of
-`claude-code`. [Agent setup](https://withanchor.dev/docs/agents/) lists every
-tool.
+`setup` offers to add Anchor to your agent tool. To do it later:
+`withanchor mcp install claude-code`, or [another tool](https://withanchor.dev/docs/agents/).
 
 ## Status
 
-Version 0.1.0. Early software, not audited. Selling an API is in beta, as
-0.2.0-beta.1: `npx @withanchor/cli@beta sell init`
-([Sell an API](https://withanchor.dev/docs/sell/)). It has been run on Base
-Sepolia, and with real funds in the example below. From 0.2.0, [`sell setup`](https://withanchor.dev/docs/sell-setup/) does it in one run, and [`--real-funds`](https://withanchor.dev/docs/sell-real-funds/) makes a seller for real USDC from it.
+Early software, not audited.
 
 - **Protocol:** x402. **Network:** Base, proven with a real payment. Others are
-  configured and off by default. A second protocol, MPP, on a test network only: [the MPP adapter](https://withanchor.dev/docs/mpp/). From 0.2.0, [`withanchor setup`](https://withanchor.dev/docs/init/#everything-in-one-run) sets up both test networks.
-- **Real funds:** up to 0.2.0-beta.1, capped in code at 0.10 USDC a payment and 2.00 in total. From 0.2.0, [the rule you sign](https://withanchor.dev/docs/caps/) is the only limit.
-- **A lost answer and a refund**, in the beta: a seller on Anchor keeps a
-  paid answer and sends it again, free, and `withanchor receipt` records a
-  refund the chain shows, with `--ask-seller` or `--refund`. A lost answer
-  was sent again once, on Base Sepolia; refunds have only run offline.
+  configured and off by default. A second protocol, MPP, runs on a test
+  network only: [the MPP adapter](https://withanchor.dev/docs/mpp/).
+- **Real funds:** from 0.2.0, [the rule you sign](https://withanchor.dev/docs/caps/)
+  is the only limit. All that your rules allow can be lost, up to all the
+  wallet holds. Up to 0.2.0-beta.1 the code also stops at 0.10 USDC a payment
+  and 2.00 in total. `withanchor setup --real-funds` makes a wallet for Base,
+  and no payment has been made with one yet:
+  [real funds](https://withanchor.dev/docs/mainnet/).
+- **Selling an API** is in beta: `npx @withanchor/cli@beta sell setup` puts a
+  price on an API you run ([Sell an API](https://withanchor.dev/docs/sell/)).
+  Anchor's seller has sold on Base Sepolia, and for real USDC in the example
+  below.
+- **A lost answer and a refund:** a seller on Anchor sends a paid answer
+  again, free. `withanchor receipt` records a refund the chain shows, with
+  `--ask-seller` or `--refund`. Refunds have only run offline.
   [Commands](https://withanchor.dev/docs/reference/).
 
 Payments on a blockchain are final. Read the
@@ -120,9 +120,8 @@ Payments on a blockchain are final. Read the
 ## Examples
 
 - **A paid social-data API**, live at
-  [social.withanchor.dev](https://social.withanchor.dev): TikTok data
-  sold at 0.01 USDC a request, with Anchor's seller in front of an
-  existing API, and its receipts on the chain.
+  [social.withanchor.dev](https://social.withanchor.dev): TikTok data sold at
+  0.01 USDC a request, with Anchor's seller in front of an existing API.
   [How it is built](https://withanchor.dev/docs/example-social/) ·
   [the code](https://github.com/withanchor/anchor-social).
 
@@ -134,10 +133,11 @@ page per topic, each with a Markdown copy for agents.
 | | |
 |---|---|
 | [How it works](https://withanchor.dev/docs/how-it-works/) | The ledger, the states and recovery |
+| [What setup makes](https://withanchor.dev/docs/setup/) | The wallet, the rules and the files, and running it again |
 | [Spending rules](https://withanchor.dev/docs/rules/) | Writing and signing a rule |
 | [The signer](https://withanchor.dev/docs/signer/) | What it protects against, and what it does not |
 | [From plain code](https://withanchor.dev/docs/from-code/) | Paying with `@withanchor/fetch` |
-| [Real funds](https://withanchor.dev/docs/mainnet/) | The networks, what limits a payment, and a first small one |
+| [Real funds](https://withanchor.dev/docs/mainnet/) | A wallet on Base, the networks, and what limits a payment |
 | [Compatibility](https://withanchor.dev/docs/compatibility/) | Which x402 sellers and buyers it was run against |
 | [Reference](https://withanchor.dev/docs/reference/) | Commands, settings and packages |
 

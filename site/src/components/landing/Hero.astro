@@ -5,31 +5,33 @@ import cursorIcon from '../../assets/agents/cursor.svg?raw';
 import geminiIcon from '../../assets/agents/googlegemini.svg?raw';
 import { badges } from '../../lib/badges.ts';
 import { claims } from '../../data/claims.ts';
+import { installTag } from '../../data/install.ts';
 
 const { version, stars } = await badges();
 
 /**
  * The code on the hero's card, as HTML. Comments and keywords get a class.
  * Every line runs as written: the seller is a real paid URL on the test
- * network (src/data/claims.ts), and the rule names the address it is paid at.
+ * network (src/data/claims.ts), and its price is what the rule that `setup`
+ * offers allows for one payment.
  */
-const { url, payTo } = claims.testSeller;
+const { url, price } = claims.testSeller;
 const cli = [
-  `<span class="t-comment"># one-time setup: a test wallet, a rule, a signer</span>`,
-  `<span class="t-key">$</span> withanchor init                 <span class="t-comment"># then test USDC from faucet.circle.com</span>`,
-  `<span class="t-key">$</span> withanchor policy create --asset USDC --max-per-payment 10000 --max-total 50000 --destination ${payTo} --expires-in 1d`,
-  `<span class="t-key">$</span> withanchor signer               <span class="t-comment"># leave it running in a second terminal</span>`,
+  `<span class="t-comment"># once: a test wallet, your rules, the signer, your agent tool</span>`,
+  `<span class="t-key">$</span> npm install -g @withanchor/cli${installTag}`,
+  `<span class="t-key">$</span> withanchor setup`,
   ``,
-  `<span class="t-comment"># see the price, then pay inside the rule</span>`,
+  `<span class="t-comment"># get test USDC at faucet.circle.com (Base Sepolia), then pay</span>`,
   `<span class="t-key">$</span> withanchor quote ${url}`,
-  `<span class="t-key">$</span> withanchor fetch ${url} --max 0.01`,
+  `<span class="t-key">$</span> withanchor fetch ${url} --max ${price}`,
   ``,
-  `<span class="t-comment"># or hand it to your agent: claude-code, codex, cursor, gemini-cli and more</span>`,
+  `<span class="t-comment"># or let your agent pay: claude-code, codex, cursor and more</span>`,
   `<span class="t-key">$</span> withanchor mcp install claude-code`,
 ].join('\n');
 
 const ts = [
-  `<span class="t-comment">// npm install @withanchor/fetch, then: node --env-file=.env pay.ts</span>`,
+  `<span class="t-comment">// npm install @withanchor/fetch${installTag}</span>`,
+  `<span class="t-comment">// setup says how to run it: choose "my own code"</span>`,
   `<span class="t-key">import</span> { openAnchor } <span class="t-key">from</span> '@withanchor/fetch';`,
   ``,
   `<span class="t-key">const</span> anchor = <span class="t-key">await</span> openAnchor();`,

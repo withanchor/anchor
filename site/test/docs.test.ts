@@ -35,7 +35,9 @@ test('selling is marked Beta: in the sidebar, on the page, and in its Markdown',
   assert.ok(link, 'the sidebar has no link to /docs/sell/');
   assert.match(text(link), /Sell an API\s*Beta/, 'the sidebar does not mark the page Beta');
   assert.ok(text(html).includes(`Selling is in beta, in version ${VERSION}`), 'the page names another version');
-  assert.match(dist(markdownPath('docs/sell')), /npx @withanchor\/cli@beta sell init/);
+  assert.match(dist(markdownPath('docs/sell')), /npx @withanchor\/cli@beta sell setup/);
+  // The small API the page shows is whole in its copy, its first line too.
+  assert.match(dist(markdownPath('docs/sell')), /```js title="fact-api\.mjs"\n +import \{ createServer \} from "node:http";\n/);
 });
 
 test('every docs page has a plain Markdown copy: its title, its description, no components, and whole links', () => {
@@ -44,7 +46,8 @@ test('every docs page has a plain Markdown copy: its title, its description, no 
     const title = text(/<h1[^>]*>([\s\S]*?)<\/h1>/.exec(html)![1]!);
     const md = dist(markdownPath(idOf(path)));
     assert.ok(md.startsWith(`# ${title}\n\n> `), `${path}: the Markdown does not open with "# ${title}" and its description`);
-    assert.doesNotMatch(md, /^import |<\/?(Steps|Tabs|TabItem|CardGrid|LinkCard|Aside)\b|^:::/m, `${path}: a component was left in the Markdown`);
+    // Outside its code: a line of code may begin with `import` too, and belongs in the copy.
+    assert.doesNotMatch(md.replace(/^ *```[\s\S]*?^ *```/gm, ''), /^import |<\/?(Steps|Tabs|TabItem|CardGrid|LinkCard|Aside)\b|^:::/m, `${path}: a component was left in the Markdown`);
     assert.doesNotMatch(md, /\]\(\//, `${path}: a link in the Markdown only works on the site`);
     assert.ok(md.endsWith(`From ${ORIGIN}${path}. Every page: ${ORIGIN}/llms.txt\n`), `${path}: the Markdown does not say where it is from`);
     // Every command on the page is in its copy.
@@ -57,7 +60,8 @@ test('every docs page has a plain Markdown copy: its title, its description, no 
         commands++;
       }
     }
-    if (path === '/docs/quickstart/') assert.ok(commands >= 7, `only ${commands} command lines were read from the quickstart`);
+    if (path === '/docs/from-code/') assert.match(md, /```ts\nimport \{ openAnchor, PaymentError \} from "@withanchor\/fetch";\n/, 'the code in the copy begins with its import');
+    if (path === '/docs/quickstart/') assert.ok(commands >= 5, `only ${commands} command lines were read from the quickstart`);
   }
 });
 

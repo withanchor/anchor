@@ -15,12 +15,17 @@ import { policyExample } from '../src/data/examples.ts';
 import { decimalFromUnits } from '../../packages/core/src/amount.ts';
 import type { Policy } from '../../packages/core/src/policy.ts';
 import { CLI_USAGE } from '../../packages/cli/src/cli.ts';
+import { FAUCET_URL } from '../../packages/cli/src/init.ts';
 import { AGENT_TOOLS } from '../../packages/cli/src/mcp.ts';
+import { DEFAULT_RULE } from '../../packages/cli/src/rule-terms.ts';
 import { toolDefinitions } from '../../packages/mcp/src/tools.ts';
 import { DEFAULT_LIMITS, DEFAULT_UPSTREAM_LIMITS, FACILITATORS, parseSellerConfig, SellerConfigError, WALLET_VARIABLES } from '../../packages/seller/src/config.ts';
 import { defaultFacilitatorFor } from '../../packages/x402/src/transfer.ts';
 import { MPP_NETWORKS } from '../../packages/mpp/src/networks.ts';
 import { networkNamed } from '../../packages/x402/src/networks.ts';
+
+/** What follows @withanchor/cli while its version is a pre-release: npm's beta tag. */
+const INSTALL_TAG = (JSON.parse(readFileSync(join(REPO, 'packages', 'cli', 'package.json'), 'utf8')) as { version: string }).version.includes('-') ? '@beta' : '';
 
 /** The token amounts on the pages are in. */
 const USDC = networkNamed('base-sepolia').token;
@@ -43,6 +48,7 @@ test('the page says that the rule is the only limit on real funds, and promises 
   assert.deepEqual(claimed(html, 'real-funds-limit'), ['Your rule']);
   const page = text(html);
   assert.ok(page.includes('nothing in the code limits an amount: the rule you sign does'), 'the FAQ says what limits an amount');
+  assert.ok(page.includes('All that your rules allow can be lost, up to all the wallet holds.'), 'the FAQ says what can be lost');
   assert.doesNotMatch(page, /USDC cap|capped in code|hard cap/i);
 });
 
@@ -77,9 +83,14 @@ test("every command in the hero's terminal tab runs as written: a command the CL
   const terminal = text(html.match(/id="panel-cli"[\s\S]*?<pre[^>]*>([\s\S]*?)<\/pre>/)![1]!.replace(/\n/g, '\u0000')).split('\u0000');
   // A command, without the "$ " prompt and without a trailing "# comment".
   const commands = terminal.filter((line) => line.startsWith('$ ')).map((line) => line.slice(2).replace(/\s+#.*$/, '').trim());
-  assert.equal(commands.length, 6);
-  const { url, payTo, price } = claims.testSeller;
-  for (const command of commands) {
+  assert.equal(commands.length, 5);
+  const { url, price } = claims.testSeller;
+  // The first is the install, at the version the page is written for, and the second is the one command that sets everything up.
+  assert.equal(commands[0], `npm install -g @withanchor/cli${INSTALL_TAG}`);
+  assert.equal(commands[1], 'withanchor setup');
+  // The parts it does are not a second way to begin.
+  assert.ok(!commands.some((command) => /^withanchor (init|policy|signer)\b/.test(command)), 'the hero shows the parts beside setup');
+  for (const command of commands.slice(1)) {
     assert.doesNotMatch(command, /\.\.\.|<[^>]+>|example\.(com|org)/, `"${command}" has a placeholder in it`);
     const [program, name, sub] = command.split(' ');
     assert.equal(program, 'withanchor', command);
@@ -89,13 +100,12 @@ test("every command in the hero's terminal tab runs as written: a command the CL
   }
   const line = (start: string) => commands.find((command) => command.startsWith(start))!;
 
-  // The rule names the seller's address, and only options policy create takes.
-  const policyUsage = readFileSync(join(REPO, 'packages', 'cli', 'src', 'policy.ts'), 'utf8');
-  const rule = line('withanchor policy create ');
-  for (const option of rule.match(/--[a-z-]+/g)!) assert.ok(policyUsage.includes(`'${option}'`), `policy create takes no ${option}`);
-  assert.match(rule, new RegExp(`--destination ${payTo}( |$)`));
-  const perPayment = rule.match(/--max-per-payment (\d+)/)![1]!;
-  assert.equal(decimalFromUnits(perPayment, USDC.decimals), price, 'the rule allows the seller\'s price, and no more');
+  // The rule setup offers, taken with Enter, allows the seller's price a payment, and any seller.
+  assert.equal(DEFAULT_RULE.perPayment, price, 'the rule setup offers does not allow the seller\'s price');
+  assert.match(readFileSync(join(REPO, 'packages', 'cli', 'src', 'setup.ts'), 'utf8'), /terms: \{ \.\.\.DEFAULT_RULE, anySeller: true, destinations: \[\] \}/);
+  // The seller is paid on Base Sepolia, one of the networks setup sets up, and the card says where its test money comes from.
+  assert.equal(claims.testSeller.network, 'base-sepolia');
+  assert.ok(terminal.some((text) => text.includes(`${new URL(FAUCET_URL).host} (Base Sepolia)`)), 'the card does not say where test USDC comes from');
 
   // quote and fetch ask for the seller's URL; fetch allows its price.
   assert.equal(line('withanchor quote '), `withanchor quote ${url}`);
@@ -179,7 +189,7 @@ test("the seller section's commands are the beta's, as the seller quickstart and
 
   const terminal = text(sellSection.match(/<pre[^>]*>([\s\S]*?)<\/pre>/)![1]!.replace(/\n/g, '\u0000')).split('\u0000');
   const shown = terminal.filter((line) => line.startsWith('$ ')).map((line) => line.slice(2).replace(/\s+#.*$/, '').trim());
-  assert.deepEqual(shown, commands.map((command) => `npx @withanchor/cli@${tag} ${command}`));
+  assert.deepEqual(shown, commands.map((command) => `npx @withanchor/cli${INSTALL_TAG} ${command}`));
   const quickstart = readFileSync(join(SITE, 'src', 'content', 'docs', 'sell.mdx'), 'utf8');
   for (const [i, command] of commands.entries()) {
     assert.match(CLI_USAGE, new RegExp(`^  ${command}( |$)`, 'm'), `the CLI has no "${command}"`);

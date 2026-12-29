@@ -1,6 +1,7 @@
 /**
  * The docs' sidebar: the pages in reading order, in groups: start,
- * understand, use (paying, then selling), then the reference.
+ * understand, use (paying, then selling, then real funds), the parts by
+ * hand, then trust and the reference.
  * astro.config.mjs gives it to Starlight, and /llms.txt and /llms-full.txt
  * list the pages in the same order. A test checks that every docs page is in
  * it once and that it names no other.
@@ -22,8 +23,12 @@ export const sidebar = [
         link: "/docs/agents/"
       },
       {
-        label: "With a seller of your own",
-        link: "/docs/own-seller/"
+        label: "What setup makes",
+        link: "/docs/setup/"
+      },
+      {
+        label: "Two test networks",
+        link: "/docs/two-networks/"
       },
       {
         label: "Sell an API",
@@ -38,14 +43,6 @@ export const sidebar = [
       {
         label: "Choosing a facilitator",
         link: "/docs/facilitators/"
-      },
-      {
-        label: "What init makes",
-        link: "/docs/init/"
-      },
-      {
-        label: "Two test networks",
-        link: "/docs/two-networks/"
       },
       {
         label: "Where it stands",
@@ -130,7 +127,7 @@ export const sidebar = [
     label: "Selling",
     items: [
       {
-        label: "Everything in one run",
+        label: "What sell setup asks and does",
         link: "/docs/sell-setup/"
       },
       {
@@ -171,7 +168,7 @@ export const sidebar = [
     label: "Real funds",
     items: [
       {
-        label: "Networks",
+        label: "Paying with real funds",
         link: "/docs/mainnet/"
       },
       {
@@ -189,6 +186,24 @@ export const sidebar = [
       {
         label: "Their own files",
         link: "/docs/real-funds-files/"
+      }
+    ]
+  },
+  {
+    // What `setup` and `sell setup` do in one run, one command at a time. Nobody begins here.
+    label: "Step by step, by hand",
+    items: [
+      {
+        label: "What init makes",
+        link: "/docs/init/"
+      },
+      {
+        label: "With a seller of your own",
+        link: "/docs/own-seller/"
+      },
+      {
+        label: "Selling by hand",
+        link: "/docs/sell-by-hand/"
       }
     ]
   },

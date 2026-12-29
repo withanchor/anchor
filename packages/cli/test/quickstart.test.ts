@@ -1,36 +1,33 @@
 /**
- * The quickstarts are run here, line by line, as they are written.
+ * The quickstarts, as they are written.
  *
- * Two of them. The README's, which pays the x402 test seller at
- * https://x402.org/protected with the installed `withanchor`; the docs'
- * quickstart page shows the same lines under "Pay the x402 test seller".
- * And the section of that page that runs a seller of its own, from a clone,
- * with `npx @withanchor/cli`. Every command line in their fenced `bash`
- * blocks is read from the file and run in a clean temporary folder, in
- * order, through to a payment. If a file changes a command, this test runs
- * the new one. If it adds a command this test does not know, the test fails.
+ * The README's and the docs' quickstart page show the same lines: install,
+ * `withanchor setup`, then one payment. What they say is held here, and
+ * packages/mcp/test/quickstart.test.ts runs them, where a person's computer
+ * with both test networks is at hand.
+ *
+ * The page that does each step by hand (own-seller.mdx), from a clone with
+ * `npx @withanchor/cli`, is run here line by line. Every command line in its
+ * fenced `bash` blocks is read from the file and run in a clean temporary
+ * folder, in order, through to a payment. If the page changes a command, this
+ * test runs the new one. If it adds a command this test does not know, the
+ * test fails.
  *
  * What stands in for what, because a test has no terminal, no faucet and no
  * network:
  *
  *   the person                     passphrases made up for the run, typed by the test
- *   `withanchor <args>` and
  *   `npx @withanchor/cli <args>`   `runCli(<args>)` in this process: the function the
  *                                  command's entry point calls with the same arguments
  *   `withanchor signer`            the signer started in this process on a port of its
  *                                  own. The default port may belong to a real signer
  *   the faucet                     nothing: the fake chain does not look at balances
- *   x402.org/protected     a local seller with the address and the price the README's
- *                          rule names, a fake facilitator and a fake chain behind it
  *   `npm run seller`       not run. That seller settles through a real
  *                          facilitator on a real test network. A local seller
  *                          with the same route, price, port and recipient,
  *                          read from the seller's own source, stands in, with
  *                          a fake facilitator and a fake chain behind it
- *   `npm install` and
- *   the line that installs it   not run. The tests run in a tree that is installed,
- *                               and its command is the one that line installs: see
- *                               `INSTALL` below
+ *   `npm install`          not run. The tests run in a tree that is installed
  *
  * So this shows that the commands, with the files and defaults each of them
  * leaves for the next, add up to one payment. It does not show the real
@@ -42,10 +39,11 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { parseEnv } from 'node:util';
-import { decimalFromUnits, Ledger } from '@withanchor/core';
+import { Ledger } from '@withanchor/core';
 import { KEYSTORE_FILE, stateDir } from '@withanchor/signer';
 import { networkNamed } from '@withanchor/x402';
 import { cliVersion, FAUCET_URL, INIT_LEDGER, profileDir, runCli } from '../src/index.ts';
+import { DEFAULT_RULE } from '../src/rule-terms.ts';
 import { makeWorld, RULE_PASSPHRASE, WALLET_PASSPHRASE, type World } from './world.ts';
 
 const REPO = join(import.meta.dirname, '..', '..', '..');
@@ -99,14 +97,13 @@ const INSTALL = `npm install -g @withanchor/cli${cliVersion().includes('-beta.')
 /** Lines of the quickstarts that are not run here, and why. Anything else that is not the command fails the test. */
 const NOT_RUN: Record<string, string> = {
   'npm install': 'the tests run in a tree that is installed already',
-  [INSTALL]: 'the tests run this tree\'s command, which is the one that line installs',
   'npm run seller': 'it settles through a real facilitator; a local seller with the same route stands in',
 };
 
 /** The arguments of a line that runs the command, or undefined. */
 function argsOf(line: string): string[] | undefined {
-  for (const prefix of ['withanchor ', 'npx @withanchor/cli ']) if (line.startsWith(prefix)) return line.slice(prefix.length).split(/\s+/);
-  return undefined;
+  const prefix = 'npx @withanchor/cli ';
+  return line.startsWith(prefix) ? line.slice(prefix.length).split(/\s+/) : undefined;
 }
 
 function checkLines(lines: string[], text: string, run: string) {
@@ -170,75 +167,29 @@ function leftBehind(w: World) {
   for (const value of Object.values(settings)) assert.doesNotMatch(value ?? '', /[0-9a-fA-F]{64}/);
 }
 
-describe("the README's quickstart, which pays the x402 test seller", () => {
-  const QUICKSTART = section(README, 'Quickstart', 'README.md');
-  const LINES = commands(QUICKSTART);
-  // The docs page's lines: the README's, then a check of the ledger. They are the ones run.
+describe("the README's quickstart, and the docs' quickstart page", () => {
+  const LINES = commands(section(README, 'Quickstart', 'README.md'));
   const PAGE_LINES = commands(PAGE);
-  // The seller it pays, as its own lines say: the URL fetched, the address the rule names, the most it pays.
-  const fetchLine = LINES.find((line) => line.startsWith('withanchor fetch '));
-  const ruleLine = LINES.find((line) => line.startsWith('withanchor policy create '));
-  const url = fetchLine?.split(/\s+/)[2];
-  const payTo = /--destination (0x[0-9a-fA-F]{40})/.exec(ruleLine ?? '')?.[1];
-  const price = /--max ([0-9.]+)/.exec(fetchLine ?? '')?.[1];
-  let w: World;
 
-  before(async () => {
-    assert.ok(url && payTo && price, 'the README quickstart no longer says what it pays in the form this test reads');
-    const { origin, pathname } = new URL(url);
-    w = await makeWorld([{ path: pathname, price: `$${price}`, payTo, body: { page: 'paid content' } }], origin);
-    process.chdir(w.project);
-  });
-
-  after(async () => {
-    process.chdir(home);
-    await w?.close();
-  });
-
-  test('it names every step, in an order that can work, and begins the docs quickstart', () => {
-    checkLines(LINES, QUICKSTART, 'withanchor');
+  test('both begin with one command, in an order that can work, with the same lines', () => {
+    assert.deepEqual(LINES.map((line) => line.split(/\s+/).slice(0, 2).join(' ')), ['npm install', 'withanchor setup', 'withanchor quote', 'withanchor fetch']);
     assert.equal(LINES[0], INSTALL, 'the command is installed first, at the version this quickstart is for');
+    assert.equal(LINES[1], 'withanchor setup', 'and set up with one command, with nothing after it');
+    // The seller quote asks about is the one fetch pays, at the most a payment that setup's own rule allows.
+    const [, , url, , max] = LINES[3]!.split(/\s+/);
     assert.equal(url, 'https://x402.org/protected');
-    // The rule allows the seller's price a payment, and quote asks about the URL fetch pays.
-    assert.equal(decimalFromUnits(/--max-per-payment (\d+)/.exec(ruleLine!)![1]!, 6), price);
-    assert.ok(LINES.includes(`withanchor quote ${url}`));
+    assert.equal(LINES[2], `withanchor quote ${url}`);
+    assert.equal(max, DEFAULT_RULE.perPayment);
     // The docs show the same lines, and then check the ledger.
-    assert.deepEqual(PAGE_LINES.slice(0, LINES.length), LINES);
-    assert.deepEqual(PAGE_LINES.slice(LINES.length), ['withanchor ledger check']);
+    assert.deepEqual(PAGE_LINES, [...LINES, 'withanchor ledger check']);
   });
 
-  test('run as written in a clean folder, the commands end in one payment to the seller', async () => {
-    assert.deepEqual(readdirSync(w.project), [], 'the folder is clean');
-    const ran = await runAll(w, PAGE_LINES, (args) => {
-      // Never a request to anywhere but the stand-in.
-      if (args[0] === 'fetch' || args[0] === 'quote') assert.equal(args[1], url);
-    });
-    assert.equal(w.signersStarted(), 1);
-
-    // quote showed the price and the address, and paid nothing.
-    const quoted = ran.find((step) => step.line.startsWith('withanchor quote '))!;
-    // It asked the stand-in, not the seller the URL names: no test here needs x402.org to answer.
-    assert.equal(quoted.asked, 1, 'quote reached the seller through the connection it was given');
-    assert.match(quoted.out, new RegExp(`price\\s+${price!.replace('.', '\\.')} USDC`));
-    assert.ok(quoted.out.toLowerCase().includes(payTo!.toLowerCase()));
-
-    const paid = ran.filter((step) => step.line.startsWith('withanchor fetch '));
-    assert.equal(paid.length, 1, 'one payment in the quickstart');
-    assert.deepEqual(JSON.parse(paid[0]!.out), { page: 'paid content' });
-    assert.match(paid[0]!.err, new RegExp(`paid ${price!.replace('.', '\\.')} USDC`));
-    assert.equal(w.chain.transfers, 1);
-    assert.equal(w.facilitator.settleCalls, 1);
-
-    const [payment, ...others] = Ledger.read(join(profileDir('test', w.io.env), INIT_LEDGER), networkNamed('base-sepolia'));
-    assert.deepEqual(others, []);
-    assert.equal(payment!.state, 'completed');
-    assert.equal(payment!.request.destination.toLowerCase(), payTo!.toLowerCase());
-    assert.equal(payment!.request.amount, '10000');
-    assert.equal(payment!.submissions, 1);
-  });
-
-  test('what the commands left behind is what the quickstart says, and no secret is in the project or was printed', () => {
-    leftBehind(w);
+  test('neither shows the parts as a way to begin, and both say where the test money comes from', () => {
+    for (const text of [section(README, 'Quickstart', 'README.md'), PAGE]) {
+      assert.doesNotMatch(text, /withanchor (init|policy create|signer)\b/, 'one way to begin');
+      assert.ok(text.includes(FAUCET_URL), 'the faucet is named');
+      assert.match(text.replace(/\s+/g, ' '), /Base Sepolia/, 'and the network this seller is paid on');
+    }
   });
 });
 
