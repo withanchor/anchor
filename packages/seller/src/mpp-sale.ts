@@ -92,6 +92,8 @@ export interface MppSideOptions {
   now: () => number;
   /** Stop every priced route, on both protocols, until a person starts the proxy again. */
   stop: (why: string) => void;
+  /** Told of each sale once its `confirmed` line is on disk. Returns at once and never throws. */
+  sold: (sale: Sale) => void;
   /** Whether the proxy has been closed. */
   closed: () => boolean;
   perBuyer: RateLimit | undefined;
@@ -571,6 +573,7 @@ export function startMppSide(options: MppSideOptions): MppSide {
             write(() => ledger.record(sale.id, 'delivery_failed', 'proxy', { note: 'paid, and nothing was delivered' }));
             log(`anchor seller: ${sale.id} was paid over MPP and nothing was delivered: listed by sell earnings, and owed back`);
           }
+          options.sold(sale);
           continue;
         }
         // No transfer. With a receipt, the transaction ran and did not pay: one signed transaction is included at most once.

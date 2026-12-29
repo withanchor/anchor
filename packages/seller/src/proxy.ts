@@ -113,6 +113,11 @@
  * when the authorisation paid the seller anyway, `expired_unused` when it
  * did not.
  *
+ * With `saleWebhookFromEnv`, a message about each sale goes to the seller's
+ * webhook once its `confirmed` line is on disk, on both protocols
+ * (sale-webhook.ts). Nothing here waits for it but the stop, for a few
+ * seconds and after the ledgers are closed.
+ *
  * On start the ledger is read: a sale left `received` or `verified` is
  * cancelled (settle was never asked), one left `settling`, `claimed` or
  * `unknown` goes to the confirmer, and a confirmed sale with nothing
@@ -155,6 +160,7 @@ import { MppStartRefused, startMppSide, type MppSide } from './mpp-sale.ts';
 import { isPaymentAuthorization, problemDetails } from './mpp-wire.ts';
 import { errorName, fingerprint, json, TimedOut, withTimeout } from './proxy-kit.ts';
 import { hasRefundFile, readRefundFile, refundFileSales, refundsFolderFor, refundTransactionProblem, refundTransferProblem, saleReceived } from './refunds.ts';
+import { saleWebhook, saleWebhookProblem, type SaleWebhook } from './sale-webhook.ts';
 import { tempoRpcReader, type TempoReader } from './tempo-rpc.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -278,8 +284,8 @@ export interface StartOptions {
   log?: (line: string) => void;
   /** The time, in seconds. Default: this machine's clock. */
   now?: () => number;
-  /** For tests: shorter limits for settling, for the receipt read and for a request to arrive, in milliseconds. */
-  limits?: { settleMs?: number; receiptMs?: number; requestMs?: number };
+  /** For tests: shorter limits for settling, for the receipt read, for a request to arrive and for the sale webhook, in milliseconds. */
+  limits?: { settleMs?: number; receiptMs?: number; requestMs?: number; webhookMs?: number };
   /**
    * For a configuration with `mpp`, and required by one: where the MPP side
    * keeps what is its own (docs/seller.md section 11).
@@ -388,6 +394,16 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
     const value = env[variable];
     if (value === undefined || value === '') throw new SellerStartRefused(`upstream.headersFromEnv names ${variable}, and it is not set where the proxy starts`);
     apiHeaders[header] = value;
+  }
+
+  // Who is told of a confirmed sale. Its URL is read once, here, and is never quoted.
+  let webhook: SaleWebhook | undefined;
+  if (config.saleWebhookFromEnv !== undefined) {
+    const value = env[config.saleWebhookFromEnv] ?? '';
+    const problem = saleWebhookProblem(value);
+    if (problem !== undefined) throw new SellerStartRefused(`saleWebhookFromEnv names ${config.saleWebhookFromEnv}, and its value cannot be used: ${problem}`);
+    webhook = saleWebhook({ url: value, log, timeoutMs: options.limits?.webhookMs });
+    log(`anchor seller: a message goes to the webhook at ${webhook.host} for each sale the chain confirms`);
   }
 
   // How each priced route is called, from its own configuration (bazaar.ts). A
@@ -782,6 +798,8 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
           write(() => ledger.record(sale.id, 'delivery_failed', 'proxy', { note: 'paid, and nothing was delivered' }));
           log(`anchor seller: ${sale.id} was paid and nothing was delivered: listed for redelivery or refund`);
         }
+        // Last: whatever the sale's lines are, they are on disk by now.
+        webhook?.sold(sale, config.network);
         return;
       }
       if (!claim) return log(`anchor seller: ${sale.id}: the chain shows it paid in ${transaction}, which is counted for ${other}; it is left for a person`);
@@ -931,6 +949,7 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
         log,
         now,
         stop,
+        sold: (sale) => webhook?.sold(sale, config.mpp!.network),
         closed: () => closed,
         perBuyer,
         blocked,
@@ -1524,6 +1543,7 @@ export async function startSeller(config: SellerConfig, options: StartOptions): 
       // A request still at work writes nothing more: every write after this throws, and the work stops there.
       ledger.close();
       mppSide?.close();
+      await webhook?.close();
     },
   };
 }

@@ -7,7 +7,8 @@
  * that could be a credential.
  *
  * Credentials are never in the file. The API's own credential comes from an
- * environment variable the file names (`upstream.headersFromEnv`), and
+ * environment variable the file names (`upstream.headersFromEnv`), so does
+ * the URL of a webhook that is told of sales (`saleWebhookFromEnv`), and
  * Coinbase's from `CDP_API_KEY_ID` and `CDP_API_KEY_SECRET`. The loader checks
  * that they are set and keeps none of their values: the proxy reads them
  * when it starts, into the closures that send them.
@@ -141,6 +142,12 @@ export interface SellerConfig {
    * defaults.
    */
   redelivery: { keepHours: number; maxTotalBytes: number; stated: boolean };
+  /**
+   * The environment variable that holds the URL of a webhook, which is told
+   * of each sale the chain confirms (sale-webhook.ts). A name, never the URL:
+   * whoever has it can post there. Left out, nobody is told.
+   */
+  saleWebhookFromEnv?: string;
 }
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -289,6 +296,14 @@ const RESERVED_HEADERS = new Set([
   'content-length', 'payment-signature', 'x-payment', 'payment-required', 'payment-response', 'anchor-sale',
 ]);
 
+/** The name of an environment variable that is set, and is not one that holds a wallet key or Coinbase's credential. Never its value. */
+function variableName(value: unknown, at: string, example: string, env: Env): string {
+  if (typeof value !== 'string' || !/^[A-Z_][A-Z0-9_]*$/.test(value)) return fail(`${at} must be the name of an environment variable, in capitals, such as ${example}, and not a value`);
+  if ((WALLET_VARIABLES as readonly string[]).includes(value) || (CDP_VARIABLES as readonly string[]).includes(value)) return fail(`${at} names ${value}, which is never sent to ${at.startsWith('upstream') ? 'the API' : 'a webhook'}`);
+  if (env[value] === undefined || env[value] === '') return fail(`${at} names the environment variable ${value}, and it is not set. Set it where the proxy starts`);
+  return value;
+}
+
 function readUpstream(value: unknown, env: Env): SellerConfig['upstream'] {
   if (!isObject(value)) return fail('upstream is required: the API behind the proxy, as { "url": "http://127.0.0.1:8080" }');
   onlyFields(value, ['url', 'headersFromEnv', 'timeoutSeconds', 'maxRequestBytes', 'maxResponseBytes'], 'upstream');
@@ -309,12 +324,7 @@ function readUpstream(value: unknown, env: Env): SellerConfig['upstream'] {
       const at = `upstream.headersFromEnv.${header}`;
       if (!/^[A-Za-z0-9-]+$/.test(header)) return fail(`upstream.headersFromEnv: a header name is letters, digits and hyphens`);
       if (RESERVED_HEADERS.has(header.toLowerCase())) return fail(`upstream.headersFromEnv cannot set ${header}: the proxy sets or removes that header itself`);
-      if (typeof variable !== 'string' || !/^[A-Z_][A-Z0-9_]*$/.test(variable)) return fail(`${at} must be the name of an environment variable, in capitals, such as UPSTREAM_AUTHORIZATION, and not a value`);
-      if ((WALLET_VARIABLES as readonly string[]).includes(variable) || (CDP_VARIABLES as readonly string[]).includes(variable)) {
-        return fail(`${at} names ${variable}, which is never sent to the API`);
-      }
-      if (env[variable] === undefined || env[variable] === '') return fail(`${at} names the environment variable ${variable}, and it is not set. Set it where the proxy starts`);
-      headersFromEnv[header] = variable;
+      headersFromEnv[header] = variableName(variable, at, 'UPSTREAM_AUTHORIZATION', env);
     }
   }
   const timeoutSeconds = whole(value.timeoutSeconds, 'upstream.timeoutSeconds', DEFAULT_UPSTREAM_LIMITS.timeoutSeconds, 1, 120);
@@ -514,7 +524,7 @@ export function parseSellerConfig(source: string, env: Env): SellerConfig {
   }
   if (!isObject(value)) return fail('the file must hold one JSON object');
   refuseCredentials(value, '');
-  onlyFields(value, ['version', 'upstream', 'listen', 'network', 'realFunds', 'token', 'payTo', 'mpp', 'facilitator', 'delivery', 'routes', 'refunds', 'listing', 'limits', 'redelivery'], '');
+  onlyFields(value, ['version', 'upstream', 'listen', 'network', 'realFunds', 'token', 'payTo', 'mpp', 'facilitator', 'delivery', 'routes', 'refunds', 'listing', 'limits', 'redelivery', 'saleWebhookFromEnv'], '');
   if (value.version !== 1) return fail('version must be 1');
 
   if (value.network !== undefined && typeof value.network !== 'string') return fail('network must be a name, such as "base-sepolia"');
@@ -583,6 +593,8 @@ export function parseSellerConfig(source: string, env: Env): SellerConfig {
   const listing = readListing(value.listing);
   const limits = readLimits(value.limits);
   const redelivery = readRedelivery(value.redelivery, upstream);
+  // Whether its value can be used is looked at where the proxy starts: a command that only reads this file has no value for it.
+  const saleWebhookFromEnv = value.saleWebhookFromEnv === undefined ? undefined : variableName(value.saleWebhookFromEnv, 'saleWebhookFromEnv', 'SALE_WEBHOOK_URL', env);
   return {
     upstream,
     listen,
@@ -599,6 +611,7 @@ export function parseSellerConfig(source: string, env: Env): SellerConfig {
     minimumValiditySeconds: upstream.timeoutSeconds + SETTLE_SECONDS + RECEIPT_SECONDS + MARGIN_SECONDS,
     limits,
     redelivery,
+    ...(saleWebhookFromEnv === undefined ? {} : { saleWebhookFromEnv }),
   };
 }
 
