@@ -52,6 +52,10 @@ The rest of what Anchor, the open-source payments engine, does not do.
   called. x402 says how a seller asks for payment, not what request it
   serves: a seller that is called with POST usually answers a GET with no
   price, and `quote` says `not_payable`. Quote it with POST and its body.
+- **A paid GET follows a redirect, and the payment goes with it.** The
+  signed authorisation pays only the address and the amount it names, so
+  whoever receives it can do no more than have that one payment made. The
+  answer then comes from wherever the redirect led. A POST is not sent on.
 - **A paid POST whose answer was lost is asked for again only by a call
   that gives the same body.** Asking again is making the paid request again
   with no payment in it, and a POST's body is not kept, only its hash. The

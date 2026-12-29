@@ -4,6 +4,64 @@ Every release of Anchor, the open-source payments engine. Versions follow
 [Semantic Versioning](https://semver.org/); before 1.0.0, a minor version may
 change behaviour.
 
+## Unreleased
+
+Fixes from an audit of 0.2.0. Nothing here is on npm yet.
+
+- **`withanchor pause` reaches every signer.** Its help and the docs say it
+  stops every payment. In 0.2.0 a plain `pause` asked only the signer of the
+  default settings, which is the test wallet's: **a signer for real funds
+  went on signing** unless `--profile base-mainnet` was given, and with that
+  option and no signer running, the pause was written into the test
+  wallet's folder. With no option it now asks every signer on the computer,
+  writes the pause beside each keystore whose signer did not answer, and
+  says which wallet each one is and the line that lifts that pause. Until
+  you upgrade, pause a signer for real funds with `--profile base-mainnet`
+  while it runs.
+- **`withanchor wallet` checks the address it shows where funds are real.**
+  It printed whatever answered at the signer's port. An address that is not
+  the one in your own keystore for real funds is no longer shown as a place
+  to send money.
+- **A seller can no longer be stopped by one unpaid request.** A signed
+  authorisation with a number written an unusual way, or valid for longer
+  than a number holds, passed the proxy's checks and then could not be
+  written to the sales ledger, which closed every priced route until a
+  restart. The proxy refuses both, and a validity of more than an hour
+  (`authorization_valid_too_long`). A paid answer is marked `private`, so a
+  shared cache in front of a seller does not hand it to someone else. A
+  path segment `..;` and the headers that ask an API to treat a request as
+  another method are not passed on.
+- **A failed read of the chain no longer prints the endpoint's address.** A
+  paid endpoint's address carries its access key, and the error was printed
+  by `sell refund` and `receipt` and written to the payment server's log.
+- **What a seller reports is not written down as it comes.** Only a
+  transaction hash is kept as a payment's reference. A `PAYMENT-RESPONSE`
+  header that cannot be read no longer loses an answer that arrived. A
+  payment whose time cannot be read stays `unknown`: it is not called
+  `failed`.
+- **A rule is signed over the same bytes on every computer.** The order of
+  a rule's fields followed the computer's language. For two languages,
+  Oromo and Hawaiian, it differed from every other, so a rule signed on a
+  computer set to one of them did not check elsewhere. A rule or an
+  approval signed on such a computer is signed again after this.
+- **`ledger check` reads both ledgers** of settings that name two networks,
+  and its exit code is the worse of the two. `--network` picks one. In
+  0.2.0 the Quickstart's `ledger check` read the Base Sepolia ledger and
+  not the one its first payment is in.
+- **`mcp install` keeps the file it finds:** a Codex file that names the
+  server another way is not given a second entry, a JSON file keeps its
+  first bytes and its line endings, a linked file is written through the
+  link, and on Windows the home folder is the profile's.
+- **`policy show` prints a rule file as plain text,** whatever characters
+  it holds. `--expires-in` refuses more than a hundred years.
+- **Every command answers `--help`,** and with nothing set up each one
+  names `setup` as the first step.
+- **`npm run seller` starts in a fresh clone,** with no `.env`.
+- **The docs:** `openAnchor()` needs `node --env-file=<your settings
+  file>`; the Quickstart funds Tempo only, and the selling pages say so;
+  where `mcp install` writes for each tool; what a lost ledger costs; the
+  real-funds payments made so far; where approvals are kept.
+
 ## 0.2.0 (2026-12-29)
 
 What 0.2.0 has beside what its two betas had. The betas' own entries are
