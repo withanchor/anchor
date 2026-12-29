@@ -15,7 +15,7 @@
     "upgrade-check": "node scripts/upgrade-check.ts",
     "test:dist": "node --import ./scripts/dist-hooks.ts --test packages/core/test/*.test.ts packages/x402/test/*.test.ts",
     "demo": "node examples/demo.ts",
-    "seller": "node --env-file=.env examples/live/seller.ts",
+    "seller": "node --env-file-if-exists=.env examples/live/seller.ts",
     "sample-api": "node examples/sample-api/main.ts",
     "pay": "node --env-file=.env examples/live/pay.ts",
     "pay:official": "node --env-file=.env examples/official-client/main.ts",

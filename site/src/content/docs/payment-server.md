@@ -45,8 +45,9 @@ hours old. A seller that does not keep paid answers is not asked, and a
 second `pay` there pays again, as before.
 
 ```bash
-# You, at a terminal: sign a rule, then start the signer and leave it running.
-withanchor policy create --asset USDC --max-per-payment 10000 --max-total 50000 --destination 0x000000000000000000000000000000000000dEaD --expires-in 1h
+# You, at a terminal: make the server's settings file, sign a rule, then start the signer and leave it running.
+withanchor init --env .env.server
+withanchor policy create --env .env.server --asset USDC --max-per-payment 10000 --max-total 50000 --destination 0x000000000000000000000000000000000000dEaD --expires-in 1h
 withanchor signer
 
 # The server, from a clone of the repository. Its env file is its own, and has no key in it.
@@ -69,7 +70,7 @@ Settings, from the environment (`.env.example` lists them):
 
 | Variable | Meaning |
 |---|---|
-| `ANCHOR_NETWORK` | The network, by name: `base-sepolia` (the default), or one with real funds from the list under [Networks](/docs/mainnet/#networks). Anything else is refused at start |
+| `ANCHOR_NETWORK` | The network, by name: `base-sepolia` (the default), `tempo-moderato` (Tempo's test network, paid on over MPP), or one with real funds from the list under [Networks](/docs/mainnet/#networks). Anything else is refused at start |
 | `ANCHOR_SIGNER_URL` | Where the signer listens. Default `http://127.0.0.1:4025`. Only `http://127.0.0.1:<port>` is accepted |
 | `POLICY_FILE` | The signed rule |
 | `POLICY_PUBLIC_KEY_FILE` | The developer's public key |

@@ -19,9 +19,13 @@ How far Anchor, the open-source payments engine, has been tried.
   engine waited for the authorisation to expire and marked the payment
   `failed`, which the chain confirmed. Why the facilitator did that is not
   known.
-- **Finalised reads have decided two real payments.** Two payments of 0.005
-  USDC on Base mainnet, both on the success path. Everything else about them
-  is tested against a local fake endpoint.
+- **Finalised reads have decided six real movements of money.** On Base,
+  between 6 and 24 December 2026: five purchases of 0.005 to 0.01 USDC and
+  one transfer of 0.01 USDC with `send`. Each settled, and none was
+  interrupted. One of the purchases, on 16 December, was paid and not
+  delivered: a bug in the seller, fixed since, with buyer and seller the
+  same person. Everything else about them is tested against a local fake
+  endpoint.
 - **Five of the six networks with real funds were added in one sitting.**
   Their constants were looked up and checked against each chain, their
   endpoints were read and sellers on each were asked for a price, but
@@ -32,8 +36,14 @@ How far Anchor, the open-source payments engine, has been tried.
   payment completed, and one to a recipient outside the rule was refused by
   the engine and then, asked directly, by the signer; the quickstart with a
   seller of your own was run as written, from `npm install` on, once; and
-  `withanchor approve` was run once, for one payment. With real funds: one
-  payment on Base. Nothing was interrupted in any of those runs, and
+  `withanchor approve` was run once, for one payment. With real funds, on
+  Base: four purchases and one transfer, each with its own go-ahead (the
+  records:
+  [the first](https://github.com/withanchor/anchor/blob/main/docs/evidence/base-mainnet.json),
+  [the transfer](https://github.com/withanchor/anchor/blob/main/docs/evidence/transfers.json),
+  [two purchases from the worked example](https://github.com/withanchor/anchor/blob/main/docs/evidence/social-sales.json),
+  [a POST](https://github.com/withanchor/anchor/blob/main/docs/evidence/compatibility.json)).
+  Nothing was interrupted in any of those runs, and
   everything else about the signer is tested offline, with the person stood
   in for.
 - **Thirty live purchases with a process killed in them, both sides

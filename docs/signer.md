@@ -635,8 +635,11 @@ matters more for this one: the signer does not sign what it is sent.
 `packages/signer/test/tempo.test.ts` the listener, the checks and the
 journal on disk are real, and the signature is made with a throwaway key.
 The MPP adapter has paid through this request only against a seller and a
-chain that are fakes. No signature from the signer has been used on a
-network yet, test or real. One payment made by hand on Tempo's test
+chain that are fakes. That was the state when this was written. Since then,
+on 25 December 2026, the payment server has paid through this request on
+Tempo's test network ([the record](evidence/mpp-payment-server.json)). No
+signature of this kind has been used where funds are real: no such network
+is listed. One payment made by hand on Tempo's test
 network, with throwaway accounts and no signer, checked the transaction's
 layout.
 

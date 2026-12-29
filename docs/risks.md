@@ -37,12 +37,14 @@ money behind it. Each point is stated plainly because it is true today; the
   - *Not recoverable:* which purchase each payment was for, the content a
     seller sent back and its hash, and the outcome of a payment that was
     still open. Anchor cannot recover those payments without the ledger; it
-    would take a person reading the chain. On a test network a lost ledger
-    also starts the rule's total again.
+    would take a person reading the chain. On a test network the payment
+    server starts with a new ledger and counts from nothing; the signer's
+    own count is not in the ledger, so the rule's total still holds.
 - **Networks.** Only a network with a recorded real payment through the
   signer is "proven". Base is, by one payment of 0.005 USDC: that shows its
   settings are right, not that every case there has been seen. Base Sepolia
-  (test funds) and Base are the networks used by default; the other five
+  and Tempo Moderato (test funds) are the networks `setup` prepares, and
+  Base the one `setup --real-funds` does; the other five
   with real funds are "configured, untested" and refused unless you set
   `ALLOW_UNTESTED_NETWORKS=1`. On an untested network a wrong setting
   would first show up as money paid.

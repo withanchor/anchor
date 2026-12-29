@@ -1,6 +1,6 @@
 # @withanchor/fetch
 
-A fetch for plain code: pays an x402 price under the rule you signed, at most once, and returns the response. For a test network; real funds are paid by the payment server only.
+A fetch for plain code: pays a seller's price, over x402 or MPP, under the rule you signed, at most once, and returns the response. For a test network; real funds are paid by the payment server only.
 
 ```
 npm install @withanchor/fetch

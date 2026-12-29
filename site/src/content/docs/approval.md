@@ -17,7 +17,10 @@ that payment's id, given whole in the refusal. Copy it from there.
 `approve` reads that payment from the ledger, shows what would be paid, to
 whom, for which URL and on which network, and asks for the rule passphrase.
 With it, it signs an approval for exactly that payment, with the key the
-rule is signed with, and writes it to `.anchor/approvals/`. It pays
+rule is signed with, and writes it to the `approvals` folder beside the
+signed rule (after `setup`, in the profile's folder in your own state
+folder; `.anchor/approvals/` for a rule kept in the project). It prints the
+file's path. It pays
 nothing. Like signing a rule, it takes a person at a terminal: no option,
 variable or file supplies the passphrase, and run from a script, through a
 pipe or by an agent's tool it stops before it has read or written anything.
@@ -71,7 +74,7 @@ What an approval is, and is not:
   signed under. A deleted ledger does not make a used approval new.
 
 The folder is not a control. Anyone who can write to the project can put a
-file in `.anchor/approvals/`; what they cannot do is sign one. The payment
+file in that folder; what they cannot do is sign one. The payment
 server reads the folder before each payment, looks at the newest two hundred
 files, and never writes to it or removes anything. The `pay` tool answers a
 refusal of this kind with `"approval_needed": true` and the command in

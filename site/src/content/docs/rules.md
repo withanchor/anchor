@@ -44,8 +44,8 @@ agent's tool, it stops before it has asked, signed or written anything.
 | File | What it is | Who needs it |
 |---|---|---|
 | `rule-key.sealed.json` | The developer's Ed25519 signing key, sealed under the passphrase (scrypt, AES-256-GCM). Made the first time, reused after that, never rewritten | Only `policy create`, and only with the passphrase. By default it is kept outside the project, in your own state folder beside the signer's files (`%LOCALAPPDATA%\Anchor\signer` on Windows, `$XDG_STATE_HOME/anchor/signer` or `~/.local/state/anchor/signer` elsewhere). `--signing-key` puts it wherever you like |
-| `public-key.pem` | The matching public key. By default under `.anchor/`, which is git-ignored | The payment server |
-| `policy.json` | The rule and its signature. By default under `.anchor/` | The payment server, which sends it to the signer with every request |
+| `public-key.pem` | The matching public key. By default where your settings name it (after `setup`, your own state folder); with no settings, under `.anchor/`, which is git-ignored | The payment server |
+| `policy.json` | The rule and its signature. By default beside the public key | The payment server, which sends it to the signer with every request |
 
 `create` prints the fingerprint of the key it signed with. The signer prints
 the fingerprint of the key it obeys when it starts. A rule is of use only if

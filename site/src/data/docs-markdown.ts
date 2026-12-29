@@ -30,10 +30,17 @@ const attribute = (tag: string, name: string) => new RegExp(`\\b${name}="([^"]*)
 export function plainBody(body: string): string {
   const out: string[] = [];
   let quote = false;
+  // Inside a code block every line is the reader's to copy: none is a component, and an import there is part of the example.
+  let code = false;
   for (const raw of body.replace(/\r\n/g, '\n').split('\n')) {
     const line = raw.trimEnd();
     const bare = line.trim();
-    if (/^import .* from '[^']+';$/.test(bare)) continue;
+    if (/^(```|~~~)/.test(bare)) code = !code;
+    else if (code) {
+      out.push(quote ? (line ? `> ${line}` : '>') : line);
+      continue;
+    }
+    if (!code && /^import .* from '[^']+';$/.test(bare)) continue;
     if (/^<\/?(Steps|Tabs|CardGrid)\b[^>]*>$/.test(bare) || bare === '</TabItem>') continue;
     const tag = /^<span class="new-tag">([^<]+)<\/span>$/.exec(bare);
     if (tag) {

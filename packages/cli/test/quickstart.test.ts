@@ -225,6 +225,8 @@ describe('the docs quickstart with a seller of its own, from a clone', () => {
   test('the commands that are not run here are the ones the repository has', () => {
     const root = JSON.parse(read('package.json'));
     assert.match(root.scripts.seller, /examples\/live\/seller\.ts$/);
+    // A fresh clone has no .env, and the page does not make one: the seller starts without it. `--env-file=.env` alone ends "not found".
+    assert.match(root.scripts.seller, /--env-file-if-exists=\.env /, 'npm run seller needs a .env, which a fresh clone has not');
     const cli = JSON.parse(read('packages', 'cli', 'package.json'));
     // `npx @withanchor/cli` and `withanchor` run this package's one command, whose entry point loads `run.ts`, which hands its arguments to `runCli`.
     assert.equal(cli.bin.withanchor, './src/main.ts');

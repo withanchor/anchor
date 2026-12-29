@@ -23,6 +23,17 @@ try {
 }
 ```
 
+`openAnchor()` takes its settings from the environment of the process, so
+run the script with the settings file `setup` wrote. `setup` prints this line
+with the path filled in, and `withanchor wallet` shows the path again, after
+`settings`:
+
+```bash
+node --env-file=<your settings file> your-file.js
+```
+
+Without it, `openAnchor()` stops with `POLICY_FILE is not set`.
+
 It reads the settings the payment server reads, loads the same signed rule,
 keeps the same kind of ledger and asks the same separate signer for each
 signature. It holds no wallet key, and nothing given to `fetch` reaches the

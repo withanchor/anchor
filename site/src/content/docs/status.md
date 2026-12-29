@@ -32,8 +32,9 @@ before.
 
 With real funds, under the fixed limits those versions had, 0.10 USDC a
 payment and 2.00 in all: one payment of 0.005 USDC on Base mainnet before the separate signer
-existed, and one through the payment server and the signer on 7 December
-2026 ([its record](https://github.com/withanchor/anchor/blob/main/docs/evidence/base-mainnet.json)). [`NOTES.md`](https://github.com/withanchor/anchor/blob/main/NOTES.md) is the notebook of all of it.
+existed, and, through the signer, four purchases (7, 16 and 24 December
+2026) and one transfer with `send` (12 December), each 0.01 USDC or less
+([the first one's record](https://github.com/withanchor/anchor/blob/main/docs/evidence/base-mainnet.json); [What has been run](/docs/what-has-run/) links the others). [`NOTES.md`](https://github.com/withanchor/anchor/blob/main/NOTES.md) is the notebook of all of it.
 
 A second protocol, MPP, is new in 0.2.0 and is for a test network only: [the MPP adapter](/docs/mpp/) has paid five times on Tempo's
 test network, on 25 December 2026, and nothing over MPP can be paid with

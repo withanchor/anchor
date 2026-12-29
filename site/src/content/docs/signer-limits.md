@@ -84,13 +84,14 @@ What the signer of Anchor, the open-source payments engine, does not protect:
   down, the approval runs out between the two checks, or the seller
   declines, the approval is gone and a person is asked again. That is the
   safe direction, and it costs a second trip to the terminal.
-- **Approvals are never tidied away.** Used and expired files stay in
-  `.anchor/approvals/` until someone deletes them. More than two hundred
+- **Approvals are never tidied away.** Used and expired files stay in the
+  `approvals` folder beside the signed rule until someone deletes them. More than two hundred
   newer files in the folder hide an older approval from the server.
 - **Only what the server refused can be approved.** `withanchor approve` takes
-  the id of a refused payment. There is no approving in advance, no
-  approving from another machine and no notification: a person learns that
-  one is wanted from whatever the caller shows them.
+  the id of a refused payment. There is no approving in advance and no
+  approving from another machine. A person learns that one is wanted from
+  whatever the caller shows them, or from the `payment.approval_needed`
+  alert if a webhook is set (`ANCHOR_ALERT_WEBHOOK`): it carries the command.
 - **No protection from the host.** Anyone who can edit this code or the ledger
   file in the developer's environment can bypass the rules. The design guards
   against the agent, not against the machine it runs on.

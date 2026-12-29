@@ -176,6 +176,22 @@ test('the components are turned into plain Markdown', () => {
   );
 });
 
+test('a line inside a code block is the reader\'s to copy: an import there stays, and so does a tag', () => {
+  const source = [
+    "import { Steps } from '@astrojs/starlight/components';",
+    '',
+    '<Steps>',
+    '1. **Write it.**',
+    '',
+    '   ```ts',
+    "   import { openAnchor } from '@withanchor/fetch';",
+    '   </TabItem>',
+    '   ```',
+    '</Steps>',
+  ].join('\n');
+  assert.equal(plainBody(source), ['1. **Write it.**', '', '   ```ts', "   import { openAnchor } from '@withanchor/fetch';", '   </TabItem>', '   ```'].join('\n'));
+});
+
 test('the files whose names carry a hash of their content are kept by browsers for a year, and nothing else is', () => {
   const vercel = JSON.parse(readFileSync(join(SITE, 'vercel.json'), 'utf8')) as { headers: { source: string; headers: { key: string; value: string }[] }[] };
   const cached = vercel.headers.filter((entry) => entry.headers.some((h) => h.key === 'Cache-Control'));

@@ -10,15 +10,22 @@ The rest of what Anchor, the open-source payments engine, does not do.
 - **An agent whose `pay` call dies learns nothing.** If the server is killed
   while a payment is open, the agent sees a closed connection: no state, no
   reference, no warning. The restarted server resolves the payment from the
-  chain, but there is no tool for asking what became of it, so the agent
-  cannot tell a payment that went through from one that did not.
+  chain. There is no tool of its own for asking what became of it: the
+  agent calls `pay` again for the same purchase, which sends nothing while
+  that payment may still move money and says how it stands. An agent that
+  does not call again, or that gave no `intent_id` and asks at another
+  price, does not learn it.
 - **The payment server is a prototype.** Standard input and output only,
-  networks from a fixed list (Base Sepolia by default; two payments have been
-  made where funds are real), one asset (USDC), and no authentication of
+  networks from a fixed list (Base Sepolia by default; where funds are real,
+  a handful of payments have been made, listed under
+  [What has been run](/docs/what-has-run/)), one asset for each network, and no authentication of
   whoever is on the other end of the pipe. It fetches whatever URL it is
   given, and what it hands back is the seller's text, untrusted.
-- **One process per ledger file.** There is no file locking on a ledger, so
-  two processes must not share one.
+- **One process per ledger file.** A ledger has one writer at a time, held
+  by a lock file beside it: a second payment server on the same ledger
+  starts, answers `quote` and `read`, and pays nothing until the first has
+  ended. The lock has been tried on one machine's own disk only: keep a
+  ledger off a shared or network drive.
 - **Where funds are real, a file left behind stops everything.** A lock left
   by a server killed at the wrong moment, or a ledger that has gone missing,
   means no payment on any of those networks until a person puts it right.

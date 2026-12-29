@@ -74,7 +74,9 @@ commands refuse `0xYourAddress` itself.
    charged.
 
 4. **In a third terminal, make a buyer.** If you ran `withanchor setup`, you
-   have one: skip this step and the next. `init` makes a test wallet and a key
+   have one: put test USDC on its wallet as below (`setup` fetches test
+   money on Tempo only; `withanchor wallet` shows the address), and skip the
+   rest of this step and the next. `init` makes a test wallet and a key
    for signing rules, each sealed under a passphrase you type, and prints the
    wallet's address. Put test USDC on it at https://faucet.circle.com,
    network Base Sepolia; it needs no ETH. Then sign a rule: 0.01 USDC a

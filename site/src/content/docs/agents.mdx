@@ -14,9 +14,12 @@ type `replace`.
 
 `withanchor setup` offers to do this for you: see the
 [Quickstart](/docs/quickstart/). To do it afterwards, or for another tool, run
-the command below in any folder. It finds the settings in your own state
-folder, or a project's own `.env` if the folder has one, and `--print` says
-which. Pick your tool:
+the command below. For Claude Code, Cursor and OpenCode, run it in your
+project's folder: their entry is written into that folder (`.mcp.json`,
+`.cursor/mcp.json`, `opencode.json`). For the others, any folder will do. It
+finds the settings in your own state folder, or a project's own `.env` if
+the folder has one, and `--print` says which, and which file it would
+write. Pick your tool:
 
 <Tabs syncKey="agent">
   <TabItem label="Claude Code">

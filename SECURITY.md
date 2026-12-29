@@ -79,7 +79,7 @@ says what the signer was not built to stop. A report that repeats one is not nee
 
 The facilitators, sellers and RPC endpoints the examples talk to belong to
 other people. A fault in one of them is theirs to hear about, though how
-Anchor behaves when one of them misbehaves is ours.
+Anchor behaves when one of them misbehaves is mine.
 
 ## What happens then
 
