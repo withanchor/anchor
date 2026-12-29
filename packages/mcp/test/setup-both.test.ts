@@ -78,11 +78,13 @@ test('a new machine: three questions and two typings, both rules shown with thei
   for (const way of WAYS) assert.ok(existsSync(`${f.ledgers[way]}.pair`), `${way} has no pair file`);
 
   // The last screen: the address once, a line for each wallet and each rule, the sum, every file, each step by hand.
-  const end = ran.out.slice(ran.out.indexOf('\nDone.\n'));
+  const end = ran.out.slice(ran.out.indexOf('\nThe files:\n'));
+  assert.ok(end.indexOf('\nEach step by hand:\n') < end.indexOf('\nDone.\n'), 'how things stand is not the last thing said');
   assert.equal(end.split(c.wallet()).length - 1, 1, 'the address is not there once');
   assert.match(end, /\n {11}Base Sepolia {4}EMPTY\. Fill it at: https:\/\/faucet\.circle\.com, choosing Base Sepolia and USDC\n {11}Tempo Moderato {2}Holds 999999\.9\d+ OUSD\n/);
   assert.match(end, /\n {2}rules {4}Base Sepolia {4}0\.01 a payment, 0\.50 in all, any seller, until .*\n {11}Tempo Moderato {2}0\.01 a payment, 0\.50 in all, any seller, until .*\n {11}Together they allow up to 1\.00: 0\.50 USDC on Base Sepolia and 0\.50 OUSD on Tempo Moderato\n/);
-  assert.match(end, /\n {2}paid {5}0\.01 OUSD to 127\.0\.0\.1:\d+, from your Tempo Moderato wallet\. It answered: /);
+  assert.match(end, /\n {2}paid {5}0\.01 OUSD to 127\.0\.0\.1:\d+, from your Tempo Moderato wallet\. It answered: .*\. That amount is the most it could cost, with any network fee\n/);
+  assert.ok(end.includes('The two ledgers belong together'), end);
   for (const path of [f.settings, f.rules.x402, f.rules.mpp, f.ledgers.x402, f.ledgers.mpp, join(c.dir, KEYSTORE_FILE)]) assert.ok(end.includes(`\n  ${path}\n`), `the last screen does not name ${path}`);
   for (const way of WAYS) assert.ok(end.includes(`policy create --network ${NAMES[way]} `), end);
 
@@ -120,6 +122,7 @@ test('no money: set up all the same, not paid, and the next run pays once', SLOW
   const ran = await c.setup(['--accept-rule', '--tool', 'skip', '--wait', '0']);
   assert.equal(ran.code, 0, ran.screen);
   assert.deepEqual(c.faucetAsked, [], 'nothing waits, so nothing is asked');
+  assert.doesNotMatch(ran.out, /ledgers belong together/, 'there is no ledger yet');
   assert.match(ran.out, /payment {2}NOT MADE\. There is no test money in the wallet yet\.\n +Make it later with: npx @withanchor\/cli setup --pay-url <url>\n +<url> is anything sold over x402 on Base Sepolia or over MPP on Tempo Moderato for 0\.01 USDC or OUSD or less\n/);
   money(c, 'x402', 1_000_000n);
   const next = await c.setup(['--pay-url', url()]);

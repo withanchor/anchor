@@ -19,6 +19,7 @@ process.exitCode = await runSetup(process.argv.slice(2), {
   line: nobody,
   env: process.env,
   cwd: process.cwd(),
+  testSeller: '',
   signerProcess: { platform: 'linux', here: async () => 1, lasting: () => undefined },
   reach: { chain: { balanceOf: async () => 10n ** 9n, authorizationUsed: async () => false, latestBlockTime: async () => Math.floor(Date.now() / 1000), findAuthorizationUse: async () => undefined } },
 } as unknown as SetupIo);

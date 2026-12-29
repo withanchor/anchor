@@ -71,11 +71,11 @@ import { cliVersion } from './version.ts';
 import { askTempoFaucet, balanceReader, TEMPO_FAUCET_PAGE } from './wallet.ts';
 
 /**
- * The project's own test seller (examples/test-seller), as the whole URL to
- * pay for. Empty until it is deployed: `setup` then makes no payment unless
- * it is given `--pay-url`, and says so.
+ * Anchor's own test seller (examples/test-seller), as the whole URL to pay
+ * for. It sells one line of text for test money, on both test networks, and
+ * is what the first payment buys unless `--pay-url` names something else.
  */
-export const TEST_SELLER_URL = '';
+export const TEST_SELLER_URL = 'https://test.withanchor.dev/hello';
 /** The name of the first payment, for good. One name is one purchase, however often `setup` is run. */
 export const FIRST_PAYMENT = 'setup-first-payment';
 /** The most the first payment may cost, in whole tokens. */
@@ -96,6 +96,8 @@ export interface SetupIo extends InitIo, FetchIo, McpIo {
   pause?: (ms: number) => Promise<void>;
   /** For tests: the folder of the real-funds ledgers. Left out, this computer's own. Only `setup --real-funds` reads it. */
   fundsHome?: string;
+  /** For tests: what the first payment buys where `--pay-url` is not given, so that no test asks a real seller. Empty is none. Left out, `TEST_SELLER_URL`. */
+  testSeller?: string;
   /** For tests: called after each thing that adding a network writes. A test stops there. */
   wrote?: (what: string) => void;
 }
@@ -131,7 +133,8 @@ The rest:
   --tool <name>                  the agent tool to add Anchor to, or ${OWN_CODE}, or ${SKIP}
                                  (${AGENT_TOOLS.slice(0, 5).map((tool) => tool.id).join(', ')},
                                  ${AGENT_TOOLS.slice(5).map((tool) => tool.id).join(', ')})
-  --pay-url <url>                what the test payment buys. Never more than ${MOST_FOR_FIRST_PAYMENT}
+  --pay-url <url>                what the test payment buys, in place of Anchor's test
+                                 seller. Never more than ${MOST_FOR_FIRST_PAYMENT}
   --wait <minutes>               how long to wait for test money. Default: ${WAIT_MINUTES}; 0 does not wait
   --two-passphrases              a passphrase for each key, in place of one for both
   --port <n>                     the port the signer listens on. Default: ${DEFAULT_SIGNER_PORT}
@@ -778,13 +781,13 @@ async function payOnce(url: string, most: string, place: Place, sides: readonly 
 export async function runSetup(args: string[], io: SetupIo): Promise<number> {
   /** What this run did. Empty at the end of a run that found everything in place. */
   const did: string[] = [];
-  try {
-    const options = parse(args);
-    // ---- 1. Checks. Nothing is asked or written before all of them.
   if (args.includes('--help') || args.includes('-h')) {
     io.out(USAGE);
     return 0;
   }
+  try {
+    const options = parse(args);
+    // ---- 1. Checks. Nothing is asked or written before all of them.
     if (!io.terminal || !io.line) {
       io.err('setup: this needs a person at a terminal. A passphrase is typed there, and is taken from nowhere else. Nothing was made');
       return 2;
@@ -940,7 +943,7 @@ export async function runSetup(args: string[], io: SetupIo): Promise<number> {
       first = { is: 'not made', why: `The ledger ${(error as Unreadable).ledger} cannot be read (${plain((error as Error).message)}).`, next: 'nothing' };
     }
     const earlier = before?.last?.request.resource;
-    const sellerUrl = options.payUrl ?? earlier ?? (TEST_SELLER_URL || undefined);
+    const sellerUrl = options.payUrl ?? earlier ?? ((io.testSeller ?? TEST_SELLER_URL) || undefined);
     if (before?.open) {
       // Its money may have moved. Nothing new is sent: its own name and URL are asked about again.
       first = await payOnce(before.open.payment.request.resource ?? '', most, place, sides, io);
@@ -1009,7 +1012,7 @@ interface End {
   sellerUrl: string | undefined;
 }
 
-/** The last screen: how things stand, the files, and the command for each step by hand. */
+/** The last screen: the files, the command for each step by hand, and then how things stand. */
 function showEnd({ io, place, options, standing, address, first, agent, did, paused, sellerUrl }: End): void {
   const { second } = place;
   const line = (name: string, text: string) => io.out(`  ${name.padEnd(9)}${text}`);
@@ -1025,6 +1028,44 @@ function showEnd({ io, place, options, standing, address, first, agent, did, pau
     return `${money(policy.maxPerPayment, decimals)} a payment, ${money(policy.maxTotal, decimals)} in all, ${who}, until ${day(policy.expiresAt)}${policy.approveAbove === undefined ? '' : `; asks you above ${money(policy.approveAbove, decimals)}`}`;
   };
   const holds = (at: RulePlace, held: bigint | undefined) => (held === undefined ? 'What it holds could not be read' : `Holds ${money(held, at.network.token.decimals)} ${at.network.token.label}`);
+
+  // How things stand comes last, where the screen stops: what there is to read up on is above it.
+  const port = place.port === DEFAULT_SIGNER_PORT ? '' : ` --port ${place.port}`;
+  io.out('');
+  io.out('The files:');
+  const file = (path: string, what: string) => {
+    if (existsSync(path)) io.out(`  ${path}\n      ${what}`);
+  };
+  const on = (at: RulePlace) => (second === undefined ? '' : ` on ${titleOf(at.network.name)}`);
+  file(join(place.dir, KEYSTORE_FILE), 'your wallet, sealed under your passphrase');
+  file(join(place.dir, RULE_KEY_FILE), 'the key that signs rules, sealed too');
+  file(join(place.dir, JOURNAL_FILE), 'the signer\'s count of what it signed');
+  file(join(place.dir, LOG_FILE), 'what the signer did');
+  file(place.settingsPath, 'the settings. No key is in them');
+  for (const { place: at } of standing) file(at.rulePath, `the signed rule${on(at)}`);
+  file(place.publicKeyPath, `the public key ${second === undefined ? 'it is' : 'both are'} checked with`);
+  for (const { place: at } of standing) file(at.ledgerPath, `every payment${on(at)}`);
+  if (second !== undefined && standing.some(({ place: at }) => existsSync(at.ledgerPath))) io.out('      The two ledgers belong together, each with the .pair file beside it. Move or copy them together');
+  if (agent.file !== undefined) file(agent.file, 'your agent tool\'s, with an entry for Anchor');
+
+  io.out('');
+  io.out('Each step by hand:');
+  const network = place.network.name === INIT_NETWORK ? '' : '   (writes Base Sepolia; change ANCHOR_NETWORK)';
+  const byHand = ({ place: at, rule }: End['standing'][number]) => {
+    const { maxPerPayment, maxTotal, anySeller } = rule.is === 'in force' || rule.is === 'ended' ? rule.policy : { maxPerPayment: '<units>', maxTotal: '<units>', anySeller: true };
+    return `policy create${naming}${second === undefined ? '' : ` --network ${at.network.name}`} --asset ${at.network.token.label} --max-per-payment ${maxPerPayment} --max-total ${maxTotal} ${anySeller ? '--any-seller' : '--destination <address>'} --expires-in 7d --id pol_${at.network.name}-<next number>`;
+  };
+  for (const [what, command] of [
+    ['keys and settings', `init${place.profile === DEFAULT_PROFILE ? '' : ` --profile ${place.profile}`}${second === undefined ? network : `   (writes ${titleOf(INIT_NETWORK)}; the other network is the ANCHOR_SECOND_ lines)`}`],
+    ...standing.map((one, i) => [i === 0 ? (second === undefined ? 'a rule' : 'a rule for each') : '', byHand(one)] as const),
+    ['the signer', `signer${port}`],
+    ['an agent tool', `mcp install <tool>${naming}`],
+    ['test money', `wallet --wait${naming}`],
+    ['a payment', `fetch <url> --max ${MOST_FOR_FIRST_PAYMENT}${naming}`],
+    ['how it stands', `status${naming}`],
+  ] as const) {
+    io.out(`  ${what.padEnd(18)} npx @withanchor/cli ${command}`);
+  }
 
   io.out('');
   io.out(did.length === 0 ? 'Everything is set up already. Nothing was changed.' : 'Done.');
@@ -1049,9 +1090,11 @@ function showEnd({ io, place, options, standing, address, first, agent, did, pau
   if (first.is === 'paid') {
     const { request, history, delivered } = first.payment;
     const url = request.resource ?? '';
-    const to = TEST_SELLER_URL !== '' && url === TEST_SELLER_URL ? "Anchor's test seller" : plain(URL.parse(url)?.host ?? request.destination, 80);
+    const to = url !== '' && url === (io.testSeller ?? TEST_SELLER_URL) ? "Anchor's test seller" : plain(URL.parse(url)?.host ?? request.destination, 80);
     const answered = first.now ? (first.answer === undefined ? (delivered ? 'It answered' : 'Its answer did not arrive') : `It answered: "${first.answer}"`) : `That was on ${day(history.at(-1)!.at)}, and it is made once`;
-    line('paid', `${amount(first)} to ${to}${second === undefined ? '' : `, from your ${titleOf(first.config.network.name)} wallet`}. ${answered}`);
+    // Over MPP the amount on record holds the most the network fee could come to, where the buyer pays it. What it came to is on the chain.
+    const most = protocolOf(first.config.network) === 'mpp' ? '. That amount is the most it could cost, with any network fee' : '';
+    line('paid', `${amount(first)} to ${to}${second === undefined ? '' : `, from your ${titleOf(first.config.network.name)} wallet`}. ${answered}${most}`);
   } else if (first.is === 'open') {
     line('payment', `sent${second === undefined ? '' : ` from your ${titleOf(first.config.network.name)} wallet`}, and not confirmed yet: ${amount(first)}. Do not pay again. Run this command again later: it sends nothing, and says what the chain shows`);
   } else {
@@ -1068,48 +1111,11 @@ function showEnd({ io, place, options, standing, address, first, agent, did, pau
   }
   line('agent', agent.said);
   io.out('');
-  const port = place.port === DEFAULT_SIGNER_PORT ? '' : ` --port ${place.port}`;
   io.out(`After a restart:  npx @withanchor/cli signer${port}   (asks for your passphrase${options.twoPassphrases ? ' for the wallet' : ''})`);
   io.out(`Keep two things:  your passphrase${options.twoPassphrases ? 's' : ''}, and a copy of ${join(place.dir, KEYSTORE_FILE)}`);
   // A setup for one network, run again with nothing said of a network: how to have the other too.
   const other = testNetworks().find(({ name }) => name !== place.network.name);
   if (second === undefined && options.network === undefined && place.profile === DEFAULT_PROFILE && other !== undefined) {
     io.out(`${titleOf(other.name)} too:  npx @withanchor/cli setup --network ${other.name}   (adds that network: a rule and a ledger of its own, the same wallet address)`);
-  }
-
-  io.out('');
-  io.out('The files:');
-  const file = (path: string, what: string) => {
-    if (existsSync(path)) io.out(`  ${path}\n      ${what}`);
-  };
-  const on = (at: RulePlace) => (second === undefined ? '' : ` on ${titleOf(at.network.name)}`);
-  file(join(place.dir, KEYSTORE_FILE), 'your wallet, sealed under your passphrase');
-  file(join(place.dir, RULE_KEY_FILE), 'the key that signs rules, sealed too');
-  file(join(place.dir, JOURNAL_FILE), 'the signer\'s count of what it signed');
-  file(join(place.dir, LOG_FILE), 'what the signer did');
-  file(place.settingsPath, 'the settings. No key is in them');
-  for (const { place: at } of standing) file(at.rulePath, `the signed rule${on(at)}`);
-  file(place.publicKeyPath, `the public key ${second === undefined ? 'it is' : 'both are'} checked with`);
-  for (const { place: at } of standing) file(at.ledgerPath, `every payment${on(at)}`);
-  if (second !== undefined) io.out('      The two ledgers belong together, each with the .pair file beside it. Move or copy them together');
-  if (agent.file !== undefined) file(agent.file, 'your agent tool\'s, with an entry for Anchor');
-
-  io.out('');
-  io.out('Each step by hand:');
-  const network = place.network.name === INIT_NETWORK ? '' : '   (writes Base Sepolia; change ANCHOR_NETWORK)';
-  const byHand = ({ place: at, rule }: End['standing'][number]) => {
-    const { maxPerPayment, maxTotal, anySeller } = rule.is === 'in force' || rule.is === 'ended' ? rule.policy : { maxPerPayment: '<units>', maxTotal: '<units>', anySeller: true };
-    return `policy create${naming}${second === undefined ? '' : ` --network ${at.network.name}`} --asset ${at.network.token.label} --max-per-payment ${maxPerPayment} --max-total ${maxTotal} ${anySeller ? '--any-seller' : '--destination <address>'} --expires-in 7d --id pol_${at.network.name}-<next number>`;
-  };
-  for (const [what, command] of [
-    ['keys and settings', `init${place.profile === DEFAULT_PROFILE ? '' : ` --profile ${place.profile}`}${second === undefined ? network : `   (writes ${titleOf(INIT_NETWORK)}; the other network is the ANCHOR_SECOND_ lines)`}`],
-    ...standing.map((one, i) => [i === 0 ? (second === undefined ? 'a rule' : 'a rule for each') : '', byHand(one)] as const),
-    ['the signer', `signer${port}`],
-    ['an agent tool', `mcp install <tool>${naming}`],
-    ['test money', `wallet --wait${naming}`],
-    ['a payment', `fetch <url> --max ${MOST_FOR_FIRST_PAYMENT}${naming}`],
-    ['how it stands', `status${naming}`],
-  ] as const) {
-    io.out(`  ${what.padEnd(18)} npx @withanchor/cli ${command}`);
   }
 }

@@ -3,7 +3,9 @@
  * for letter to what it was before `setup` made two.
  *
  * `setup-one-network.expected.json` was written by the code of the commit
- * before that work began (9b15b1e), and is not made by any switch here. What
+ * before that work began (9b15b1e), and is not made by any switch here. Since
+ * then one thing was changed in it on purpose, by moving its lines: the last
+ * screen ends with how things stand, and has the files before it. What
  * is compared: the exit code, everything shown and asked, how often a
  * passphrase was typed and into which program, the signer's arguments, the
  * settings file, and the names of the files left. What differs from one run

@@ -185,7 +185,7 @@ test('setup typed at a terminal: a line answered to it, the passphrase twice to 
     await at.until(/Its number, or Enter for none now: /);
     await sleep(300);
     at.type('\r');
-    await at.until(/Done\.\r\n[\s\S]*how it stands/);
+    await at.until(/how it stands[\s\S]*Done\.\r\n[\s\S]*Keep two things: /);
     at.type('echo back-$((40+3))\r');
     await at.until(/back-43/);
     assert.ok(!at.seen().includes(PASSPHRASE), 'what was typed was shown');

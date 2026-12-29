@@ -122,6 +122,7 @@ export async function computer(n: Networks) {
       line,
       signer: async () => assert.fail('the signer is started as a process of its own'),
       pause: async () => {},
+      testSeller: '',
       signerProcess: {
         platform,
         here: async () => assert.fail('a signer in this terminal'),

@@ -189,7 +189,7 @@ test('a first run: one command, three questions and two typings, from nothing to
   assert.equal(entry.mcpServers.anchor.args.at(-1), c.settings);
 
   // The last screen.
-  const end = ran.out.slice(ran.out.indexOf('\nDone.\n'));
+  const end = ran.out.slice(ran.out.indexOf('\nThe files:\n'));
   assert.ok(end.includes(`  wallet   ${wallet.address}  Base Sepolia, test money. Holds 20.00 USDC\n`), end);
   assert.match(end, /\n {2}rule {5}0\.01 a payment, 0\.50 in all, any seller, until \d{1,2} [A-Z][a-z]+ \d{4}\n/);
   assert.ok(end.includes(`  signer   running until you restart this computer. Stop: npx @withanchor/cli signer stop --port ${c.port}\n`), end);
@@ -486,15 +486,36 @@ test('another signer on the port: which one is said, --port is asked for, it goe
   assert.equal((await signerControl({ url: `http://127.0.0.1:${theirs.port}` }).info()).address, address);
 });
 
+test("the first payment, with no URL given: Anchor's own test seller, once", SLOW, async () => {
+  // The one the command has: asked for by its address, and nothing is paid where it does not sell.
+  const asked: string[] = [];
+  const c = await computer();
+  const closed = await c.setup(['--accept-rule', '--tool', 'skip'], [], {
+    testSeller: undefined,
+    reach: { ...w.io.reach, fetch: async (input: string | URL | Request) => (asked.push(input instanceof Request ? input.url : String(input)), new Response('closed today')) },
+  });
+  assert.equal(closed.code, 0, closed.err);
+  assert.equal(TEST_SELLER_URL, 'https://test.withanchor.dev/hello');
+  assert.ok(asked.includes(TEST_SELLER_URL), JSON.stringify(asked));
+  assert.match(closed.out, /payment {2}NOT MADE\. /);
+  assert.equal(w.chain.transfers, 0);
+
+  // One that sells, in its place: paid, and called by its name. Run again, it is not paid again.
+  const d = await computer();
+  const paid = await d.setup(['--accept-rule', '--tool', 'skip'], [], { testSeller: d.hello });
+  assert.match(paid.out, /\n {2}paid {5}0\.005 USDC to Anchor's test seller\. It answered: "/, paid.out + paid.err);
+  const again = await d.setup([], [], { testSeller: d.hello });
+  assert.match(again.out, /\nEverything is set up already\. Nothing was changed\.\n[^]*Anchor's test seller\. That was on .*, and it is made once\n/);
+  assert.equal(w.chain.transfers, 1);
+});
+
 test('no seller, one that does not answer, one that asks too much or nothing: set up all the same, not paid, and the one command for later', SLOW, async () => {
   const c = await computer();
   const none = await c.setup(['--accept-rule', '--tool', 'skip']);
   assert.equal(none.code, 0, none.err);
   assert.match(none.out, /\nDone\.\n/);
-  if (TEST_SELLER_URL === '') {
-    assert.match(none.out, /payment {2}NOT MADE\. There is no test seller to pay yet\.\n +Make it later with: npx @withanchor\/cli setup --pay-url <url>\n/);
-    assert.equal(w.chain.transfers, 0);
-  }
+  assert.match(none.out, /payment {2}NOT MADE\. There is no test seller to pay yet\.\n +Make it later with: npx @withanchor\/cli setup --pay-url <url>\n/);
+  assert.equal(w.chain.transfers, 0);
 
   const dead = `http://127.0.0.1:${await freePort()}/hello`;
   for (const [url, why] of [[dead, /could not get an answer from the URL/], [`${w.shop.origin}/nothing-here`, /asked for no payment/], [`${w.shop.origin}/dear`, /0\.02/]] as const) {

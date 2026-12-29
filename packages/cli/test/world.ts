@@ -77,6 +77,7 @@ export async function makeWorld(routes: Routes, sellerAt?: string): Promise<Worl
   const secret = async (question: string) => (/rule/i.test(question) ? RULE_PASSPHRASE : WALLET_PASSPHRASE);
 
   const io: CliIo = {
+    testSeller: '',
     out: (line) => {
       said.push(line);
       out.push(line);
