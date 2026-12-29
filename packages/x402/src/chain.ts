@@ -96,6 +96,18 @@ export class BlockNotReadable extends Error {}
 export class WrongChain extends Error {}
 
 /**
+ * Why a read of the chain failed, in words that are safe to print, log or
+ * send. An error of this package says it itself. Any other is named by its
+ * kind and no more: an RPC library's message quotes the endpoint's URL,
+ * which can carry an access key.
+ */
+export function readFailure(error: unknown): string {
+  if (error instanceof BlockNotReadable || error instanceof WrongChain) return error.message;
+  const name = error instanceof Error ? error.name : '';
+  return /^[A-Za-z][A-Za-z0-9]{0,59}$/.test(name) ? name : 'an error';
+}
+
+/**
  * A reader for one of the listed networks. It checks that the endpoint is
  * that network, and it reads at the block the network's setting names. The
  * caller chooses neither. Logs are asked for in spans the network's public
@@ -103,6 +115,34 @@ export class WrongChain extends Error {}
  */
 export function chainReaderFor(network: X402Network, rpcUrl: string = network.rpcUrl, options: Pick<RpcChainReaderOptions, 'logRange'> = {}): RpcChainReader {
   return rpcChainReader(rpcUrl, { logRange: options.logRange ?? network.logRange, chainId: network.chainId, chainName: network.name, blockTag: network.readAt });
+}
+
+/** A failed read as it leaves a reader: the same kind of error, saying what failed and not where. */
+function safeFailure(error: unknown): unknown {
+  if (error instanceof WrongChain || error instanceof BlockNotReadable) return error;
+  if (!(error instanceof Error)) return new Error('the chain could not be read');
+  // An RPC library's message goes on, after its first line, to quote the URL and the request.
+  const short = (error as { shortMessage?: unknown }).shortMessage;
+  const first = (typeof short === 'string' && short.length > 0 ? short : error.message).split('\n')[0] ?? '';
+  const safe = new Error(first.replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '(the endpoint)').slice(0, 200) || 'the chain could not be read');
+  safe.name = error.name;
+  return safe;
+}
+
+/** The reader, with every read's failure passed through `safeFailure`: an endpoint's URL can carry an access key. */
+function withoutEndpoint(reader: RpcChainReader): RpcChainReader {
+  const guarded = reader as unknown as Record<string, unknown>;
+  for (const [name, read] of Object.entries(guarded)) {
+    if (typeof read !== 'function') continue;
+    guarded[name] = async (...args: unknown[]) => {
+      try {
+        return await (read as (...given: unknown[]) => unknown)(...args);
+      } catch (error) {
+        throw safeFailure(error);
+      }
+    };
+  }
+  return reader;
 }
 
 export function rpcChainReader(rpcUrl: string, options: RpcChainReaderOptions = {}): RpcChainReader {
@@ -171,7 +211,7 @@ export function rpcChainReader(rpcUrl: string, options: RpcChainReaderOptions = 
     return high;
   }
 
-  return {
+  return withoutEndpoint({
     check: async () => {
       try {
         await rightChain();
@@ -313,5 +353,5 @@ export function rpcChainReader(rpcUrl: string, options: RpcChainReaderOptions = 
           log.topics.every((topic, i) => topic.toLowerCase() === wanted[i]),
       );
     },
-  };
+  });
 }

@@ -162,7 +162,8 @@ test('not yet: a transaction that is not final, a chain that cannot be read, a p
   w.chain.transferToFails = true;
   const unread = await checkRefund(w.chain, TOKEN, payment, [payment], back);
   assert.equal(unread.outcome, 'later');
-  assert.match(unread.outcome === 'later' ? unread.reason : '', /could not be read/);
+  assert.match(unread.outcome === 'later' ? unread.reason : '', /could not be read at its finalised block \(HttpRequestError\)$/);
+  assert.ok(!JSON.stringify(unread).includes('MADE-UP-ACCESS-KEY') && !JSON.stringify(unread).includes('rpc.example'), 'the endpoint is not named: its address can hold an access key');
   w.chain.transferToFails = false;
 
   // The refund is final and the payment's own transaction is not: nothing shows yet that the refund came after.

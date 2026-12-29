@@ -457,6 +457,10 @@ export class MppAdapter implements ProviderAdapter {
       throw new Error(`maxValiditySeconds must be a whole number of seconds from 1 to ${MAX_VALIDITY_SECONDS}, got ${options.maxValiditySeconds}`);
     }
     this.expiryMarginSeconds = options.expiryMarginSeconds ?? 30;
+    // The margin decides when a transaction that was never included is called failed.
+    if (!Number.isFinite(this.expiryMarginSeconds) || this.expiryMarginSeconds < 0) {
+      throw new Error(`expiryMarginSeconds must be a number of seconds, zero or more, got ${options.expiryMarginSeconds}`);
+    }
     this.balanceTimeoutMs = options.balanceTimeoutMs ?? DEFAULT_BALANCE_TIMEOUT_MS;
     this.fetch = options.fetch ?? fetchOnNewConnection;
     this.httpTimeoutMs = options.httpTimeoutMs ?? DEFAULT_MPP_HTTP_TIMEOUT_MS;

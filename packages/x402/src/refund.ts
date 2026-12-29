@@ -21,6 +21,7 @@
  * (`Ledger.recordRefund`) is the caller's, which holds the ledger.
  */
 import type { Payment, RefundRecord } from '@withanchor/core';
+import { readFailure } from './chain.ts';
 import { same } from './text.ts';
 import type { ChainReader } from './x402.ts';
 
@@ -117,7 +118,8 @@ export async function checkRefund(chain: Pick<ChainReader, 'transferTo'>, token:
     // Where the payment itself is on the chain: a refund comes after it.
     paid = await read(token as Hex, destination as Hex, amount, paidBy.toLowerCase() as Hex);
   } catch (error) {
-    return later(`the chain could not be read at its finalised block (${String((error as Error).message).slice(0, 200)})`);
+    // Not the error's own message: an RPC library's quotes the endpoint, and this reason is logged and printed.
+    return later(`the chain could not be read at its finalised block (${readFailure(error)})`);
   }
   if (paid === 'no_receipt') return later(`the chain has no receipt for the payment's own transaction, ${paidBy}, at its finalised block yet`);
   if (paid === undefined) return not(`at the finalised block the payment's own transaction, ${paidBy}, does not show the payment, so nothing shows when it was paid`);

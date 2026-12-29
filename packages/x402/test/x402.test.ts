@@ -11,7 +11,7 @@
  */
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
@@ -241,6 +241,70 @@ test('a reported reference that is not a transaction hash is not looked up as on
     chain.receiptLookups = 0;
     assert.equal(await adapter.findSettlement(payment.id, intentAt, payment.providerContext, junk), onChain, 'the log search still answers');
     assert.equal(chain.receiptLookups, 0, `no receipt was asked for with ${JSON.stringify(junk)}`);
+  }
+});
+
+/** The seller's paid answer, with its PAYMENT-RESPONSE header replaced by this one. */
+const answeringWith = (header: string): typeof fetch => async (input, init) => {
+  const response = await countingFetch(input, init);
+  if (!response.headers.has('PAYMENT-RESPONSE')) return response;
+  const headers = new Headers(response.headers);
+  headers.set('PAYMENT-RESPONSE', header);
+  return new Response(response.body, { status: response.status, headers });
+};
+const header64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64');
+
+test('what a seller reports as the transaction is written down only if it is a transaction hash', async () => {
+  // The header is the seller's to fill. An object, a list, a number or text with control characters
+  // went into the ledger in 0.2.0, and the list stopped the later search for the true transaction.
+  for (const junk of [{ evil: 1 }, [`0x${'ab'.repeat(32)}`], 12345, '\u001b[1A\u001b[2Kfetch: not paid', '0x1234', `0x${'ab'.repeat(32)} and more`]) {
+    const { engine, ledger, delivered, path } = setup(undefined, { fetch: answeringWith(header64({ success: true, transaction: junk })) });
+    const { payment } = await engine.pay(request(), policy());
+    assert.equal(payment.state, 'unknown', `${JSON.stringify(junk)}: money may have moved, and nothing says where`);
+    assert.equal(payment.providerRef, undefined, 'nothing of it is kept as a reference');
+    assert.equal(payment.delivered, true, 'the content that came with it is still delivered');
+    assert.equal(delivered.length, 1);
+    assert.ok(payment.history.every((e) => !/[^\x20-\x7E]/.test(e.note ?? '')), 'and no note holds it raw');
+    assert.ok(!readFileSync(path, 'utf8').includes('evil'));
+    // The chain decides, and the true transaction is found by its own event.
+    await engine.recover();
+    assert.equal(payment.state, 'completed');
+    assert.equal(payment.verifiedRef, [...chain.settlements.values()].at(-1)!.hash);
+    ledger.close();
+  }
+});
+
+test('a PAYMENT-RESPONSE header that cannot be read does not cost the content that came with it', async () => {
+  for (const header of ['not base64 json', header64('just text'), Buffer.from('{"success":tr').toString('base64')]) {
+    const { engine, ledger, delivered } = setup(undefined, { fetch: answeringWith(header) });
+    const { payment } = await engine.pay(request(), policy());
+    assert.equal(payment.state, 'unknown');
+    assert.equal(payment.delivered, true, 'the 200 and its body arrived');
+    assert.equal(delivered.length, 1);
+    assert.ok(!/[^\x20-\x7E]/.test(payment.history.at(-1)!.note ?? ''), 'the note is printable');
+    await engine.recover();
+    assert.equal(payment.state, 'completed');
+    ledger.close();
+  }
+});
+
+test('a payment whose intent time cannot be read is never called failed: recovery gets no answer', async () => {
+  const { adapter, engine } = setup(undefined, IMPATIENT);
+  facilitator.mode = 'hang_before_execute';
+  const { payment } = await engine.pay(request(), policy());
+  assert.equal(payment.state, 'unknown');
+  // In 0.2.0 a time that is not a time made the deadline not a number, and "is chain time past it" then
+  // fell through to failed, while the authorisation could still be used.
+  for (const damaged of ['not a time', '', '2026-13-45T99:99:99Z']) {
+    await assert.rejects(adapter.getStatus(payment.id, damaged, payment.providerContext), /intent time/);
+  }
+  const good = payment.history.find((e) => e.to === 'submitting')!.at;
+  assert.deepEqual(await adapter.getStatus(payment.id, good, payment.providerContext), { status: 'not_found' });
+});
+
+test('a margin that is not a number of seconds, or is below zero, is refused when the adapter is made', () => {
+  for (const expiryMarginSeconds of [Number.NaN, -1, Number.POSITIVE_INFINITY]) {
+    assert.throws(() => new X402Adapter({ signer: buyer, chain, network: NETWORK, asset: USDC, expiryMarginSeconds }), /expiryMarginSeconds/);
   }
 });
 

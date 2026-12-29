@@ -212,7 +212,7 @@ export function paymentReceipt(
     row('bought', transfer ? `nothing: a transfer${label ? ` (${plain(label, 100)})` : ''}` : request.resource === undefined ? 'not recorded' : plain(request.resource, 300)),
     row('amount', `${units(request.amount)} on ${network.name} (${network.id})`),
     row('time', `${payment.history[0]?.at ?? ''}${done ? `; confirmed ${done.at}` : ''}`),
-    row('transaction', confirmedRef ?? (payment.providerRef === undefined ? 'not recorded' : `${payment.providerRef} (reported, not confirmed)`)),
+    row('transaction', confirmedRef ?? (payment.providerRef === undefined ? 'not recorded' : `${plain(String(payment.providerRef), 80)} (reported, not confirmed)`)),
     row('delivered', transfer ? 'nothing to deliver: a transfer' : payment.delivered ? `yes${payment.delivery ? `, ${payment.delivery.bytes} bytes, sha256 ${payment.delivery.sha256}${payment.delivery.complete ? '' : ' (not all of it)'}` : ''}` : 'no: nothing was recorded as delivered'),
   ];
   // A refund: the one the ledger records, or one the chain showed just now that could not be recorded.

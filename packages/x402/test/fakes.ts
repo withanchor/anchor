@@ -31,6 +31,8 @@ export const OTHER_NETWORK = 'eip155:8453';
  * a timeout. IMPATIENT is for the tests in which the seller is made to hang
  * and the timeout is the thing under test; it keeps them quick.
  */
+/** A made-up endpoint address with a made-up key in it, for errors that quote one. */
+export const FAKE_RPC_URL = 'https://rpc.example/v2/MADE-UP-ACCESS-KEY-0123456789';
 export const PATIENT = { httpTimeoutMs: 5000 } as const;
 export const IMPATIENT = { httpTimeoutMs: 1000 } as const;
 
@@ -100,7 +102,8 @@ export class FakeChain implements ChainReader {
   /** Whether `transaction` moved exactly `value` of `token` to `to`, and from whom. Final at once, unless the test says it is not yet. */
   async transferTo(token: string, to: string, value: string, transaction: string): Promise<TransferReceived | 'no_receipt' | undefined> {
     this.transferToLookups += 1;
-    if (this.transferToFails) throw new Error('rpc: eth_getTransactionReceipt unavailable');
+    // As an RPC library fails: its message names the endpoint, whose address can hold an access key.
+    if (this.transferToFails) throw Object.assign(new Error(`HTTP request failed.\n\nStatus: 429\nURL: ${FAKE_RPC_URL}\nRequest body: {"method":"eth_getTransactionReceipt"}`), { name: 'HttpRequestError' });
     const hash = transaction.toLowerCase();
     const moved = this.received.get(hash);
     if (!moved || this.notFinal.has(hash)) return 'no_receipt';

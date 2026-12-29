@@ -915,6 +915,7 @@ test('an adapter exists only for a network on the MPP list, paying in that netwo
   assert.throws(() => build({ network: 'eip155:84532' }), UnknownMppNetwork);
   assert.throws(() => build({ asset: '0x036CbD53842c5426634e7929541eC2318f3dCF7e' }), /is not the OUSD contract on tempo-moderato/);
   for (const maxValiditySeconds of [0, -1, 1.5, 241, Number.NaN]) assert.throws(() => build({ maxValiditySeconds }), /maxValiditySeconds/, String(maxValiditySeconds));
+  for (const expiryMarginSeconds of [Number.NaN, -1, Number.POSITIVE_INFINITY]) assert.throws(() => build({ expiryMarginSeconds }), /expiryMarginSeconds/, String(expiryMarginSeconds));
   assert.equal(build({ maxValiditySeconds: 240 }).recoveryContext().maxValiditySeconds, 240);
 });
 

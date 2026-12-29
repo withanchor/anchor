@@ -864,6 +864,11 @@ export abstract class Eip3009Adapter implements ProviderAdapter {
       throw new Error(`maxValiditySeconds must be a whole number of seconds above zero, got ${options.maxValiditySeconds}`);
     }
     this.expiryMarginSeconds = options.expiryMarginSeconds ?? 30;
+    // The margin decides when an unused authorisation is called failed. One that is not a
+    // number would make every such payment failed at once.
+    if (!Number.isFinite(this.expiryMarginSeconds) || this.expiryMarginSeconds < 0) {
+      throw new Error(`expiryMarginSeconds must be a number of seconds, zero or more, got ${options.expiryMarginSeconds}`);
+    }
     this.balanceTimeoutMs = options.balanceTimeoutMs ?? DEFAULT_BALANCE_TIMEOUT_MS;
   }
 
@@ -997,6 +1002,8 @@ export abstract class Eip3009Adapter implements ProviderAdapter {
     // Could it still execute? Only chain time counts, and only past the widest
     // expiry this payment could have been signed with, plus a margin.
     const deadline = seconds(intentAt) + this.validityBound(context) + this.expiryMarginSeconds;
+    // Without a deadline nothing can be called expired. No answer leaves the payment unknown.
+    if (!Number.isSafeInteger(deadline)) throw new Error('the intent time of this payment cannot be read, so whether its authorisation has expired cannot be judged');
     if ((await this.chain.latestBlockTime()) <= deadline) return { status: 'not_found' };
 
     // Expired. Look once more AFTER reading the time, so a settlement that
@@ -1145,10 +1152,20 @@ export class X402Adapter extends Eip3009Adapter {
       ...sending(request.call, { 'PAYMENT-SIGNATURE': b64encode(paymentPayload) }),
       signal: AbortSignal.timeout(this.paidTimeoutMs ?? Math.max(LAST_WAIT_MS, untilExpiryMs)),
     });
+    // The header is the seller's to fill, so nothing about its shape is taken on trust. One that
+    // cannot be read is no header: the answer that came with it is still an answer.
     const settleHeader = response.headers.get('PAYMENT-RESPONSE');
-    const settle = settleHeader
-      ? b64decode<{ success?: boolean; transaction?: string; errorReason?: unknown; errorMessage?: unknown }>(settleHeader)
-      : undefined;
+    let settle: { success?: unknown; transaction?: unknown; errorReason?: unknown; errorMessage?: unknown } | undefined;
+    let unreadable = false;
+    if (settleHeader) {
+      try {
+        const decoded = b64decode<unknown>(settleHeader);
+        if (typeof decoded === 'object' && decoded !== null && !Array.isArray(decoded)) settle = decoded as NonNullable<typeof settle>;
+        else unreadable = true;
+      } catch {
+        unreadable = true;
+      }
+    }
     // Delivery and payment are separate facts. A 2xx answer that the caller's
     // handler accepted means the goods arrived. If the handler fails they did
     // not arrive, but that must not cost us the settlement reference below.
@@ -1165,11 +1182,18 @@ export class X402Adapter extends Eip3009Adapter {
       }
       if (handled) request.markDelivered(arrived);
     }
-    if (settle?.transaction) {
+    const transaction = settle?.transaction;
+    if (typeof transaction === 'string' && TRANSACTION_HASH.test(transaction)) {
       // Covers success and `settlement_pending` alike: a transaction was broadcast.
       // The chain confirms it during recovery; the seller's word is only `reported`.
-      return { outcome: 'accepted', providerRef: settle.transaction };
+      return { outcome: 'accepted', providerRef: transaction };
     }
+    // Anything else named as the transaction is not written down as one. The request was
+    // sent, so the payment is unknown, and the chain says what became of it.
+    if (transaction !== undefined && transaction !== null && transaction !== '') {
+      throw new Error(`seller answered HTTP ${response.status} and named a transaction that is not a transaction hash`);
+    }
+    if (unreadable) throw new Error(`seller answered HTTP ${response.status} with a PAYMENT-RESPONSE header that cannot be read`);
     // The seller's reason is written down as what we were told, and nothing
     // more. It never decides the outcome: a seller can be wrong, lying or out
     // of date, and only the chain says whether the money moved.

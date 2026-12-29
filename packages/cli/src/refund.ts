@@ -44,7 +44,7 @@ import { join, resolve } from 'node:path';
 import { decimalFromUnits, Ledger, MAX_ATTEMPTS, type Payment, type Sale } from '@withanchor/core';
 import { assertLedgersAsRecorded, HOME } from '@withanchor/mcp';
 import type { RefundFile, RefundOwed, SellerConfig } from '@withanchor/seller';
-import type { ChainReader } from '@withanchor/x402';
+import { readFailure, type ChainReader } from '@withanchor/x402';
 import { madeAt, plain, wasDelivered } from './earnings.ts';
 import type { PolicyIo } from './policy.ts';
 import { findSale } from './receipt.ts';
@@ -212,7 +212,7 @@ export async function runRefund(asked: string, options: RefundArgs, context: Ref
         const reader = await finalisedReader(config, io);
         found = 'refused' in received ? undefined : await reader(token.address, received.buyer as `0x${string}`, received.amount, file.transaction as `0x${string}`);
       } catch (error) {
-        return keep(`the chain could not be read at its finalised block (${plain((error as Error).message, 200)}), so nothing shows that ${file.transaction} is not the refund`);
+        return keep(`the chain could not be read at its finalised block (${readFailure(error)}), so nothing shows that ${file.transaction} is not the refund`);
       }
       if (found === 'no_receipt') return keep(`the chain has no receipt for ${file.transaction} at its finalised block yet, so it may still turn out to be the refund`);
       if (found !== undefined && !('refused' in received) && seller.refundTransferProblem(received, file, found) === undefined) {
@@ -272,7 +272,7 @@ export async function runRefund(asked: string, options: RefundArgs, context: Ref
     try {
       found = await (await finalisedReader(config, io))(token.address, owed.buyer as `0x${string}`, owed.amount, transaction as `0x${string}`);
     } catch (error) {
-      return refuse(`the chain could not be read at its finalised block (${plain((error as Error).message, 200)})`);
+      return refuse(`the chain could not be read at its finalised block (${readFailure(error)})`);
     }
     if (found === 'no_receipt') {
       say(`the chain has no receipt for ${transaction} at its finalised block yet. Nothing was recorded`, ['A finalised block trails the newest by minutes. Run this again in a while.']);

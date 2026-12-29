@@ -616,7 +616,7 @@ test('--sent records a refund made with another wallet, and only one the chain s
   w.chain.notFinal.add(notFinal);
   await nothing('mined and not final yet', notFinal, /has no receipt for 0x/, 3);
   w.chain.transferToFails = true;
-  await nothing('a chain that cannot be read', notFinal, /the chain could not be read at its finalised block/);
+  await nothing('a chain that cannot be read', notFinal, /the chain could not be read at its finalised block \(HttpRequestError\)(?![^]*MADE-UP-ACCESS-KEY)/);
   w.chain.transferToFails = false;
   for (const bad of ['0x1234', 'somewhere', `0x${'g'.repeat(64)}`]) {
     const ran = await w.sell(['sell', 'refund', sale.id, '--sent', bad]);

@@ -165,7 +165,7 @@ export async function runFetch(args: string[], io: FetchIo): Promise<number> {
         ? `Paid, and confirmed on the chain. ${intent === undefined ? `Asking again for the same ${call.method === 'POST' ? 'request' : 'URL'} buys it again.` : 'Asking again with the same intent id returns this payment and pays nothing.'}`
         : paid.askAgainNote;
     io.err(first);
-    io.err(`       payment ${paid.reference} (${state})${paid.attempt !== undefined && paid.attempt > 1 ? `, attempt ${paid.attempt}` : ''}${paid.providerReference ? `, transaction ${paid.providerReference}` : ''}`);
+    io.err(`       payment ${paid.reference} (${state})${paid.attempt !== undefined && paid.attempt > 1 ? `, attempt ${paid.attempt}` : ''}${paid.providerReference ? `, transaction ${String(paid.providerReference).slice(0, 80).replace(/[^\x20-\x7e]/g, '?')}` : ''}`);
     if (paid.file) io.err(`       the response is kept in ${paid.file}`);
     io.err(`       ${note}`);
     if (paid.forPerson) for (const line of saidOnLines(paid.forPerson)) io.err(`       ${line}`);
