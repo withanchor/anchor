@@ -43,32 +43,21 @@ withanchor pause      # the signer signs nothing from now on. Needs no passphras
 withanchor resume     # lets it sign again. Asks for the rule passphrase, at a terminal
 ```
 
-A paused signer refuses every request, whatever the rule allows, so no
-payment is made on any network it signs on. `pay` answers `not_paid` and
-says payments are paused; nothing is sent to a seller and nothing is
-recorded.
+With no option, `withanchor pause` stops every signer on this
+computer, the one for real funds included. It prints each wallet it stopped
+and the line that lifts that pause. With `--profile`, `--env` or `--dir` it
+stops the one you name. A paused signer refuses every request, whatever the
+rule allows: `pay` answers `not_paid`, and nothing is sent to a seller.
 
-With no option, `withanchor pause` stops every signer of yours on the
-computer: the test wallet's, the one for real funds if you have set one up,
-and any other that a profile of yours names. It prints each wallet it
-stopped, whether that wallet is for test networks or for real funds, and the
-line that lifts that one pause. With `--profile`, `--env` or `--dir` it
-stops only the signer you name.
+Pausing needs no permission: a script or an agent can run it, because
+it only stops money. Lifting a pause takes the key rules are signed with:
+`withanchor resume` asks for the rule passphrase and signs a statement
+naming that one pause, which the signer checks against the key sealed in
+its keystore. A statement that lifted one pause lifts no other.
 
-Pausing takes nobody's permission: any terminal, a script or an agent can
-run it, because it only ever stops money. Lifting a pause takes the key
-rules are signed with. `withanchor resume` asks you for the rule
-passphrase, signs a statement that names that one pause, and the signer
-checks it against the key sealed in its keystore. Whoever cannot sign a
-rule cannot lift a pause, and a statement that lifted one pause lifts no
-other.
-
-The pause is kept in a file in the signer's folder, `paused.json`, so a
-signer that is stopped and started again starts paused. If no signer is
-running, `withanchor pause` writes that file, and the next signer you start
-starts paused and says so. The file goes in the folder of the wallet it is
-for: a pause for the wallet for real funds is written beside that wallet's
-keystore.
+The pause is kept in `paused.json` in that wallet's signer folder, so a
+signer started again starts paused. If no signer is running, `withanchor
+pause` writes the file, and the next signer started there starts paused.
 
 :::caution[What the file is and is not]
 A running signer holds the pause in memory, and nothing done to a file
