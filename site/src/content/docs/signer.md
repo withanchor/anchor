@@ -48,6 +48,13 @@ payment is made on any network it signs on. `pay` answers `not_paid` and
 says payments are paused; nothing is sent to a seller and nothing is
 recorded.
 
+With no option, `withanchor pause` stops every signer of yours on the
+computer: the test wallet's, the one for real funds if you have set one up,
+and any other that a profile of yours names. It prints each wallet it
+stopped, whether that wallet is for test networks or for real funds, and the
+line that lifts that one pause. With `--profile`, `--env` or `--dir` it
+stops only the signer you name.
+
 Pausing takes nobody's permission: any terminal, a script or an agent can
 run it, because it only ever stops money. Lifting a pause takes the key
 rules are signed with. `withanchor resume` asks you for the rule
@@ -59,7 +66,9 @@ other.
 The pause is kept in a file in the signer's folder, `paused.json`, so a
 signer that is stopped and started again starts paused. If no signer is
 running, `withanchor pause` writes that file, and the next signer you start
-starts paused and says so.
+starts paused and says so. The file goes in the folder of the wallet it is
+for: a pause for the wallet for real funds is written beside that wallet's
+keystore.
 
 :::caution[What the file is and is not]
 A running signer holds the pause in memory, and nothing done to a file

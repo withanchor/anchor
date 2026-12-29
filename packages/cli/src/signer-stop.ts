@@ -26,8 +26,8 @@ passphrase. Needs no passphrase itself.
 
   --port  the port of the signer to end
   --env   the settings file that says where the signer listens, by path. Or --profile <name>: a profile in your own state folder.
-          With none of these: ./.env if it is the payment server's settings, then your default profile, "test"
-          in this folder if there is one, else the signer's usual address`;
+          With none of these: ./.env in this folder if it names a signer, then your default profile,
+          "test", else the signer's usual address`;
 
 /** How long to wait for the port to be free after the signer said it would stop. */
 const WAIT_MS = 10_000;

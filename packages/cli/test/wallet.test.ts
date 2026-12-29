@@ -23,7 +23,7 @@ import { after, before, test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { signPolicy, type Policy } from '@withanchor/core';
 import { FakeTempo, MODERATO } from '@withanchor/mpp/testing';
-import { Journal, listen, Signer, type Listening } from '@withanchor/signer';
+import { createKeystore, Journal, KEYSTORE_FILE, listen, Signer, stateDir, writeSealed, type Listening } from '@withanchor/signer';
 import { NETWORKS } from '@withanchor/x402';
 import { FakeChain } from '@withanchor/x402/testing';
 import { CLI_USAGE, FAUCET_URL, INIT_LEDGER, runCli, TEMPO_FAUCET_PAGE, type WalletIo } from '../src/index.ts';
@@ -361,8 +361,8 @@ after(() => {
 });
 
 /** A signer that would fail the test if it were asked to sign anything. */
-async function signerFor(realFunds: boolean) {
-  const account = privateKeyToAccount(generatePrivateKey());
+async function signerFor(realFunds: boolean, key = generatePrivateKey()) {
+  const account = privateKeyToAccount(key);
   const journal = Journal.create(join(mkdtempSync(join(tmpdir(), 'cli-wallet-signer-')), 'signatures.journal.jsonl'), { key: randomBytes(32), keystoreId: randomUUID() });
   const signer = await listen(
     new Signer({
@@ -405,7 +405,9 @@ function settingsFor(network: string, asset: string, signerUrl: string, more: st
 async function walletWith(over: Partial<WalletIo>, ...args: string[]) {
   const out: string[] = [];
   const err: string[] = [];
-  const io = { out: (text: string) => out.push(text), err: (text: string) => err.push(text), env: {}, cwd: mkdtempSync(join(tmpdir(), 'cli-wallet-cwd-')), ...over };
+  // A state folder of its own, and empty: never the one of whoever runs the tests.
+  const own = mkdtempSync(join(tmpdir(), 'cli-wallet-own-'));
+  const io = { out: (text: string) => out.push(text), err: (text: string) => err.push(text), env: { LOCALAPPDATA: own, XDG_STATE_HOME: own }, cwd: mkdtempSync(join(tmpdir(), 'cli-wallet-cwd-')), ...over };
   const code = await runCli(['wallet', ...args], io as never);
   return { code, out: out.join('\n'), err: err.join('\n') };
 }
@@ -445,6 +447,44 @@ test('where funds are real: this network only, this token only, no faucet, and n
   assert.equal(mixed.code, 1);
   assert.match(mixed.out.split('\n')[0]!, /^refill {5}NOT KNOWN on base-mainnet: the signer at http:\/\/127\.0\.0\.1:\d+ holds a test wallet, and on base-mainnet funds are real\. It pays nothing here, so its address is not shown as a place to send money$/);
   assert.ok(!mixed.out.includes(testSigner.address));
+});
+
+test('where funds are real, a signer that says another wallet than the keystore holds is not believed', async () => {
+  // The person's keystore for real funds, where `setup --real-funds` keeps it. Its address is in the clear.
+  const own = mkdtempSync(join(tmpdir(), 'cli-wallet-own-'));
+  const env = { LOCALAPPDATA: own, XDG_STATE_HOME: own };
+  const folder = join(stateDir(env), '..', 'signer-real-funds');
+  mkdirSync(folder, { recursive: true });
+  const key = generatePrivateKey();
+  const made = createKeystore({ walletKey: key, rulePublicKey: developer.publicKey, realFunds: true }, 'made up for this test');
+  writeSealed(join(folder, KEYSTORE_FILE), made.sealed);
+  const chain = new FakeChain();
+  chain.balance = usdc(1);
+
+  // Something else answers at the port the settings name, as a signer for real funds, with a wallet of its own.
+  const other = await signerFor(true);
+  const fooled = await walletWith({ env, reach: { chain } }, '--env', settingsFor('base-mainnet', 'USDC', other.url).file);
+  assert.equal(fooled.code, 1, fooled.out);
+  assert.ok(!fooled.out.includes(other.address), `an address that is not the keystore's was shown as the place to send money:\n${fooled.out}`);
+  assert.match(fooled.out.split('\n')[0]!, /^refill {5}NOT KNOWN on base-mainnet: the signer at http:\/\/127\.0\.0\.1:\d+ says it holds another wallet than your keystore for real funds/);
+  assert.ok(fooled.out.includes(folder), 'the keystore it was checked against is not named');
+  assert.equal(chain.balanceReads, 0, 'the balance of a wallet that is not the person\'s was read');
+  const json = JSON.parse((await walletWith({ env, reach: { chain } }, '--env', settingsFor('base-mainnet', 'USDC', other.url).file, '--json')).out) as { address?: string | null };
+  assert.ok(!JSON.stringify(json).includes(other.address));
+
+  // The keystore's own signer is believed as before.
+  const mine = await signerFor(true, key);
+  assert.equal(mine.address, made.address);
+  const fine = await walletWith({ env, reach: { chain } }, '--env', settingsFor('base-mainnet', 'USDC', mine.url).file);
+  assert.equal(fine.code, 0, fine.err);
+  assert.equal(line(fine.out, 'address'), `address    ${mine.address}  (a wallet for REAL FUNDS)`);
+  assert.doesNotMatch(fine.out, /not checked/);
+
+  // With no keystore to check against (a signer in a folder of its own), the address is shown, and that it was not checked is said.
+  const bare = mkdtempSync(join(tmpdir(), 'cli-wallet-own-'));
+  const unchecked = await walletWith({ env: { LOCALAPPDATA: bare, XDG_STATE_HOME: bare }, reach: { chain } }, '--env', settingsFor('base-mainnet', 'USDC', mine.url).file);
+  assert.equal(unchecked.code, 0, unchecked.err);
+  assert.match(unchecked.out, /not checked against a keystore/);
 });
 
 test('on Tempo: the token is OUSD, the balance is the one on Tempo, and two networks are two answers', async () => {

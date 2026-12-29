@@ -43,10 +43,11 @@ import { isAbsolute, resolve } from 'node:path';
 import { decimalFromUnits, readPublicKey, readSignedPolicy, verifyPolicy } from '@withanchor/core';
 import { ConfigError, loadConfig, protocolOf, REFILL_SETTING, refillLevel, SECOND_REFILL_SETTING, type ServerConfig } from '@withanchor/mcp';
 import { tempoChainReaderFor, type MppNetwork, type TempoChainReader } from '@withanchor/mpp';
-import { signerControl, type SignerInfo } from '@withanchor/signer';
+import { signerControl, stateDir, type SignerInfo } from '@withanchor/signer';
 import { chainReaderFor, type ChainReader, type X402Network } from '@withanchor/x402';
 import { FAUCET_URL } from './init.ts';
 import { networksMeant, WhichNetwork } from './networks.ts';
+import { realFolder, walletIn } from './pause.ts';
 import type { Io } from './policy.ts';
 import { findSettings, SettingsNotFound, SettingsRefused, type FoundSettings } from './settings.ts';
 
@@ -248,6 +249,8 @@ export async function runWallet(args: string[], io: WalletIo): Promise<number> {
   // ---- For each network: the wallet, the level, and what the wallet holds.
   const signers = new Map<string, Promise<SignerInfo | undefined>>();
   const wallets = new Map<string, boolean>();
+  /** Addresses that only a signer stated: no keystore of the person's own was there to check them against. */
+  const unchecked = new Set<string>();
   for (const place of places) {
     const { config } = place;
     const { network } = config;
@@ -274,8 +277,17 @@ export async function runWallet(args: string[], io: WalletIo): Promise<number> {
     } else if (!info.networks.includes(network.id)) {
       place.noWallet = `the signer at ${config.signerUrl} does not sign on ${network.name}. It pays nothing here, so its address is not shown as a place to send money`;
     } else {
-      place.wallet = info.address;
-      wallets.set(info.address, info.realFunds);
+      // A keystore says in the clear which wallet it holds. One of the person's own, of this kind, is what a signer's word is checked against:
+      // anything on this computer can listen at a port and answer as a signer, and this address is where money is sent.
+      const own = [stateDir(io.env), realFolder(io)].map((dir) => ({ dir, wallet: walletIn(dir) })).filter(({ wallet }) => wallet?.address !== undefined && wallet.realFunds === info.realFunds);
+      const mine = own.some(({ wallet }) => wallet!.address!.toLowerCase() === info.address.toLowerCase());
+      if (network.realFunds && own.length > 0 && !mine) {
+        place.noWallet = `the signer at ${config.signerUrl} says it holds another wallet than your keystore for real funds, in ${own[0]!.dir}. Its address is not shown as a place to send money. If that signer is not yours, end it: npx @withanchor/cli signer stop --port ${new URL(config.signerUrl).port || 80}`;
+      } else {
+        place.wallet = info.address;
+        wallets.set(info.address, info.realFunds);
+        if (!mine) unchecked.add(info.address);
+      }
     }
 
     // The level: the one the settings set, or five payments at the most the rule allows for one.
@@ -356,8 +368,9 @@ export async function runWallet(args: string[], io: WalletIo): Promise<number> {
     for (const [address, realFunds] of wallets) {
       const on = wallets.size === 1 ? '' : `, on ${places.filter((place) => place.wallet === address).map((place) => place.config.network.name).join(', ')}`;
       io.out(`address    ${address}  (${realFunds ? 'a wallet for REAL FUNDS' : 'a test wallet'})${on}`);
+      if (realFunds && unchecked.has(address)) io.out('           This is what the signer says, not checked against a keystore: none for real funds is in your own state folder. Before you send money, compare it with the address your setup showed.');
     }
-    if (wallets.size > 0) {
+    if ([...wallets.values()].some((realFunds) => !realFunds)) {
       io.out('           It is the same address on Base and on Tempo. The money is not: what is sent on one network is held on that network, and cannot pay a seller on another.');
     }
 

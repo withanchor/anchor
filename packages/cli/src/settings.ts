@@ -40,6 +40,8 @@ export const DEFAULT_PROFILE = 'test';
 export const PROFILE_SETTINGS = 'settings.env';
 /** The folder of profiles, in the person's own state folder beside `signer` and `funds`. */
 export const PAYMENTS_FOLDER = 'payments';
+/** The folder of the signer for real funds, beside the test wallet's `signer`. `setup --real-funds` makes it. */
+export const REAL_SIGNER_FOLDER = 'signer-real-funds';
 /** The network the payment server pays on when its settings name none. */
 export const NETWORK_WHEN_UNNAMED = 'base-sepolia';
 

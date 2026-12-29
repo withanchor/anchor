@@ -44,7 +44,7 @@ import { runQuote } from './quote.ts';
 import {
   checkRuleKey, chooseRules, day, keystoreIn, money, nextNumber, plain, ruleFrom, ruleOf, sayOnTop, signAllAsShown, Stop, TERM_OPTIONS, titleOf, Usage, withGiven, type GivenTerms, type Keystore, type Rule, type Terms,
 } from './rule-terms.ts';
-import { findSettings, PROFILE_SETTINGS, profileDir } from './settings.ts';
+import { findSettings, PROFILE_SETTINGS, profileDir, REAL_SIGNER_FOLDER } from './settings.ts';
 import { agentTool, checkSigner, checkStanding, firstRun, ownSignerAt, refuseSetInTerminal, toolNamed, type Chosen, type Place, type SetupIo } from './setup.ts';
 import { askedAt, runSignerProcess } from './signer-process.ts';
 
@@ -53,7 +53,7 @@ const NETWORK = networkNamed('base-mainnet');
 /** Its profile. Never the default one, so every command that uses it names it. */
 const PROFILE = NETWORK.name;
 /** The signer's folder, beside the one of the test wallet. */
-export const REAL_SIGNER_FOLDER = 'signer-real-funds';
+export { REAL_SIGNER_FOLDER };
 /** Not the test signer's port, so that the two can run at one moment. */
 export const REAL_SIGNER_PORT = 4027;
 const COMMAND = 'npx @withanchor/cli setup --real-funds';
@@ -491,7 +491,8 @@ function showEnd({ io, place, config, options, policy, address, info, agent, did
     line('signer', 'ON. It signs by itself whatever your rule allows, and does not ask you first.');
     if (asks !== undefined) line('', `Only a payment above ${amount(asks)} waits for your approval.`);
     line('', 'It goes on until you stop it or restart this computer.');
-    line('', `Pause every payment:  npx @withanchor/cli pause ${named}`);
+    // The profile finds the signer's usual folder by itself. One of the person's choosing is named.
+    line('', `Pause every payment:  npx @withanchor/cli pause ${named}${place.dir === join(dirname(stateDir(io.env)), REAL_SIGNER_FOLDER) ? '' : ` --dir "${place.dir}"`}`);
   }
   line('', `Stop the signer:      ${stopCommand(place.port)}`);
   line('agent', agent.said);
