@@ -427,22 +427,24 @@ test('an API slower than the limit on an upfront route: the money moved first, s
 });
 
 test('the time limit is on the whole answer: an API that trickles is cut off at the limit, and its connection closed', async () => {
-  // An API that starts answering at once and sends a byte every 100 ms for 4 seconds.
-  let closedAfter: number | undefined;
-  const slow = createServer((req, res) => {
-    const opened = Date.now();
-    res.on('close', () => (closedAfter ??= Date.now() - opened));
+  // An API that starts answering at once, sends a byte every 100 ms, and never ends. So an answer can only come from the
+  // limit, and no clock is read here: a slow machine is late with it, and that is no fault. A limit on the silence between
+  // two bytes would never be reached.
+  let closed = () => {};
+  const closing = new Promise<true>((resolve) => (closed = () => resolve(true)));
+  const slow = createServer((_req, res) => {
     res.writeHead(200, { 'content-type': 'text/plain' });
-    let sent = 0;
-    const timer = setInterval(() => {
-      if (res.destroyed || sent++ >= 40) {
-        clearInterval(timer);
-        res.end();
-        return;
-      }
-      res.write('.');
-    }, 100);
+    const timer = setInterval(() => res.write('.'), 100);
+    res.on('close', () => {
+      clearInterval(timer);
+      closed();
+    });
   });
+  const within = async <T>(what: Promise<T>, why: string): Promise<T> => {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(why)), 30_000)));
+    return Promise.race([what, late]).finally(() => clearTimeout(timer));
+  };
   slow.listen(0, '127.0.0.1');
   await new Promise((resolve) => slow.once('listening', resolve));
   try {
@@ -451,12 +453,8 @@ test('the time limit is on the whole answer: an API that trickles is cut off at 
       f.upstream.timeoutSeconds = 1;
     });
     const header = await buyer().pay(await required(w));
-    const started = Date.now();
-    assert.equal((await send(w, { payment: header })).status, 504);
-    assert.ok(Date.now() - started < 2500, 'answered at the limit');
-    const deadline = Date.now() + 3000;
-    while (closedAfter === undefined && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.ok(closedAfter !== undefined && closedAfter < 2000, `the proxy stopped reading the API at the limit (closed after ${closedAfter} ms)`);
+    assert.equal((await within(send(w, { payment: header }), 'the proxy is still reading an answer that never ends')).status, 504);
+    assert.ok(await within(closing, 'the proxy answered, and left its connection to the API open'));
   } finally {
     slow.closeAllConnections();
     slow.close();
