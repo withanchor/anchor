@@ -56,6 +56,14 @@ export const MARGIN_SECONDS = 5;
 export const SETTLE_VALIDITY_SECONDS = SETTLE_SECONDS + RECEIPT_SECONDS + MARGIN_SECONDS;
 /** The longest Anchor's buyer signs an authorisation for, and what the 402 answer states. */
 export const BUYER_VALIDITY_SECONDS = 60;
+/**
+ * The longest validity the proxy takes in an authorisation: an hour from now.
+ * The 402 answer asks for `BUYER_VALIDITY_SECONDS`, and a buyer has no use
+ * for more. A sale that ends unknown is closed by the chain only once its
+ * `validBefore` has passed, so without a bound one signed request could
+ * leave a sale open for good.
+ */
+export const LONGEST_VALIDITY_SECONDS = 3600;
 /** How long a buyer may take to send a whole request, and its headers alone. Not a setting. */
 export const REQUEST_SECONDS = 30;
 export const HEADERS_SECONDS = 10;

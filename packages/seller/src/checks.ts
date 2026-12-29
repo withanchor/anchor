@@ -7,8 +7,9 @@
  *   2. the asset is the configured token's contract
  *   3. `payTo` and the authorisation's `to` are both the configured address
  *   4. the authorisation's `value` equals the matched route's price exactly
- *   5. `validAfter` has passed, and the validity left covers the time the
- *      proxy may need (the API's limit, settle, the receipt read, a margin)
+ *   5. `validAfter` has passed, the validity left covers the time the
+ *      proxy may need (the API's limit, settle, the receipt read, a margin),
+ *      and it is no longer than `LONGEST_VALIDITY_SECONDS`
  *   6. the signature is 65 bytes and recovers to the authorisation's `from`
  *      over the token's EIP-712 domain. Contract-wallet signatures (ERC-1271)
  *      and ERC-6492 wrapped ones are refused.
@@ -22,7 +23,7 @@
  */
 import { AUTHORIZATION_TYPES, saleKey } from '@withanchor/x402';
 import { recoverTypedDataAddress } from 'viem';
-import type { SellerConfig, SellerRoute } from './config.ts';
+import { LONGEST_VALIDITY_SECONDS, type SellerConfig, type SellerRoute } from './config.ts';
 
 type Hex = `0x${string}`;
 
@@ -40,7 +41,8 @@ export type Checked =
   | { ok: false; reason: string };
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
-const UINT = /^\d{1,78}$/;
+/** A whole number written one way: no sign, no zero in front. What the sales ledger keeps is what was signed. */
+const UINT = /^(0|[1-9]\d{0,77})$/;
 const same = (a: unknown, b: string) => typeof a === 'string' && a.toLowerCase() === b.toLowerCase();
 const refuse = (reason: string): Checked => ({ ok: false, reason });
 
@@ -73,6 +75,9 @@ export async function checkPayment(payment: unknown, route: SellerRoute, config:
   if (BigInt(validBefore) <= BigInt(now)) return refuse('authorization_expired: its validBefore has passed');
   if (BigInt(validBefore) - BigInt(now) < BigInt(config.minimumValiditySeconds)) {
     return refuse(`authorization_expires_too_soon: it is valid for less than the ${config.minimumValiditySeconds} seconds this seller may need to call the API, settle and read the transfer`);
+  }
+  if (BigInt(validBefore) - BigInt(now) > BigInt(LONGEST_VALIDITY_SECONDS)) {
+    return refuse(`authorization_valid_too_long: it is valid for more than the ${LONGEST_VALIDITY_SECONDS} seconds this seller takes at most. Sign for the maxTimeoutSeconds the 402 answer states`);
   }
   // 6. The signature: the payer's own, from a plain address.
   if (typeof signature !== 'string' || !/^0x[0-9a-fA-F]*$/.test(signature)) return refuse('invalid_signature: the signature is not 65 bytes of hex');

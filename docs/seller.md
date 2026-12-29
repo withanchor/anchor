@@ -896,7 +896,11 @@ writing nothing:
 3. `payTo` and the authorisation's `to` are both the configured address.
 4. The authorisation's `value` equals the route's price exactly, for the
    route this request matched, not another.
-5. `validAfter` has passed, and the remaining validity covers §5's minimum.
+5. `validAfter` has passed, and the remaining validity covers §5's minimum
+   and is no more than an hour (`authorization_valid_too_long` otherwise:
+   the confirmer closes an unknown sale only once `validBefore` has passed,
+   so a far-off one would stay open). Each number is written one way, with
+   no zero in front, so that what the ledger keeps is what was signed.
 6. The signature is 65 bytes and recovers to the authorisation's `from` over
    the token's EIP-712 domain, checked locally with `viem`. Contract-wallet
    signatures (ERC-1271) and ERC-6492 wrapped signatures are refused

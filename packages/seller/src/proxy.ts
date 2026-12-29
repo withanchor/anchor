@@ -328,7 +328,8 @@ const PAYMENTS_STOPPED = 'payment unavailable: this seller has stopped taking pa
 function unsafePath(path: string): boolean {
   if (!path.startsWith('/') || path.includes('\\') || path.includes('//')) return true;
   if (/%(2e|2f|5c|00)/i.test(path)) return true;
-  return path.split('/').some((segment) => segment === '.' || segment === '..');
+  // A dot segment, also with a path parameter behind it ("..;x"), which some servers read as "..".
+  return path.split('/').some((segment) => /^\.{1,2}(;|$)/.test(segment));
 }
 
 /**

@@ -239,6 +239,7 @@ interface Answer {
   /** Why, as the 402 answer or the body says it. */
   reason: string;
   retryAfter: string | null;
+  cacheControl: string | null;
 }
 
 /**
@@ -291,7 +292,7 @@ async function ask(w: World, path: string, header: string | undefined, init: Req
       reason = '';
     }
   }
-  return { status: response.status, text, reason, retryAfter: response.headers.get('retry-after') };
+  return { status: response.status, text, reason, retryAfter: response.headers.get('retry-after'), cacheControl: response.headers.get('cache-control') };
 }
 
 /** The 402's extensions as a client echoes them, with the identifier added by the SDK's own helper. */
@@ -441,6 +442,10 @@ const HOSTILE: Record<string, (w: World) => Promise<Hostile[]>> = {
       await timed('7 seconds left', { validBefore: String(now + 7) }, /^authorization_expires_too_soon: /),
       await timed('less left than the seller says it needs', { validBefore: String(now + 40) }, /^authorization_expires_too_soon: /),
       await timed('not valid yet', { validAfter: String(now + 30) }, /^authorization_not_yet_valid: /),
+      // Valid for far longer than any buyer needs: a sale the chain could not close for as long.
+      await timed('valid for a year', { validBefore: String(now + 365 * 86_400) }, /^authorization_valid_too_long: /),
+      await timed('valid until the largest whole number', { validBefore: '9007199254740991' }, /^authorization_valid_too_long: /),
+      await timed('valid until a time no number holds', { validBefore: '100000000000000000000' }, /^authorization_valid_too_long: /),
     ];
   },
   'a payment to another recipient': async (w) => {
@@ -473,6 +478,9 @@ const HOSTILE: Record<string, (w: World) => Promise<Hostile[]>> = {
       await broken('a nonce of 31 bytes', { nonce: `0x${randomBytes(31).toString('hex')}` }),
       await broken('an amount that is not a whole number', { value: '1e4' }),
       await broken('a negative amount', { value: '-10000' }),
+      // The same number, written another way: the signature still holds, and the sales ledger keeps one spelling.
+      await broken('the price with a zero in front', { value: `0${cheap.amount}` }),
+      await broken('a validBefore with a zero in front', { validBefore: `0${seconds() + 60}` }),
       await broken('an amount in hex', { value: '0x2710' }),
       await broken('a payer that is not an address', { from: 'the seller itself' }),
     ];
@@ -495,6 +503,38 @@ for (const kind of FACILITATORS) {
     });
   }
 }
+
+test('a paid answer is kept out of shared caches, whatever the API says of its own answers', async () => {
+  // A cache in front of the proxy sees no Authorization header on an x402 request, so nothing but
+  // this header keeps it from handing one buyer's paid answer to everyone who asks for the address.
+  const w = await world();
+  w.api.answer = (request) => ({ status: 200, headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=600' }, body: contentFor(request.url) });
+  assert.equal((await buy(w, '/v1/cheap?n=1')).cacheControl, 'private');
+  w.api.answer = (request) => ({ status: 200, headers: { 'content-type': 'application/json' }, body: contentFor(request.url) });
+  assert.equal((await buy(w, '/v1/cheap?n=2')).cacheControl, 'private');
+  // An API that already says more than that is left as it says.
+  w.api.answer = (request) => ({ status: 200, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' }, body: contentFor(request.url) });
+  assert.equal((await buy(w, '/v1/cheap?n=3')).cacheControl, 'no-store');
+  w.api.answer = (request) => ({ status: 200, headers: { 'content-type': 'application/json', 'cache-control': 'private, max-age=60' }, body: contentFor(request.url) });
+  assert.equal((await buy(w, '/v1/first?n=4')).cacheControl, 'private, max-age=60');
+});
+
+test('a signed payment the sales ledger would not record is refused as a payment, and the proxy goes on selling', async () => {
+  // Each of these carries a true signature, from a key with no money. Before 0.2.1 the ledger refused
+  // the line, the proxy took that for a disk it could not write, and stopped every priced route.
+  const w = await world();
+  const cheap = (await offer(w, '/v1/cheap')).accepts;
+  for (const tamper of [{ auth: { validBefore: '100000000000000000000' } }, { afterSigning: { value: `0${cheap.amount}` } }] as Tamper[]) {
+    const before = mark(w);
+    const answer = await ask(w, '/v1/cheap', await w.payer.pay(cheap, tamper));
+    assert.equal(answer.status, 402, answer.text);
+    nothingDelivered(w, before, [answer]);
+    nothingAsked(w, before);
+    assert.equal(w.seller.stopped(), undefined, 'the proxy has not stopped');
+  }
+  const honest = await buy(w, '/v1/cheap');
+  assert.equal(honest.status, 200, 'and the next buyer is sold to');
+});
 
 test('a payment copied from another route\'s 402, at the same price and order of work, buys the route it is sent to, once', async () => {
   // Not an attack, and written down so that nobody takes it for one: an x402 `exact` authorisation
@@ -884,7 +924,7 @@ test('a flood of forged payments from one source, under the default limits: no f
   const statuses = new Set(answers.map((answer) => answer.status));
   assert.deepEqual([...statuses].sort(), [402, 429], 'each was refused: as a forgery, or by the limit per source before it was even read');
   assert.ok(answers.filter((answer) => answer.status === 429).length >= 150, 'most were turned away by the limit');
-  nothingDelivered(w, before, answers.map((answer) => ({ status: answer.status, text: answer.body, reason: '', retryAfter: null })));
+  nothingDelivered(w, before, answers.map((answer) => ({ status: answer.status, text: answer.body, reason: '', retryAfter: null, cacheControl: null })));
   nothingAsked(w, before);
   assert.equal(sales(w).length, 0);
   // A price of nothing cannot be configured, so there is no free proof to flood a priced route with.

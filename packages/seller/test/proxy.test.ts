@@ -212,6 +212,12 @@ for (const use of ['payai', 'coinbase'] as const) {
         const response = await fetch(seller.url + path);
         assert.ok([400, 404].includes(response.status), `${path}: ${response.status}`);
       }
+      // A dot segment with a path parameter behind it, which some servers read as "..": a free route's
+      // pattern would match it, and such an API would then serve another path.
+      for (const path of ['/health/..;/v1/search', '/health/..;x=1/v1/search', '/health/.;/admin']) {
+        const response = await fetch(seller.url + path);
+        assert.equal(response.status, 400, path);
+      }
       assert.equal(api.requests.length, before);
     });
 

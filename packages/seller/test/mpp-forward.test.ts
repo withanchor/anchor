@@ -28,6 +28,22 @@ test('a Payment-Authorization header is never passed to the API', () => {
   assert.equal(out['x-kept'], '1');
 });
 
+test('a header that asks the API to treat the request as another method is never passed on', () => {
+  // A route is priced by its method: a paid POST must not buy what a PUT costs.
+  const out = headersForApi({ 'x-http-method-override': 'PUT', 'X-HTTP-Method': 'DELETE', 'x-method-override': 'PATCH', 'x-kept': '1' }, {});
+  assert.deepEqual(out, { 'x-kept': '1' });
+});
+
+test('an answer of a priced route is marked private unless the API already keeps it out of shared caches', () => {
+  assert.equal(headersFromApi({}, true)['cache-control'], 'private');
+  assert.equal(headersFromApi({ 'cache-control': 'public, max-age=600' }, true)['cache-control'], 'private');
+  assert.equal(headersFromApi({ 'cache-control': 'no-store' }, true)['cache-control'], 'no-store');
+  assert.equal(headersFromApi({ 'cache-control': 'private, max-age=60' }, true)['cache-control'], 'private, max-age=60');
+  // A free route's answer is the API's own, as it is.
+  assert.equal(headersFromApi({ 'cache-control': 'public, max-age=600' }, false)['cache-control'], 'public, max-age=600');
+  assert.equal(headersFromApi({}, false)['cache-control'], undefined);
+});
+
 test('the API\'s own credential still replaces whatever the buyer sent', () => {
   const out = headersForApi({ authorization: 'Payment eyJhIjoxfQ' }, { Authorization: 'Bearer the-api-key' });
   assert.equal(out.Authorization, 'Bearer the-api-key');

@@ -22,7 +22,18 @@ import { isPaymentAuthorization, parseChallenges } from './mpp-wire.ts';
 /** Headers about one connection (RFC 9110 section 7.6.1), never passed on in either direction. */
 const HOP_BY_HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade']);
 /** Headers the buyer sends that never reach the API. */
-const NOT_TO_THE_API = new Set(['host', 'content-length', 'payment-signature', 'x-payment', 'payment-authorization', 'anchor-sale']);
+const NOT_TO_THE_API = new Set([
+  'host',
+  'content-length',
+  'payment-signature',
+  'x-payment',
+  'payment-authorization',
+  'anchor-sale',
+  // A route is priced by its method. These ask an API to treat the request as another one.
+  'x-http-method-override',
+  'x-http-method',
+  'x-method-override',
+]);
 /** Headers from the API that never reach a buyer of a priced route: the proxy alone speaks for payment. */
 const NOT_FROM_THE_API = new Set(['payment-required', 'payment-response', 'x-payment-response', 'settlement-overrides', 'payment-receipt']);
 
@@ -60,6 +71,12 @@ export function headersFromApi(incoming: IncomingHttpHeaders, priced: boolean): 
       continue;
     }
     out[lower] = value;
+  }
+  // What was paid for is for the buyer who paid. An API that lets shared caches keep its answers
+  // would have one in front of the proxy hand a paid answer to anyone who asks for the same address.
+  if (priced) {
+    const theirs = String(out['cache-control'] ?? '').toLowerCase();
+    if (!theirs.includes('private') && !theirs.includes('no-store')) out['cache-control'] = 'private';
   }
   return out;
 }
