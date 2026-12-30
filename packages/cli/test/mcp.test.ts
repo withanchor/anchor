@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import { test } from 'node:test';
 import { AGENT_TOOLS, CLI_USAGE, cliVersion, runCli, type CliIo } from '@withanchor/cli';
 
@@ -327,7 +327,8 @@ test('on Windows the tools\' files are under the user profile, whatever HOME a s
   const w = world({ platform: 'win32' });
   w.io.env = { ...w.io.env, HOME: '/c/Users/someone-else' };
   assert.equal(await run(['mcp', 'install', 'codex', '--print'], w.io), 0, w.err.join('\n'));
-  assert.ok(w.out.join('\n').includes(w.home), w.out.join('\n'));
+  // The path is written the way Windows writes one, whatever system this test runs on.
+  assert.ok(w.out.join('\n').includes(win32.join(w.home, '.codex', 'config.toml')), w.out.join('\n'));
   assert.doesNotMatch(w.out.join('\n'), /someone-else/);
 });
 
