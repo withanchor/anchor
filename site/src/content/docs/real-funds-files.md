@@ -19,9 +19,13 @@ the networks with real funds have their own:
   environment does not start, on any network. It holds no key; the signer
   does.
 - Where funds are real `LEDGER_PATH` is refused. The ledger's name and place
-  are fixed in code, so no setting can point the server at an empty ledger
-  and start a rule's total again. On the test network a ledger may not take
-  one of those names.
+  are fixed in code, so no setting of the server can point it at an empty
+  ledger and start a rule's total again. One thing outside its settings
+  can: installed from npm, the folder follows `LOCALAPPDATA` on Windows and
+  `XDG_STATE_HOME` elsewhere, so a server started with another value of
+  those keeps other ledgers. The signer's own count of a rule's total does
+  not move with it. On the test network a ledger may not take one of those
+  names.
 - One keystore for real funds serves all six networks, because an address
   is the same on each. `ANCHOR_NETWORK` in the server's env file says which
   one it pays on.
