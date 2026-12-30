@@ -77,6 +77,13 @@ export interface Service {
   description?: string;
   /** When the directory last saw the seller, if it says. */
   lastUpdated?: string;
+  /**
+   * What a published delivery record says about this URL and method, when a
+   * record was asked for and could be read. `date` is UTC ISO 8601, or `null`
+   * when the record has no matching row or no usable date, which is not a
+   * bad mark. A claim of `source`, the record's host. Untrusted.
+   */
+  lastDelivery?: { date: string | null; source: string };
 }
 
 export type Found =
@@ -90,6 +97,14 @@ export type Found =
       skipped: number;
       /** True when the directory has more than it sent, or more passed the filters than `limit`. */
       partial: boolean;
+      /**
+       * How the delivery record was read. Left out when none was asked for.
+       * On a record that was read, `reason` says why `maxAgeDays` was not
+       * applied, and is left out otherwise.
+       */
+      deliveryRecord?:
+        | { status: 'read'; source: string; partial: boolean; filtered: boolean; reason?: string }
+        | { status: 'unavailable'; source: string; reason: string; filtered: false };
     }
   | { status: 'unavailable'; reason: string };
 
@@ -109,6 +124,15 @@ export interface FindOptions {
   fetch?: typeof fetch;
   /** Give up on the directory after this long. Default 30 seconds. */
   httpTimeoutMs?: number;
+  /**
+   * A published delivery record to read once and match locally. No default.
+   * Listed URLs are not sent to it.
+   */
+  deliveryRecord?: {
+    url: string;
+    /** Keep only services delivered in the last N days, 1 to the file's `window_days`. Left out: show the dates, drop nothing. */
+    maxAgeDays?: number;
+  };
 }
 
 const unavailable = (reason: string): Found => ({ status: 'unavailable', reason: reason.slice(0, 300) });
@@ -190,15 +214,157 @@ const parsed = (text: string): unknown => {
   }
 };
 
+const DELIVERY_DATE_FIELD = 'last_delivered_at';
+const STRICT_UTC_ISO = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:Z|\+00:00)$/;
+
+const rowMethod = (value: unknown): string | undefined =>
+  typeof value === 'string' && /^[A-Za-z]{1,10}$/.test(value) ? value : undefined;
+
+/** Same default as `quote`: a listing with no declared method is a GET. */
+const listingMethod = (service: Service): string => service.method ?? 'GET';
+
+type DeliveryIndex = Map<string, string | null>;
+
+function deliveryKey(url: string, method: string, network: string): string | undefined {
+  const href = httpUrl(url);
+  if (!href) return undefined;
+  return `${href}\0${method}\0${network}`;
+}
+
+/** Read `last_delivered_at` strictly; UTC `Z` or `+00:00`, valid calendar, not in the future. */
+function deliveryDate(value: unknown, now: number): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string') return null;
+  const match = STRICT_UTC_ISO.exec(value);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  const frac = match[7];
+  const ms = frac === undefined ? 0 : Number(frac.slice(0, 3).padEnd(3, '0'));
+  if (hour > 23 || minute > 59 || second > 59 || ms > 999) return null;
+  if (month < 1 || month > 12 || day < 1) return null;
+  const instant = Date.UTC(year, month - 1, day, hour, minute, second, ms);
+  if (
+    new Date(instant).getUTCFullYear() !== year ||
+    new Date(instant).getUTCMonth() !== month - 1 ||
+    new Date(instant).getUTCDate() !== day
+  ) {
+    return null;
+  }
+  if (instant > now) return null;
+  return new Date(instant).toISOString();
+}
+
+function indexDeliveryRows(rows: unknown[], now: number): DeliveryIndex {
+  const index: DeliveryIndex = new Map();
+  for (const row of rows) {
+    if (!isObject(row) || typeof row.url !== 'string' || typeof row.network !== 'string') continue;
+    const method = rowMethod(row.method);
+    if (!method) continue;
+    const key = deliveryKey(row.url, method, row.network);
+    if (!key) continue;
+    const date = deliveryDate(row[DELIVERY_DATE_FIELD], now);
+    const prev = index.get(key);
+    if (prev === undefined) {
+      index.set(key, date);
+      continue;
+    }
+    if (prev === null) {
+      if (date !== null) index.set(key, date);
+      continue;
+    }
+    if (date === null) continue;
+    if (Date.parse(date) > Date.parse(prev)) index.set(key, date);
+  }
+  return index;
+}
+
+function recordUrl(value: unknown): { url: string; host: string } | undefined {
+  if (typeof value !== 'string' || value.length > MAX_URL_LENGTH) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return undefined;
+  }
+  if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password) return undefined;
+  return { url: value, host: parsed.host };
+}
+
+function fileWindowDays(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 1) return undefined;
+  return Number.isInteger(value) ? value : undefined;
+}
+
+async function readJson(
+  target: URL | string,
+  fetchFn: typeof fetch,
+  httpTimeoutMs: number,
+  who: 'discovery service' | 'delivery record',
+): Promise<{ ok: true; body: unknown } | { ok: false; reason: string }> {
+  let status: number;
+  let text: string | undefined;
+  try {
+    const response = await fetchFn(target, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(httpTimeoutMs) });
+    status = response.status;
+    text = await readLimited(response);
+  } catch (error) {
+    const name = error instanceof Error ? error.name : undefined;
+    if (name === 'TimeoutError' || name === 'AbortError') return { ok: false, reason: `the ${who} gave no answer within ${httpTimeoutMs} ms` };
+    return { ok: false, reason: `could not reach the ${who}: ${quoted(error instanceof Error ? error.message : String(error))}` };
+  }
+  if (text === undefined) return { ok: false, reason: `the ${who}'s answer is larger than ${MAX_RESPONSE_BYTES} bytes` };
+  if (status < 200 || status > 299) {
+    const body = parsed(text);
+    const said = isObject(body) && typeof body.errorMessage === 'string' ? `: ${quoted(body.errorMessage)}` : '';
+    return { ok: false, reason: `the ${who} answered HTTP ${status}${said}` };
+  }
+  const body = parsed(text);
+  if (body === undefined) return { ok: false, reason: `the ${who}'s answer is not JSON` };
+  return { ok: true, body };
+}
+
+function attachDelivery(
+  services: Service[],
+  index: DeliveryIndex,
+  source: string,
+): Service[] {
+  return services.map((service) => {
+    const key = deliveryKey(service.url, listingMethod(service), service.network);
+    const date = key ? (index.get(key) ?? null) : null;
+    return { ...service, lastDelivery: { date, source } };
+  });
+}
+
+function withinAgeDays(iso: string, maxAgeDays: number, now: number): boolean {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return false;
+  return ms >= now - maxAgeDays * 86_400_000;
+}
+
+function filterByAge(services: Service[], maxAgeDays: number, now: number): Service[] {
+  return services.filter((service) => {
+    const date = service.lastDelivery?.date;
+    return typeof date === 'string' && withinAgeDays(date, maxAgeDays, now);
+  });
+}
+
 /**
  * List services a discovery endpoint knows of that can be paid on `network`
- * in `asset`, priced at or below `maxAmount`. One GET; signs nothing, writes
- * nothing, never throws.
+ * in `asset`, priced at or below `maxAmount`. One GET, and one more when a
+ * delivery record is asked for. Signs nothing, writes nothing, never throws.
  */
 export async function find(options: FindOptions): Promise<Found> {
   const { network, asset, maxAmount } = options;
   const limit = options.limit ?? DEFAULT_LIMIT;
   const httpTimeoutMs = options.httpTimeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS;
+  const deliveryAsked = options.deliveryRecord;
+  const maxAgeDays = deliveryAsked?.maxAgeDays;
+  const fetchFn = options.fetch ?? fetch;
 
   // ---- What we were asked. Refused here, before the directory hears anything.
   if (!/^eip155:\d+$/.test(network)) return unavailable(`find supports eip155 networks only, got ${quoted(network)}`);
@@ -217,6 +383,18 @@ export async function find(options: FindOptions): Promise<Found> {
     return unavailable('the discovery endpoint must be an http or https URL');
   }
 
+  let recordFetchUrl: string | undefined;
+  let recordHost = '';
+  if (deliveryAsked) {
+    if (maxAgeDays !== undefined && (!Number.isInteger(maxAgeDays) || maxAgeDays < 1)) {
+      return unavailable('maxAgeDays must be a whole number from 1 upward');
+    }
+    const record = recordUrl(deliveryAsked.url);
+    if (!record) return unavailable('the delivery record must be an http or https URL');
+    recordFetchUrl = record.url;
+    recordHost = record.host;
+  }
+
   // ---- One question. The filters of the discovery specification, and nothing
   // ---- about who is asking. The price limit is not part of it and stays here.
   target.searchParams.set('type', 'http');
@@ -226,27 +404,9 @@ export async function find(options: FindOptions): Promise<Found> {
   target.searchParams.set('limit', String(limit));
   if (options.query) target.searchParams.set('query', options.query);
 
-  let status: number;
-  let text: string | undefined;
-  try {
-    const response = await (options.fetch ?? fetch)(target, {
-      headers: { accept: 'application/json' },
-      signal: AbortSignal.timeout(httpTimeoutMs),
-    });
-    status = response.status;
-    text = await readLimited(response);
-  } catch (error) {
-    const name = (error as Error).name;
-    if (name === 'TimeoutError' || name === 'AbortError') return unavailable(`the discovery service gave no answer within ${httpTimeoutMs} ms`);
-    return unavailable(`could not reach the discovery service: ${quoted((error as Error).message)}`);
-  }
-  if (text === undefined) return unavailable(`the discovery service's answer is larger than ${MAX_RESPONSE_BYTES} bytes`);
-  const body = parsed(text);
-  if (status < 200 || status > 299) {
-    const said = isObject(body) && typeof body.errorMessage === 'string' ? `: ${quoted(body.errorMessage)}` : '';
-    return unavailable(`the discovery service answered HTTP ${status}${said}`);
-  }
-  if (body === undefined) return unavailable("the discovery service's answer is not JSON");
+  const readDiscovery = await readJson(target, fetchFn, httpTimeoutMs, 'discovery service');
+  if (!readDiscovery.ok) return unavailable(readDiscovery.reason);
+  const body = readDiscovery.body;
   // A search answers with `resources`, a list with `items`.
   const entries = isObject(body) ? (Array.isArray(body.resources) ? body.resources : Array.isArray(body.items) ? body.items : undefined) : undefined;
   if (!isObject(body) || !entries) return unavailable("the discovery service's answer has no list of resources");
@@ -261,11 +421,75 @@ export async function find(options: FindOptions): Promise<Found> {
     else if (service !== 'other' && (ceiling === undefined || BigInt(service.amount) <= ceiling)) matched.push(service);
   }
   const total = isObject(body.pagination) ? body.pagination.total : undefined;
-  return {
-    status: 'listed',
-    services: matched.slice(0, limit),
+  const directoryPartial =
+    body.partialResults === true || (typeof total === 'number' && total > entries.length);
+  let services = matched;
+  let partial = directoryPartial || matched.length > limit;
+
+  if (!deliveryAsked || !recordFetchUrl) {
+    return {
+      status: 'listed',
+      services: services.slice(0, limit),
+      received: entries.length,
+      skipped,
+      partial,
+    };
+  }
+
+  const read = await readJson(recordFetchUrl, fetchFn, httpTimeoutMs, 'delivery record');
+  const readAt = Date.now();
+  const listedBase = {
+    status: 'listed' as const,
     received: entries.length,
     skipped,
-    partial: body.partialResults === true || matched.length > limit || (typeof total === 'number' && total > entries.length),
+  };
+  if (!read.ok) {
+    return {
+      ...listedBase,
+      services: services.slice(0, limit),
+      partial,
+      deliveryRecord: { status: 'unavailable', source: recordHost, reason: read.reason, filtered: false },
+    };
+  }
+  const record = read.body;
+  if (!isObject(record) || !Array.isArray(record.rows)) {
+    return {
+      ...listedBase,
+      services: services.slice(0, limit),
+      partial,
+      deliveryRecord: { status: 'unavailable', source: recordHost, reason: "the delivery record's answer has no rows", filtered: false },
+    };
+  }
+  const index = indexDeliveryRows(record.rows, readAt);
+  const recordPartial = typeof record.next_cursor === 'string' && record.next_cursor.length > 0;
+  const windowDays = fileWindowDays(record.window_days);
+  services = attachDelivery(services, index, recordHost);
+  let filtered = false;
+  let filterReason: string | undefined;
+  if (maxAgeDays !== undefined) {
+    if (recordPartial) {
+      filterReason = 'maxAgeDays was not applied because the delivery record has a next_cursor';
+    } else if (windowDays === undefined) {
+      filterReason = 'maxAgeDays was not applied because the delivery record has no valid window_days';
+    } else if (maxAgeDays > windowDays) {
+      filterReason = `maxAgeDays was not applied because it exceeds the record window_days of ${windowDays}`;
+    } else {
+      services = filterByAge(services, maxAgeDays, readAt);
+      filtered = true;
+      partial = directoryPartial || services.length > limit;
+    }
+  }
+  const deliveryRecord: Extract<Found, { status: 'listed' }>['deliveryRecord'] = {
+    status: 'read',
+    source: recordHost,
+    partial: recordPartial,
+    filtered,
+    ...(filterReason === undefined ? {} : { reason: filterReason }),
+  };
+  return {
+    ...listedBase,
+    services: services.slice(0, limit),
+    partial,
+    deliveryRecord,
   };
 }
