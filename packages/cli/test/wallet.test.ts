@@ -485,6 +485,24 @@ test('where funds are real, a signer that says another wallet than the keystore 
   const unchecked = await walletWith({ env: { LOCALAPPDATA: bare, XDG_STATE_HOME: bare }, reach: { chain } }, '--env', settingsFor('base-mainnet', 'USDC', mine.url).file);
   assert.equal(unchecked.code, 0, unchecked.err);
   assert.match(unchecked.out, /not checked against a keystore/);
+
+  // A program that reads the answer is told the same as a person: checked, or only what the signer says.
+  const asJson = async (own: Record<string, string>) =>
+    (JSON.parse((await walletWith({ env: own, reach: { chain } }, '--env', settingsFor('base-mainnet', 'USDC', mine.url).file, '--json')).out) as { networks?: Array<{ address?: string; address_checked?: boolean }> } & { address?: string; address_checked?: boolean });
+  const found = (answer: unknown): Array<{ address?: string; address_checked?: boolean }> => {
+    const all: Array<{ address?: string; address_checked?: boolean }> = [];
+    const walk = (value: unknown) => {
+      if (Array.isArray(value)) value.forEach(walk);
+      else if (typeof value === 'object' && value !== null) {
+        if ('address' in value) all.push(value as { address?: string; address_checked?: boolean });
+        Object.values(value).forEach(walk);
+      }
+    };
+    walk(answer);
+    return all;
+  };
+  assert.deepEqual(found(await asJson(env)).map((one) => one.address_checked), [true]);
+  assert.deepEqual(found(await asJson({ LOCALAPPDATA: bare, XDG_STATE_HOME: bare })).map((one) => one.address_checked), [false]);
 });
 
 test('on Tempo: the token is OUSD, the balance is the one on Tempo, and two networks are two answers', async () => {

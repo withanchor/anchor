@@ -1003,7 +1003,8 @@ export abstract class Eip3009Adapter implements ProviderAdapter {
     // expiry this payment could have been signed with, plus a margin.
     const deadline = seconds(intentAt) + this.validityBound(context) + this.expiryMarginSeconds;
     // Without a deadline nothing can be called expired. No answer leaves the payment unknown.
-    if (!Number.isSafeInteger(deadline)) throw new Error('the intent time of this payment cannot be read, so whether its authorisation has expired cannot be judged');
+    // (A margin may be a part of a second, so the deadline need not be whole.)
+    if (!Number.isFinite(deadline)) throw new Error('the intent time of this payment cannot be read, so whether its authorisation has expired cannot be judged');
     if ((await this.chain.latestBlockTime()) <= deadline) return { status: 'not_found' };
 
     // Expired. Look once more AFTER reading the time, so a settlement that

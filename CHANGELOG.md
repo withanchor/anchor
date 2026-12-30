@@ -18,6 +18,14 @@ Fixes from an audit of 0.2.0. Nothing here is on npm yet.
   says which wallet each one is and the line that lifts that pause. Until
   you upgrade, pause a signer for real funds with `--profile base-mainnet`
   while it runs.
+- **`pause` says what it did not stop, and `resume --dir` lifts that
+  folder's pause.** A signer that runs from one of your folders and does
+  not take the pause (an older signer, or one that does not answer in
+  time) is named, with the line that stops it, and the command ends with 1.
+  So is a profile's signer that does not answer and whose keystore is in a
+  folder of its own. `resume --dir <folder>` asks only the signer that runs
+  from that folder; with none running it lifts the pause on file there,
+  whatever answers at the address your settings name.
 - **`withanchor wallet` checks the address it shows where funds are real.**
   It printed whatever answered at the signer's port. An address that is not
   the one in your own keystore for real funds is no longer shown as a place

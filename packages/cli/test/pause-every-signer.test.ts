@@ -12,9 +12,11 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { createKeystore, Journal, JOURNAL_FILE, KEYSTORE_FILE, noteLimitsRead, PAUSE_FILE, readSealed, RULE_KEY_FILE, runSigner, sealRuleKey, signerControl, stateDir, writeSealed } from '@withanchor/signer';
+import { createKeystore, Journal, JOURNAL_FILE, KEYSTORE_FILE, noteLimitsRead, PAUSE_FILE, readSealed, RULE_KEY_FILE, runSigner, sealRuleKey, signerControl, stateDir, takeSignerLock, writePauseFile, writeSealed } from '@withanchor/signer';
 import { runCli } from '../src/index.ts';
 import { makeWorld, RULE_PASSPHRASE, WALLET_PASSPHRASE, type World } from './world.ts';
 
@@ -149,4 +151,70 @@ test('what answers at the port is said, and a keystore it does not sign for is p
   assert.ok(paused.out.includes(testAddress) && paused.out.includes('a test wallet'), `what was paused is not said\n${paused.out}`);
   assert.ok(pausedIn(realDir), 'the folder that was named has no pause');
   assert.ok(paused.out.includes(realAddress), paused.out);
+});
+
+test('resume with only a folder named lifts the pause of that folder, and asks no other signer', async () => {
+  // As the test before left it: the pause for the wallet for real funds is on file, no signer runs from its folder, and the test signer is paused.
+  const testUrl = w.io.env.ANCHOR_SIGNER_URL!;
+  assert.ok(pausedIn(realDir));
+  assert.ok((await signerControl({ url: testUrl }).info()).paused);
+
+  // The line `pause` gave for the folder. The test signer answers at the settings' address and obeys another key: it is not what was named.
+  const lifted = await anchor('resume', '--dir', realDir);
+  assert.equal(lifted.code, 0, lifted.err);
+  assert.equal(pausedIn(realDir), false, `the pause on file was not lifted\n${lifted.out}`);
+  assert.ok((await signerControl({ url: testUrl }).info()).paused, 'the test signer was resumed in its place');
+
+  // And with the test signer signing again, a pause on file in the folder is still found there, not answered with "not paused".
+  assert.equal((await anchor('resume')).code, 0);
+  writePauseFile(join(realDir, PAUSE_FILE));
+  const again = await anchor('resume', '--dir', realDir);
+  assert.equal(again.code, 0, again.err);
+  assert.equal(pausedIn(realDir), false, `the folder's pause is still on file\n${again.out}`);
+});
+
+/** Something that listens as a signer would, and answers each address with what the test gives it. */
+async function listener(answer: (path: string) => { status: number; body: unknown }) {
+  const server = createServer((request, response) => {
+    const { status, body } = answer(request.url ?? '');
+    response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+  });
+  await new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening));
+  const { port } = server.address() as AddressInfo;
+  return { port, url: `http://127.0.0.1:${port}`, close: () => new Promise<void>((closed) => server.close(() => closed())) };
+}
+
+test('a signer that runs from a folder and does not take the pause is not called paused', async () => {
+  // An older signer, from before there was a pause, runs from the folder of real funds: the folder's lock names it, and it answers 404.
+  const old = await listener(() => ({ status: 404, body: {} }));
+  const lock = await takeSignerLock(realDir, old.port);
+  try {
+    const paused = await anchor('pause');
+    assert.equal(paused.code, 1, `it ended as if every signer had stopped\n${paused.out}\n${paused.err}`);
+    assert.ok(paused.err.includes(old.url) && /did not take the pause|did not pause/.test(paused.err), paused.err);
+    assert.ok(paused.err.includes(`signer stop --port ${old.port}`), paused.err);
+    assert.ok(pausedIn(realDir), 'its next start is not held either');
+    assert.doesNotMatch(paused.out, new RegExp(`^paused[^\\n]*\\n[^\\n]*\\n?[^\\n]*${realAddress}`, 'm'), `the wallet is called paused\n${paused.out}`);
+    // The test signer took it, all the same.
+    assert.ok((await signerControl({ url: w.io.env.ANCHOR_SIGNER_URL! }).info()).paused);
+  } finally {
+    lock.release();
+    await old.close();
+  }
+  assert.equal((await anchor('resume')).code, 0);
+  assert.equal((await anchor('resume', '--dir', realDir)).code, 0);
+  assert.equal(pausedIn(realDir), false);
+});
+
+test('a signer that takes the pause and does not say which wallet it is stands for no keystore', async () => {
+  // What the settings name pauses, and answers nothing else. It cannot be taken for the signer of the wallet for real funds.
+  const mute = await listener((path) => (path === '/v1/pause' ? { status: 200, body: { paused: { id: 'pause_made-up-for-this-test', at: new Date().toISOString() } } } : { status: 404, body: {} }));
+  try {
+    w.out.length = 0;
+    w.err.length = 0;
+    await runCli(['pause'], { ...w.io, env: { ...w.io.env, ANCHOR_SIGNER_URL: mute.url } });
+    assert.ok(pausedIn(realDir), `no pause was written for the wallet for real funds\n${w.out.join('\n')}`);
+  } finally {
+    await mute.close();
+  }
 });

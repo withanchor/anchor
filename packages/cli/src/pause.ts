@@ -74,10 +74,11 @@ which wallets it stopped, and the line that lifts each. With an option it
 stops the one signer the option names.
 
   --env   the settings file that says where the signer listens, by path. Or --profile <name>: a profile in your own state folder
-  --dir   the signer's folder. If no signer answers for the wallet there, the
-          pause is written there, and the next signer started from it starts
-          paused. Default: the folder of the settings' wallet in your own
-          state folder`;
+  --dir   the signer's folder. The signer that runs from it is stopped, and
+          the one your settings name is asked too. If neither signs for the
+          wallet there, the pause is written there, and the next signer
+          started from it starts paused. Default: the folder of the
+          settings' wallet in your own state folder`;
 
 const RESUME_USAGE = `usage: withanchor resume [--env <settings file> | --profile <name>] [--dir <signer folder>] [--signing-key <sealed file>]
 
@@ -88,8 +89,9 @@ passphrase, and no option takes one.
                  With neither: ./.env in this folder if it names a signer, then your default profile,
                  "test", else the signer's usual address
   --dir          the signer's folder. Given alone, the signer that runs from
-                 it is the one resumed. Default: the folder of the settings'
-                 wallet in your own state folder
+                 it is the one resumed and no other is asked; with none
+                 running, the pause on file there is lifted. Default: the
+                 folder of the settings' wallet in your own state folder
   --signing-key  the sealed key rules are signed with. Default: the one in
                  the signer's folder`;
 
@@ -136,9 +138,9 @@ async function runningFrom(dir: string): Promise<string | undefined> {
   return holder !== undefined && holder.host === hostname() && holder.platform === process.platform ? `http://${SIGNER_HOST}:${holder.port}` : undefined;
 }
 
-/** Where the signers of the person's profiles listen, by profile. A profile that cannot be read names none. */
-function profileSigners(io: PauseIo): Map<string, string> {
-  const signers = new Map<string, string>();
+/** Where the signers of the person's profiles listen, each with its profile's name and whether that profile is for real funds. A profile that cannot be read names none. */
+function profileSigners(io: PauseIo): Map<string, { name: string; realFunds: boolean }> {
+  const signers = new Map<string, { name: string; realFunds: boolean }>();
   let names: string[];
   try {
     names = readdirSync(paymentsDir(io.env)).sort();
@@ -148,8 +150,9 @@ function profileSigners(io: PauseIo): Map<string, string> {
   for (const name of names) {
     try {
       // As the settings are read everywhere: what the environment sets stands in for what the file says.
-      const url = io.env.ANCHOR_SIGNER_URL || parseEnv(readFileSync(join(paymentsDir(io.env), name, PROFILE_SETTINGS), 'utf8')).ANCHOR_SIGNER_URL;
-      if (url) signers.set(signerOrigin(url), name);
+      const file = parseEnv(readFileSync(join(paymentsDir(io.env), name, PROFILE_SETTINGS), 'utf8'));
+      const url = io.env.ANCHOR_SIGNER_URL || file.ANCHOR_SIGNER_URL;
+      if (url) signers.set(signerOrigin(url), { name, realFunds: namesRealFunds(file) !== undefined });
     } catch {
       // Not a profile, or one that names no signer that can be asked.
     }
@@ -234,7 +237,7 @@ export async function runPause(args: string[], io: PauseIo): Promise<number> {
     const now = io.now?.() ?? new Date();
 
     // ---- Which signers, and which folders. With nothing named: every one there is on this computer.
-    const profiles = asked.one ? new Map<string, string>() : profileSigners(io);
+    const profiles = asked.one ? new Map<string, { name: string; realFunds: boolean }>() : profileSigners(io);
     const folders = asked.one ? [asked.dir] : [...new Set([asked.dir, stateDir(io.env), realFolder(io)])];
     const urls = [asked.url];
     const from = new Map<string, string>(); // a signer's address, to the folder whose lock names it
@@ -248,7 +251,7 @@ export async function runPause(args: string[], io: PauseIo): Promise<number> {
 
     // ---- Ask each to stop. One that does not answer, or does not take it, never holds up the others.
     const reached: Array<{ url: string; pause: Pause; info?: SignerInfo }> = [];
-    const silent: string[] = [];
+    const silent: Array<{ url: string; why: string }> = [];
     const refused: string[] = [];
     let unreachable: SignerUnreachable | undefined;
     for (const url of urls) {
@@ -260,7 +263,7 @@ export async function runPause(args: string[], io: PauseIo): Promise<number> {
       } catch (error) {
         if (error instanceof SignerUnreachable) {
           unreachable ??= error;
-          silent.push(url);
+          silent.push({ url, why: error.message });
         } else if (error instanceof SignerRefused) {
           refused.push(`what answers at ${url} did not take the pause: ${error.message}`);
         } else throw error;
@@ -272,11 +275,30 @@ export async function runPause(args: string[], io: PauseIo): Promise<number> {
     for (const dir of folders) {
       const wallet = walletIn(dir);
       if (wallet === undefined) continue;
-      // A signer that did not say which wallet it is, or a keystore that does not: what there was before this could tell them apart is kept, and one pause is enough.
-      const stopped = wallet.address === undefined ? reached.length > 0 : reached.some(({ info }) => info === undefined || same(info.address, wallet.address!));
+      // Stopped for certain: the signer that runs from this folder took the pause, or one that took it says it holds this wallet.
+      // A signer that did not say which wallet it is stands for no keystore. A pause on file too many costs one more "resume".
+      const stopped = reached.some(({ url, info }) => from.get(url) === dir || (info !== undefined && wallet.address !== undefined && same(info.address, wallet.address)));
       if (stopped) continue;
       const file = join(dir, PAUSE_FILE);
-      onFile.push({ dir, pause: readPauseFile(file, now) ?? writePauseFile(file, now), wallet });
+      try {
+        onFile.push({ dir, pause: readPauseFile(file, now) ?? writePauseFile(file, now), wallet });
+      } catch (error) {
+        // One folder that cannot be written keeps no other from being paused, and is said.
+        refused.push(`the pause could not be written in ${dir} (${(error as NodeJS.ErrnoException).code ?? 'the write failed'}), so the next signer started from that folder starts unpaused`);
+      }
+    }
+
+    // ---- What this did not stop, said as that. A signer the folder's own lock names is running: if it did not take the pause, it may be signing now.
+    const live = silent.filter(({ url }) => from.has(url));
+    for (const { url, why } of live) {
+      refused.push(`a signer runs from ${from.get(url)!}, at ${url}, and did not take the pause (${why}). It may still be signing. Stop it with: npx @withanchor/cli signer stop --port ${new URL(url).port}, or with Ctrl-C in its terminal`);
+    }
+    // A profile's signer that does not answer, with its keystore in none of the folders looked in: nothing holds its next start.
+    for (const { url } of silent) {
+      const profile = profiles.get(url);
+      if (profile === undefined || from.has(url)) continue;
+      const held = onFile.some(({ wallet }) => wallet.address === undefined || wallet.realFunds === profile.realFunds) || reached.some(({ info }) => info?.realFunds === profile.realFunds);
+      if (!held) refused.push(`no signer answers at ${url}, which your profile "${profile.name}" names, and its keystore is in no folder this command looks in. Nothing was written for it: started now, it starts unpaused. Pause it by its folder: npx @withanchor/cli pause --dir <its signer folder>`);
     }
 
     if (reached.length === 0 && onFile.length === 0) {
@@ -297,7 +319,7 @@ export async function runPause(args: string[], io: PauseIo): Promise<number> {
           : dir !== undefined
             ? url === asked.url && dir === usual ? '' : ` --dir "${dir}"`
             : profiles.has(url)
-              ? ` --profile ${profiles.get(url)!}`
+              ? ` --profile ${profiles.get(url)!.name}`
               : undefined;
       io.out(`paused     since ${shown(pause.at)}`);
       io.out(`           The signer at ${url} signs nothing: no payment is made until a person lifts this.`);
@@ -306,11 +328,19 @@ export async function runPause(args: string[], io: PauseIo): Promise<number> {
     }
     for (const { dir, pause, wallet } of onFile) {
       const whose = wallet.address === undefined ? '' : ` as ${wallet.address}, ${kindOf(wallet.realFunds === true)}`;
+      const lift = `npx @withanchor/cli resume${dir === asked.dir ? asked.again : ` --dir "${dir}"`}`;
+      if (live.some(({ url }) => from.get(url) === dir)) {
+        // Not "paused": the signer that runs from this folder is the one that did not take it.
+        io.out(`on file    since ${shown(pause.at)}, in ${dir}: the next signer started from that folder starts paused.`);
+        io.out(`           THE SIGNER THAT RUNS FROM IT NOW IS NOT PAUSED${whose ? `. It signs${whose}` : ''}. What to do is said below.`);
+        io.out(`           Lift what is on file at a terminal with: ${lift}`);
+        continue;
+      }
       io.out(`paused     since ${shown(pause.at)}`);
-      if (reached.length === 0) io.out(`           No signer answers at ${silent.join(' or ')}, so nothing is being signed${whose} now. The pause is written in ${dir}:`);
+      if (reached.length === 0) io.out(`           No signer answers at ${silent.map(({ url }) => url).join(' or ')}, so nothing is being signed${whose} now. The pause is written in ${dir}:`);
       else io.out(`           No signer that was reached signs${whose || ' for the keystore there'}. The pause is written in ${dir}:`);
       io.out('           the next signer started from that folder starts paused.');
-      io.out(`           Lift the pause at a terminal with: npx @withanchor/cli resume${dir === asked.dir ? asked.again : ` --dir "${dir}"`}`);
+      io.out(`           Lift the pause at a terminal with: ${lift}`);
     }
     if (onFile.length > 0) io.out('           A signer that is running somewhere else was not reached by this. Stop that one with: npx @withanchor/cli signer stop --port <its port>');
     for (const line of refused) io.err(`pause: ${line}`);
@@ -331,9 +361,14 @@ export async function runResume(args: string[], io: PauseIo): Promise<number> {
       return 2;
     }
     const now = io.now?.() ?? new Date();
-    // With only its folder named, the signer is the one that runs from there.
-    const url = (asked.byFolder ? await runningFrom(dir) : undefined) ?? asked.url;
+    // With only its folder named, the signer is the one that runs from there, and no other is asked: with none running,
+    // what there is to lift is the pause on file in that folder, whatever answers at the address the settings name.
+    const running = asked.byFolder ? await runningFrom(dir) : undefined;
+    const noneFromFolder = asked.byFolder && running === undefined;
+    const url = running ?? asked.url;
     const control = signerControl({ url });
+    const nobody = noneFromFolder ? `No signer runs from ${dir}` : `No signer answers at ${url}`;
+    const start = noneFromFolder && dir !== stateDir(io.env) ? `npx @withanchor/cli signer --dir "${dir}", with the --port its settings name` : startLine(dir, url, io);
 
     /** The key rules are signed with, opened by the person. */
     const ruleKey = async (): Promise<KeyObject> => {
@@ -346,6 +381,7 @@ export async function runResume(args: string[], io: PauseIo): Promise<number> {
 
     let info;
     try {
+      if (noneFromFolder) throw new SignerUnreachable(nobody);
       info = await control.info();
     } catch (error) {
       if (!(error instanceof SignerUnreachable)) throw error;
@@ -353,15 +389,15 @@ export async function runResume(args: string[], io: PauseIo): Promise<number> {
       const file = join(dir, PAUSE_FILE);
       const held = readPauseFile(file, now);
       if (!held) {
-        io.out(`not paused No signer answers at ${url}, and no pause is on file in ${dir}. There is nothing to lift.`);
-        io.out(`           Start the signer with: ${startLine(dir, url, io)}`);
+        io.out(`not paused ${nobody}, and no pause is on file in ${noneFromFolder ? 'it' : dir}. There is nothing to lift.`);
+        io.out(`           Start the signer with: ${start}`);
         return 0;
       }
-      io.out(`paused     since ${shown(held.at)}, on file in ${dir}. No signer answers at ${url}.`);
+      io.out(`paused     since ${shown(held.at)}, on file in ${dir}. ${nobody}.`);
       await ruleKey(); // opening it is the person's yes
       rmSync(file, { force: true });
       io.out('resumed    The pause is lifted: the next signer started from that folder signs.');
-      io.out(`           Start it with: ${startLine(dir, url, io)}`);
+      io.out(`           Start it with: ${start}`);
       return 0;
     }
 

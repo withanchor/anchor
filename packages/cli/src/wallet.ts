@@ -346,6 +346,8 @@ export async function runWallet(args: string[], io: WalletIo): Promise<number> {
       asset: network.token.label,
       token: network.token.address,
       ...(place.wallet === undefined ? {} : { address: place.wallet }),
+      // Where funds are real: whether the address is the one in the person's own keystore, or only what the signer says.
+      ...(place.wallet === undefined || !network.realFunds ? {} : { address_checked: !unchecked.has(place.wallet) }),
       ...(held === undefined ? {} : { holds: whole(place, held), holds_units: held.toString() }),
       ...('none' in level ? {} : { refill_below: whole(place, level.units), refill_below_units: level.units.toString(), refill_level_from: level.from }),
       needs_refill: needs,

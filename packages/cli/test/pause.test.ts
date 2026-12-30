@@ -7,8 +7,8 @@
  * fakes. Nothing here touches a network or the default signer port.
  */
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { Ledger } from '@withanchor/core';
@@ -130,4 +130,23 @@ test('pause with no signer and no keystore in the folder named says there is not
   assert.equal(nowhere, 1);
   assert.match(w.err.at(-1)!, /there is no keystore in .*no-signer-here, so there is no signer there to pause/);
   assert.equal(existsSync(join(w.project, 'no-signer-here', PAUSE_FILE)), false);
+});
+
+test('a profile whose signer does not answer, with its keystore in no folder looked in, is said and not passed over', async () => {
+  // A profile for real funds, as a setup with a signer folder of its own leaves it: nothing listens at its port, and its keystore is elsewhere.
+  const profile = join(dirname(stateDir(w.io.env)), 'payments', 'base-mainnet');
+  mkdirSync(profile, { recursive: true });
+  writeFileSync(join(profile, 'settings.env'), `ANCHOR_NETWORK=base-mainnet\nPOLICY_FILE=${join(profile, 'policy.json')}\nPOLICY_PUBLIC_KEY_FILE=${join(profile, 'public-key.pem')}\n`);
+  try {
+    w.out.length = 0;
+    w.err.length = 0;
+    // The environment names where that signer would be. The test signer is found by its own folder, and takes the pause.
+    const code = await runCli(['pause'], { ...w.io, env: { ...w.io.env, ANCHOR_SIGNER_URL: 'http://127.0.0.1:9' } });
+    assert.match(w.out.join('\n'), /signs nothing/, 'the signer that runs was paused');
+    assert.equal(code, 1, `it ended as if everything were stopped\n${w.out.join('\n')}`);
+    assert.match(w.err.join('\n'), /no signer answers at http:\/\/127\.0\.0\.1:9, which your profile "base-mainnet" names.*started now, it starts unpaused.*pause --dir/s);
+  } finally {
+    rmSync(profile, { recursive: true, force: true });
+  }
+  assert.equal((await anchor('resume')).code, 0);
 });

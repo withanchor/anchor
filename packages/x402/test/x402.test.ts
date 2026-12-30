@@ -300,6 +300,9 @@ test('a payment whose intent time cannot be read is never called failed: recover
   }
   const good = payment.history.find((e) => e.to === 'submitting')!.at;
   assert.deepEqual(await adapter.getStatus(payment.id, good, payment.providerContext), { status: 'not_found' });
+  // A margin of part of a second is a margin: the time can be read, so there is an answer.
+  const halfSecond = new X402Adapter({ signer: buyer, chain, network: NETWORK, asset: USDC, expiryMarginSeconds: 0.5 });
+  assert.deepEqual(await halfSecond.getStatus(payment.id, good, payment.providerContext), { status: 'not_found' });
 });
 
 test('a margin that is not a number of seconds, or is below zero, is refused when the adapter is made', () => {
