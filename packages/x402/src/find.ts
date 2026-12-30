@@ -313,9 +313,9 @@ async function readJson(
     status = response.status;
     text = await readLimited(response);
   } catch (error) {
-    const name = (error as Error).name;
+    const name = error instanceof Error ? error.name : undefined;
     if (name === 'TimeoutError' || name === 'AbortError') return { ok: false, reason: `the ${who} gave no answer within ${httpTimeoutMs} ms` };
-    return { ok: false, reason: `could not reach the ${who}: ${quoted((error as Error).message)}` };
+    return { ok: false, reason: `could not reach the ${who}: ${quoted(error instanceof Error ? error.message : String(error))}` };
   }
   if (text === undefined) return { ok: false, reason: `the ${who}'s answer is larger than ${MAX_RESPONSE_BYTES} bytes` };
   if (status < 200 || status > 299) {

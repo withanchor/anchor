@@ -72,5 +72,5 @@ days, before `limit` is applied. It runs from 1 to the file's `window_days`.
 When N is more than that, or the file has no `window_days` or is only part of
 the record, nothing is dropped, `deliveryRecord.filtered` is `false` and
 `deliveryRecord.reason` says why. When the file cannot be read,
-`deliveryRecord.status` is `unavailable` with the reason, and every service is
-returned without `lastDelivery`.
+`deliveryRecord.status` is `unavailable` with the reason, and the services come
+back as if no record had been asked for.

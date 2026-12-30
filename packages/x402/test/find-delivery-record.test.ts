@@ -151,6 +151,33 @@ test('find: a record timeout is unavailable with a reason and every service is k
   }
 });
 
+test('find: whatever the fetch throws, find answers with a reason and never throws', async () => {
+  for (const [thrown, said] of [[null, 'null'], [undefined, 'undefined'], ['record down', 'record down']] as const) {
+    const breaks: typeof fetch = async (input) => {
+      if (String(input).startsWith('https://record.example/')) throw thrown;
+      return new Response(listing([entry('https://seller.example/a')]));
+    };
+    const found = listed(
+      await find({ ...sepolia, discoveryUrl: at('/any'), deliveryRecord: { url: 'https://record.example/r.json', maxAgeDays: 7 }, fetch: breaks }),
+    );
+    assert.equal(found.services.length, 1);
+    assert.deepEqual(found.deliveryRecord, {
+      status: 'unavailable',
+      source: 'record.example',
+      reason: `could not reach the delivery record: ${said}`,
+      filtered: false,
+    });
+
+    const directoryBreaks: typeof fetch = async () => {
+      throw thrown;
+    };
+    assert.deepEqual(await find({ ...sepolia, discoveryUrl: at('/any'), fetch: directoryBreaks }), {
+      status: 'unavailable',
+      reason: `could not reach the discovery service: ${said}`,
+    });
+  }
+});
+
 test('find: a record larger than the cap is unavailable and every service is kept', async () => {
   const fetchHuge: typeof fetch = async (input) => {
     const url = new URL(String(input));
