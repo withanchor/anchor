@@ -4,9 +4,10 @@ Every release of Anchor, the open-source payments engine. Versions follow
 [Semantic Versioning](https://semver.org/); before 1.0.0, a minor version may
 change behaviour.
 
-## Unreleased
+## 0.2.1 (unreleased)
 
-Fixes from an audit of 0.2.0. Nothing here is on npm yet.
+Fixes from an audit of 0.2.0, and nothing new. [The release
+notes](docs/releases/0.2.1.md) say what to do when you upgrade.
 
 - **`withanchor pause` reaches every signer.** Its help and the docs say it
   stops every payment. In 0.2.0 a plain `pause` asked only the signer of the

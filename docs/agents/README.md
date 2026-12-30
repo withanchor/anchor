@@ -9,7 +9,7 @@ npx @withanchor/cli mcp install <tool> --print   # shows the change, makes none
 npx @withanchor/cli mcp install <tool>           # makes it
 ```
 
-These pages are written for 0.2.0. An entry names the version it starts, so
+These pages are written for 0.2.1. An entry names the version it starts, so
 after an upgrade run `mcp install` again.
 
 `mcp install` writes one entry, named `anchor`, into the tool's own

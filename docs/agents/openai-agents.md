@@ -17,7 +17,7 @@ import { Agent, MCPServerStdio, run } from '@openai/agents';
 const anchor = new MCPServerStdio({
   name: 'anchor',
   command: 'npx',
-  args: ['-y', '@withanchor/cli@0.2.0', 'mcp', '--env', '/path/to/settings.env'],
+  args: ['-y', '@withanchor/cli@0.2.1', 'mcp', '--env', '/path/to/settings.env'],
 });
 
 await anchor.connect();
