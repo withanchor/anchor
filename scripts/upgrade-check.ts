@@ -4,7 +4,8 @@
  *
  *   npm run upgrade-check
  *
- * For 0.1.0 and for 0.2.0-beta.1, each in a process and folders of its own:
+ * For 0.1.0, for 0.2.0-beta.1 and for 0.2.0, each in a process and folders of
+ * its own:
  *
  * 1. `npm install @withanchor/cli@<version>` in an empty folder under the
  *    system's temporary folder. This needs the npm registry.
@@ -49,8 +50,10 @@ import { makeWorld, RULE_PASSPHRASE, WALLET_PASSPHRASE } from '../packages/cli/t
 import { JOURNAL_FILE, KEYSTORE_FILE, LIMITS_ANSWER, portTaken, runSigner, RULE_KEY_FILE, signerControl, stateDir } from '../packages/signer/src/index.ts';
 import type { FakeFacilitator } from '../packages/x402/test/fakes.ts';
 
-/** What npm serves today, as `latest` and as `beta`. */
-const FROM = ['0.1.0', '0.2.0-beta.1'] as const;
+/** What npm has served as `latest` and as `beta`: the first release, the last beta, and the release before this one. */
+const FROM = ['0.1.0', '0.2.0-beta.1', '0.2.0'] as const;
+/** The versions that held real funds to limits of their own, beside the rules. Published, so this list does not grow. */
+const HAD_LIMITS: readonly string[] = ['0.1.0', '0.2.0-beta.0', '0.2.0-beta.1'];
 const PAY_TO = `0x${'11'.repeat(20)}`;
 
 type OldCli = { runCli: (args: string[], io: unknown) => Promise<number>; cliVersion?: () => string };
@@ -275,9 +278,10 @@ async function buyer(version: string, installed: string): Promise<void> {
 
 /**
  * A wallet for real funds that the old version sealed. Only started: nothing
- * is signed, and no ledger, rule or network is there. Earlier versions held
- * it to 0.10 a payment and 2.00 in all, and this one does not, so the first
- * start asks once whether the person knows.
+ * is signed, and no ledger, rule or network is there. Versions before 0.2.0
+ * held it to 0.10 a payment and 2.00 in all, and this one does not, so the
+ * first start asks once whether the person knows. A wallet that 0.2.0 sealed
+ * never had those limits, and is not asked.
  */
 async function realFundsWallet(version: string, installed: string): Promise<void> {
   const { old, w, log, startSigner } = await computer(version, installed);
@@ -289,6 +293,13 @@ async function realFundsWallet(version: string, installed: string): Promise<void
     const keystore = hash(join(dir, KEYSTORE_FILE));
     const first = await startSigner('new', { dir, port: await freePort(), answer: LIMITS_ANSWER });
     await first.stop();
+    if (!HAD_LIMITS.includes(version)) {
+      assert.deepEqual(first.asked.map((question) => question.split(' ')[0]), ['Wallet'], 'the old wallet passphrase, and nothing about limits it never had');
+      assert.doesNotMatch(first.said, /The fixed limits are gone/);
+      assert.equal(hash(join(dir, KEYSTORE_FILE)), keystore, 'the keystore is the same to the byte');
+      log('a real-funds wallet opens with its passphrase, and is asked nothing about limits it never had');
+      return;
+    }
     assert.deepEqual(first.asked.map((question) => question.split(' ')[0]), ['Type', 'Wallet'], 'the limits, and then the old wallet passphrase');
     assert.match(first.said, /The fixed limits are gone/);
     const second = await startSigner('new', { dir, port: await freePort() });
